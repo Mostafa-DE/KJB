@@ -10,13 +10,16 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.ai.MixDecoder
 import app.lyrify.ai.MixSource
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
 import app.lyrify.library.LibraryGraph
+import app.lyrify.tags.HeldPaths
 import app.lyrify.tags.Id3Version
 import app.lyrify.tags.SongTags
 import app.lyrify.tags.TagFile
 import app.lyrify.tags.TagLibFile
+import app.lyrify.tags.TagsGraph
 import app.lyrify.tones.AacToneEncoder
 import app.lyrify.tones.FadeEnvelope
 import app.lyrify.tones.ToneAudio
@@ -28,6 +31,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -92,7 +96,9 @@ enum class CutFailure {
  * and only then takes a free name: a new empty file made under the first name nobody has, then the part moved over it in
  * one rename, so no other file is ever written over and no half-made cut ever shows under a song's name. A cancelled or
  * failed save removes the part file and whatever is in [work]; what a killed save left in [work] goes at the next one,
- * and its part file once it is a day old ([sweep]).
+ * and its part file, and the cut's name while still empty, at the next [sweep] ([claim]). One save runs at a time per
+ * process ([saves]). While a save reads the song, the song is [held], so the tag writer leaves it be, and a tag write
+ * already under way ([locks]) ends first.
  *
  * The folder is the song's when KJB may write there ([canWrite], and [writes] for the cut's path), else [music] (the
  * debug build's test folder in a debug build), else none; a song's folder that refuses the new file ([createFile]) all
@@ -111,7 +117,13 @@ class CutFiles(
     private val log: (String) -> Unit,
     private val io: CoroutineContext = Dispatchers.IO,
     private val createFile: (File) -> Unit = { Files.createFile(it.toPath()) },
+    private val held: HeldPaths,
+    private val locks: PathLocks,
+    private val saves: Mutex = SAVES,
 ) {
+    /** The files in a folder the save running made or is about to make, one path a line ([claim]). */
+    private val claims = File(work, CLAIMS_NAME)
+
     /** Where a cut of the song at [songPath] would be saved now. Blocking (it asks the disk). */
     fun folder(songPath: String): CutFolder {
         val song = File(songPath)
@@ -124,10 +136,20 @@ class CutFiles(
     /**
      * Removes the hidden part files stopped saves left (the app killed while a cut was copied into its folder) from the
      * folders a cut of the song at [songPath] goes to, beside it and Music/: only files with KJB's part names
-     * ([CutNames.isPart]), plain files (not a link or a folder) last written over a day ago (so never one a save is
-     * writing), where the build lets KJB delete. Run when the cutter opens and before each save. Blocking.
+     * ([CutNames.isPart]), plain files (not a link or a folder) last written over a day ago, where the build lets KJB
+     * delete; and anywhere, the files a save the app's death stopped had claimed ([claim]). Run when the cutter opens,
+     * unless a save is running (it swept as it began), and before each save. Blocking.
      */
     fun sweep(songPath: String) {
+        if (!saves.tryLock()) return
+        try {
+            swept(songPath)
+        } finally {
+            saves.unlock()
+        }
+    }
+
+    private fun swept(songPath: String) {
         val song = File(songPath)
         val base = CutNames.base(song.name)
         val before = System.currentTimeMillis() - STALE_MS
@@ -137,7 +159,17 @@ class CutFiles(
                 if (stale(part, before) && writes.allows(SharedWrite.CUT_DELETE, part.path) && part.delete()) removed++
             }
         }
-        if (removed > 0) log("cut: $removed part files of stopped saves removed")
+        val claimed = try {
+            claims.readLines().filter { it.isNotBlank() }.map(::File)
+        } catch (_: IOException) {
+            emptyList()
+        }
+        claimed.forEach { file ->
+            val leftover = stale(file, Long.MAX_VALUE) && (CutNames.isPart(file.name) || file.length() == 0L)
+            if (leftover && writes.allows(SharedWrite.CUT_DELETE, file.path) && file.delete()) removed++
+        }
+        claims.delete()
+        if (removed > 0) log("cut: $removed files of stopped saves removed")
     }
 
     /**
@@ -159,9 +191,17 @@ class CutFiles(
         val base = CutNames.base(song.name)
         val out = File(work, OUT_NAME)
         var part: File? = null
+        saves.lock()
+        held.hold(request.songPath)
         try {
-            sweep(request.songPath)
+            swept(request.songPath)
             clearWork()
+            locks.hold(request.songPath)
+            locks.release(request.songPath)
+            if (locks.pinned(request.songPath)) {
+                log("cut not saved: the song waits for its tag write to be settled")
+                return@withContext CutResult.Failed(CutFailure.SONG_UNREADABLE)
+            }
             val original = originalTags(song)
             currentCoroutineContext().ensureActive()
             val source = try {
@@ -203,7 +243,10 @@ class CutFiles(
             withContext(NonCancellable) {
                 part?.let(::discard)
                 out.delete()
+                claims.delete()
             }
+            held.release(request.songPath)
+            saves.unlock()
         }
     }
 
@@ -290,6 +333,8 @@ class CutFiles(
         for (n in 1..CutNames.MAX_NUMBER) {
             val part = File(folder, CutNames.partName(base, n))
             if (!writes.allows(SharedWrite.CUT_SAVE, part.path)) return null
+            // Noted first, so a kill right after it is made still leaves it noted.
+            claim(part)
             try {
                 createFile(part)
                 return part
@@ -310,6 +355,8 @@ class CutFiles(
         for (n in 1..CutNames.MAX_NUMBER) {
             val saved = File(folder, CutNames.fileName(base, n))
             if (!writes.allows(SharedWrite.CUT_SAVE, saved.path)) return null
+            // Noted first too: an empty file under the name is all a kill could leave, and only an empty one is swept.
+            claim(part, saved)
             try {
                 createFile(saved)
             } catch (_: FileAlreadyExistsException) {
@@ -326,6 +373,15 @@ class CutFiles(
         }
         log("cut not saved: no free name")
         return null
+    }
+
+    /** Notes [files] as this save's, so the next [sweep] removes them should the app die before the save is done with them. */
+    private fun claim(vararg files: File) {
+        try {
+            claims.writeText(files.joinToString("\n") { it.path })
+        } catch (e: IOException) {
+            log("cut: its new files not noted (${e.javaClass.simpleName})")
+        }
     }
 
     private suspend fun scanned(saved: File) {
@@ -346,12 +402,16 @@ class CutFiles(
         private const val ENCODE_SHARE: Float = 0.95f
         private const val OUT_NAME: String = "cut.m4a"
         private const val COPY_NAME: String = "song"
+        private const val CLAIMS_NAME: String = "claims"
         private const val TITLE: String = "TITLE"
 
         /** A part file this much older than now is a stopped save's: no save takes a day. */
         private const val STALE_MS: Long = 24 * 60 * 60 * 1_000L
 
         private const val SCAN_TIMEOUT_MS: Long = 30_000
+
+        /** The process's one cut save at a time, which [sweep] keeps off. */
+        private val SAVES: Mutex = Mutex()
 
         /**
          * The app's: the song decoder, the AAC encoder, TagLib on KJB's files folder, Music/ (Music/KJB test/ in a build
@@ -380,6 +440,8 @@ class CutFiles(
                     LibraryGraph.repository(app).refresh()
                 },
                 log = { Log.w(LOG_TAG, it) },
+                held = TagsGraph.held,
+                locks = Lyrify.locks,
             )
         }
 
