@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
-import android.os.StatFs
 import android.util.Log
 import androidx.core.content.edit
 import app.lyrify.BuildConfig
@@ -23,6 +22,8 @@ import app.lyrify.addon.KjbAddon
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
+import app.lyrify.addon.fullDisk
+import app.lyrify.addon.noRoomFor
 import app.lyrify.addon.signed
 import app.lyrify.addon.signedByPin
 import app.lyrify.addon.signers
@@ -38,7 +39,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -173,15 +176,16 @@ fun verifiedUpdate(file: File, sha256: String, own: ApkSigning, archive: (File) 
 
 /**
  * One update install at a time: the one for [key] (a release's APK), the same while it is asked for again; another
- * release's cancels the one before ([cancel]), so two never share the download folder.
+ * release's cancels the one before ([cancel]) and is made with it ([make]), to start once its try has ended, so two never
+ * share the download folder.
  */
-internal class SingleInstall<K : Any, T : Any>(private val make: (K) -> T, private val cancel: (T) -> Unit) {
+internal class SingleInstall<K : Any, T : Any>(private val make: (K, T?) -> T, private val cancel: (T) -> Unit) {
     private var current: Pair<K, T>? = null
 
     @Synchronized
     fun get(key: K): T {
-        current?.let { (held, installer) -> if (held == key) return installer else cancel(installer) }
-        return make(key).also { current = key to it }
+        val before = current?.let { (held, installer) -> if (held == key) return installer else installer.also(cancel) }
+        return make(key, before).also { current = key to it }
     }
 }
 
@@ -569,11 +573,10 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
+    override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, context.packageName)
-        // The session copies the file: with no room for it, Android's own storage failure, before a session is made.
-        if (StatFs(folder.path).availableBytes < file.length()) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
+        if (noRoomFor(context, folder, file.length())) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(file.length())
@@ -585,7 +588,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
             installer.createSession(params)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "update: no install session (${e.javaClass.simpleName})")
-            return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            return@withContext InstallOutcome.Failed(if (noRoomFor(context, folder, file.length()) || fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         }
         val outcome = InstallReceiver.expect(session, InstallTarget.Kjb)
         try {
@@ -594,7 +597,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
                 val copied = open.openWrite(INSTALL_NAME, 0, file.length()).use { out ->
                     file.inputStream().use { copyVerified(it, out, apk.sha256, apk.bytes) }.also { if (it) open.fsync(out) }
                 }
-                if (copied) {
+                if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
                     // Mutable: the installer adds its status. Explicit, to KJB's own receiver, which is not exported.
                     val pending = PendingIntent.getBroadcast(context, session, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -604,6 +607,8 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
                 }
                 copied
             }
+            // Not committed because Cancel came during the copy: abandoned above, this try ends.
+            currentCoroutineContext().ensureActive()
             if (whole) {
                 outcome.await()
             } else {
@@ -618,7 +623,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
         } catch (e: IOException) {
             Log.w(LOG_TAG, "update: install not written (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }
-            InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            InstallOutcome.Failed(if (fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         } catch (e: SecurityException) {
             Log.w(LOG_TAG, "update: install refused (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }
@@ -661,7 +666,9 @@ object Updates {
         val app = context.applicationContext
         val one = installs ?: synchronized(this) {
             installs ?: SingleInstall<Pair<String, ReleaseApk>, AddonInstaller>(
-                make = { (release, file) -> AddonInstaller(SelfInstallPort(app, file), pinned = true, scope, onFailed = { checker(app).failed(release) }) },
+                make = { (release, file), before ->
+                    AddonInstaller(SelfInstallPort(app, file), pinned = true, scope, onFailed = { checker(app).failed(release) }, after = before)
+                },
                 cancel = AddonInstaller::cancel,
             ).also { installs = it }
         }

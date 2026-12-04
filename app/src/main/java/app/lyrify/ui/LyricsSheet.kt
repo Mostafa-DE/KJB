@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -130,8 +131,9 @@ fun artistOf(entry: LedgerEntry): String = entry.artist?.takeIf { TrackNames.cle
 
 /**
  * A song's lyrics: the head, the status pill and its sentence, three facts, and the actions that fit pinned under them:
- * Make synced (plain lyrics) or Edit timing (synced lyrics), Remove lyrics, Pick lyrics, Retry now. [song] is the
- * library's song when it is one; [entry] is null while KJB has not looked the song up.
+ * Make synced (plain lyrics) or Edit timing (synced lyrics), Remove lyrics, Pick lyrics, Retry now, and Search myself
+ * ([LyricsSearchSheet], in its place) where no lookup found lyrics. [song] is the library's song when it is one; [entry]
+ * is null while KJB has not looked the song up.
  */
 @Composable
 fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDismiss: () -> Unit) {
@@ -148,10 +150,17 @@ fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDi
     val removable = removal.canRemove(entry)
     val pick = entry?.status == LyricsStatus.NEEDS_CHECK
     val retry = entry?.status == LyricsStatus.ERROR
+    val search = entry?.status in setOf(LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED)
+    var searching by rememberSaveable { mutableStateOf(false) }
+    if (searching && entry != null) {
+        // Back to the song's lyrics as it closes, also after Use: the status shows what it did.
+        LyricsSearchSheet(entry.track) { searching = false }
+        return
+    }
     val now = remember(entry) { System.currentTimeMillis() }
     LyrifySheet(
         onDismiss = onDismiss,
-        footer = if (sync == null && !removable && !pick && !retry) {
+        footer = if (sync == null && !removable && !pick && !retry && !search) {
             null
         } else {
             {
@@ -178,6 +187,7 @@ fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDi
                     )
                 }
                 if (pick) LyrifyButton(stringResource(R.string.check_open), onClick = onPickLyrics, modifier = full)
+                if (search) LyrifyButton(stringResource(R.string.check_search_myself), onClick = { searching = true }, modifier = full, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search)
                 if (retry) {
                     LyrifyButton(
                         stringResource(if (lyrics.retrying) R.string.retrying else R.string.retry_now),

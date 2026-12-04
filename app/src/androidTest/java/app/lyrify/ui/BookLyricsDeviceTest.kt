@@ -51,7 +51,7 @@ class BookLyricsDeviceTest {
 
     @Test
     fun theLockScreensLyricsSayNoLyricsForBooksAtFontScaleTwo() {
-        show(dark = true) { Box(Modifier.requiredWidth(320.dp)) { LockLines(PanelLyrics.Book, position = { 0L }) {} } }
+        show(dark = true) { Box(Modifier.requiredWidth(320.dp)) { LockLines(PanelLyrics.Book, position = { 0L }, playing = false) {} } }
         val laid = layoutOf(calm)
         assertFalse("cut", laid.hasVisualOverflow || laid.isLineEllipsized(laid.lineCount - 1))
         compose.onAllNodesWithText(context.getString(R.string.player_no_lyrics)).assertCountEquals(0)

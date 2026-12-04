@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.ColorScheme
@@ -54,12 +56,15 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -92,7 +97,6 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFiles
-import app.lyrify.library.Song
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
@@ -269,7 +273,7 @@ suspend fun songLyrics(
 /**
  * The lyrics of the song at [path] as the views show them ([songLyrics]): its `.lrc` read off the main thread, again
  * whenever its ledger entry ([entries]) changes; without a file, the plain lyrics LRCLIB has for it; for a [book]'s part,
- * none. Null while reading, and while it is not known whether it is a book ([knownBookPart]).
+ * none. Null while reading a song's first time, and while it is not known whether it is a book ([knownBookPart]).
  */
 @Composable
 fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? {
@@ -281,10 +285,11 @@ fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Bo
     val file = if (camp) incoming[path.substringAfter("://")] else null
     val own = file?.takeIf { it.stage == FileStage.SAVED }?.saved ?: path
     val entry = entries[own]
-    val lyrics by produceState<PanelLyrics?>(null, own, entry?.status, entry?.updatedAt, book) {
-        value = withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
+    // With the song they were read for: the next song's are null until read, never the old song's lines (u5fix).
+    val read by produceState<Pair<String, PanelLyrics?>?>(null, own, entry?.status, entry?.updatedAt, book) {
+        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
     }
-    return lyrics
+    return read?.takeIf { it.first == own }?.second
 }
 
 /** The "Aa" choices, as stored. */
@@ -382,15 +387,16 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
  * the line playing is lit whole by its colour, as Samsung Music does (lines sharing its time with it), never word by
  * word; word times in the file are not shown. Each line fades to its colour. The list follows the song with a smooth
  * scroll that keeps the line playing at the frame's anchor ([followLine]): after a seek or a tap on a line at once, but
- * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]). With reduced motion
- * the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
+ * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]); TalkBack's exploring
+ * finger and its scrolls count as a touch. With reduced motion the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
  * screen, where nothing is selected), a hold on a line selects its words: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
  * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line.
  */
 @Composable
 fun SyncedLyrics(
     lines: List<LrcLine>,
-    position: () -> Long,
+    position: (now: Long) -> Long,
+    playing: Boolean,
     enabled: Boolean,
     style: TextStyle,
     frame: LyricsFrame,
@@ -402,16 +408,33 @@ fun SyncedLyrics(
 ) {
     val look = rememberLyricsLook()
     val shown = look.style(style, playing = false)
-    val list = rememberLazyListState()
     val reduced = LocalReducedMotion.current
     // The line playing, from the [position] as the clock ticks: the lines recompose only as it changes, never at each tick (u2fix).
+    val clock = rememberClockState(playing)
+    // Woken as the next line starts, not at the tick after it: up to a tick late, each line lit late (u5fix). Each wake
+    // counts, even in the same millisecond as the last.
+    var woken by remember { mutableStateOf(0L, neverEqualPolicy()) }
     val latest by rememberUpdatedState(position)
-    val at by remember(lines) { derivedStateOf { currentLine(lines, latest()) } }
+    val at by remember(lines) { derivedStateOf { currentLine(lines, latest(maxOf(clock.value, woken))) } }
+    LaunchedEffect(lines, at, playing) {
+        val next = nextStart(lines, at)
+        if (!playing || next >= lines.size) return@LaunchedEffect
+        // One wake a line: one that comes early (a slower speed) or never sees the song move (a test's clock, a line past
+        // the song's end) leaves it to the tick, never waits again and again.
+        delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
+        woken = SystemClock.elapsedRealtime()
+    }
+    // Opened at the line playing, never at the top to scroll from (u5fix).
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = at.coerceAtLeast(0))
+    // Until the lines first follow the song: that first follow is at once, so they open with the line playing in place.
+    val opening = remember { Kept(true) }
     var follow by remember { mutableStateOf(LyricsFollow()) }
     // The line the list last went toward, with the lines it is a place in: a jump from it (a seek) ends the wait.
     val last = remember { Kept(LinePlace(lines, at)) }
     // Whether a tap on a line seeks, decided as each finger touches ([lineTapSeeks]).
     val taps = remember { Kept(true) }
+    // Whether the list scrolls by the lines' own follow ([followLine]): any other scroll is the user's.
+    val following = remember { Kept(false) }
     // Where the last finger landed on the lines, for the word a hold selects; null once it lifts.
     val landed = remember { Kept<Offset?>(null) }
     // The line held to select its words; null while the lines follow the song. The next song's lines end it
@@ -458,7 +481,9 @@ fun SyncedLyrics(
                 held = holdingLine,
             ) {
                 held = null
-                // Back to the lines, left alone a while as after any touch.
+                // Back to the lines, left alone a while as after any touch: the lines the song went on to meanwhile are no
+                // seek, which would follow at once (council u5).
+                last.value = LinePlace(lines, at)
                 follow = follow.touched(SystemClock.elapsedRealtime())
             }
             return@BoxWithConstraints
@@ -476,7 +501,23 @@ fun SyncedLyrics(
             // A finger still on the list: its release starts the wait again.
             // A finger still on the list: its lift starts the wait again.
             if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
-            followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced)
+            following.value = true
+            try {
+                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value)
+            } finally {
+                following.value = false
+            }
+            opening.value = false
+        }
+        // A scroll with no finger on the list that is not its follow (TalkBack's) is a touch, as it starts and as it ends.
+        LaunchedEffect(list) {
+            var theirs = false
+            snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+                if (scrolling) theirs = !following.value && !follow.held
+                // A finger that landed meanwhile holds them still: its lift starts the wait.
+                if (theirs && !follow.held) follow = follow.touched(SystemClock.elapsedRealtime())
+                if (!scrolling) theirs = false
+            }
         }
         val fade = with(density) { LYRICS_FADE.toPx() }
         LazyColumn(
@@ -494,7 +535,9 @@ fun SyncedLyrics(
                             if (event.changes.any { it.changedToDownIgnoreConsumed() }) {
                                 taps.value = lineTapSeeks(event.changes.count { it.pressed }, list.isScrollInProgress)
                             }
-                            val pressed = event.changes.any { it.pressed }
+                            // A finger exploring the screen with TalkBack, hovering, holds them too.
+                            val hovering = (event.type == PointerEventType.Enter || event.type == PointerEventType.Move) && event.changes.any { it.type == PointerType.Touch }
+                            val pressed = hovering || event.changes.any { it.pressed }
                             if (pressed != follow.held) follow = if (pressed) follow.down(SystemClock.elapsedRealtime()) else follow.up(SystemClock.elapsedRealtime())
                             if (!pressed) {
                                 // Once the lift's tap, if any, is done: TalkBack's taps come without a finger.
@@ -569,9 +612,6 @@ private val LINE_SIDE = 8.dp
 interface LineList {
     fun laidOut(index: Int): Pair<Int, Int>?
 
-    /** The height of the first line laid out, to guess an unseen line's by. */
-    fun firstHeight(): Int
-
     suspend fun jumpTo(index: Int, offset: Int, smooth: Boolean)
 
     suspend fun moveBy(px: Int, smooth: Boolean)
@@ -579,13 +619,14 @@ interface LineList {
 
 /**
  * Scrolls to the line [at] until its middle sits at [anchor] of the [viewport]: from where it is when laid out, else
- * to its row first (its height guessed from the first line laid out), then by what is left once its own height is
- * known. Smooth on the standard curve, or at once. Before the first line ([at] below 0: the song's start, or the same
- * song again for Repeat one) the list goes back to its start, as a song just begun shows it.
+ * to its row first, at once, its top at the anchor (on screen whatever its height; one guessed from another line put a
+ * short line above the list, Grok P2), then by what is left once its own height is known. Smooth on the standard curve,
+ * or at once. Before the first line ([at] below 0: the song's start, or the same song again for Repeat one) the list
+ * goes back to its start, as a song just begun shows it.
  */
 suspend fun followLine(list: LineList, at: Int, padTop: Int, viewport: Int, anchor: Float, smooth: Boolean) {
     if (at < 0) return list.jumpTo(0, 0, smooth)
-    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, list.firstHeight(), viewport, anchor), smooth)
+    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, viewport, anchor), smooth = false)
     val (top, size) = list.laidOut(at) ?: return
     val delta = followDelta(top, size, viewport, anchor)
     if (delta != 0) list.moveBy(delta, smooth)
@@ -597,8 +638,6 @@ private class LazyLines(private val list: LazyListState) : LineList {
         val info = list.layoutInfo
         return info.visibleItemsInfo.firstOrNull { it.index == index }?.let { (it.offset - info.viewportStartOffset) to it.size }
     }
-
-    override fun firstHeight(): Int = list.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
 
     override suspend fun jumpTo(index: Int, offset: Int, smooth: Boolean) {
         if (smooth) list.animateScrollToItem(index, offset) else list.scrollToItem(index, offset)
@@ -694,9 +733,9 @@ fun followDelta(itemTop: Int, itemSize: Int, viewport: Int, anchor: Float): Int 
 
 /**
  * The offset to scroll to a line not laid out yet (LazyListState.scrollToItem): its top lands under the list's top
- * padding ([padTop]) less the offset, so this puts its middle at [anchor], taking [rowSize] for its height.
+ * padding ([padTop]) less the offset, so this puts its top at [anchor] of the [viewport].
  */
-fun followOffset(padTop: Int, rowSize: Int, viewport: Int, anchor: Float): Int = padTop - (viewport * anchor - rowSize / 2f).roundToInt()
+fun followOffset(padTop: Int, viewport: Int, anchor: Float): Int = padTop - (viewport * anchor).roundToInt()
 
 // Full lyrics
 
@@ -722,7 +761,6 @@ fun FullLyricsView() {
     var sheet by remember { mutableStateOf<PlayerRoute?>(null) }
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
-    val clock = rememberClockState(ui.playing)
     val type = MaterialTheme.typography
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -741,10 +779,13 @@ fun FullLyricsView() {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)
                 when (lyrics) {
-                    is PanelLyrics.Synced -> SyncedLyrics(lyrics.lines, { ui.positionAt(clock.value) }, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
-                        val tap = lineTap(line, ui.playing)
-                        connection.seekTo(tap.seekMs)
-                        if (tap.play) connection.play()
+                    // Each song's own lines, follow and place: never the old song's laid against the next one's clock.
+                    is PanelLyrics.Synced -> key(path) {
+                        SyncedLyrics(lyrics.lines, ui::positionAt, ui.playing, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
+                            val tap = lineTap(line, ui.playing)
+                            connection.seekTo(tap.seekMs)
+                            if (tap.play) connection.play()
+                        }
                     }
                     is PanelLyrics.Plain -> StillLyrics(lyrics.lines, FullStill, padding, ui, LocalLyrics.current.ledger.entries[path], quote)
                     PanelLyrics.Finding -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
@@ -844,7 +885,7 @@ fun PlayerLyricsSheet(route: PlayerRoute, ui: PlayerUi, onDismiss: () -> Unit) {
     val song = ui.song
     when {
         route == PlayerRoute.LYRICS_TEXT -> LyricsTextSheet(onDismiss)
-        route == PlayerRoute.SEARCH_LYRICS && song != null -> LyricsSearchSheet(song, onDismiss)
+        route == PlayerRoute.SEARCH_LYRICS && song != null -> LyricsSearchSheet(LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs), onDismiss)
         else -> LaunchedEffect(route) { onDismiss() }
     }
 }
@@ -897,16 +938,15 @@ private fun SheetLabel(text: Int) {
 }
 
 /**
- * "Search myself" for the song on the player, which has no lyrics: LRCLIB's results of the song's length, and "Use"
- * writes the lyrics picked as the check list does (the app's message says how, also once the sheet is gone).
+ * "Search myself" for a song with no lyrics ([track]; the player's, or the song sheet's): LRCLIB's results of the song's
+ * length, and "Use" writes the lyrics picked as the check list does (the app's message says how, also once the sheet is gone).
  */
 @Composable
-private fun LyricsSearchSheet(song: Song, onDismiss: () -> Unit) {
+internal fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val timing = LocalLyrics.current.timing
     val answers = Lyrify.checkAnswers
     val busy by answers.busy.collectAsStateWithLifecycle()
-    val track = remember(song) { LocalTrack(song.path, song.title, song.artist, song.album, song.durationMs) }
     val actions = remember(context) {
         CheckActions(
             choose = { path, id -> Lyrify.choose(context, path, id) },
