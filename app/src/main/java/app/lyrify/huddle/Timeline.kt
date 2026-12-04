@@ -241,6 +241,19 @@ data class Timeline(
     fun sent(): Timeline = copy(seq = seq + 1, taps = taps.map { if (it.shownAt == null && it.outcome != Outcome.HELD) it.copy(shownAt = seq + 1) else it })
 
     /**
+     * How long a send of this timeline, changed from [before] at [serverNow], may wait (14.4): none, unless only songs past the
+     * one right after the song playing changed (a later song's hash read); then [HASH_BATCH_MS] at most, and never past the song
+     * playing's end, where a walk makes the next of them that song.
+     */
+    fun sendWithin(before: Timeline, serverNow: Long, template: Message.CampState): Long {
+        val was = before.at(serverNow, template)
+        val now = at(serverNow, template)
+        if (was.state.copy(next = was.state.next.take(1)) != now.state.copy(next = now.state.next.take(1)) || listOf(was.c, was.cn, was.ids.take(1), was.k) != listOf(now.c, now.cn, now.ids.take(1), now.k)) return 0
+        val song = now.state.song ?: return 0
+        return minOf(HASH_BATCH_MS, (now.state.startMs ?: serverNow) - serverNow + song.durationMs - now.state.positionMs).coerceAtLeast(0)
+    }
+
+    /**
      * This timeline moved on to [serverNow]: a start whose time came begun, then natural walks from the current place, each
      * song starting as the one before it ends, one start more each (18.1). The walk stops at a song not hashed yet (the
      * boundary wait, section 4) and at a removed song (its move on waits in the slot); past the last song the Camp runs out,
@@ -650,6 +663,9 @@ data class Timeline(
 
         /** A folded tap stays in the log this long (16.1), enough for any tap still on its way. */
         const val LOG_MS: Long = 60_000
+
+        /** Hashes read past the song right after the one playing go together, within this (14.4). */
+        const val HASH_BATCH_MS: Long = 1_000
 
         /** A Camp started on [songs], the one at [playing] playing at [positionMs] at [serverNow], its first start (5.1); none: it has run out. */
         fun started(host: String, songs: List<Entry>, playing: Int, positionMs: Long, serverNow: Long): Timeline {

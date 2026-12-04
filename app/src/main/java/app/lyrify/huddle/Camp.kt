@@ -1361,6 +1361,9 @@ class Camp(
     private var heardLength: Timeline.Command.Length? = null
     private var toldLength: Timeline.Command.Length? = null
 
+    /** A Timeline host's hashes read past the song right after the one playing go by this time, together (14.4). */
+    private var hashesBy: Long? = null
+
     /**
      * This member's lead for its HERE ("l", ss1): its states' delivery and its time from a move to its sound; with no
      * delivery sample yet (the first states give none), 2 x its clock's round trip for it, as its host guesses one unheard
@@ -2570,14 +2573,18 @@ class Camp(
      */
     private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
         val self = link.huddle().self.orEmpty()
-        lock.withLock {
+        val batched = lock.withLock {
             val line = written(self) ?: return false
             val serverNow = serverNow() ?: return true
-            val folded = line.apply(make(line, serverNow) ?: return true, serverNow, startLead())
+            val command = make(line, serverNow) ?: return true
+            val folded = line.apply(command, serverNow, startLead())
             this.line = folded
-            _view.update { it.copy(state = it.state?.let { state -> folded.at(serverNow, state).wire(null) }) }
+            val state = _view.value.state
+            _view.update { it.copy(state = state?.let { base -> folded.at(serverNow, base).wire(null) }) }
+            val within = state?.takeIf { command is Timeline.Command.Hashed }?.let { folded.sendWithin(line, serverNow, it) } ?: 0
+            (within > COALESCE_MS).also { if (it) hashesBy = minOf(hashesBy ?: Long.MAX_VALUE, nowMs() + within - COALESCE_MS) }
         }
-        changed()
+        if (!batched) changed()
         return true
     }
 
@@ -2957,6 +2964,7 @@ class Camp(
                 gen = generation
                 if (sent != null) {
                     line = written
+                    hashesBy = null
                     answers = sent.k
                     lineSent += state
                     while (lineSent.first().serverMs < serverNow - Timeline.LOG_MS) lineSent.removeFirst()
@@ -3168,6 +3176,7 @@ class Camp(
         // The End sends the last state; a heartbeat, or the members' list gone out of date (no change of the host's, so a
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
+        if (lock.withLock { hashesBy?.takeIf { nowMs() >= it }?.also { hashesBy = null } != null }) changed()
         // Only while this phone hears the server itself (a clock sample within [SERVER_HEARD_MS], one asked for now when none,
         // once each that long): a member offline for a while hears nothing from its host either, which plays on for the others
         // (fx3 item 6, Fable P2-3).
@@ -3193,7 +3202,7 @@ class Camp(
         sampling = sampleClock()
         live = scope.launch {
             while (true) {
-                delay(if (_view.value.phase == CampPhase.HOSTING) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
+                delay(if (_view.value.phase == CampPhase.HOSTING) (minOf(lastSent + HEARTBEAT_MS, hashesBy ?: Long.MAX_VALUE) - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
             }
         }
@@ -3283,6 +3292,7 @@ class Camp(
         toldLeadMs = null
         heardLength = null
         toldLength = null
+        hashesBy = null
         rejoinedAt = Long.MIN_VALUE / 2
         deliveries.clear()
         waits.clear()
