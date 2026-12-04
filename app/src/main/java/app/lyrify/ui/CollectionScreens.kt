@@ -806,7 +806,8 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     val placed = remember(favourites, entryKeys) { listedEntries(favourites.songPlaces.zip(favourites.songs), entryKeys) }
     // Null while a key's order is worked out: the list has no items until then, so a place restored after a turn of the
     // phone is not lost on the head alone (council round 2), as the other song pages wait ([SongListFrame]).
-    val inOrder = rememberInOrder(placed, order, ui.settings.library) { it.song }
+    // Date added here is when each song became a favourite (owner 2026-12-04).
+    val inOrder = rememberInOrder(placed, order, ui.settings.library, favourited = ui.playlists.favouriteAdded) { it.song }
     val sorted = inOrder.orEmpty()
     var words by rememberSaveable { mutableStateOf("") }
     // The rows Search in this list leaves, found off the main thread as on the period lists (the rows before shown
@@ -852,7 +853,9 @@ internal fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     }
     SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = inOrder != null && (words.isBlank() || found != null)) { list, padding ->
         // A long list of songs has the strip or the handle, as every page of songs does (item 146).
-        val index = rememberSongIndex(songs, order.key, ui.settings.library)
+        val index = rememberListIndex(songs, order.key, ui.settings.library, ui.playlists.favouriteAdded) { song ->
+            if (order.key == SortSongs.RECENTLY_ADDED) IndexKey.Added(ui.playlists.favouriteAdded[song.path] ?: song.addedAt) else songIndexKey(song, order.key, ui.settings.library)
+        }
         if (tabs.isEmpty()) {
             IndexedList(index.takeIf { shown == FavouritesTab.SONGS }, rows, padding) {
                 LazyColumn(Modifier.fillMaxSize().imePadding(), state = rows, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {

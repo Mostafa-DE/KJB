@@ -352,7 +352,8 @@ sealed interface Download {
     data object Done : Download
 
     /**
-     * Worth trying again later: the network, a busy server, no room yet ([noRoom]: not enough free space to start). What
+     * Worth trying again later: the network, a busy server, no room yet ([noRoom]: not enough free space to start, or the
+     * disk filled as it wrote, [fullDisk]). What
      * was downloaded stays. A KJB or add-on from before [noRoom] reads it as any other stop (Wire ignores unknown keys).
      */
     @Serializable
@@ -364,6 +365,10 @@ sealed interface Download {
     @SerialName("failed")
     data class Failed(val reason: String) : Download
 }
+
+/** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
+fun fullDisk(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.any { cause -> cause.message?.let { "ENOSPC" in it || "No space left" in it } == true }
 
 /**
  * [attempt] again at once while it is interrupted after getting further ([bytes] on disk grew): on a slow or flaky
@@ -546,7 +551,7 @@ class ModelDownloader(
                     is Reply.Busy -> return Fetch.Stop(Download.Interrupted("${spec.name}: ${reply.reason}"))
                 }
             } catch (e: IOException) {
-                return Fetch.Stop(Download.Interrupted("${spec.name}: ${e.javaClass.simpleName}"))
+                return Fetch.Stop(Download.Interrupted("${spec.name}: ${e.javaClass.simpleName}", noRoom = fullDisk(e)))
             } finally {
                 connection.disconnect()
             }

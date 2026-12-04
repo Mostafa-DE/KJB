@@ -22,7 +22,6 @@ import app.lyrify.addon.KjbAddon
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
-import app.lyrify.addon.fullDisk
 import app.lyrify.addon.noRoomFor
 import app.lyrify.addon.roomFor
 import app.lyrify.addon.signed
@@ -34,6 +33,7 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelSpec
 import app.lyrify.models.ModelStore
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -362,6 +362,9 @@ interface UpdatePort {
 
     /** The version of [addon] installed, when it is KJB's own (signed with its pinned certificate); null when there is none. */
     fun addonInstalled(addon: KjbAddon): String?
+
+    /** Deletes the update APKs KJB downloaded. */
+    suspend fun deleteDownloads()
 }
 
 /**
@@ -458,6 +461,8 @@ class UpdateChecker(
             Fetched.NoAnswer -> (_state.value as? UpdateState.Checked)?.takeIf { !manual }?.let { asked(it, manual = false) } ?: UpdateState.Failed
             is Fetched.Answer -> {
                 val release = fetched.release.takeIf { Releases.newer(it.version, installed) }
+                // The APK of the update that made this KJB stays otherwise: the install ended KJB before it could delete it.
+                if (release == null) port.deleteDownloads()
                 port.setFound(release?.takeIf { it.apk != null })
                 val addons = addonsOffered.filter { offered -> port.addonInstalled(offered.addon)?.let { Releases.newer(offered.version, it) } == true }
                 asked(UpdateState.Checked(release, addons, ask = false), manual)
@@ -531,6 +536,11 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
     override fun addonInstalled(addon: KjbAddon): String? {
         val info = context.packageManager.signed(addon.packageName) ?: return null
         return info.versionName?.takeIf { signedByPin(addon, signers(info)) }
+    }
+
+    override suspend fun deleteDownloads() = withContext(Dispatchers.IO) {
+        val updates = File(context.noBackupFilesDir, SelfInstallPort.FOLDER)
+        if (!updates.deleteRecursively()) Log.w(LOG_TAG, "update: a downloaded update could not be deleted")
     }
 
     private companion object {
@@ -646,10 +656,11 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
         }
     }
 
-    private companion object {
+    companion object {
+        /** Where the releases' folders are, in KJB's no-backup files. */
         const val FOLDER = "kjb-update"
-        const val APK = "KJB.apk"
-        const val INSTALL_NAME = "kjb.apk"
+        private const val APK = "KJB.apk"
+        private const val INSTALL_NAME = "kjb.apk"
     }
 }
 
