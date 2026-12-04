@@ -401,7 +401,12 @@ class SafeWriter(
             if (refused(edit, kind)) return@run couldNot(Why.UNSAFE, "refused, it would take something away")
             change(song, SharedWrite.TAG_WRITE, Make.Tags(expected = null) { edit }) { done -> record(entry, song, done) }
         }
-        prune(keep = entry.id)
+        // The songs are written: old copies not dropped are logged, never taken for the write failing.
+        try {
+            prune(keep = entry.id)
+        } catch (e: RuntimeException) {
+            log("tags: old copies not dropped (${e.javaClass.simpleName})")
+        }
         val written = outcomes.count { it.outcome == SongOutcome.WRITTEN }
         BatchResult.Done(outcomes, entry.id.takeIf { written > 0 })
     }

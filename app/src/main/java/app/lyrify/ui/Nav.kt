@@ -10,12 +10,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -681,6 +683,21 @@ class Navigator(initial: NavState) {
 
 /** The shell's [Navigator]; the activity's shell provides it. */
 val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No Navigator: AppShell provides it") }
+
+/** The shell's [Navigator] from [start], kept across a turn of the phone; the newest activity's is [newestNavigator]. */
+@Composable
+fun rememberNavigator(lastTab: DockTab, start: () -> NavState): Navigator {
+    val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(start()) }
+    DisposableEffect(nav) {
+        newestNavigator = nav
+        onDispose { if (newestNavigator === nav) newestNavigator = null }
+    }
+    return nav
+}
+
+/** The [Navigator] of the activity made last, while it lives: where a write that outlived its screen moves a page. */
+internal var newestNavigator by mutableStateOf<Navigator?>(null)
+    private set
 
 /** What the shell lends a page under its Now bar and dock: the room they take at the bottom. */
 @Immutable

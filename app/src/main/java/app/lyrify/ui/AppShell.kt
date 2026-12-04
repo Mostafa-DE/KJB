@@ -57,7 +57,6 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -171,7 +170,7 @@ fun AppShell(
     val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
     val context = LocalContext.current
     val lastTab = dockStart(remember(context) { StartCopy.tab(context) }, items)
-    val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(NavState.start(lastTab)) }
+    val nav = rememberNavigator(lastTab) { NavState.start(lastTab) }
     val state = nav.state
     val resources = LocalResources.current
     val toasts = LocalToasts.current

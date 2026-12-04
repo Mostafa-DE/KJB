@@ -24,6 +24,7 @@ import app.lyrify.tags.lookup.Images
 import app.lyrify.tags.lookup.OpusCover
 import app.lyrify.tags.lookup.PhoneAlbum
 import app.lyrify.tags.lookup.PhoneSong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -647,9 +648,11 @@ internal suspend fun writeEdit(
 ): BatchResult {
     val result = writer.write(jobs, kind, label, progress)
     if (result is BatchResult.Done) {
-        val written = result.writtenPaths()
-        newCovers(coversChanged, jobs.filter { it.edit.cover != CoverEdit.Keep && it.song.path in written }.map { it.song.path })
-        if (library != null) moveHearts(favourites) { FavouriteMoves.of(changed.filter { it.first.path in written }, library, it) }
+        afterSongs {
+            val written = result.writtenPaths()
+            newCovers(coversChanged, jobs.filter { it.edit.cover != CoverEdit.Keep && it.song.path in written }.map { it.song.path })
+            if (library != null) moveHearts(favourites) { FavouriteMoves.of(changed.filter { it.first.path in written }, library, it) }
+        }
     }
     return result
 }
@@ -677,16 +680,31 @@ internal suspend fun undoEdit(
     coversChanged: (Collection<String>) -> Unit = {},
 ): BatchResult {
     val result = writer.undo(entryId)
-    // Read once the Undo has waited for the start-up recovery, which may have saved this entry's last songs meanwhile.
-    val entry = withContext(Dispatchers.IO) { undo.memory() }.entries.firstOrNull { it.id == entryId }
-    if (entry != null && result is BatchResult.Done) {
-        val written = result.writtenPaths()
-        // The songs by MediaStore id: the entry's paths are hints, the Undo's are where the songs are now.
-        val covers = entry.songs.filter { it.coverChanged }.mapTo(HashSet()) { it.mediaStoreId }
-        newCovers(coversChanged, result.songs.filter { it.song.path in written && it.song.mediaStoreId in covers }.map { it.song.path })
-        if (library != null) moveHearts(favourites) { FavouriteMoves.of(FavouriteMoves.undone(entry, written, library), library, it) }
+    if (result is BatchResult.Done) {
+        afterSongs {
+            // Read once the Undo has waited for the start-up recovery, which may have saved this entry's last songs meanwhile.
+            val entry = withContext(Dispatchers.IO) { undo.memory() }.entries.firstOrNull { it.id == entryId } ?: return@afterSongs
+            val written = result.writtenPaths()
+            // The songs by MediaStore id: the entry's paths are hints, the Undo's are where the songs are now.
+            val covers = entry.songs.filter { it.coverChanged }.mapTo(HashSet()) { it.mediaStoreId }
+            newCovers(coversChanged, result.songs.filter { it.song.path in written && it.song.mediaStoreId in covers }.map { it.song.path })
+            if (library != null) moveHearts(favourites) { FavouriteMoves.of(FavouriteMoves.undone(entry, written, library), library, it) }
+        }
     }
     return result
+}
+
+/**
+ * [steps] after a write or an Undo has changed the songs (cover versions, hearts): one that fails is logged, never taken
+ * for the songs not being written.
+ */
+private suspend fun afterSongs(steps: suspend () -> Unit) {
+    try {
+        steps()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        Log.w(LOG_TAG, "tags: a step after the songs failed (${e.javaClass.simpleName})")
+    }
 }
 
 /** [paths], whose covers were just written, to [coversChanged], off the main thread (the versions are kept in a file). */

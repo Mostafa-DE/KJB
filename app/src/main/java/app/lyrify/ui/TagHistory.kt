@@ -104,12 +104,12 @@ fun TagHistoryPage() {
                             val app = context.applicationContext
                             edits.launch {
                                 val result = try {
-                                    undoEdit(app, row.id)
+                                    undoOrNull(app, row.id)
                                 } finally {
                                     undoneAt = ++finished
                                     undoing = null
                                 }
-                                toasts.show(undoneToast(resources, result))
+                                showOnScreen({ toasts }, undoneToast(resources, result))
                             }
                         }
                     }
@@ -211,7 +211,7 @@ internal fun startWrite(
             val toast = result?.let { writtenToast(resources, it, saved, plans.count { plan -> plan.job != null }) }
                 ?: Toast(resources.getString(R.string.edit_save_failed), R.drawable.ic_error, Tone.ERROR)
             if (showOnScreen(toasts, toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
-                showOnScreen(toasts, undoneToast(resources, undoEdit(app, entry).also { finished++ }))
+                showOnScreen(toasts, undoneToast(resources, undoOrNull(app, entry).also { finished++ }))
             }
         }
         after(result)
@@ -227,6 +227,15 @@ private suspend fun showOnScreen(toasts: () -> ToastState, toast: Toast): Boolea
     if (state.show(toast)) return true
     if (!state.ended) return false
     return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestToasts }.first { it?.ended == false } }?.show(toast) == true
+}
+
+/** Undoes History entry [entry] ([undoEdit]); null, logged, when it failed unexpectedly. */
+private suspend fun undoOrNull(app: Context, entry: Long): BatchResult? = try {
+    undoEdit(app, entry)
+} catch (e: Exception) {
+    if (e is CancellationException) throw e
+    Log.w(LOG_TAG, "tag undo failed: ${e.javaClass.simpleName}")
+    null
 }
 
 /** What a write says. */
@@ -249,11 +258,14 @@ private fun writtenToast(resources: Resources, result: BatchResult, saved: Strin
     }
 }
 
-/** What an Undo says: done, the fields or songs it kept because they changed since, or what it could not do. */
-internal fun undoneToast(resources: Resources, result: BatchResult): Toast = when (result) {
+/**
+ * What an Undo says: done, the fields or songs it kept because they changed since, or what it could not do (null: it
+ * failed unexpectedly).
+ */
+internal fun undoneToast(resources: Resources, result: BatchResult?): Toast = when (result) {
     BatchResult.SessionsUnknown -> Toast(resources.getString(R.string.edit_need_access), R.drawable.ic_error, Tone.ERROR)
     BatchResult.NotEnoughSpace -> Toast(resources.getString(R.string.edit_no_space), R.drawable.ic_error, Tone.ERROR)
-    BatchResult.HistoryUnreadable -> Toast(resources.getString(R.string.tags_undo_failed), R.drawable.ic_error, Tone.ERROR)
+    null, BatchResult.HistoryUnreadable -> Toast(resources.getString(R.string.tags_undo_failed), R.drawable.ic_error, Tone.ERROR)
     is BatchResult.Done -> {
         val report = result.report()
         when {
@@ -285,4 +297,5 @@ internal fun Navigator.replaceTop(old: Page, new: Page) {
 }
 
 private const val LIBRARY_WAIT_MS = 5_000L
-private const val TURN_WAIT_MS = 5_000L
+/** How long a write's end waits for the new screen a turn of the phone makes. */
+internal const val TURN_WAIT_MS = 5_000L
