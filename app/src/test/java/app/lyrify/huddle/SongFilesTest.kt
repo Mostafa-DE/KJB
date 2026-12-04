@@ -17,13 +17,16 @@ import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -1518,16 +1521,16 @@ class SongFilesTest {
             assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
             assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
 
-            // Save: the song kept, its lyrics handed on with it before the book says it is kept (Grok review); the temporary
-            // file and its .lrc gone.
-            val temporary = ArrayList<Boolean?>()
+            // Save: the song kept, its lyrics handed on once the book says it is kept (changed on purpose, council: none beside
+            // a copy that went); the temporary file and its .lrc gone.
+            val temporary = java.util.Collections.synchronizedList(ArrayList<Boolean?>())
             receiver.phone.onLyrics = { temporary += files.incoming.value[synced.fileId]?.temporary }
             assertEquals(KeepAnswer.SAVED, files.keep(synced.fileId))
-            assertEquals(listOf<Boolean?>(true), temporary)
             val kept = files.incoming.value.getValue(synced.fileId)
             withTimeout(5_000) {
                 while (receiver.phone.pipeline.isEmpty()) kotlinx.coroutines.delay(10)
             }
+            assertEquals(listOf<Boolean?>(false), temporary.toList())
             assertEquals(listOf(Triple(kept.saved!!, lantern, lyrics)), receiver.phone.pipeline.toList())
             assertNull(kept.lyrics)
             assertFalse(File(copy).exists())
@@ -2259,6 +2262,43 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp Save stopped as its lyrics are written leaves no second copy, and one not written down leaves no lyrics (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (first, second) = campFiles(server, scope, 93, 94)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                for (file in listOf(first, second)) {
+                    files.received(juniper, Message.Share("m-${file.fileId}", 2_000, Card(CardKind.SONG, listOf(lantern), file = file), lyrics))
+                    files.fetch(file, CampFetch.TEMPORARY)
+                }
+                while (listOf(first, second).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) delay(10)
+                // The phone turns as the friend's lyrics are written: the activity's Save is stopped there.
+                val save = scope.async(start = CoroutineStart.LAZY) { files.keep(first.fileId) }
+                receiver.phone.onLyrics = { save.cancel() }
+                save.start()
+                save.join()
+                receiver.phone.onLyrics = {}
+                assertEquals("kept already: Save again saves nothing", KeepAnswer.NOT_SAVED, files.keep(first.fileId))
+                assertEquals(1, File(receiver.root, "saved").list().orEmpty().size)
+                while (receiver.phone.pipeline.isEmpty()) delay(10)
+
+                // Not written down: no copy, and none of their lyrics.
+                val handedOn = receiver.phone.pipeline.size
+                receiver.full(true)
+                assertEquals(KeepAnswer.NOT_SAVED, files.keep(second.fileId))
+                receiver.full(false)
+                assertEquals(handedOn, receiver.phone.pipeline.size)
+                assertTrue(files.incoming.value.getValue(second.fileId).temporary)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp card that could not go and could not be kept for the upload is no send (Grok review)`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -2815,6 +2855,8 @@ class SongFilesTest {
 
         override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?) {
             onLyrics()
+            // Writing the .lrc suspends as PhoneFiles' does: a cancel lands here.
+            currentCoroutineContext().ensureActive()
             pipeline += Triple(path, song, lyrics)
         }
     }

@@ -1616,8 +1616,7 @@ class SongFiles(
     /**
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
      * is here, else when its download lands ([finish]). Not saved when it is no temporary copy, or could not be saved. One
-     * here takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take
-     * a while. With the same audio on this phone already nothing is saved: Save acts on this phone's copy, while the Camp
+     * here hands its lyrics on (4.3), or goes to the usual lookup, once kept and off Save's wait, as it may take a while. With the same audio on this phone already nothing is saved: Save acts on this phone's copy, while the Camp
      * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
@@ -1627,14 +1626,17 @@ class SongFiles(
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED
         // One still coming with the same audio here lands as kept, and [finish] finds that copy then.
-        // A friend's lyrics before the book says it is kept, as [finish] does (Grok review).
         val saved = when {
             !here -> entry.saved
             copy?.path != null -> copy.path
-            // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy.
-            else -> phone.save(File(entry.saved ?: return KeepAnswer.NOT_SAVED), entry.song, entry.file.ext) { path ->
-                if (entry.lyrics != null) phone.lyrics(path, entry.song, entry.lyrics)
-                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false) else it }) } != null
+            // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy. Never
+            // stopped half way by the activity's scope going (council): the lyrics are handed on after it, below.
+            else -> entry.saved?.let { temporary ->
+                withContext(NonCancellable) {
+                    phone.save(File(temporary), entry.song, entry.file.ext) { path ->
+                        change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = path, lyrics = null, had = false) else it }) } != null
+                    }
+                }
             } ?: return KeepAnswer.NOT_SAVED
         }
         // Not kept: still the temporary copy, its file too (Grok review). One still coming keeps the yes to theirs, so it
@@ -1644,8 +1646,9 @@ class SongFiles(
         }
         // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
         if (here && copy?.path == null) {
+            // Their lyrics, else the usual lookup, once it is written down kept (council): none beside a copy that went.
+            saved?.let { scope.launch { phone.lyrics(it, entry.song, entry.lyrics) } }
             withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
-            if (entry.lyrics == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
         }
         if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
     }
