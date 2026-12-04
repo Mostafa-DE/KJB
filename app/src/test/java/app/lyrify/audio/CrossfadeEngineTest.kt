@@ -48,7 +48,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 
 /**
  * The crossfade engine on fake players with virtual time: when the second player is made, the fades, what the session
@@ -57,6 +59,9 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CrossfadeEngineTest {
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
     private fun squares(a: FakeSlot, b: FakeSlot): Float = a.volume * a.volume + b.volume * b.volume
 
     // Off
@@ -1978,6 +1983,75 @@ class CrossfadeEngineTest {
         val (playing, next) = rig.two(rig.live)
         assertEquals(rig.uids[1], playing.uid)
         assertEquals(rig.uids[2], next.uid)
+    }
+
+    // Council c9 round 1: the sound path
+
+    @Test
+    fun `headphones out during a call with Crossfade on keep the music paused after it, never on the speaker (Opus P2-1)`() = runTest {
+        // The players held paused for the call heard the unplug with no change of play, and the call's end played them on
+        // the speaker. In a fade the song going out hears it first; each player hears it on its own.
+        for (inFade in listOf(false, true)) {
+            val rig = FadeRig(this, crossfadeSeconds = 6)
+            if (inFade) {
+                rig.runToLeft(6_000)
+                rig.run(2_000)
+            } else {
+                rig.run(5_000)
+            }
+            val first = if (inFade) rig.two(rig.live).first else rig.made(0)
+            rig.focus.callStarts()
+            first.unplugged()
+            rig.run(0)
+            rig.focus.callEnds()
+            rig.run(1_000)
+            assertFalse("in a fade $inFade", rig.engine.playWhenReady)
+            assertFalse("in a fade $inFade: silent after the call", rig.live.any { it.isPlaying })
+        }
+    }
+
+    @Test
+    fun `a call or another app's music during a hand fade with Crossfade off stops the song going out with the one coming in (Grok P2)`() = runTest {
+        // Only the song coming in holds focus in a hand fade with Crossfade off (a live Camp's, seconds long with its
+        // crossfade), so the phone held or paused it alone and the song going out played on through.
+        for (call in listOf(true, false)) {
+            val rig = FadeRig(this, crossfadeSeconds = 0)
+            rig.engine.handFadeMs = SHORT_FADE_MS
+            rig.run(10_000)
+            rig.engine.fadeNextChange(6_000)
+            rig.engine.seek(1, 0)
+            val (out, coming) = rig.two(rig.live)
+            rig.run(FakeSlot.BUFFER_MS + 1_000)
+            assertTrue(out.isPlaying && coming.isPlaying)
+            if (call) coming.hold(true) else coming.focusLost()
+            rig.run(0)
+            assertTrue("call $call: the song going out stops with the one coming in", out.released)
+            if (call) {
+                coming.hold(false)
+                rig.run(100)
+                assertTrue(coming.isPlaying)
+                assertEquals("the song coming in plays on alone, at full gain", 1f, coming.volume, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun `another queue's song a live Camp takes while one plays lets the song going out fade away as the start holds, never frozen at its gain (Opus P3-1)`() = runTest {
+        // The held start stood the fade still: the song going out played on at its gain until the hold ended.
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.engine.handFadeMs = SHORT_FADE_MS
+        rig.run(10_000)
+        val out = rig.made(0)
+        rig.engine.campMoves = { _, _ -> true }
+        rig.engine.load(rig.uids.map { Projected(it, rig.songOf(it)) }, 2, 0)
+        assertTrue(rig.engine.campHolding)
+        rig.run(FakeSlot.BUFFER_MS + SHORT_FADE_MS + 100)
+        assertTrue("the song going out faded away as the start held", out.released)
+        rig.engine.campHold(false)
+        rig.run(FakeSlot.BUFFER_MS + 50)
+        assertTrue(rig.engine.isPlaying)
+        assertEquals(1f, rig.live.single().volume, 0f)
+        rig.engine.campMoves = null
     }
 
     private companion object {
