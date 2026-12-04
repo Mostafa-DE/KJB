@@ -1366,6 +1366,40 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a look that found a saved song's file before it was deleted never stands over one that found it gone after (c5 look order)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 90)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
+                lateinit var files: SongFiles
+                var hold = false
+                // Every look on this thread, in order. The held one has found the file; before it is kept, the file is
+                // deleted and a later look finds it gone.
+                files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, onDisk = { file ->
+                    file.isFile.also {
+                        if (hold && file.path == saved.path) {
+                            hold = false
+                            assertTrue(file.delete())
+                            assertNull(runBlocking { files.playableNow(kept.hash) })
+                        }
+                    }
+                })
+                files.putIncoming(listOf(IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)))
+                assertEquals(SongRef(saved.path), files.playable(kept.hash))
+                hold = true
+                assertNull(files.playableNow(kept.hash))
+                assertFalse(hold)
+                assertNull(files.playable(kept.hash))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp song this phone holds as a friend's card left on the server, asked first, failed or without room is fetched for the Camp, the card keeping its row (Opus)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -4448,7 +4482,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000, onDisk: (File) -> Boolean = File::isFile) = SongFiles(
             this.friends,
             server,
             server,
@@ -4466,6 +4500,7 @@ class SongFilesTest {
             io = io,
             askMs = askMs,
             lookMs = lookMs,
+            onDisk = onDisk,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */

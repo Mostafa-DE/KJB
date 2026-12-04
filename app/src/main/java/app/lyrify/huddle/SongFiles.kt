@@ -83,6 +83,7 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -704,6 +705,8 @@ class SongFiles(
     private val askMs: Long = ASK_MS,
     /** How old a look at a saved song's file may be before [playable] looks again (c5). */
     private val lookMs: Long = LOOK_MS,
+    /** Whether a song's copy is on the disk: [File.isFile]; a test holds a look there (c5). */
+    private val onDisk: (File) -> Boolean = File::isFile,
 ) : HuddleFeatures, CampFiles {
     private val lock = Mutex()
 
@@ -757,6 +760,10 @@ class SongFiles(
 
     /** By file id, the last look at a saved row's copies ([stat]). */
     private val looked = ConcurrentHashMap<String, Look>()
+
+    /** The number of the last look begun ([Look.order]). */
+    private val looks = AtomicLong()
+
     private val looking: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The file ids a Camp end takes back ([ended]): not here for [playable] from its call till its book change and delete. */
@@ -1470,8 +1477,11 @@ class SongFiles(
     /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
     private class Copy(val path: String?)
 
-    /** A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], at [at] (elapsed ms). */
-    private class Look(val saved: String?, val there: Boolean, val kept: Boolean, val at: Long)
+    /**
+     * A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], begun at [at] (elapsed ms)
+     * as the [order]th, both taken before the disk is looked at.
+     */
+    private class Look(val order: Long, val at: Long, val saved: String?, val there: Boolean, val kept: Boolean)
 
     /**
      * Fetches [file]'s records [arrival] lacks, the ones the player waits for first: by Range, a run of a part's records in
@@ -1718,11 +1728,11 @@ class SongFiles(
     }
 
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
-    private fun stat(entry: IncomingFile) = Look(entry.saved, entry.saved?.let { File(it).isFile } == true, File(temporaryDir, "${entry.fileId}.${entry.file.ext}").isFile, System.nanoTime() / 1_000_000)
+    private fun stat(entry: IncomingFile) = Look(looks.incrementAndGet(), System.nanoTime() / 1_000_000, entry.saved, entry.saved?.let { onDisk(File(it)) } == true, onDisk(File(temporaryDir, "${entry.fileId}.${entry.file.ext}")))
 
-    /** [look] kept unless one taken after it is there already: a slow look never undoes a newer one ([playableNow]). */
+    /** [look] kept unless one begun after it is there already: a slow look never undoes a newer one ([playableNow]). */
     private fun keepLook(fileId: String, look: Look) {
-        looked.merge(fileId, look) { old, new -> if (new.at >= old.at) new else old }
+        looked.merge(fileId, look) { old, new -> if (new.order > old.order) new else old }
     }
 
     /**
