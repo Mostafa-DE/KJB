@@ -498,12 +498,12 @@ fun SyncedLyrics(
                 }
             }
             delay(follow.waitMs(SystemClock.elapsedRealtime()))
-            // A finger still on the list: its release starts the wait again.
             // A finger still on the list: its lift starts the wait again.
             if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
             following.value = true
             try {
-                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value)
+                // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
+                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
             } finally {
                 following.value = false
             }
@@ -619,14 +619,15 @@ interface LineList {
 
 /**
  * Scrolls to the line [at] until its middle sits at [anchor] of the [viewport]: from where it is when laid out, else
- * to its row first, at once, its top at the anchor (on screen whatever its height; one guessed from another line put a
- * short line above the list, Grok P2), then by what is left once its own height is known. Smooth on the standard curve,
- * or at once. Before the first line ([at] below 0: the song's start, or the same song again for Repeat one) the list
- * goes back to its start, as a song just begun shows it.
+ * to its row first, its top at the anchor (on screen whatever its height; one guessed from another line put a short
+ * line above the list, Grok P2), then by what is left once its own height is known. Smooth on the standard curve, or at
+ * once; a row off screen after a [seek] at once, never a glide through the lines between. Before the first line ([at]
+ * below 0: the song's start, or the same song again for Repeat one) the list goes back to its start, as a song just
+ * begun shows it.
  */
-suspend fun followLine(list: LineList, at: Int, padTop: Int, viewport: Int, anchor: Float, smooth: Boolean) {
-    if (at < 0) return list.jumpTo(0, 0, smooth)
-    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, viewport, anchor), smooth = false)
+suspend fun followLine(list: LineList, at: Int, padTop: Int, viewport: Int, anchor: Float, smooth: Boolean, seek: Boolean) {
+    if (at < 0) return list.jumpTo(0, 0, smooth && !seek)
+    if (list.laidOut(at) == null) list.jumpTo(at, followOffset(padTop, viewport, anchor), smooth && !seek)
     val (top, size) = list.laidOut(at) ?: return
     val delta = followDelta(top, size, viewport, anchor)
     if (delta != 0) list.moveBy(delta, smooth)

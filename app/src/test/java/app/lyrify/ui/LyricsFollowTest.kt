@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.os.Looper
 import android.os.SystemClock
 import android.text.Selection
 import android.text.Spannable
@@ -12,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -19,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -28,9 +32,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -48,14 +56,18 @@ import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.Duration
 import kotlin.math.abs
 
 /**
@@ -93,6 +105,37 @@ class LyricsFollowTest {
         assertNotNull("line 40 is not on screen yet: the lines scroll there from the top", middle)
         val viewport = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height
         assertEquals(viewport * PanelFrame.anchor, middle!!, 2f)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theLinePlayingScrolledOffScreenIsGlidedBackToAfterTheWaitAndLandsAtTheAnchor() {
+        compose.setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
+                    SyncedLyrics(lines, { 40_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        val viewport = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height
+        // Scrolled on two screens, line 10 playing far above them.
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, viewport * 2) }
+        compose.waitForIdle()
+        assertNull(middleOf("Lantern line 10"))
+        compose.mainClock.autoAdvance = false
+        // The wait, on the phone's clock the follow reads and on the screen's.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LEAVE_ALONE_MS))
+        compose.mainClock.advanceTimeBy(LEAVE_ALONE_MS)
+        var frames = 0
+        while (middleOf("Lantern line 10") == null && frames < 100) {
+            compose.mainClock.advanceTimeByFrame()
+            frames++
+        }
+        // Coming in from the edge, not cut to the anchor (council u5, round 2): the line's middle far from it as it first shows.
+        val first = middleOf("Lantern line 10")!!
+        assertTrue("line 10 cut to $first, its anchor ${viewport * PanelFrame.anchor}", abs(first - viewport * PanelFrame.anchor) > viewport * 0.2f)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(viewport * PanelFrame.anchor, middleOf("Lantern line 10")!!, 2f)
     }
 
     /** A made-up song playing, for the lines a hold selects words in. */

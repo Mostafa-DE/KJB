@@ -21,7 +21,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import org.w3c.dom.Element
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -31,6 +33,10 @@ import javax.xml.parsers.DocumentBuilderFactory
  * missing file, which editor the "⋯" opens, and a tap on a line. Made-up names and lines only.
  */
 class LyricsViewsTest {
+    /** Each test ends within this or fails: the follow's tests run suspending scrolls, never holding the build. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
     // The flip and the side remembered
 
     @Test
@@ -234,26 +240,37 @@ class LyricsViewsTest {
     }
 
     @Test
-    fun `a line scrolled to from off screen lands on screen at once, its top at the anchor, then moves by its own height`() = kotlinx.coroutines.runBlocking {
-        // 2000 px list, 48 px top padding, anchored at 38%: the jump puts the 300 px line's top at 760 px, at once; it must
-        // end with its top at 610 px, by one smooth move. No other line's height is taken for its own (Grok P2: a wrapped
-        // line taller than the list, laid out first, put a short line playing above the list, and the follow stopped there).
-        val list = FakeLines()
-        followLine(list, at = 30, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("jump 30 ${followOffset(48, 2_000, 0.38f)} at once", "by ${760 - 610} smooth"), list.calls)
-        // Already laid out: one smooth move by what is left.
-        val near = FakeLines(visible = mapOf(5 to (700 to 100)))
-        followLine(near, at = 5, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("by -10 smooth"), near.calls)
+    fun `a line off screen is glided to as the lines follow again after a scroll, jumped to after a seek, and lands on screen either way`() = kotlinx.coroutines.runBlocking {
+        // 2000 px list, 48 px top padding, anchored at 38%: the row's top lands at 760 px, where it is on screen whatever
+        // its height; it must end with its top at 610 px, by one smooth move. No other line's height is taken for its own
+        // (Grok P2: a wrapped line taller than the list, laid out first, put a short line playing above the list).
+        // Back to the song after the user scrolled it off screen: a glide there, never a cut (council u5, round 2).
+        val back = FakeLines()
+        followLine(back, at = 30, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true, seek = false)
+        assertEquals(listOf("jump 30 ${followOffset(48, 2_000, 0.38f)} smooth", "by ${760 - 610} smooth"), back.calls)
+        // A seek far off: there at once.
+        val seek = FakeLines()
+        followLine(seek, at = 30, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true, seek = true)
+        assertEquals(listOf("jump 30 ${followOffset(48, 2_000, 0.38f)} at once", "by ${760 - 610} smooth"), seek.calls)
+        // Already laid out, a seek too (a tap on a line): one smooth move by what is left.
+        listOf(true, false).forEach { jumped ->
+            val near = FakeLines(visible = mapOf(5 to (700 to 100)))
+            followLine(near, at = 5, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true, seek = jumped)
+            assertEquals(listOf("by -10 smooth"), near.calls)
+        }
     }
 
-
     @Test
-    fun `before the first line, after a song starts again too, the lines go back to their start`() = kotlinx.coroutines.runBlocking {
-        // Repeat one: the song is back before its first line while the list still shows its last ones.
-        val list = FakeLines(visible = mapOf(40 to (700 to 100)))
-        followLine(list, at = -1, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("jump 0 0 smooth"), list.calls)
+    fun `before the first line the lines go back to their start, at once when the song starts again, gliding after a scroll`() = kotlinx.coroutines.runBlocking {
+        // Repeat one, or Previous in the song: back before its first line while the list still shows its last ones. A glide
+        // back through every line was a long rewind (council u5, round 2).
+        val again = FakeLines(visible = mapOf(40 to (700 to 100)))
+        followLine(again, at = -1, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true, seek = true)
+        assertEquals(listOf("jump 0 0 at once"), again.calls)
+        // Scrolled away before the first line was sung: back at the end of the wait, gently.
+        val back = FakeLines(visible = mapOf(12 to (700 to 100)))
+        followLine(back, at = -1, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true, seek = false)
+        assertEquals(listOf("jump 0 0 smooth"), back.calls)
     }
 
     /**
