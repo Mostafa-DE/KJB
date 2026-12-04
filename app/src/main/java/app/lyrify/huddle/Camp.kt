@@ -1711,7 +1711,7 @@ class Camp(
             return true
         }
         val campId = v.campId ?: return true
-        var rest = emptyList<SongRef>()
+        var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         val to = lock.withLock {
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return true
@@ -1723,7 +1723,7 @@ class Camp(
             _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null, knocks = emptyList()) }
             if (now.phase == CampPhase.HOSTING) handTo else now.hostId
         } ?: return true
-        if (rest.isNotEmpty()) player?.playNext(rest, play = false)
+        playOn(rest)
         val type = if (v.phase == CampPhase.HOSTING) CampSignalType.HAND_OVER else CampSignalType.LEAVE
         log("camp: left, ${type.name.lowercase()}")
         link.post(to) { id, at -> Message.CampSignal(id, at, campId, type) }
@@ -1732,13 +1732,21 @@ class Camp(
 
     /**
      * The Camp's songs after the one it names now, which its host plays on with once it ends or hands the Camp over (5.2):
-     * none while away on its own music, whose audio stays as it is; after the song it paused on while away paused. Under [lock].
+     * none while away on its own music, whose audio stays as it is; after the song it paused on while away paused. Each with
+     * the file it queued or a copy known. Under [lock].
      */
-    private fun playsOn(): List<SongRef> {
+    private fun playsOn(): List<Pair<Timeline.Entry, SongRef?>> {
         val v = _view.value
         val line = line?.takeIf { v.phase == CampPhase.HOSTING && v.away != StepOut.OWN }?.let { line -> serverNow()?.let(line::rebased) ?: line } ?: return emptyList()
         val at = awayFrom?.c?.takeIf { c -> v.away == StepOut.PAUSED && line.entries.any { it.id == c } } ?: (line.pending ?: line.current)?.entryId
-        return line.entries.dropWhile { it.id != at }.drop(1).filterNot { it.gone }.mapNotNull { refs[it.id] ?: it.hash?.let(v.copies::get) }
+        return line.entries.dropWhile { it.id != at }.drop(1).filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) }
+    }
+
+    /** The host plays on with [rest] ([playsOn]): a song with no file known yet from its library's same audio, one it lacks left out. */
+    private suspend fun playOn(rest: List<Pair<Timeline.Entry, SongRef?>>) {
+        val player = player ?: return
+        val songs = rest.mapNotNull { (entry, ref) -> ref ?: entry.hash?.let { player.copy(entry.card, it)?.same } }
+        if (songs.isNotEmpty()) player.playNext(songs, play = false)
     }
 
     /**
@@ -1751,7 +1759,7 @@ class Camp(
             return
         }
         sendState(ended = true)
-        var rest = emptyList<SongRef>()
+        var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         val (campId, told) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
@@ -1761,7 +1769,7 @@ class Camp(
             _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList()) }
             v.campId!! to (invited + opened + joined.map { it.friendId })
         }
-        if (rest.isNotEmpty()) player?.playNext(rest, play = false)
+        playOn(rest)
         log("camp: ended, ${told.size} told")
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END) } }
     }
@@ -3268,6 +3276,8 @@ class Camp(
                 id ?: return@collectLatest
                 val song = lock.withLock { refs[id] }
                 val hash = song?.let { withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(it) ?: run { delay(HASH_RETRY_MS); player.campSong(it) } } }?.hash
+                // A read that failed as its player went is no answer: it is asked again once one is back.
+                if (hash == null && this@Camp.player !== player) return@collectLatest
                 withContext(NonCancellable) {
                     if (hash != null && song != null) _view.update { if (hash in it.copies) it else it.copy(copies = it.copies + (hash to song), lookedUp = it.lookedUp + hash) }
                     fold { _, _ -> if (hash != null) Timeline.Command.Hashed(id, hash) else Timeline.Command.Unreadable(id) }
