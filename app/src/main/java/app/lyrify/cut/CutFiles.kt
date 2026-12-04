@@ -333,13 +333,15 @@ class CutFiles(
         for (n in 1..CutNames.MAX_NUMBER) {
             val part = File(folder, CutNames.partName(base, n))
             if (!writes.allows(SharedWrite.CUT_SAVE, part.path)) return null
+            // Another file has the name (another save's, or one KJB did not make): never noted, never touched.
+            if (Files.exists(part.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
             // Noted first, so a kill right after it is made still leaves it noted.
             claim(part)
             try {
                 createFile(part)
                 return part
             } catch (_: FileAlreadyExistsException) {
-                // Another file has the name (another save's, or one KJB did not make): never touched.
+                claim()
             }
         }
         log("cut not saved: no free name for its part file")
@@ -355,11 +357,13 @@ class CutFiles(
         for (n in 1..CutNames.MAX_NUMBER) {
             val saved = File(folder, CutNames.fileName(base, n))
             if (!writes.allows(SharedWrite.CUT_SAVE, saved.path)) return null
+            if (Files.exists(saved.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
             // Noted first too: an empty file under the name is all a kill could leave, and only an empty one is swept.
             claim(part, saved)
             try {
                 createFile(saved)
             } catch (_: FileAlreadyExistsException) {
+                claim(part)
                 continue
             }
             return try {

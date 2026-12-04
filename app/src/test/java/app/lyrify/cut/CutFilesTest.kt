@@ -419,6 +419,30 @@ class CutFilesTest {
     }
 
     @Test
+    fun `a save killed as it was about to make a file never leaves another's file under that name to be swept`() {
+        for (making in listOf<(File) -> Boolean>({ CutNames.isPart(it.name) }, { !CutNames.isPart(it.name) })) {
+            val dead = Setup()
+            val stray = File(dead.album, ".Paper Lanterns (cut).m4a.part").apply { writeText("not ours") }
+            val empty = File(dead.album, "Paper Lanterns (cut).m4a").apply { createNewFile() }
+            val parked = CountDownLatch(1)
+            dead.onCreate = { file ->
+                if (making(file)) {
+                    parked.countDown()
+                    CountDownLatch(1).await()
+                }
+            }
+            thread(isDaemon = true) { runBlocking { dead.files.save(dead.request()) {} } }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+
+            val restarted = Setup()
+            restarted.files.sweep(restarted.song.path)
+            assertEquals("not ours", stray.readText())
+            assertTrue(empty.isFile)
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test
     fun `the cutter opened while a save takes its name leaves that save be, and it is saved whole`() {
         for (stopAt in listOf<(File) -> Boolean>({ CutNames.isPart(it.name) }, { !CutNames.isPart(it.name) })) {
             val s = Setup()
