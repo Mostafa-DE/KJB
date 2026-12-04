@@ -480,6 +480,27 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `Try again gives Android's dialog the whole wait again, so a late tap is not abandoned under it`() = runTest {
+        // Opus's council round 4: the wait ran from the first dialog, so Try again near its end abandoned the install.
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 60_000)
+        phone.unanswered = true
+        installer.resume()
+        installer.start()
+        runCurrent()
+
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 1)
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals("the whole wait after Try again", InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+    }
+
+    @Test
     fun `each failed try is reported once, the user's no in Android's dialog and Cancel are not`() = runTest {
         val installer = installer()
         phone.allowed = true

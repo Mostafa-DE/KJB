@@ -32,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -433,6 +437,9 @@ class AddonInstaller(
         const val CONFIRM_TIMEOUT_MS: Long = 10 * 60_000
     }
 
+    /** Try again asked for Android's dialog again: the wait for it starts over. */
+    private val askedAgain = Channel<Unit>(Channel.CONFLATED)
+
     /**
      * Starts getting the add-on, unless that is under way. A try just cancelled may still be ending (a blocking read or
      * check): this one starts once it has, so the two never write the same part, and its last Idle never hides this one.
@@ -442,7 +449,10 @@ class AddonInstaller(
     fun start() {
         if (work?.isActive == true) {
             // Try again while Android's dialog may be gone: the same dialog, the install itself goes on.
-            if (_state.compareAndSet(InstallState.Installing(unanswered = true), InstallState.Installing())) port.askAgain()
+            if (_state.compareAndSet(InstallState.Installing(unanswered = true), InstallState.Installing())) {
+                port.askAgain()
+                askedAgain.trySend(Unit)
+            }
             return
         }
         val before = work ?: generateSequence(after) { it.after }.firstNotNullOfOrNull { it.work }
@@ -522,10 +532,16 @@ class AddonInstaller(
         }
         if (!port.canInstall()) return InstallState.NeedsPermission
         _state.value = InstallState.Installing()
-        // Past the timeout the install is cancelled, which abandons Android's session.
-        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
-            val attempt = currentCoroutineContext().job
-            port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+        // A Try again of the try before is not this one's.
+        askedAgain.tryReceive()
+        // Past the timeout, with no Try again in it, the install is cancelled, which abandons Android's session.
+        return when (val outcome = coroutineScope {
+            val install = async {
+                val attempt = currentCoroutineContext().job
+                port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+            }
+            while (withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { select { install.onJoin { false }; askedAgain.onReceive { true } } } == true) continue
+            if (install.isCompleted) install.await() else null.also { install.cancel() }
         }) {
             null -> InstallState.Failed(InstallFailure.INSTALL)
             InstallOutcome.Installed -> {
