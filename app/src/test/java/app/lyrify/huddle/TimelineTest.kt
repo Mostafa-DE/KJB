@@ -648,6 +648,8 @@ class TimelineTest {
         // Alder ended with Birch unread, the walk waiting on it.
         val waiting = camp(cold = setOf(2, 3))
         assertEquals(0, waiting.does(Command.Hashed(2, "h-2"), SONG_MS).sendWithin(waiting, SONG_MS, TEMPLATE))
+        // The song right after Alder read again as other audio: its card on the wire changes.
+        assertEquals(0, camp().does(Command.Hashed(2, "h-2b"), 5_000).sendWithin(camp(), 5_000, TEMPLATE))
         val skipped = camp().tap(CampAction.NEXT, 5_000)
         assertEquals(0, skipped.sendWithin(camp(), 5_000, TEMPLATE))
     }
