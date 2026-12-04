@@ -2253,6 +2253,29 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song part way here keeps what came on every book write, a stall's too, so it never reads 0% again (Grok review)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(79).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+        sender.phone.library += song
+        val sending = sender.files(backgroundScope)
+        assertTrue(sending.send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        assertEquals(FileStep.DONE, sending.upload(file.fileId))
+        // Only its first part up so far.
+        server.files.getValue(file.fileId).complete = false
+        server.objects.keys.removeAll { it.startsWith("f/${file.fileId}/") && !it.endsWith("/0000") }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
+        val entry = files.incoming.value.getValue(file.fileId)
+        assertEquals(FileStage.RECEIVING, entry.stage)
+        assertEquals("its first part, after the stall's book write", FileSeal.PART_RECORDS, entry.got)
+    }
+
+    @Test
     fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {

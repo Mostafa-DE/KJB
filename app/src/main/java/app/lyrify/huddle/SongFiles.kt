@@ -1827,7 +1827,8 @@ class SongFiles(
 
     private fun show(book: FileBook) {
         kept = book
-        _incoming.value = book.incoming.associateBy { it.fileId }
+        // A song under way says what is here on disk, whatever this write was (Grok review): the book keeps no count.
+        _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
         _asks.value = book.asks
         _wants.value = book.wants
         sentFiles.value = book.sent
