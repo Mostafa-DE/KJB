@@ -514,7 +514,8 @@ fun SyncedLyrics(
             var theirs = false
             snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
                 if (scrolling) theirs = !following.value && !follow.held
-                if (theirs) follow = follow.touched(SystemClock.elapsedRealtime())
+                // A finger that landed meanwhile holds them still: its lift starts the wait.
+                if (theirs && !follow.held) follow = follow.touched(SystemClock.elapsedRealtime())
                 if (!scrolling) theirs = false
             }
         }
