@@ -59,7 +59,7 @@ export async function listObjects(prefix: string) {
   const url = new URL(base)
   url.searchParams.set("list-type", "2")
   url.searchParams.set("prefix", prefix)
-  const listed = await new AwsClient({ ...credentials, retries: 2 }).fetch(url)
+  const listed = await new AwsClient({ ...credentials, retries: 2 }).fetch(url, { signal: AbortSignal.timeout(LIMITS.bucketWaitMs) })
   if (!listed.ok) throw new BucketError(`list_${listed.status}`)
   // Anything but one whole page is no answer: read as empty, it would let the cleanup forget parts still there.
   const page = await listed.text()
@@ -78,7 +78,7 @@ export async function deleteObjects(prefix: string) {
   const client = new AwsClient({ ...credentials, retries: 2 })
   await Promise.all(
     (await listObjects(prefix)).map(async ({ key }) => {
-      const deleted = await client.fetch(new URL(key, base), { method: "DELETE" })
+      const deleted = await client.fetch(new URL(key, base), { method: "DELETE", signal: AbortSignal.timeout(LIMITS.bucketWaitMs) })
       if (!deleted.ok && deleted.status !== 404) throw new BucketError(`delete_${deleted.status}`)
     }),
   )
