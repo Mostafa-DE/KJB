@@ -306,6 +306,47 @@ describe("the storage guard", () => {
     expect(refused).toMatchObject({ status: 503, body: { error: "storage_full" } })
   })
 
+  it("refuses nows and Camp states past their own ceiling, and only them, so many addresses cannot fill the volume with them", async () => {
+    const ceiling = LIMITS.briefStoreMb
+    LIMITS.briefStoreMb = 1
+    try {
+      for (let i = 0; i < MIB / LIMITS.dataBytes.now; i++) {
+        expect((await call(handleSendMessage, { mailbox: randomId(), kind: "now", data: sealed(LIMITS.dataBytes.now) })).status).toBe(201)
+      }
+      // Past any measure the tests before kept, so these ask the database.
+      advanceClock(2 * LIMITS.storeCheckMs)
+      const now = await call(handleSendMessage, { mailbox: randomId(), kind: "now", data: sealed(20) })
+      const camp = await call(handleSendMessage, { mailbox: randomId(), kind: "camp", data: sealed(20) })
+      const card = await sendCard()
+      const play = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) })
+
+      expect(now).toMatchObject({ status: 503, body: { error: "storage_full" } })
+      expect(camp).toMatchObject({ status: 503, body: { error: "storage_full" } })
+      expect(card.status).toBe(201)
+      expect(play.status).toBe(201)
+    } finally {
+      LIMITS.briefStoreMb = ceiling
+    }
+  })
+
+  it("counts each message and invite answer at least 1 KiB of data, as the daily caps charge them", async () => {
+    process.env.HUDDLE_MAX_STORE_MB = "1"
+    // 1 KiB is 1,366 characters of base64url; half the rows messages, half answers, each of one byte.
+    const half = Math.ceil(MIB / Math.ceil((LIMITS.storedMinBytes * 4) / 3) / 2)
+    const at = new Date()
+    const until = new Date(at.getTime() + DAY_MS)
+    await db.insert(messages).values(
+      Array.from({ length: half }, () => ({ mailboxHash: storageKey(randomId()), kind: "card" as const, data: "aa", size: 1, sentAt: at, expiresAt: until })),
+    )
+    await db.insert(invites).values(
+      Array.from({ length: half }, () => ({ inviteHash: storageKey(randomId()), ownerHash: storageKey(randomId()), data: "aa", createdAt: at, acceptedAt: at, expiresAt: until })),
+    )
+    // Past any measure the tests before kept (the one before measured 2 periods on), so this one asks the database.
+    advanceClock(3 * LIMITS.storeCheckMs)
+
+    expect(await storeIsFull()).toBe(true)
+  })
+
   it("measures once for writes that arrive together", async () => {
     advanceClock(LIMITS.storeCheckMs)
     const measured = vi.spyOn(db, "execute")

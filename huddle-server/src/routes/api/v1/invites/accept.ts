@@ -25,6 +25,8 @@ export const handleAcceptInvite = apiRoute(
       if (accepted.outcome === "already_accepted") throw new ApiError(409, "already_accepted")
       // 409, not a new status: 4.1 and 4.2 phones read any 409 as taken ("Someone already used this invite").
       if (accepted.outcome === "used") throw new ApiError(409, "used")
+      // A retry whose answer was lost keeps nothing new.
+      if (accepted.again) giveBack()
       return json(200, { acceptedAt: accepted.acceptedAt.getTime() })
     } catch (error) {
       giveBack()

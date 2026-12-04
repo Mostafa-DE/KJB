@@ -33,7 +33,7 @@ export async function acceptInvite(invite: string, data: string) {
     .set({ data, acceptedAt: now, expiresAt: new Date(now.getTime() + LIMITS.inviteKeepMs) })
     .where(and(live, isNull(invites.acceptedAt)))
     .returning({ acceptedAt: invites.acceptedAt })
-  if (accepted) return { outcome: "accepted", acceptedAt: now } as const
+  if (accepted) return { outcome: "accepted", acceptedAt: now, again: false } as const
 
   const [taken] = await db
     .select({ data: invites.data, dataHash: invites.dataHash, acceptedAt: invites.acceptedAt })
@@ -42,7 +42,7 @@ export async function acceptInvite(invite: string, data: string) {
   if (!taken) return { outcome: "not_found" } as const
   // Compared as hashes, so the time the comparison takes tells nothing about the stored answer.
   if (taken.acceptedAt && (taken.data === null ? taken.dataHash : storageKey(taken.data)) === storageKey(data)) {
-    return { outcome: "accepted", acceptedAt: taken.acceptedAt } as const
+    return { outcome: "accepted", acceptedAt: taken.acceptedAt, again: true } as const
   }
   if (taken.data === null) return { outcome: "used" } as const
   return { outcome: "already_accepted" } as const
