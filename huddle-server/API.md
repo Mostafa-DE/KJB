@@ -121,7 +121,7 @@ owner read it. An accepted invite is kept for 7 more days from the accept: once 
 it is used, and only the SHA-256 of `data` stays, until then. Errors: `400`, `404 not_found` (unknown, expired, or
 cancelled before anyone accepted), `409 already_accepted` (accepted with other data, not read by the owner yet), `409
 used` (accepted with other data and read by the owner), `413 too_large`, `429` (60 per hour per IP; `data` counts in the
-IP's data per hour and day and, 1,024 bytes at least, in its 10 MiB of cards a day, none of it when refused with `404`,
+IP's data per hour and day and, 1,024 bytes at least, in its 9 MiB of cards a day, none of it when refused with `404`,
 `409` or `503`), `503 storage_full`.
 
 ### `POST /api/v1/invites/status`
@@ -186,7 +186,7 @@ album or playlist lists before sealing.
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
 Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
 1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP, and of that
-10 MiB of cards and profiles, 22 MiB of plays and 14 MiB of signals per day per IP, each such message counted as
+9 MiB of cards and profiles, 26 MiB of plays and 16 MiB of signals per day per IP, each such message counted as
 1,024 bytes at least), `503 storage_full` (never for a `now` or a `camp`). A send refused with `409` or `503` counts in
 none of these. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
@@ -579,9 +579,9 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
-| Cards and profiles sent, and `invites/accept` data, per IP, counted apart too | 10 MiB per day |
-| Plays sent, per IP, counted apart too | 22 MiB per day |
-| Signals sent, per IP, counted apart too | 14 MiB per day |
+| Cards and profiles sent, and `invites/accept` data, per IP, counted apart too | 9 MiB per day |
+| Plays sent, per IP, counted apart too | 26 MiB per day |
+| Signals sent, per IP, counted apart too | 16 MiB per day |
 | Least a stored card, profile, play, signal or invite answer counts in its per-IP day | 1,024 bytes |
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
