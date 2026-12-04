@@ -400,7 +400,7 @@ private fun rememberLockLinePx(): Int {
  * The lyrics as on the player: synced lines following the song (one size for every line, the line playing lit by its
  * colour, a smooth scroll to the anchor), which scroll by finger, the follow waiting while a finger is on them and a
  * while after, and a tap on one going there ([onLine], [lineTap]), a scroll never; plain lyrics still, scrolling whole;
- * or "No lyrics yet"; for a book's part, "No lyrics for books".
+ * "No lyrics yet" once none were found, nothing while they are found or read; for a book's part, "No lyrics for books".
  */
 @Composable
 internal fun LockLines(lyrics: PanelLyrics?, position: (now: Long) -> Long, playing: Boolean, onLine: (LrcLine) -> Unit) {
@@ -415,11 +415,11 @@ internal fun LockLines(lyrics: PanelLyrics?, position: (now: Long) -> Long, play
                 Text(it, style = look.style(LockStill, playing = false, still = true), textAlign = look.align, color = LockText, modifier = Modifier.fillMaxWidth())
             }
         }
-        PanelLyrics.Finding, PanelLyrics.None ->
+        PanelLyrics.None ->
             Text(stringResource(R.string.player_no_lyrics), style = MaterialTheme.typography.titleLarge, color = LockMuted, textAlign = look.align, modifier = Modifier.fillMaxWidth())
         PanelLyrics.Book ->
             Text(stringResource(R.string.book_no_lyrics), style = MaterialTheme.typography.titleLarge, color = LockMuted, textAlign = look.align, modifier = Modifier.fillMaxWidth())
-        null -> Unit
+        PanelLyrics.Finding, null -> Unit
     }
 }
 

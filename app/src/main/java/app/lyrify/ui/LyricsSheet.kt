@@ -132,8 +132,8 @@ fun artistOf(entry: LedgerEntry): String = entry.artist?.takeIf { TrackNames.cle
 /**
  * A song's lyrics: the head, the status pill and its sentence, three facts, and the actions that fit pinned under them:
  * Make synced (plain lyrics) or Edit timing (synced lyrics), Remove lyrics, Pick lyrics, Retry now, and Search myself
- * ([LyricsSearchSheet], in its place) where no lookup found lyrics. [song] is the library's song when it is one; [entry]
- * is null while KJB has not looked the song up.
+ * ([LyricsSearchSheet], in its place) where no lookup found lyrics, one failed, or the song was marked as having no
+ * singing. [song] is the library's song when it is one; [entry] is null while KJB has not looked the song up.
  */
 @Composable
 fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDismiss: () -> Unit) {
@@ -142,15 +142,18 @@ fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDi
     val removal = lyrics.removal
     val path = song?.path ?: entry?.path ?: return
     val mark = lyricsMark(entry?.status)
-    val sync = when {
-        entry?.status == LyricsStatus.PLAIN_ONLY -> R.string.lib_make_synced
-        mark == LyricsMark.SYNCED -> R.string.lib_edit_timing
-        else -> null
+    val sync = when (mark) {
+        LyricsMark.PLAIN -> R.string.lib_make_synced
+        LyricsMark.SYNCED -> R.string.lib_edit_timing
+        LyricsMark.NONE -> null
     }
     val removable = removal.canRemove(entry)
     val pick = entry?.status == LyricsStatus.NEEDS_CHECK
     val retry = entry?.status == LyricsStatus.ERROR
-    val search = entry?.status in setOf(LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED)
+    val search = entry?.status in setOf(
+        LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED,
+        LyricsStatus.ERROR, LyricsStatus.INSTRUMENTAL, LyricsStatus.AI_INSTRUMENTAL,
+    )
     var searching by rememberSaveable { mutableStateOf(false) }
     if (searching && entry != null) {
         // Back to the song's lyrics as it closes, also after Use: the status shows what it did.

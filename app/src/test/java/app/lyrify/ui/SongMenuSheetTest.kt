@@ -135,8 +135,14 @@ class SongMenuSheetTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSongsLyricsSheetOffersSearchMyselfWhenNoLookupFoundLyricsAndItOpensTheSearch() {
         // u5fix: from Library or Search, a song with no lyrics had a sentence and no action; Search myself was only on the
-        // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does.
-        val searches = listOf(LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED)
+        // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does: a
+        // lookup's error and a song marked as having no singing too (council u5 round 2). Make synced for any plain lyrics,
+        // a plain `.lrc` already beside the song too, as full lyrics offers it.
+        val searches = listOf(
+            LyricsStatus.NOT_FOUND, LyricsStatus.UNIDENTIFIED, LyricsStatus.DURATION_MISMATCH, LyricsStatus.AI_FAILED, LyricsStatus.AI_REJECTED, LyricsStatus.REMOVED,
+            LyricsStatus.ERROR, LyricsStatus.INSTRUMENTAL, LyricsStatus.AI_INSTRUMENTAL,
+        )
+        val plain = listOf(LyricsStatus.PLAIN_ONLY, LyricsStatus.EXISTING_PLAIN)
         fun withStatus(status: LyricsStatus) = LedgerState(entries = mapOf(bell.path to LedgerEntry(bell.path, "Tide Bell", "Kit Calloway", durationMs = 200_000, status = status, updatedAt = 1)))
         val ledger = mutableStateOf(withStatus(LyricsStatus.SYNCED))
         val sheets = SongSheets(OpenSheet.Lyrics(bell.ref))
@@ -147,6 +153,7 @@ class SongMenuSheetTest {
             compose.runOnIdle { ledger.value = withStatus(each) }
             compose.waitForIdle()
             compose.onAllNodesWithText(text(R.string.check_search_myself)).assertCountEquals(if (each in searches) 1 else 0)
+            compose.onAllNodesWithText(text(R.string.lib_make_synced)).assertCountEquals(if (each in plain) 1 else 0)
         }
         compose.runOnIdle { ledger.value = withStatus(LyricsStatus.NOT_FOUND) }
         compose.onNodeWithText(text(R.string.check_search_myself)).performClick()

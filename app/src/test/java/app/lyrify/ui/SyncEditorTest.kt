@@ -11,10 +11,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 
 /** The synced lyrics editor's model: where it starts, Stamp, Undo, the nudge, Fix text, Preview and what Save writes. Made-up lines only. */
 class SyncEditorTest {
+    /** Each test ends within this or fails, never holding the build. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
     private val plain = listOf("Paper lanterns rise", "Over the harbour glass", "And the ferry hums", "Low tide, low tide")
 
     private fun making(): SyncEdit = SyncEdit(SyncMode.MAKE, plain.map { EditLine(it) })
@@ -164,6 +170,18 @@ class SyncEditorTest {
         val edit = stampedAll(1_000).fix(0, "  Paper lanterns\u0007 rising \n")
         assertEquals(EditLine("Paper lanterns rising", 1_000), edit.lines[0])
         assertTrue(SyncEdit(SyncMode.EDIT, listOf(EditLine("Low tide", 1_000))).fix(0, "Low tides").changed)
+    }
+
+    @Test
+    fun `Undo after Fix text takes back the words, then the stamps before them`() {
+        // Grok, council u5 round 2: Undo after Fix text took back the last stamp and kept the words.
+        val stamped = stampedAll(1_000, 4_000, 8_000, 12_000)
+        val back = stamped.fix(1, "Over the harbour grass").undo()
+        assertEquals(stamped.lines, back.lines)
+        assertEquals(1, back.cursor)
+        assertEquals(listOf(1_000L, 4_000L, 8_000L, null), back.undo().lines.map { it.timeMs })
+        // Words left as they were: no change, no Undo step (Grok, u5fix round 2).
+        assertEquals(stamped, stamped.fix(1, " ${plain[1]} "))
     }
 
     // Preview
