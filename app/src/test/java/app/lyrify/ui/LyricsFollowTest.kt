@@ -314,6 +314,26 @@ class LyricsFollowTest {
         compose.onNodeWithText(none).assertExists()
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun atTextTwiceTheSizeALongStatusOnThePanelLeavesFullScreenWhole() {
+        // Council u5 round 2: the pill took its whole width first and squeezed Full screen to two lines or its icon.
+        val path = playing.item.song.path
+        val ledger = LedgerState(entries = mapOf(path to LedgerEntry(path, "Paper Lantern", "Kit Calloway", durationMs = 200_000, status = LyricsStatus.INSTRUMENTAL, updatedAt = 1)))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }, LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                LyrifyTheme { Box(Modifier.width(360.dp).height(420.dp)) { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) } }
+            }
+        }
+        compose.waitForIdle()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(compose.activity.getString(R.string.player_full_screen)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        val layout = layouts.single()
+        assertTrue("Full screen: ${layout.lineCount} lines, ellipsized ${layout.isLineEllipsized(0)}", layout.lineCount == 1 && !layout.isLineEllipsized(0))
+    }
+
     private companion object {
         /** Each test ends within this or fails: a wait on the song's clock that never settles once held the build for half an hour. */
         const val TIMEOUT_MS = 60_000L

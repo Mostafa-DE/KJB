@@ -1844,12 +1844,14 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
             .background(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp)) {
-            when {
-                book != false -> Unit
-                lyrics == PanelLyrics.Finding -> StatusPill(stringResource(R.string.player_finding_lyrics), tone = null, leading = { BrandGlyph(width = 12.dp, sweeping = true) })
-                entry != null -> StatusPill(entry.status)
+            // The room left by Aa and Full screen, which keep theirs whatever the text size: a long status ends in "…".
+            Box(Modifier.weight(1f)) {
+                when {
+                    book != false -> Unit
+                    lyrics == PanelLyrics.Finding -> StatusPill(stringResource(R.string.player_finding_lyrics), tone = null, leading = { BrandGlyph(width = 12.dp, sweeping = true) })
+                    entry != null -> StatusPill(entry.status)
+                }
             }
-            Spacer(Modifier.weight(1f))
             if (book == false) {
                 AaButton(enabled) { onRoute(PlayerRoute.LYRICS_TEXT) }
                 LyrifyButton(stringResource(R.string.player_full_screen), {
