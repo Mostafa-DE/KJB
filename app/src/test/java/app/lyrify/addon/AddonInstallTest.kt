@@ -2,6 +2,7 @@ package app.lyrify.addon
 
 import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -34,6 +36,10 @@ import java.security.MessageDigest
 /** Get AI: the add-on's APK downloaded, checked and installed, against a fake phone. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddonInstallTest {
+    /** Each test ends within this or fails: a try that waits for good would hang the run. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(30)
+
     private class FakePhone : InstallPort {
         val calls = mutableListOf<String>()
         var downloaded: Download = Download.Done
@@ -82,6 +88,15 @@ class AddonInstallTest {
 
         /** The copy into the session failing (a write error): the port ends the try failed, never committed. */
         var copyFails = false
+
+        /** KJB came back to the front while Android's dialog had no answer yet: told once. */
+        var unanswered = false
+
+        override fun unanswered(): Boolean = unanswered.also { unanswered = false }
+
+        override fun askAgain() {
+            calls += "ask again"
+        }
 
         override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
@@ -143,7 +158,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.resume()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         phone.outcome.complete(InstallOutcome.Installed)
         runCurrent()
@@ -160,7 +175,7 @@ class AddonInstallTest {
         installer.start()
         runCurrent()
 
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
     }
 
     @Test
@@ -177,7 +192,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.start()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
     }
 
     @Test
@@ -282,7 +297,7 @@ class AddonInstallTest {
 
         installer.cancel()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         phone.outcome.complete(InstallOutcome.Installed)
         runCurrent()
@@ -391,6 +406,28 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `a second replacement still waits for the first installer's try, never beside it`() = runTest {
+        // Opus's council round 3: the replaced installer never started, so the join looked back to nothing.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val first = installer()
+        first.start()
+        runCurrent()
+        first.cancel()
+        val second = AddonInstaller(FakePhone(), pinned = true, backgroundScope, after = first)
+        second.cancel()
+
+        val third = FakePhone().apply { allowed = true }
+        AddonInstaller(third, pinned = true, backgroundScope, after = second).start()
+        runCurrent()
+        assertEquals(emptyList<String>(), third.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals("download", third.calls.firstOrNull())
+    }
+
+    @Test
     fun `a copy into the install that hits a full disk is told apart from other write failures`() {
         assertTrue(fullDisk(IOException("write failed: ENOSPC (No space left on device)")))
         assertTrue(fullDisk(IOException("install not written", IOException("No space left on device"))))
@@ -435,12 +472,33 @@ class AddonInstallTest {
         val installer = installer()
         installer.start()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS + 1)
         runCurrent()
 
         assertEquals(InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+    }
+
+    @Test
+    fun `Try again gives Android's dialog the whole wait again, so a late tap is not abandoned under it`() = runTest {
+        // Opus's council round 4: the wait ran from the first dialog, so Try again near its end abandoned the install.
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 60_000)
+        phone.unanswered = true
+        installer.resume()
+        installer.start()
+        runCurrent()
+
+        advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS - 1)
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+        advanceTimeBy(2)
+        runCurrent()
+        assertEquals("the whole wait after Try again", InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
     }
 
     @Test
@@ -509,7 +567,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.resume()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
         assertEquals(1, failures)
     }
 
@@ -748,6 +806,91 @@ class AddonInstallTest {
         assertFalse(kjb.isCompleted)
         assertEquals(update, sessions.end(1, InstallOutcome.Installed))
         assertEquals(InstallOutcome.Installed, kjb.await())
+    }
+
+    @Test
+    fun `a dialog asked for while KJB was not in front is started once KJB is back, and only once`() {
+        // Opus's council round 3: with no Cancel once committed, a dialog Android dropped held the sheet for 10 minutes.
+        sessions.expect(1, update)
+        val dialog = InstallVerdict.Confirm("com.android.packageinstaller", 1)
+        sessions.asked(dialog, shown = false)
+
+        assertEquals(listOf(dialog), sessions.lost())
+        assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
+    }
+
+    @Test
+    fun `KJB leaving the front leaves each shown dialog unanswered for Try again on return, never starting one by itself`() {
+        // Lead's call, round 3: a full-screen confirm also stops KJB, so a return never starts a dialog by itself.
+        sessions.expect(1, update)
+        sessions.expect(2, ai)
+        sessions.expect(3, dl)
+        val updateDialog = InstallVerdict.Confirm("com.android.packageinstaller", 1)
+        val aiDialog = InstallVerdict.Confirm("com.android.packageinstaller", 2)
+        sessions.asked(updateDialog, shown = true)
+        sessions.asked(aiDialog, shown = true)
+
+        sessions.left()
+        sessions.end(2, InstallOutcome.Aborted)
+
+        assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
+        assertEquals(listOf(true, false, false), listOf(update, ai, dl).map(sessions::unanswered))
+        assertEquals("told once", false, sessions.unanswered(update))
+        assertEquals(updateDialog, sessions.askAgain(update))
+        assertEquals("ended", null, sessions.askAgain(ai))
+        assertEquals("still copying, no dialog yet", null, sessions.askAgain(dl))
+    }
+
+    @Test
+    fun `a dialog started again after a dropped start is not unanswered on the same return`() {
+        sessions.expect(1, update)
+        sessions.asked(InstallVerdict.Confirm("com.android.packageinstaller", 1), shown = false)
+
+        sessions.left()
+
+        assertEquals(1, sessions.lost().size)
+        assertEquals(false, sessions.unanswered(update))
+    }
+
+    @Test
+    fun `back in front with Android's dialog unanswered offers Try again, which asks again and never abandons the install`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+
+        phone.unanswered = true
+        installer.resume()
+        assertEquals(InstallState.Installing(unanswered = true), installer.state.value)
+        assertEquals("never by itself", listOf("download", "verify", "install", "commit"), phone.calls)
+
+        installer.start()
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+        assertEquals(listOf("download", "verify", "install", "commit", "ask again"), phone.calls)
+        installer.start()
+        assertEquals("once per tap on Try again", 1, phone.calls.count { it == "ask again" })
+
+        phone.outcome.complete(InstallOutcome.Installed)
+        runCurrent()
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
+    }
+
+    @Test
+    fun `an install that ended as KJB came back shows no Try again`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        phone.outcome.complete(InstallOutcome.Aborted)
+        runCurrent()
+
+        phone.unanswered = true
+        installer.resume()
+
+        assertEquals(InstallState.Idle, installer.state.value)
     }
 
     private companion object {

@@ -1061,4 +1061,4 @@ fun filterCounts(songs: List<Song>, statuses: (Song) -> LyricsStatus?): Map<Lyri
 }
 
 /** The longest Library waits for what leads its list before it shows the songs without it. */
-private const val HEAD_WAIT_MS: Long = 250
+internal const val HEAD_WAIT_MS: Long = 250

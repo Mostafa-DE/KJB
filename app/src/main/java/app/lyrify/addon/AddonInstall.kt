@@ -1,5 +1,6 @@
 package app.lyrify.addon
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -23,6 +24,7 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelHosts
 import app.lyrify.models.ModelStore
+import app.lyrify.models.fullDisk
 import app.lyrify.overnight.AiLyrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -31,6 +33,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -57,8 +63,11 @@ sealed interface InstallState {
     /** The phone does not let KJB install apps yet: the user turns on "Install unknown apps" for KJB, once. */
     data object NeedsPermission : InstallState
 
-    /** Waiting for the user to confirm in Android's install dialog. */
-    data object Installing : InstallState
+    /**
+     * Waiting for the user to confirm in Android's install dialog; [unanswered]: KJB came back to the front with no answer
+     * yet, so the dialog may be gone (Home on it): Try again asks for it again.
+     */
+    data class Installing(val unanswered: Boolean = false) : InstallState
 
     data class Failed(val reason: InstallFailure) : InstallState
 }
@@ -113,6 +122,12 @@ interface InstallPort {
      * committed only when [mayCommit] says so (the try was not cancelled); once it is, only Android's dialog stops it.
      */
     suspend fun install(mayCommit: () -> Boolean): InstallOutcome
+
+    /** KJB came back to the front while Android's dialog for this install had no answer yet; told once. */
+    fun unanswered(): Boolean
+
+    /** Starts Android's dialog for this install again (Try again), the same session, which stays as it is. */
+    fun askAgain()
 }
 
 /**
@@ -195,7 +210,17 @@ internal sealed interface InstallTarget {
  * phone's own installer's; [InstallReceiver] holds the one of the process.
  */
 internal class InstallSessions {
-    private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>)
+    private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>) {
+        /** Android's dialog for it, once asked for; [lost] while Android could not show it, [unanswered] see [left]. */
+        @Volatile
+        var dialog: InstallVerdict.Confirm? = null
+
+        @Volatile
+        var lost = false
+
+        @Volatile
+        var unanswered = false
+    }
 
     private val pending = ConcurrentHashMap<Int, Pending>()
 
@@ -221,6 +246,30 @@ internal class InstallSessions {
         }
         return confirmFrom(report.verdict(pending::containsKey, expected), isSystemInstaller)
     }
+
+    /** Android asked the user about [confirm]'s session; [shown]: its dialog was started, KJB being in front. */
+    fun asked(confirm: InstallVerdict.Confirm, shown: Boolean) {
+        pending[confirm.session]?.let { it.dialog = confirm; it.lost = !shown }
+    }
+
+    /**
+     * KJB left the front, the screen on: a dialog shown before may be gone with it (Home on it), or may be up or just
+     * answered (a confirm screen that covers KJB whole). It is never started again by itself; on return the user taps
+     * Try again ([unanswered]).
+     */
+    fun left() {
+        pending.values.forEach { if (it.dialog != null && !it.lost) it.unanswered = true }
+    }
+
+    /** [target]'s install had no answer when KJB left the front ([left]); told once. */
+    fun unanswered(target: InstallTarget): Boolean =
+        pending.values.filter { it.target == target && it.unanswered }.onEach { it.unanswered = false }.isNotEmpty()
+
+    /** [target]'s dialog, to start again: null while its session has none (still copying) or none waits. */
+    fun askAgain(target: InstallTarget): InstallVerdict.Confirm? = pending.values.firstOrNull { it.target == target }?.dialog
+
+    /** The dialogs to start again now that KJB is back in front, each once. */
+    fun lost(): List<InstallVerdict.Confirm> = pending.values.mapNotNull { waiting -> waiting.dialog?.takeIf { waiting.lost }?.also { waiting.lost = false } }
 
     /** Ends [session] with [outcome]: what it installed, or null when no install waited on it (any more). */
     fun end(session: Int, outcome: InstallOutcome): InstallTarget? =
@@ -308,18 +357,18 @@ fun verifiedAddon(file: File, addon: KjbAddon, archive: (File) -> ApkSigning?): 
 }
 
 /**
- * [bytes] do not fit on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes:
- * free space less the phone's low-storage reserve, plus cache it may clear), nor in free space alone: the cache Android
- * would clear can be the downloaded APK itself. False when Android cannot tell: it decides.
+ * Room on [folder]'s volume for an APK's install: all of it by the measure Android's installer uses for its session
+ * (getAllocatableBytes: free space less the phone's low-storage reserve, plus cache it may clear), and beyond the
+ * session's [copy] in free space itself, as KJB's own writes (the download) get no cache cleared for them.
+ * Long.MAX_VALUE when Android cannot tell: it decides.
  */
-internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = runCatching {
+internal fun roomFor(context: Context, folder: File, copy: Long): Long = runCatching {
     val storage = context.getSystemService(StorageManager::class.java)
-    storage.getAllocatableBytes(storage.getUuidForPath(folder)) < bytes || StatFs(folder.path).availableBytes < bytes
-}.getOrDefault(false)
+    minOf(storage.getAllocatableBytes(storage.getUuidForPath(folder)), StatFs(folder.path).availableBytes + copy)
+}.getOrDefault(Long.MAX_VALUE)
 
-/** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
-internal fun fullDisk(e: Throwable): Boolean =
-    generateSequence(e) { it.cause }.any { cause -> cause.message?.let { "ENOSPC" in it || "No space left" in it } == true }
+/** The install session's copy of [bytes] does not fit on [folder]'s volume ([roomFor]). False when Android cannot tell. */
+internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = roomFor(context, folder, bytes) < bytes
 
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
@@ -365,7 +414,10 @@ class AddonInstaller(
     private val pinned: Boolean,
     private val scope: CoroutineScope,
     private val onFailed: () -> Unit = {},
-    /** The installer this one replaces (another release's, cancelled): its try ends before this one's first starts. */
+    /**
+     * The installer this one replaces (another release's, cancelled): its try, or the try of the one it replaced in turn,
+     * ends before this one's first starts.
+     */
     private var after: AddonInstaller? = null,
 ) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
@@ -376,11 +428,14 @@ class AddonInstaller(
 
     companion object {
         /**
-         * How long Android's install dialog may wait for the user before the install is abandoned as failed (Cancel
-         * ends it sooner): a dialog Android never showed (KJB was not in front) must not hold the page for good.
+         * How long Android's install dialog may wait for the user before the install is abandoned as failed: a dialog
+         * the user never answers, nor asks for again with Try again, must not hold the page for good.
          */
         const val CONFIRM_TIMEOUT_MS: Long = 10 * 60_000
     }
+
+    /** Try again asked for Android's dialog again: the wait for it starts over. */
+    private val askedAgain = Channel<Unit>(Channel.CONFLATED)
 
     /**
      * Starts getting the add-on, unless that is under way. A try just cancelled may still be ending (a blocking read or
@@ -389,8 +444,15 @@ class AddonInstaller(
      */
     @Synchronized
     fun start() {
-        if (work?.isActive == true) return
-        val before = work ?: after?.work
+        if (work?.isActive == true) {
+            // Try again while Android's dialog may be gone: the same dialog, the install itself goes on.
+            if (_state.compareAndSet(InstallState.Installing(unanswered = true), InstallState.Installing())) {
+                port.askAgain()
+                askedAgain.trySend(Unit)
+            }
+            return
+        }
+        val before = work ?: generateSequence(after) { it.after }.firstNotNullOfOrNull { it.work }
         after = null
         work = scope.launch {
             withContext(NonCancellable) { before?.join() }
@@ -408,8 +470,12 @@ class AddonInstaller(
         atSwitch = true
     }
 
-    /** Back from the phone's settings: goes on to the install once KJB may install apps. */
+    /**
+     * Back from the phone's settings: goes on to the install once KJB may install apps. Back in front with Android's
+     * dialog unanswered: Try again, never the dialog by itself.
+     */
     fun resume() {
+        if (port.unanswered()) _state.compareAndSet(InstallState.Installing(), InstallState.Installing(unanswered = true))
         val back = atSwitch
         atSwitch = false
         if (state.value != InstallState.NeedsPermission) return
@@ -462,11 +528,17 @@ class AddonInstaller(
             return InstallState.Failed(InstallFailure.NOT_KJBS)
         }
         if (!port.canInstall()) return InstallState.NeedsPermission
-        _state.value = InstallState.Installing
-        // Past the timeout the install is cancelled, which abandons Android's session.
-        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
-            val attempt = currentCoroutineContext().job
-            port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+        _state.value = InstallState.Installing()
+        // A Try again of the try before is not this one's.
+        askedAgain.tryReceive()
+        // Past the timeout, with no Try again in it, the install is cancelled, which abandons Android's session.
+        return when (val outcome = coroutineScope {
+            val install = async {
+                val attempt = currentCoroutineContext().job
+                port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+            }
+            while (withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { select { install.onJoin { false }; askedAgain.onReceive { true } } } == true) continue
+            if (install.isCompleted) install.await() else null.also { install.cancel() }
         }) {
             null -> InstallState.Failed(InstallFailure.INSTALL)
             InstallOutcome.Installed -> {
@@ -516,14 +588,15 @@ internal object GitHubReleases : ModelHosts {
 }
 
 /**
- * An add-on's APK through Android, the same way for each add-on: downloaded into KJB's cache with the models' verified
+ * An add-on's APK through Android, the same way for each add-on: downloaded into KJB's no-backup files with the models' verified
  * downloader ([ModelDownloader]: the pinned size and SHA-256, resumed with HTTP Range, GitHub only), checked again whole
  * and for the add-on's package and KJB's certificate ([verifiedAddon], the older signatures field too before Android 13),
  * and installed with a PackageInstaller session. The result comes back to [InstallReceiver]. Get AI and Get Downloads
  * install this way, and so does the update sheet's Update for either add-on.
  */
 internal class AndroidInstallPort(private val context: Context, private val addon: KjbAddon) : InstallPort {
-    private val folder = File(context.cacheDir, addon.folder)
+    // Not the cache: Android clears that when space runs low, the APK waiting to be installed included.
+    private val folder = File(context.noBackupFilesDir, addon.folder)
     // Room for the APK twice: the install session copies it.
     private val store get() = ModelStore(folder, listOf(addon.apk.spec), folder, spareBytes = addon.apk.bytes)
     private val apk: File get() = store.file(addon.apk.spec)
@@ -531,8 +604,13 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
         // What an earlier KJB downloaded for another pin goes first.
         val keep = setOf(apk.name, store.part(addon.apk.spec).name)
-        withContext(Dispatchers.IO) { folder.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() } }
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, log = { Log.d(LOG_TAG, "${addon.label}: $it") }).downloadAll(progress)
+        withContext(Dispatchers.IO) {
+            folder.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+            File(context.cacheDir, addon.folder).deleteRecursively()
+        }
+        // The install's measure of room, so a download it would find no room for never starts.
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it, addon.apk.bytes) }, log = { Log.d(LOG_TAG, "${addon.label}: $it") })
+            .downloadAll(progress)
     }
 
     override fun verified(): Boolean = verifiedAddon(apk, addon, context.packageManager::archiveSigning)
@@ -542,6 +620,10 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     }
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    override fun unanswered(): Boolean = InstallReceiver.unanswered(InstallTarget.Addon(addon))
+
+    override fun askAgain() = InstallReceiver.askAgain(context, InstallTarget.Addon(addon))
 
     override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
@@ -564,8 +646,11 @@ internal class AndroidInstallPort(private val context: Context, private val addo
         try {
             val whole = installer.openSession(session).use { open ->
                 // The bytes the installer gets are the pinned ones: hashed and counted as they go, else never committed.
-                val copied = open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
-                    apk.inputStream().use { copyVerified(it, out, addon.apk.sha256, addon.apk.bytes) }.also { if (it) open.fsync(out) }
+                // Open first: room Android clears for the write can never take the APK from under the copy.
+                val copied = apk.inputStream().use { input ->
+                    open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
+                        copyVerified(input, out, addon.apk.sha256, addon.apk.bytes).also { if (it) open.fsync(out) }
+                    }
                 }
                 if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
@@ -635,17 +720,11 @@ class InstallReceiver : BroadcastReceiver() {
         when (val verdict = sessions.verdict(report, context.packageName) { systemInstaller(context, it) }) {
             InstallVerdict.Ignore -> Log.w(LOG_TAG, "install: a report for no session of KJB's, ignored")
             is InstallVerdict.Confirm -> {
-                // Rebuilt from what was checked, nothing else. KJB is in front (the user just tapped Install, Update or
-                // Get), so Android lets it show the dialog; when it cannot, the install ends here instead of waiting for it.
-                val dialog = Intent(InstallReport.CONFIRM_INSTALL).setPackage(verdict.installer)
-                    .putExtra(PackageInstaller.EXTRA_SESSION_ID, verdict.session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try {
-                    context.startActivity(dialog)
-                } catch (e: ActivityNotFoundException) {
-                    end(verdict.session, e)
-                } catch (e: SecurityException) {
-                    end(verdict.session, e)
-                }
+                // Only in front does Android show it (KJB left during the copy: a call, a notification); else on return.
+                val front = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState).importance <=
+                    ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                sessions.asked(verdict, shown = front)
+                if (front) confirm(context, verdict)
             }
             is InstallVerdict.End -> {
                 val target = sessions.end(report.session, verdict.outcome) ?: return
@@ -670,16 +749,44 @@ class InstallReceiver : BroadcastReceiver() {
         return found?.activityInfo?.packageName == packageName
     }
 
-    private fun end(session: Int, e: Exception) {
-        val target = sessions.end(session, InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE))
-        Log.w(LOG_TAG, "${target?.label ?: "install"}: the install dialog did not open (${e.javaClass.simpleName})")
-    }
-
     companion object {
         const val EXTRA_SESSION: String = "app.lyrify.addon.session"
 
         /** The installs of this process waiting for the installer's word. */
         private val sessions = InstallSessions()
+
+        /** KJB left the front, the screen on, not made again: a dialog it showed gets Try again on return ([InstallSessions.left]). */
+        fun left() = sessions.left()
+
+        internal fun unanswered(target: InstallTarget): Boolean = sessions.unanswered(target)
+
+        internal fun askAgain(context: Context, target: InstallTarget) {
+            sessions.askAgain(target)?.let { confirm(context, it) }
+        }
+
+        /**
+         * KJB is back in front: each dialog Android could not show (KJB was not in front) starts now, once, so an install
+         * that offers no Cancel any more never waits on a dialog that never came.
+         */
+        fun back(context: Context) = sessions.lost().forEach { confirm(context, it) }
+
+        /** Android's dialog, rebuilt from what was checked, nothing else; when it cannot start, the install ends here. */
+        private fun confirm(context: Context, verdict: InstallVerdict.Confirm) {
+            val dialog = Intent(InstallReport.CONFIRM_INSTALL).setPackage(verdict.installer)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, verdict.session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(dialog)
+            } catch (e: ActivityNotFoundException) {
+                end(verdict.session, e)
+            } catch (e: SecurityException) {
+                end(verdict.session, e)
+            }
+        }
+
+        private fun end(session: Int, e: Exception) {
+            val target = sessions.end(session, InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE))
+            Log.w(LOG_TAG, "${target?.label ?: "install"}: the install dialog did not open (${e.javaClass.simpleName})")
+        }
 
         internal fun expect(session: Int, target: InstallTarget): CompletableDeferred<InstallOutcome> = sessions.expect(session, target)
 

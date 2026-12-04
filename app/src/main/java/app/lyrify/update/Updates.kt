@@ -22,8 +22,8 @@ import app.lyrify.addon.KjbAddon
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
-import app.lyrify.addon.fullDisk
 import app.lyrify.addon.noRoomFor
+import app.lyrify.addon.roomFor
 import app.lyrify.addon.signed
 import app.lyrify.addon.signedByPin
 import app.lyrify.addon.signers
@@ -33,6 +33,7 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelSpec
 import app.lyrify.models.ModelStore
+import app.lyrify.models.fullDisk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -361,6 +362,9 @@ interface UpdatePort {
 
     /** The version of [addon] installed, when it is KJB's own (signed with its pinned certificate); null when there is none. */
     fun addonInstalled(addon: KjbAddon): String?
+
+    /** Deletes the update APKs KJB downloaded. */
+    suspend fun deleteDownloads()
 }
 
 /**
@@ -457,6 +461,8 @@ class UpdateChecker(
             Fetched.NoAnswer -> (_state.value as? UpdateState.Checked)?.takeIf { !manual }?.let { asked(it, manual = false) } ?: UpdateState.Failed
             is Fetched.Answer -> {
                 val release = fetched.release.takeIf { Releases.newer(it.version, installed) }
+                // The APK of the update that made this KJB stays otherwise: the install ended KJB before it could delete it.
+                if (release == null) port.deleteDownloads()
                 port.setFound(release?.takeIf { it.apk != null })
                 val addons = addonsOffered.filter { offered -> port.addonInstalled(offered.addon)?.let { Releases.newer(offered.version, it) } == true }
                 asked(UpdateState.Checked(release, addons, ask = false), manual)
@@ -532,6 +538,11 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
         return info.versionName?.takeIf { signedByPin(addon, signers(info)) }
     }
 
+    override suspend fun deleteDownloads() = withContext(Dispatchers.IO) {
+        val updates = File(context.noBackupFilesDir, SelfInstallPort.FOLDER)
+        if (!updates.deleteRecursively()) Log.w(LOG_TAG, "update: a downloaded update could not be deleted")
+    }
+
     private companion object {
         const val LAST_CHECK = "lastCheck"
         const val DISMISSED = "dismissed"
@@ -541,14 +552,14 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
 }
 
 /**
- * A newer KJB's APK through Android, the add-on's way: downloaded into KJB's cache with the models' downloader (the
- * release's size and SHA-256, resumed with HTTP Range, github.com and its asset host only), checked against the KJB
+ * A newer KJB's APK through Android, the add-on's way: downloaded into KJB's no-backup files with the models' downloader
+ * (the release's size and SHA-256, resumed with HTTP Range, github.com and its asset host only), checked against the KJB
  * running ([isKjbUpdate]), and installed with a PackageInstaller session; Android's word comes back to [InstallReceiver].
  * The install replaces KJB, so a successful one ends this process.
  */
 internal class SelfInstallPort(private val context: Context, private val apk: ReleaseApk) : InstallPort {
     /** Each release in a folder of its own, named by its whole SHA-256 ([Updates.installer] runs one at a time). */
-    private val root = File(context.cacheDir, FOLDER)
+    private val root = File(context.noBackupFilesDir, FOLDER)
     private val folder = File(root, apk.sha256)
     private val spec = ModelSpec(APK, apk.url, apk.sha256, apk.bytes)
     // Room for the APK twice: the install session copies it.
@@ -557,8 +568,13 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override suspend fun download(progress: suspend (Long, Long) -> Unit): Download {
         // What was downloaded for another release goes first: its install was cancelled when this one began.
-        withContext(Dispatchers.IO) { root.listFiles()?.filter { it != folder }?.forEach { it.deleteRecursively() } }
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, log = { Log.d(LOG_TAG, "update: $it") }).downloadAll(progress)
+        withContext(Dispatchers.IO) {
+            root.listFiles()?.filter { it != folder }?.forEach { it.deleteRecursively() }
+            File(context.cacheDir, FOLDER).deleteRecursively()
+        }
+        // The install's measure of room, so a download it would find no room for never starts.
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it, apk.bytes) }, log = { Log.d(LOG_TAG, "update: $it") })
+            .downloadAll(progress)
     }
 
     override fun verified(): Boolean {
@@ -572,6 +588,10 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
     }
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    override fun unanswered(): Boolean = InstallReceiver.unanswered(InstallTarget.Kjb)
+
+    override fun askAgain() = InstallReceiver.askAgain(context, InstallTarget.Kjb)
 
     override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
@@ -594,8 +614,11 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
         try {
             val whole = installer.openSession(session).use { open ->
                 // The bytes the installer gets are the release's: hashed and counted as they go, else never committed.
-                val copied = open.openWrite(INSTALL_NAME, 0, file.length()).use { out ->
-                    file.inputStream().use { copyVerified(it, out, apk.sha256, apk.bytes) }.also { if (it) open.fsync(out) }
+                // Open first: room Android clears for the write can never take the APK from under the copy.
+                val copied = file.inputStream().use { input ->
+                    open.openWrite(INSTALL_NAME, 0, file.length()).use { out ->
+                        copyVerified(input, out, apk.sha256, apk.bytes).also { if (it) open.fsync(out) }
+                    }
                 }
                 if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
@@ -633,10 +656,11 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
         }
     }
 
-    private companion object {
+    companion object {
+        /** Where the releases' folders are, in KJB's no-backup files. */
         const val FOLDER = "kjb-update"
-        const val APK = "KJB.apk"
-        const val INSTALL_NAME = "kjb.apk"
+        private const val APK = "KJB.apk"
+        private const val INSTALL_NAME = "kjb.apk"
     }
 }
 

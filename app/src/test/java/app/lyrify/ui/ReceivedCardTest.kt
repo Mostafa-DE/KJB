@@ -93,11 +93,11 @@ class ReceivedCardTest {
     }
 
     @Test
-    fun aSongWhoseAudioIsAlreadyHereSaysSoWithTheCheckAndItsButtonIsPlayNeverTheWordsAgain() {
-        // u6, the lead's render check: "Already in your library" where it said Saved, with the check of In your library.
+    fun aSongWhoseAudioIsAlreadyHereReadsAsAnySongInYourLibraryAndItsButtonIsPlay() {
+        // u6 round 3, the owner's pick A: In your library with its check, as any received song you have, never "Already in
+        // your library" (Camp Save's toast keeps those words).
         val had = IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED, saved = "/storage/emulated/0/Music/Rips/Paper Lantern.mp3", had = true)
         val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
-        val words = compose.activity.getString(R.string.huddle_file_had)
         compose.setContent {
             Shell {
                 Column {
@@ -109,8 +109,8 @@ class ReceivedCardTest {
                 }
             }
         }
-        assertEquals(2, compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size)
-        assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        assertEquals(2, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
         compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).assertIsNotEnabled()
     }
 

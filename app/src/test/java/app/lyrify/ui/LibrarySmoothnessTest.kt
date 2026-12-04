@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -228,6 +229,68 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().isNotEmpty() }
         assertEquals(top, rows().first())
+    }
+
+    @Test
+    fun favouritesByDateAddedListTheNewestFirstAndTheOtherWayRoundAsTheSheetSays() {
+        // Owner's report (2026-12-04): Favourites by Date added, Newest first, did not list the newest first. Chosen in
+        // the sheet as the owner does; titles and the favourites' own order are neither date order.
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        val ash = made("Kit made-up song Ash").copy(addedAt = 3_000_000L)
+        val cedar = made("Kit made-up song Cedar").copy(addedAt = 2_000_000L)
+        val birch = made("Kit made-up song Birch").copy(addedAt = 1_000_000L)
+        val library = Library.of(listOf(ash, birch, cedar), Settings())
+        val playlists = PlaylistsState(favouriteSongs = listOf(cedar, birch, ash).map { it.ref })
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(listSorts = it.library.listSorts - SongList.FAVOURITES)) }) }
+        try {
+            compose.setContent {
+                val ledger = remember { mutableStateOf(LedgerState()) }
+                Shell(ledger) {
+                    val settings by remember { Lyrify.settings(activity).settings }.collectAsState(null)
+                    settings?.let { read -> FavouritesPage(remember(read) { LibraryUi(LibraryState.Ready(library), read, playlists, ledgerState = ledger) }, library, root = false) }
+                }
+            }
+            val newest = listOf(ash, cedar, birch).map { it.title }
+            compose.waitUntil(5_000) { rows() == listOf(cedar, birch, ash).map { it.title } }
+            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
+            compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest }
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_oldest)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest.reversed() }
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_newest)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest }
+            assertEquals(ListSort(SortSongs.RECENTLY_ADDED), runBlocking { Lyrify.settings(activity).settings.first() }.library.sortOf(SongList.FAVOURITES))
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+    }
+
+    @Test
+    fun favouritesByDateAddedGoByWhenEachBecameAFavouriteTheUndatedAfterByTheirFiles() {
+        // Owner's call (2026-12-04, A): on Favourites, Date added is when the song became a favourite, newest first even
+        // when its file is the oldest. Songs with no such date (made favourites before KJB kept it, or imported) come
+        // after, by their files' date the same way round.
+        val birch = made("Kit made-up song Birch").copy(addedAt = 1_000_000L)
+        val ash = made("Kit made-up song Ash").copy(addedAt = 3_000_000L)
+        val dune = made("Kit made-up song Dune").copy(addedAt = 4_000_000L)
+        val elm = made("Kit made-up song Elm").copy(addedAt = 500_000L)
+        val library = Library.of(listOf(ash, birch, dune, elm), Settings())
+        val playlists = PlaylistsState(favouriteSongs = listOf(elm, dune, ash, birch).map { it.ref }, favouriteAdded = mapOf(birch.path to 30_000_000L, ash.path to 20_000_000L))
+        var sort by mutableStateOf(ListSort(SortSongs.RECENTLY_ADDED))
+        compose.setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            Shell(ledger) {
+                val settings = Settings().let { it.copy(library = it.library.copy(listSorts = mapOf(SongList.FAVOURITES to sort))) }
+                FavouritesPage(remember(settings) { LibraryUi(LibraryState.Ready(library), settings, playlists, ledgerState = ledger) }, library, root = false)
+            }
+        }
+        val newest = listOf(birch, ash, dune, elm).map { it.title }
+        compose.waitUntil(5_000) { rows().size == 4 }
+        assertEquals(newest, rows())
+        sort = ListSort(SortSongs.RECENTLY_ADDED, reversed = true)
+        val oldest = listOf(ash, birch, elm, dune).map { it.title }
+        compose.waitUntil(5_000) { rows() == oldest }
     }
 
     @Test
@@ -528,6 +591,31 @@ class LibrarySmoothnessTest {
         assertTrue("$drawn", drawn.getValue("app.lyrify.ui.ListHandle") <= 6)
         val words = compose.onNodeWithContentDescription(compose.activity.getString(R.string.index_handle)).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         assertEquals(compose.activity.getString(R.string.index_row_state, first + 1, 300), words)
+    }
+
+    @Test
+    fun aSongListStillReadAfterLibrarysWaitShowsTheLookingUpGlyphAndNothingBefore() {
+        // Council round 2 (Opus P3-E): More like this, For you and the other song pages showed only their top bar while
+        // their songs were read. Once Library's wait for what leads it is over, the glyph KJB sweeps while it looks
+        // something up shows, with no words; never before, so a quick read shows no flash of it.
+        val glyph = "app.lyrify.ui.BrandGlyph"
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.mainClock.autoAdvance = false
+        try {
+            val early = composed(glyph) {
+                compose.setContent {
+                    Shell(remember { mutableStateOf(LedgerState()) }) {
+                        SongListFrame(ui, emptyList(), QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { _, _ -> }, loaded = false) {}
+                    }
+                }
+                compose.mainClock.advanceTimeBy(200)
+            }
+            assertEquals(mapOf(glyph to 0), early)
+            val late = composed(glyph) { compose.mainClock.advanceTimeBy(100) }
+            assertTrue("$late", late.getValue(glyph) > 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     @Test

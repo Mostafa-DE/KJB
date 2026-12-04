@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -614,6 +615,20 @@ class ModelStoreTest {
         assertEquals(Download.Done, download(base))
         assertArrayEquals(first, File(models, "first.bin").readBytes())
         assertTrue(requests.contains("/repo/first.bin bytes=$kept-"))
+    }
+
+    @Test
+    fun `a disk that fills while the download writes stops it as no room, not as the network, the part kept`() {
+        // Grok's council round 4: the write's full disk read as a dropped connection, so KJB said the download stopped.
+        val base = start()
+        files["/first.bin"] = first
+        files["/second.onnx"] = second
+
+        // The write's error as Android gives it, after the first bytes are on disk.
+        val end = runBlocking { downloader(base).downloadAll { done, _ -> if (done > 0) throw IOException("write failed: ENOSPC (No space left on device)") } }
+
+        assertTrue("$end", end is Download.Interrupted && end.noRoom)
+        assertTrue(File(models, "first.bin.part").length() > 0)
     }
 
     @Test

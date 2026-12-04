@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.StrictMode
 import android.view.Window
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -35,6 +36,8 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,6 +64,7 @@ import app.lyrify.addon.AddonExemptions
 import app.lyrify.addon.AddonInstalls
 import app.lyrify.addon.AddonState
 import app.lyrify.addon.HandoverState
+import app.lyrify.addon.InstallReceiver
 import app.lyrify.addon.KjbAddons
 import app.lyrify.addon.ModelHandover
 import app.lyrify.downloads.Downloads
@@ -215,12 +219,18 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
+    val activity = LocalActivity.current
     val store = remember(context) { Lyrify.settings(context) }
     var access by remember { mutableStateOf(Access.of(context)) }
     var unrestricted by remember { mutableStateOf(isUnrestricted(context)) }
     var notifications by remember { mutableStateOf(notificationsAllowed(context)) }
     var aiExempt by remember { mutableStateOf(AddonExemptions.exempt(context, KjbAddons.AI)) }
 
+    // Home on Android's install dialog: Try again on return, also for a KJB made again meanwhile. Not the screen going
+    // off, nor KJB made again behind the dialog (a turn, a fold): the dialog is still up.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (context.getSystemService(PowerManager::class.java).isInteractive && activity?.isChangingConfigurations != true) InstallReceiver.left()
+    }
     // The grants are switched in Settings; check again whenever the user comes back.
     LifecycleResumeEffect(Unit) {
         access = Access.of(context)
@@ -231,6 +241,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         scope.launch(Dispatchers.IO) { AiLyrics.appOpened(context) }
         // Back from the phone's "Install unknown apps" switch: the add-on's install goes on.
         AddonInstalls.installer(context).resume()
+        // Android's install dialog that KJB left, or that could not show, comes back.
+        InstallReceiver.back(context)
         // Downloads Android paused (its daily limit for long work) or KJB's process left go on.
         Downloads.resume(context)
         // Friends' song files too: one whose save waited for All files access goes on now (fx8), off the main thread,
@@ -280,7 +292,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     }
     // What the AI asks for once it is switched on or its download starts: Show progress, then Keep running, then Run
     // when locked.
-    val activity = LocalActivity.current
     val denied by rememberUpdatedState(settings.nav.notificationsDenied)
     val denials by rememberUpdatedState(settings.nav.notificationDenials)
     val grant = notificationGrant(Build.VERSION.SDK_INT, notifications, settings.nav.notificationsDenied)

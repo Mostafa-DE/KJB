@@ -59,6 +59,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,6 +105,7 @@ import app.lyrify.library.displayTitle
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.Serializable
 
@@ -219,6 +221,14 @@ fun SongListFrame(
             LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                 if (loaded) content(list)
             }
+        }
+        // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E).
+        if (!loaded) {
+            val late by produceState(false) {
+                delay(HEAD_WAIT_MS)
+                value = true
+            }
+            if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
         }
     }
 }
