@@ -904,7 +904,7 @@ sealed interface CampSaid {
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
 
-    /** The host: "Your Camp ended because no one was in it" (no one but the host, its player paused or stopped, for [Camp.EMPTY_PAUSED_MS]). */
+    /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
 }
 
@@ -1369,10 +1369,7 @@ class Camp(
     /** The host's state when it went away: its player's song is its first. */
     private var awayFrom: Message.CampState? = null
 
-    /** This phone's player paused, by its user or a Pause for everyone ([paused], [played]); not once it follows the timeline ([rejoin], [takeOver]). */
-    private var playerPaused = false
-
-    /** Since when ([bootMs]) the host's Camp has had no one else in it and its player paused or stopped ([EMPTY_PAUSED_MS]). */
+    /** Since when ([bootMs]) the host's Camp has had no one else in it, and its timeline ran out or the host is away ([EMPTY_PAUSED_MS]). */
     private var emptySince: Long? = null
 
     /**
@@ -1804,8 +1801,6 @@ class Camp(
             val pausedOn = awayFrom?.hash
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
-            // The Camp plays this phone's player from now on: an old Pause of its own is over.
-            if (_view.value.follows) playerPaused = false
             Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { Triple(it, place, pausedOn) } })
         }
         place?.let { (ahead, now, pausedOn) ->
@@ -2130,17 +2125,8 @@ class Camp(
 
     /** The player paused, not for the Camp: a personal Pause ([stepOut]). One the Camp made (paused for everyone) is none. */
     suspend fun paused() {
-        lock.withLock { playerPaused = true }
         if (pausedAll || _view.value.state?.playing == false) return
         stepOut(StepOut.PAUSED)
-    }
-
-    /**
-     * The player stopped at its queue's end by itself (a pause of KJB's, not the user's; cs1 item 12): only the empty
-     * Camp's 15 minutes count it, as they count a Pause ([played] ends it). No step out.
-     */
-    suspend fun stopped() {
-        lock.withLock { playerPaused = true }
     }
 
     /**
@@ -2148,7 +2134,6 @@ class Camp(
      * everyone, is paused again: only Resume for everyone starts the Camp.
      */
     suspend fun played() {
-        lock.withLock { playerPaused = false }
         val v = _view.value
         when {
             v.away == StepOut.PAUSED -> rejoin()
@@ -2903,8 +2888,6 @@ class Camp(
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
             tookOver = true
-            // Its player follows the timeline now, paused only with it (pausedAll): a member's old Pause is over.
-            playerPaused = false
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
             Triple(v.hostId, opened, unplaced.map { it.copy(by = huddle.self) }.also { unplaced.clear() })
@@ -3167,8 +3150,8 @@ class Camp(
                     // place read then maybe before its audio came out (council round 4, Fable P3-2, fx6 item 4).
                     val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at + CampFollower.SETTLE_MS } } == true
                     beat = now - lastSent >= HEARTBEAT_MS || started
-                    // A handed-over host's player, following its timeline, is held paused for everyone without a Pause of its own.
-                    val still = player == null || playerPaused || pausedAll && v.away == null
+                    // The host's presence, never its player: out of the Camp, or the Camp ran out (5.7, 18.14 item 2).
+                    val still = player == null || v.away != null || line?.let { l -> serverNow()?.let(l::rebased) ?: l }?.mode != Timeline.Mode.PLAYING
                     emptySince = if (joined.isEmpty() && still) emptySince ?: boot else null
                     empty = emptySince?.let { boot - it >= EMPTY_PAUSED_MS } == true
                     if (empty) emptySince = null
@@ -3387,7 +3370,6 @@ class Camp(
         seq = 0
         pausedAll = false
         awayFrom = null
-        playerPaused = false
         emptySince = null
         toldAt = Long.MIN_VALUE / 2
         toldGetting = null

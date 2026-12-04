@@ -338,8 +338,6 @@ interface CampSide {
 
     suspend fun paused()
 
-    suspend fun stopped()
-
     suspend fun stepOut(why: StepOut): Boolean
 
     fun filling(on: Boolean)
@@ -355,7 +353,7 @@ interface CampSide {
  * What a turn of a live Camp's loop asks of the Camp ([CampMoves.calls]): Play, the user's own Pause, a queue run out, a
  * step out to their own music, or away for a call (no Pause of theirs: the empty Camp's 15 minutes do not count it).
  */
-enum class CampCall { PLAYED, PAUSED, STOPPED, STEP_OUT_OWN, STEP_OUT_HELD }
+enum class CampCall { PLAYED, PAUSED, STEP_OUT_OWN, STEP_OUT_HELD }
 
 /**
  * A following phone's player as one turn of a live Camp's loop reads it ([CampTurns.turn]; [CampHands.now] in the app, a
@@ -524,9 +522,7 @@ class CampTurns(
         val ownPause = by == PausedBy.USER || by == PausedBy.PHONE && (!view.follows || view.phase == CampPhase.HOSTING)
         val calls = mutableListOf<CampCall>()
         if (wants != wanted || now.waitPause) {
-            // A queue played to its end off the Camp's timeline (a host's own): stopped, no Pause (cs1 item 12). Not its song's
-            // end while a move of its own waits: the move goes on from there (Fable P3-4).
-            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED else if (by == PausedBy.CAMP && !view.follows && hostMove == null) calls += CampCall.STOPPED
+            if (wants) calls += CampCall.PLAYED else if (ownPause) calls += CampCall.PAUSED
             wanted = wants
         }
         heldByPhone = !wants && (heldByPhone || by == PausedBy.PHONE && !ownPause)
@@ -751,7 +747,6 @@ internal class CampHands(
                 when (call) {
                     CampCall.PLAYED -> camp.played()
                     CampCall.PAUSED -> camp.paused()
-                    CampCall.STOPPED -> camp.stopped()
                     CampCall.STEP_OUT_OWN -> camp.stepOut(StepOut.OWN)
                     CampCall.STEP_OUT_HELD -> camp.stepOut(StepOut.PAUSED)
                 }
@@ -1001,7 +996,6 @@ class CampPart : ServicePart, CampPlayer {
 
             override suspend fun paused() = camp.paused()
 
-            override suspend fun stopped() = camp.stopped()
 
             override suspend fun stepOut(why: StepOut) = camp.stepOut(why)
 

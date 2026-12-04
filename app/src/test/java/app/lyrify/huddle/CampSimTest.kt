@@ -435,8 +435,6 @@ class CampSimTest {
 
                     override suspend fun paused() = camp.paused()
 
-                    override suspend fun stopped() = camp.stopped()
-
                     override suspend fun stepOut(why: StepOut) = camp.stepOut(why)
 
                     override fun filling(on: Boolean) = camp.filling(on)

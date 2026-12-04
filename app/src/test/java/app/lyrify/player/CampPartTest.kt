@@ -457,7 +457,6 @@ class CampPartTest {
             val hands = CampHands(real.engine, core, object : CampSide {
                 override suspend fun played() {}
                 override suspend fun paused() {}
-                override suspend fun stopped() {}
                 override suspend fun stepOut(why: StepOut): Boolean = true
                 override fun filling(on: Boolean) {}
                 override val files: CampFiles get() = error("no files")
@@ -699,10 +698,6 @@ class CampPartTest {
 
                 override suspend fun paused() {
                     asked += "paused"
-                }
-
-                override suspend fun stopped() {
-                    asked += "stopped"
                 }
 
                 override suspend fun stepOut(why: StepOut): Boolean = asked.add("step out $why")
@@ -1741,7 +1736,6 @@ class CampPartTest {
         loop.follow(host, 3_000)
         assertEquals(1, loop.song)
         assertTrue(loop.engine.isPlaying)
-        assertFalse("no stop: ${loop.asked}", "stopped" in loop.asked)
     }
 
     @Test
