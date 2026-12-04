@@ -30,6 +30,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -2494,6 +2497,35 @@ class SongFilesTest {
         assertTrue(files.decline(declined))
         assertEquals(Triple(juniper.id, true, CampSignalType.HAVE to declined), answers().last())
         assertEquals(4, receiver.friends.posts.size)
+    }
+
+    @Test
+    fun `an answer to a card on request names that file alone, to that friend, never another song, path or hash of this phone`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper, robbet))
+        val own = Random(71).nextBytes(200_000)
+        val rip = receiver.song(own, at = "Music/Rips/Track 07.mp3").copy(title = "Track 07", artist = "Wren Hollow", album = "Night Ferry")
+        val others = listOf(receiver.song(Random(72).nextBytes(90_000), at = "Music/Other/Ember Gate.mp3").copy(title = "Ember Gate", artist = "Rook Vale", album = "Cinder"))
+        receiver.phone.library += listOf(rip) + others
+        val files = receiver.files(backgroundScope)
+        val (had, card) = sent(server, own, backgroundScope)
+        val (needed, other) = sent(server, Random(73).nextBytes(150_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.copy(file = card.file!!.copy(onRequest = true))))
+        files.received(juniper, Message.Share("m2", 3_000, other.copy(file = other.file!!.copy(onRequest = true))))
+
+        assertEquals(listOf(juniper.id, juniper.id), receiver.friends.posts.map { it.first })
+        val (have, need) = receiver.friends.posts.map { (_, _, message) ->
+            val box = Messages.encode(message)
+            val text = box.decodeToString(0, box.indexOf(0x80.toByte()))
+            for (secret in listOf(rip.path, rip.title, rip.artist!!, rip.album!!, receiver.phone.hashOf(own), card.file!!.hash, other.file!!.hash) + others.flatMap { listOf(it.path, it.title, it.artist!!, it.album!!) }) {
+                assertFalse("$secret in $text", text.contains(secret))
+            }
+            Json.parseToJsonElement(text).jsonObject.getValue("q").jsonObject
+        }
+        assertEquals(mapOf("y" to JsonPrimitive("have"), "g" to JsonPrimitive(had)), have)
+        assertEquals(setOf("y", "s", "g"), need.keys)
+        assertEquals(JsonPrimitive(needed), need["g"])
+        assertEquals(other.songs.single(), (receiver.friends.posts.last().third as Message.CampSignal).song)
     }
 
     private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope): Pair<String, Card> {
