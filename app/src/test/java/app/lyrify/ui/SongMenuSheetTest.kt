@@ -59,7 +59,7 @@ class SongMenuSheetTest {
 
     private fun text(id: Int) = compose.activity.getString(id)
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aLibrarySongsMoreOpensThePlayersSheetWithTheListsRows() {
         list { list -> songRows(list) }
         more("Tide Bell")
@@ -76,7 +76,7 @@ class SongMenuSheetTest {
             .forEach { compose.onAllNodesWithText(text(it)).assertCountEquals(0) }
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aPlaylistsMoreAddsRemoveFromPlaylist() {
         list { list -> songRows(list, place = { SheetPlace.Playlist("p1", it) }) }
         more("Paper Lantern")
@@ -85,7 +85,7 @@ class SongMenuSheetTest {
         compose.onAllNodesWithText(text(R.string.lib_remove_from_queue)).assertCountEquals(0)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aQueuesSongOpensThePlayersSheetWithRemoveFromQueue() {
         val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 7)))
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
@@ -95,7 +95,7 @@ class SongMenuSheetTest {
         compose.onAllNodesWithText(text(R.string.lib_remove_from_playlist)).assertCountEquals(0)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aQueuesSuggestionHasItsChoicesOnceTheQueuesAreReadAndWhyThisOpensItsSheet() {
         // The sheet kept across a restart, drawn before the queues are read (Grok, ux1): its rows follow them.
         queue(read = false)
@@ -112,7 +112,7 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.suggest_why)).assertExists()
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun removeFromQueueTakesTheSongOutWithUndoAndSaysNothingForARowAlreadyGone() {
         queue()
         val gone = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 9)))
@@ -132,7 +132,7 @@ class SongMenuSheetTest {
         assertEquals(listOf(1L, 2L), book().items.map { it.uid })
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aSongsLyricsSheetOffersSearchMyselfWhenNoLookupFoundLyricsAndItOpensTheSearch() {
         // u5fix: from Library or Search, a song with no lyrics had a sentence and no action; Search myself was only on the
         // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does.
@@ -173,7 +173,7 @@ class SongMenuSheetTest {
         compose.waitForIdle()
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun theBigButtonsWorkFromAList() {
         list { list -> songRows(list) }
         // Add to: the Add to sheet, in the same window.
@@ -252,4 +252,9 @@ class SongMenuSheetTest {
         mimeType = "audio/mpeg",
         albumId = null,
     )
+
+    private companion object {
+        /** Each test ends within this or fails, never holding the build. */
+        const val TIMEOUT_MS = 60_000L
+    }
 }
