@@ -808,14 +808,20 @@ class SongFiles(
      * song's card alone at once; the others theirs once the upload is done, or at once for a Camp; a friend on 4.4 at once,
      * its file on request (u6).
      */
-    suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer =
-        if (song.sizeBytes > Messages.FILE_MAX_BYTES) SendAnswer.TOO_BIG else send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }, note, campId, onRequest = campId == null)
+    suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer {
+        if (song.sizeBytes > Messages.FILE_MAX_BYTES) return SendAnswer.TOO_BIG
+        // A friend's Get <name>'s copy of it waiting on the Huddle page: this answers it, as its Send would (Grok review).
+        val asks = if (campId == null) book().asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null } else emptyList()
+        val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }, note, campId, onRequest = campId == null, askers = asks.mapTo(HashSet()) { it.friendId })
+        if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
+        return answer
+    }
 
     /** A Camp's send ([Camp]'s files): [song] of the library to [friendIds]; false when it did not go. */
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
-    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, asked: Boolean = false): SendAnswer {
+    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Set<String> = emptySet()): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
         all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, card) }
@@ -833,7 +839,7 @@ class SongFiles(
         return sending.getOrPut(hash) { Mutex() }.withLock {
             // Sent before and still there for a while: granted to these friends too, the newest first (one that ended keeps a
             // card for its upload, Grok review).
-            val left = book().sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, asked) } ?: takers
+            val left = book().sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers) } ?: takers
             if (left.isEmpty()) return SendAnswer.SENT
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -876,10 +882,10 @@ class SongFiles(
     }
 
     /**
-     * [sent] granted to [takers] (their [cards] go once it is uploaded, or now), [asked] by them: the friends it could not
-     * take.
+     * [sent] granted to [takers] (their [cards] go once it is uploaded, or now), the ones of [askers] on their ask: the
+     * friends it could not take.
      */
-    private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>, asked: Boolean): List<Friend> {
+    private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>, askers: Set<String>): List<Friend> {
         val left = ArrayList<Friend>()
         // The cards that go now, once every grant is in: a file that ends meanwhile gives them a new one instead (Grok review).
         val now = ArrayList<Triple<Friend, WaitingCard, SentFile>>()
@@ -887,7 +893,7 @@ class SongFiles(
             // Their own token: a phone sets the same file again aside, and a new one takes another of its 9 places (c5). Asked for
             // by a phone on 4.4 once their card went, its token maybe acknowledged, a new one (council): that phone takes it and
             // gives back the old one.
-            val token = sent.tokens[friend.id]?.takeIf { !asked || friend.level < Messages.CAMP_LEVEL || sent.waiting.any { card -> card.friendId == friend.id } } ?: newId()
+            val token = sent.tokens[friend.id]?.takeIf { friend.id !in askers || friend.level < Messages.CAMP_LEVEL || sent.waiting.any { card -> card.friendId == friend.id } } ?: newId()
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
@@ -1163,7 +1169,7 @@ class SongFiles(
         // A library that could not be read is not one without the song: the owner's Send tries again.
         val copy = copyOf(song, phone.songs() ?: return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())))
         if (copy != null && phone.askFirst()) return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
-        when (copy?.let { send(it.path, song, listOf(asker(friend)), note = null, campId = null, asked = true) }) {
+        when (copy?.let { send(it.path, song, listOf(asker(friend)), note = null, campId = null, askers = setOf(friend.id)) }) {
             SendAnswer.SENT -> Unit
             SendAnswer.REFUSED, SendAnswer.NO_ANSWER -> keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
             null, SendAnswer.TOO_BIG, SendAnswer.NOT_READ -> friends.post(friend.id, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_HERE, song = song) }
@@ -1541,7 +1547,7 @@ class SongFiles(
         if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock true
         val to = friends.friends().filter { it.id == ask.friendId }.map(::asker)
         val answer = if (ask.fileId == null) {
-            phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null, asked = true) }
+            phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null, askers = setOf(ask.friendId)) }
         } else {
             sentFor(ask)?.let { send(it.path, it.song, to, note = null, campId = null) }
         }
@@ -1618,6 +1624,9 @@ class SongFiles(
         withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on && !arrival(it).complete) } }
     }
 
+    /** Whether [entry], saved, still has its file: in the kjb folder, as had, or as a temporary copy (Opus). */
+    private fun onDisk(entry: IncomingFile): Boolean = entry.saved?.let { File(it).isFile } == true || File(temporaryDir, "${entry.fileId}.${entry.file.ext}").isFile
+
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
     override fun room(size: Long): Boolean = phone.room(size)
 
@@ -1642,8 +1651,19 @@ class SongFiles(
             return
         }
         scope.launch {
+            var old: String? = null
             change { book ->
-                if (book.incoming.any { it.fileId == file.fileId }) book else book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]))
+                // One here already is the Camp's song; a saved one whose file was deleted since is fetched again (Opus).
+                val before = book.incoming.firstOrNull { it.fileId == file.fileId }
+                if (before != null && (before.stage != FileStage.SAVED || onDisk(before))) {
+                    book
+                } else {
+                    old = before?.file?.token
+                    book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]))
+                }
+            }?.let {
+                // The token its saved row still held, its ack not gone, given back unless this card names it (Grok review).
+                old?.takeIf { token -> token != file.token }?.let { token -> server.ackFile(file.fileId, token) }
             }
             phone.receiveLater(file.fileId, false)
             receive(file.fileId)
@@ -1657,9 +1677,10 @@ class SongFiles(
      * then.
      */
     override fun playable(hash: String): SongRef? {
-        _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED && !it.temporary }?.saved?.let { return SongRef(it) }
+        // A saved one only while its file is there: one deleted since is not here (Opus).
+        _incoming.value.values.firstOrNull { it.file.hash == hash && it.stage == FileStage.SAVED && !it.temporary && it.saved?.let { saved -> File(saved).isFile } == true }?.saved?.let { return SongRef(it) }
         val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && !it.value.second.failed }?.let { it.key to it.value.second.size }
-            ?: _incoming.value.values.firstOrNull { it.file.hash == hash && (it.stage == FileStage.SAVED || arrivals[it.fileId]?.has(0) == true) }?.let { it.fileId to it.file.size }
+            ?: _incoming.value.values.firstOrNull { it.file.hash == hash && ((it.stage == FileStage.SAVED && onDisk(it)) || arrivals[it.fileId]?.has(0) == true) }?.let { it.fileId to it.file.size }
             ?: return null
         val path = "$SCHEME://$fileId"
         // Its tags, for the player, the Now bar and the notification.
