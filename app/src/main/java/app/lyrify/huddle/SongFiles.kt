@@ -280,7 +280,8 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
  * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
  * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
  * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
- * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
+ * runs whose save did not go, All files access given (c5), or a kept Camp song's whose upload stalled with none of it
+ * coming (council). [yes]: another version of the song here, theirs was wanted all
  * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version.
  */
 @Serializable
@@ -1212,9 +1213,21 @@ class SongFiles(
                 return@withLock FileStep.FAILED
             }
             stage(fileId, FileStage.RECEIVING)
+            val before = arrival.count
             when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all } }) {
                 Pulled.DONE -> finish(entry, arrival)
                 Pulled.RETRY -> FileStep.RETRY
+                // A kept Camp song's upload stalled (c5): tried again for so many runs with none of it coming, then it ends (council).
+                Pulled.STALLED -> if (arrival.count > before || now.tries + 1 < SAVE_TRIES) {
+                    if (arrival.count == before) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(tries = it.tries + 1) else it }) }
+                    FileStep.RETRY
+                } else {
+                    log("song file: its upload stalled, given up")
+                    arrival.failed = true
+                    arrivals.remove(fileId)?.delete()
+                    stage(fileId, FileStage.FAILED)
+                    FileStep.FAILED
+                }
                 Pulled.GONE, Pulled.BROKEN -> {
                     arrival.failed = true
                     arrivals.remove(fileId)?.delete()
@@ -1321,7 +1334,7 @@ class SongFiles(
         return if (acked) FileStep.DONE else FileStep.RETRY
     }
 
-    private enum class Pulled { DONE, RETRY, GONE, BROKEN }
+    private enum class Pulled { DONE, RETRY, STALLED, GONE, BROKEN }
 
     /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
     private class Copy(val path: String?)
@@ -1387,7 +1400,7 @@ class SongFiles(
                             log("song file: a part is missing from a finished upload")
                             return Pulled.BROKEN
                         }
-                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.RETRY.also { arrival.keepMap() }
+                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.STALLED.also { arrival.keepMap() }
                         delay(MISSING_PART_MS)
                         stalled += MISSING_PART_MS
                     } else {
@@ -1679,7 +1692,11 @@ class SongFiles(
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
     fun source(fileId: String): RecordSource? {
         streams[fileId]?.let { return it.second }
-        arrivals[fileId]?.let { return it }
+        arrivals[fileId]?.let { arrival ->
+            // One whose run stopped (a stalled upload, c5) goes on as the Camp reads it, not at its job's backoff (council).
+            if (!arrival.complete && pulling[fileId]?.isLocked != true) scope.launch { receive(fileId) }
+            return arrival
+        }
         val entry = _incoming.value[fileId] ?: return null
         return when (entry.stage) {
             // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file.

@@ -2070,6 +2070,51 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a kept Camp song whose upload stalls for good ends after so many runs with none of it coming, its part gone (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(95).nextBytes(200_000))
+        sender.phone.library += song
+        assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+        server.getsLeft = 10_000
+
+        repeat(4) { assertEquals(FileStep.RETRY, files.receive(file.fileId)) }
+        assertEquals(FileStep.FAILED, files.receive(file.fileId))
+        assertEquals(FileStage.FAILED, files.incoming.value.getValue(file.fileId).stage)
+        assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 96)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                server.getsLeft = 0
+                files.fetch(file, CampFetch.KEEP)
+                while (files.incoming.value[file.fileId]?.stage != FileStage.RECEIVING) delay(10)
+                delay(300)
+                server.getsLeft = Int.MAX_VALUE
+
+                assertNotNull(files.source(file.fileId))
+                withTimeoutOrNull(5_000) {
+                    while (files.incoming.value.getValue(file.fileId).stage != FileStage.SAVED) delay(10)
+                }
+                assertEquals(FileStage.SAVED, files.incoming.value.getValue(file.fileId).stage)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a song already here whose ack got no answer is acknowledged by a job that never waits for Wi-Fi`() = runTest {
         val bytes = Random(57).nextBytes(200_000)
         val server = FakeFiles { 1_000L }
