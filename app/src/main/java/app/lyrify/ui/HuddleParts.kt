@@ -463,8 +463,9 @@ internal fun NewMark() {
 internal fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
     val brand = LocalBrandColors.current
     val colors = MaterialTheme.colorScheme
-    // Its copy here: In your library while the library lists it ([match]), else as any card, deleted since (council).
-    val have = haveOf(match, some, file?.first.takeUnless { had })
+    // Its copy here: In your library while the library lists it ([match], or till it is read), else as any card, deleted
+    // since (council, Grok review).
+    val have = if (had && match == null) Have.ALL else haveOf(match, some, file?.first.takeUnless { had })
     val (ground, ink, icon) = when (have) {
         Have.ALL -> Triple(brand.suggestionContainer, brand.suggestion, R.drawable.ic_check)
         Have.SOME, Have.MAYBE -> Triple(colors.surfaceContainerHighest, colors.onSurface, R.drawable.ic_help)

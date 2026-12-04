@@ -885,10 +885,10 @@ class SongFiles(
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
                     if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null || friend.id in it.asked }?.let { file ->
-                        // One that could not go: a Camp's waits with the upload (c5); once it is uploaded, or not kept for it
-                        // either, a new file for them (Grok review).
+                        // One that could not go: a Camp's waits with the upload (c5), its friend no longer waited for, as [send]'s
+                        // (Grok review); once it is uploaded, or not kept for it either, a new file for them (Grok review).
                         if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
-                            if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card) else it }) } ?: left.add(friend)
+                            if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card, asked = it.asked - friend.id) else it }) } ?: left.add(friend)
                         }
                     }
                 }
@@ -1235,8 +1235,9 @@ class SongFiles(
                     receiving = true
                     stage(fileId, FileStage.RECEIVING)
                 }
-                progress(got, arrival.records)
+                // After the stage's book write, which shows the book's own count (Grok review).
                 _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all }
+                progress(got, arrival.records)
             }) {
                 Pulled.DONE -> finish(entry, arrival)
                 Pulled.RETRY -> FileStep.RETRY.also {

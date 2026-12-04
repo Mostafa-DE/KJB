@@ -2243,10 +2243,12 @@ class SongFilesTest {
                 stored.complete = true
             }
         }
-        val stages = ArrayList<FileStage>()
-        assertEquals(FileStep.DONE, files.receive(fileId) { _, _ -> stages += files.incoming.value.getValue(fileId).stage })
+        val shown = ArrayList<Triple<FileStage, Int, Int>>()
+        assertEquals(FileStep.DONE, files.receive(fileId) { got, _ -> files.incoming.value.getValue(fileId).let { shown += Triple(it.stage, it.got, got) } })
         assertEquals(1, server.calls.count { it == "download" })
-        assertEquals(FileStage.RECEIVING, stages.first())
+        val (stage, said, got) = shown.first()
+        assertEquals(FileStage.RECEIVING, stage)
+        assertEquals("what came, never 0% (Grok review)", got, said)
         assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
     }
 
@@ -2937,6 +2939,18 @@ class SongFilesTest {
                 assertEquals(FileStep.DONE, files.upload(fileId))
                 assertTrue(server.puts.isEmpty())
                 assertEquals(2, sender.friends.cards.size)
+
+                // A third that could not go waits with the upload, its friend no longer waited for: a have it then loses it not (Grok review).
+                val other = sender.song(Random(78).nextBytes(200_000), at = "Ember Gate.mp3")
+                assertEquals(SendAnswer.SENT, files.send(other, listOf(kit.id)))
+                sender.friends.delivers = false
+                assertEquals(SendAnswer.SENT, files.send(other, listOf(kit.id), note = "This one too"))
+                sender.friends.delivers = true
+                val later = sender.friends.cards.last().second.file!!.fileId
+                files.received(kit, Message.CampSignal("a2", 3_000, null, CampSignalType.HAVE, fileId = later))
+                assertEquals(FileStep.DONE, files.upload(later))
+                assertEquals("This one too", sender.friends.cards.last().second.note)
+                assertEquals(4, sender.friends.cards.size)
             }
         } finally {
             scope.cancel()
