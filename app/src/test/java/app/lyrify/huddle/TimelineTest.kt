@@ -634,6 +634,14 @@ class TimelineTest {
     }
 
     @Test
+    fun `a later song's hash behind a song of no known length, or behind a start still to come, waits HASH_BATCH_MS (14_4, tl2a Grok r2)`() {
+        val unknown = Timeline.started(ROOK, listOf(songs[0].copy(card = songs[0].card.copy(durationMs = 0), hash = "h-1"), songs[1].copy(hash = "h-2")) + songs.drop(2), playing = 0, positionMs = 1_000, serverNow = 0)
+        assertEquals(Timeline.HASH_BATCH_MS, unknown.does(Command.Hashed(3, "h-3"), 30_000).sendWithin(unknown, 30_000, TEMPLATE))
+        val starting = camp(cold = setOf(4)).tap(CampAction.NEXT, 5_000)
+        assertEquals(Timeline.HASH_BATCH_MS, starting.does(Command.Hashed(4, "h-4"), 5_100).sendWithin(starting, 5_100, TEMPLATE))
+    }
+
+    @Test
     fun `a hash that starts a held move, the song right after a boundary wait, and any other change go at once (14_4)`() {
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000)
         assertEquals(0, held.does(Command.Hashed(2, "h-2"), 6_000).sendWithin(held, 6_000, TEMPLATE))

@@ -250,6 +250,8 @@ data class Timeline(
         val now = at(serverNow, template)
         if (was.state.copy(next = was.state.next.take(1)) != now.state.copy(next = now.state.next.take(1)) || listOf(was.c, was.cn, was.ids.take(1), was.k) != listOf(now.c, now.cn, now.ids.take(1), now.k)) return 0
         val song = now.state.song ?: return 0
+        // A song of no known length never ends, and no walk comes.
+        if (song.durationMs <= 0) return HASH_BATCH_MS
         return minOf(HASH_BATCH_MS, (now.state.startMs ?: serverNow) - serverNow + song.durationMs - now.state.positionMs).coerceAtLeast(0)
     }
 
