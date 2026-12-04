@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.Log
 import app.lyrify.LOG_TAG
@@ -35,6 +36,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -106,8 +108,11 @@ interface InstallPort {
     /** Android lets KJB install apps ("Install unknown apps" on for KJB). */
     fun canInstall(): Boolean
 
-    /** Installs the downloaded APK and waits for Android's installer; cancelled, the install is abandoned. */
-    suspend fun install(): InstallOutcome
+    /**
+     * Installs the downloaded APK and waits for Android's installer; cancelled, the install is abandoned. The session is
+     * committed only when [mayCommit] says so (the try was not cancelled); once it is, only Android's dialog stops it.
+     */
+    suspend fun install(mayCommit: () -> Boolean): InstallOutcome
 }
 
 /**
@@ -302,6 +307,20 @@ fun verifiedAddon(file: File, addon: KjbAddon, archive: (File) -> ApkSigning?): 
     return apk.packageName == addon.packageName && signedByPin(addon, apk.signers)
 }
 
+/**
+ * [bytes] do not fit on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes:
+ * free space less the phone's low-storage reserve, plus cache it may clear), nor in free space alone: the cache Android
+ * would clear can be the downloaded APK itself. False when Android cannot tell: it decides.
+ */
+internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = runCatching {
+    val storage = context.getSystemService(StorageManager::class.java)
+    storage.getAllocatableBytes(storage.getUuidForPath(folder)) < bytes || StatFs(folder.path).availableBytes < bytes
+}.getOrDefault(false)
+
+/** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
+internal fun fullDisk(e: Throwable): Boolean =
+    generateSequence(e) { it.cause }.any { cause -> cause.message?.let { "ENOSPC" in it || "No space left" in it } == true }
+
 private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
 private const val HASH_BUFFER_BYTES = 1024 * 1024
@@ -341,10 +360,18 @@ internal fun PackageManager.archiveSigning(file: File): ApkSigning? {
  * The APK is checked twice before Android sees it: the download against the pinned size and SHA-256, then the file's
  * package and signing certificate. What fails a check is deleted; a download that stops keeps its part.
  */
-class AddonInstaller(private val port: InstallPort, private val pinned: Boolean, private val scope: CoroutineScope, private val onFailed: () -> Unit = {}) {
+class AddonInstaller(
+    private val port: InstallPort,
+    private val pinned: Boolean,
+    private val scope: CoroutineScope,
+    private val onFailed: () -> Unit = {},
+    /** The installer this one replaces (another release's, cancelled): its try ends before this one's first starts. */
+    private var after: AddonInstaller? = null,
+) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
+    @Volatile
     private var work: Job? = null
 
     companion object {
@@ -363,7 +390,8 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
     @Synchronized
     fun start() {
         if (work?.isActive == true) return
-        val before = work
+        val before = work ?: after?.work
+        after = null
         work = scope.launch {
             withContext(NonCancellable) { before?.join() }
             currentCoroutineContext().ensureActive()
@@ -388,9 +416,13 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         if (port.canInstall()) start() else if (back) onFailed()
     }
 
-    /** Cancel: stops the download (what it got stays) or abandons the install; back to the start. */
+    /** This try's install is committed: from then on only Android's dialog stops it, Cancel no longer does. */
+    private var committed = false
+
+    /** Cancel: stops the download (what it got stays) or abandons the install before its commit; back to the start. */
     @Synchronized
     fun cancel() {
+        if (committed) return
         atSwitch = false
         work?.cancel()
         _state.value = InstallState.Idle
@@ -402,6 +434,13 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         } catch (e: CancellationException) {
             _state.value = InstallState.Idle
             throw e
+        } catch (e: Exception) {
+            // Unexpected (Android throwing): a failed try, never stuck; the scope still logs it.
+            _state.value = InstallState.Failed(InstallFailure.INSTALL)
+            onFailed()
+            throw e
+        } finally {
+            synchronized(this) { committed = false }
         }
     }
 
@@ -425,7 +464,10 @@ class AddonInstaller(private val port: InstallPort, private val pinned: Boolean,
         if (!port.canInstall()) return InstallState.NeedsPermission
         _state.value = InstallState.Installing
         // Past the timeout the install is cancelled, which abandons Android's session.
-        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { port.install() }) {
+        return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
+            val attempt = currentCoroutineContext().job
+            port.install { synchronized(this@AddonInstaller) { attempt.isActive.also { committed = it } } }
+        }) {
             null -> InstallState.Failed(InstallFailure.INSTALL)
             InstallOutcome.Installed -> {
                 port.discard()
@@ -501,11 +543,10 @@ internal class AndroidInstallPort(private val context: Context, private val addo
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    override suspend fun install(): InstallOutcome = withContext(Dispatchers.IO) {
+    override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, addon.packageName)
-        // The session copies the file: with no room for it, Android's own storage failure, before a session is made.
-        if (StatFs(folder.path).availableBytes < apk.length()) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
+        if (noRoomFor(context, folder, apk.length())) return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE_STORAGE)
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(addon.packageName)
             setSize(apk.length())
@@ -517,7 +558,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
             installer.createSession(params)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "${addon.label}: no install session (${e.javaClass.simpleName})")
-            return@withContext InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            return@withContext InstallOutcome.Failed(if (noRoomFor(context, folder, apk.length()) || fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         }
         val outcome = InstallReceiver.expect(session, InstallTarget.Addon(addon))
         try {
@@ -526,7 +567,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
                 val copied = open.openWrite(INSTALL_NAME, 0, apk.length()).use { out ->
                     apk.inputStream().use { copyVerified(it, out, addon.apk.sha256, addon.apk.bytes) }.also { if (it) open.fsync(out) }
                 }
-                if (copied) {
+                if (copied && mayCommit()) {
                     val status = Intent(context, InstallReceiver::class.java).putExtra(InstallReceiver.EXTRA_SESSION, session)
                     // Mutable: the installer adds its status. Explicit, to KJB's own receiver, which is not exported.
                     val pending = PendingIntent.getBroadcast(context, session, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -536,6 +577,8 @@ internal class AndroidInstallPort(private val context: Context, private val addo
                 }
                 copied
             }
+            // Not committed because Cancel came during the copy: abandoned above, this try ends.
+            currentCoroutineContext().ensureActive()
             if (whole) {
                 outcome.await()
             } else {
@@ -550,7 +593,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
         } catch (e: IOException) {
             Log.w(LOG_TAG, "${addon.label}: install not written (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }
-            InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            InstallOutcome.Failed(if (fullDisk(e)) PackageInstaller.STATUS_FAILURE_STORAGE else PackageInstaller.STATUS_FAILURE)
         } catch (e: SecurityException) {
             Log.w(LOG_TAG, "${addon.label}: install refused (${e.javaClass.simpleName})")
             runCatching { installer.abandonSession(session) }

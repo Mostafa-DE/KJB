@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,7 +19,6 @@ import app.lyrify.library.arranged
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -216,7 +217,7 @@ class SongRowsDeviceTest {
     @Composable
     private fun Rows(songs: List<Song>, moves: MutableList<List<SongRef>>?, rows: LazyListState = rememberLazyListState()) {
         var stored by remember { mutableStateOf(songs.map { it.ref }) }
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = remember { mutableStateOf(LedgerState()) })
         val ordered = remember { OrderedEntries() }
         val (entries, keys) = remember(stored, ordered.version) { ordered.of(stored) }
         val shown = entries.map { ref -> songs.first { it.ref == ref } }
@@ -235,7 +236,7 @@ class SongRowsDeviceTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides shellLyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides shellLyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     /** A made-up song in the test folder, which nothing on the phone has. */

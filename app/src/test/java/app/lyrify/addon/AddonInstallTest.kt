@@ -3,9 +3,15 @@ package app.lyrify.addon
 import android.content.pm.PackageInstaller
 import app.lyrify.models.Download
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -22,6 +28,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 /** Get AI: the add-on's APK downloaded, checked and installed, against a fake phone. */
@@ -67,8 +74,25 @@ class AddonInstallTest {
 
         override fun canInstall(): Boolean = allowed
 
-        override suspend fun install(): InstallOutcome {
+        /** What happens while the file is copied into the session, before its commit: the user's Cancel, say. */
+        var duringCopy: () -> Unit = {}
+
+        /** Android throwing something KJB does not expect from its installer, say. */
+        var installThrows: RuntimeException? = null
+
+        /** The copy into the session failing (a write error): the port ends the try failed, never committed. */
+        var copyFails = false
+
+        override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
+            installThrows?.let { throw it }
+            duringCopy()
+            if (copyFails) return InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE)
+            if (!mayCommit()) {
+                calls += "abandon"
+                currentCoroutineContext().ensureActive()
+            }
+            calls += "commit"
             return outcome.await()
         }
     }
@@ -125,7 +149,7 @@ class AddonInstallTest {
         runCurrent()
 
         assertEquals(InstallState.Idle, installer.state.value)
-        assertEquals(listOf("download", "verify", "download", "verify", "install", "discard"), phone.calls)
+        assertEquals(listOf("download", "verify", "download", "verify", "install", "commit", "discard"), phone.calls)
     }
 
     @Test
@@ -237,7 +261,20 @@ class AddonInstallTest {
     }
 
     @Test
-    fun `Cancel while Android asks to confirm goes back to the start`() = runTest {
+    fun `Cancel while the file is copied into the install never commits it, and goes back to the start`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        phone.duringCopy = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertTrue(phone.calls.toString(), "abandon" in phone.calls && "commit" !in phone.calls)
+    }
+
+    @Test
+    fun `once the install is committed Cancel waits for Android's answer, which alone ends it`() = runTest {
         phone.allowed = true
         val installer = installer()
         installer.start()
@@ -245,8 +282,12 @@ class AddonInstallTest {
 
         installer.cancel()
         runCurrent()
+        assertEquals(InstallState.Installing, installer.state.value)
 
+        phone.outcome.complete(InstallOutcome.Installed)
+        runCurrent()
         assertEquals(InstallState.Idle, installer.state.value)
+        assertTrue("installed, its file deleted", "discard" in phone.calls)
     }
 
     @Test
@@ -329,6 +370,66 @@ class AddonInstallTest {
     }
 
     @Test
+    fun `an installer that replaces a cancelled one starts once the old try has ended, never beside it`() = runTest {
+        // Grok's council round 2: the update sheet's next release deleted the folder the old try still read.
+        val read = CompletableDeferred<Unit>()
+        phone.blockingRead = read
+        val old = installer()
+        old.start()
+        runCurrent()
+        old.cancel()
+
+        val next = FakePhone().apply { allowed = true }
+        val installer = AddonInstaller(next, pinned = true, backgroundScope, after = old)
+        installer.start()
+        runCurrent()
+        assertEquals(emptyList<String>(), next.calls)
+
+        read.complete(Unit)
+        runCurrent()
+        assertEquals("download", next.calls.firstOrNull())
+    }
+
+    @Test
+    fun `a copy into the install that hits a full disk is told apart from other write failures`() {
+        assertTrue(fullDisk(IOException("write failed: ENOSPC (No space left on device)")))
+        assertTrue(fullDisk(IOException("install not written", IOException("No space left on device"))))
+        assertFalse(fullDisk(IOException("write failed: EIO (I/O error)")))
+        assertFalse(fullDisk(IOException()))
+    }
+
+    @Test
+    fun `anything else the install throws ends the try as failed, never stuck on Installing, and is still logged`() = runTest {
+        phone.allowed = true
+        phone.installThrows = IllegalArgumentException("statvfs failed")
+        val logged = mutableListOf<Throwable>()
+        val scope = backgroundScope + SupervisorJob(backgroundScope.coroutineContext.job) + CoroutineExceptionHandler { _, e -> logged += e }
+        val installer = AddonInstaller(phone, pinned = true, scope, onFailed = { failures++ })
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Failed(InstallFailure.INSTALL), installer.state.value)
+        assertEquals(1, failures)
+        assertEquals(listOf("statvfs failed"), logged.map { it.message })
+    }
+
+    @Test
+    fun `a copy that fails after Cancel ends at the start, no failed try counted`() = runTest {
+        // Grok's review of c6fix round 2.
+        phone.allowed = true
+        phone.copyFails = true
+        val installer = installer()
+        phone.duringCopy = { installer.cancel() }
+
+        installer.start()
+        runCurrent()
+
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
+    }
+
+    @Test
     fun `Android never answering does not hang the page, after a while the install is abandoned as a failure`() = runTest {
         phone.allowed = true
         val installer = installer()
@@ -372,11 +473,11 @@ class AddonInstallTest {
         phone.outcome.complete(InstallOutcome.Aborted)
         runCurrent()
         phone.outcome = CompletableDeferred()
+        phone.duringCopy = { installer.cancel() }
         installer.start()
         runCurrent()
-        installer.cancel()
-        runCurrent()
-        assertEquals("the user's own Cancel, in the dialog or on the page", 4, failures)
+        phone.duringCopy = {}
+        assertEquals("the user's own Cancel", 4, failures)
 
         installer.start()
         runCurrent()

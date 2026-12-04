@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -127,7 +128,7 @@ class BuiltForYouLayoutTest {
     @Test
     @Config(qualifiers = "w1000dp-h915dp-xxhdpi")
     fun favouritesIsTheLastCardAfterTheMixesTwelveDpApartAndOpensItsListAndItsOldRowIsGone() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, weeklyOn)), weeklyOn, PlaylistsState(favouriteSongs = songs.take(3).map { it.ref }), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, weeklyOn)), weeklyOn, PlaylistsState(favouriteSongs = songs.take(3).map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
         compose.setContent { Shell { BuiltForYouShelf(ui) } }
         compose.waitUntil(10_000) { cardShown("Weekly mix") && cardShown("On Repeat") && cardShown("Favourites") }
         // Favourites shows first and slides along as the mixes come in before it: read the places once it has.
@@ -243,7 +244,7 @@ class BuiltForYouLayoutTest {
         assertEquals(90f - 16f, card("Favourites").right.value, 1f)
     }
 
-    private fun ui(settings: Settings) = LibraryUi(LibraryState.Ready(Library.of(songs, settings)), settings, PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+    private fun ui(settings: Settings) = LibraryUi(LibraryState.Ready(Library.of(songs, settings)), settings, PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
 
     /** A card by its name: its TalkBack words start with it ("On Repeat, 0 of 5, ..."). */
     private fun cardNode(name: String) = SemanticsMatcher("$name's card") { node ->

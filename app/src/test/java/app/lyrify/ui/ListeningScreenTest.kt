@@ -190,24 +190,35 @@ class ListeningScreenTest {
         val library = source("LibraryScreen.kt") + source("BooksScreen.kt")
         val lines = library.lines()
         LibraryTab.entries.forEach { tab ->
-            val at = lines.indexOfFirst { "recapCard(LibraryTab.$tab)" in it }
+            val at = lines.indexOfFirst { "recapCard(LibraryTab.$tab, head)" in it }
             assertTrue("$tab", at > 0)
-            // The first row: right where its list opens.
-            assertTrue("$tab: ${lines[at - 1]}", lines[at - 1].trimEnd().let { it.endsWith("{") || it.endsWith("->") })
+            // The first row: right where its list opens, once its rows are ready.
+            assertTrue("$tab: ${lines[at - 1]}", lines[at - 1].trimEnd().let { it.endsWith("{") || it.endsWith("->") || it.contains("return@") })
         }
         // Playlists and Books are bar items of their own too (PlaylistsPage, BooksPage): there the card is not drawn (Grok b-ui).
+        listOf(LibraryTab.PLAYLISTS, LibraryTab.BOOKS).forEach { tab ->
+            assertEquals("$tab", "if (inLibrary) {", lines[lines.indexOfFirst { "recapCard(LibraryTab.$tab, head)" in it } - 3].trim())
+        }
         listOf(
-            "if (inLibrary) recapCard(LibraryTab.PLAYLISTS)", "if (inLibrary) recapCard(LibraryTab.BOOKS)",
-            "LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true)",
-            "LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true)",
+            "LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)",
+            "LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true, head)",
         ).forEach { assertTrue(it, library.contains(it)) }
         val card = source("InsightsMilestones.kt")
-        assertTrue(card.contains("if (tab != libraryOpensOn(shownLibraryTabs(read.library, (library as? LibraryState.Ready)?.library), read.library.opensOn)) return"))
+        // Changed on purpose (area council u4): Library reads the month's card before its first row shows (LibraryHead).
+        assertTrue(library.contains("val head = rememberLibraryHead(ui.settings, opensOn)"))
+        assertEquals(2, Regex(Regex.escape("val month = head.recap?.takeIf { tab == head.opensOn } ?: return")).findAll(card).count())
         // The month turns with the phone's day, so an app kept running across the 1st shows the new month's card (Grok b-ui).
-        assertTrue(card.contains("val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }"))
+        assertTrue(library.contains("val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }"))
         // The months are read again when a song is left out of Insights or let back in (IN4): a month whose plays all left
         // has no recap, so no card.
-        assertTrue(card.contains("produceState<List<YearMonth>?>(null, month, read.library.leftOutOfInsights) {"))
+        assertTrue(library.contains("produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {"))
+        assertTrue(library.contains("value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()"))
+        // The month's answer is kept only once this month's own read is done (Grok, u4fix round 2): on the 1st the months
+        // read last month are still shown, and a watch of them wrote their answer as the new month's.
+        assertFalse(library.contains("snapshotFlow { months }"))
+        val code = library.lines().map { it.trim() }.filterNot { it.startsWith("//") }
+        val read = code.indexOf("value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()")
+        assertEquals(listOf("if (open) {", "val due = recapDue(month, value.orEmpty(), seen)"), code.subList(read + 1, read + 3))
         // Changed on purpose (IN2U): a tap played the month's story; again in KJB 4.2 (rp1, item 148): it opens the month's
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))

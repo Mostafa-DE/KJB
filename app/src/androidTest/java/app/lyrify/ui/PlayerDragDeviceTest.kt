@@ -96,7 +96,7 @@ class PlayerDragDeviceTest {
                             ProgressBar(ui, onTop = true, onSeek = { seeks += it })
                             Box(Modifier.fillMaxWidth().weight(1f).testTag(LYRICS)) {
                                 // Before the first line: the list rests at its top.
-                                SyncedLyrics(lines, position = { 0L }, enabled = true, style = PanelLine, frame = PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
+                                SyncedLyrics(lines, position = { 0L }, playing = false, enabled = true, style = PanelLine, frame = PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
                             }
                         }
                     }

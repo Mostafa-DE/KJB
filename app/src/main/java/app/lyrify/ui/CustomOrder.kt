@@ -218,12 +218,12 @@ fun rememberListSort(ui: LibraryUi, list: SongList): Pair<ListSort, (ListSort) -
 }
 
 /**
- * What [sort] gives once [plays] are ready (null: still read), worked out again when they or [keys] change; the order
- * shown before meanwhile, nothing before the first. For the Albums and Artists tabs, sorted where they are drawn.
+ * What [sort] gives once [plays] are ready (null: still read), worked out off the main thread, once, again when they or
+ * [keys] change; the order shown before meanwhile, nothing (null) before the first. For the Albums and Artists tabs.
  */
 @Composable
 fun <T> rememberSorted(plays: Map<String, SongPlays>?, vararg keys: Any?, sort: (Map<String, SongPlays>) -> List<T>): List<T>? {
-    val sorted by produceState(remember { plays?.let(sort) }, plays, *keys) { plays?.let { value = sort(it) } }
+    val sorted by produceState<List<T>?>(null, plays, *keys) { plays?.let { value = withContext(Dispatchers.Default) { sort(it) } } }
     return sorted
 }
 

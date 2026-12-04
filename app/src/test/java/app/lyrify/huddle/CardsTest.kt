@@ -39,11 +39,23 @@ class CardsTest {
     private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
 
     @Test
+    fun `a friend's card is clipped as KJB sends one, whatever came`() {
+        // c5: titles, artists, albums and notes were taken whole; the history and the card only ellipsized them.
+        val long = "Glass ".repeat(100)
+        val card = (Messages.decode(Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern.copy(title = long, artist = long, album = long)), name = long, note = long.repeat(2))))) as Message.Share).card
+        val song = card.songs.single()
+        assertTrue(listOfNotNull(song.title, song.artist, song.album, card.name).all { it.length <= Messages.TEXT_MAX })
+        assertTrue(card.note!!.length <= Messages.NOTE_MAX)
+        // A blank note is none, as KJB sends one.
+        assertNull((Messages.decode(Messages.encode(Message.Share("m2", 1, Card(CardKind.SONG, listOf(lantern), note = " ")))) as Message.Share).card.note)
+    }
+
+    @Test
     fun `every kind of message comes back as it was sent`() {
         listOf(
             Message.Share("m1", 1_700_000_000_000, Card(CardKind.SONG, listOf(lantern), note = "for the drive")),
             Message.Share("m2", 1_700_000_000_001, Card(CardKind.ALBUM, listOf(lantern, bell), name = "Harbour Glass")),
-            Message.Share("m3", 1_700_000_000_002, Card(CardKind.PLAYLIST, listOf(bell, lantern), name = "Sunday", note = "")),
+            Message.Share("m3", 1_700_000_000_002, Card(CardKind.PLAYLIST, listOf(bell, lantern), name = "Sunday", note = "For the drive")),
             Message.Share("m4", 1_700_000_000_003, Card(CardKind.SONG, listOf(CardSong("وردة", null, null, 90_000)))),
             Message.Play("m5", 1_700_000_000_004, bell),
             Message.Play("m7", 1_700_000_000_006, lantern, favourite = true),
@@ -76,7 +88,7 @@ class CardsTest {
     @Test
     fun `a list too long for one message keeps its first songs, as many as fit`() {
         val long = "x".repeat(Messages.TEXT_MAX)
-        val huge = Card(CardKind.PLAYLIST, (1..Messages.SONGS_MAX).map { CardSong("$long $it", long, long, 1_000L * it) }, name = "Huge")
+        val huge = Card(CardKind.PLAYLIST, (1..Messages.SONGS_MAX).map { CardSong("${long.drop(4)} $it", long, long, 1_000L * it) }, name = "Huge")
         val bytes = Messages.encode(Message.Share("m1", 1, huge))
         assertEquals(48 * 1024, bytes.size)
         val back = Messages.decode(bytes) as Message.Share

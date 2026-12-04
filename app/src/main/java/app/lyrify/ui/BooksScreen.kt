@@ -157,7 +157,7 @@ fun BooksPage() {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     PageFrame(topBar = { under, backdrop -> MainTopBar(DockTab.BOOKS, under, backdrop) }) { padding ->
-        ui.library?.let { BooksTab(it, padding, nav.state.reselectsOf(DockTab.BOOKS), inLibrary = false) }
+        ui.library?.let { BooksTab(it, padding, nav.state.reselectsOf(DockTab.BOOKS), inLibrary = false, head = null) }
     }
 }
 
@@ -167,7 +167,7 @@ fun BooksPage() {
  * plays from the book's place; a long press offers Start over, Mark finished and Not a book, and lists its bookmarks.
  */
 @Composable
-internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, inLibrary: Boolean) {
+internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, inLibrary: Boolean, head: LibraryHead?) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val state = rememberBooks()
@@ -191,8 +191,12 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (inLibrary) recapCard(LibraryTab.BOOKS)
-            if (inLibrary) huddleFriends(LibraryTab.BOOKS)
+            if (inLibrary) {
+                // Nothing until what leads the shelf is known, so it never moves in above the books.
+                if (head == null) return@LazyVerticalGrid
+                recapCard(LibraryTab.BOOKS, head)
+                huddleFriends(LibraryTab.BOOKS, head)
+            }
             if (going != null) {
                 item(key = "continue heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
                     Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }

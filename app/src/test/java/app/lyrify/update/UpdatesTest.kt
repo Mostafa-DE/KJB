@@ -202,16 +202,16 @@ class UpdatesTest {
     // One update at a time
 
     @Test
-    fun `one update install at a time, the one before cancelled when another release is asked for`() {
+    fun `one update install at a time, the one before cancelled when another release is asked for, and handed to the new one`() {
         val cancelled = mutableListOf<String>()
         val made = mutableListOf<String>()
-        val one = SingleInstall(make = { key: String -> made += key; "installer $key" }, cancel = { cancelled += it })
+        val one = SingleInstall(make = { key: String, before: String? -> made += "$key after $before"; "installer $key" }, cancel = { cancelled += it })
 
         assertEquals("installer a", one.get("a"))
         assertEquals("installer a", one.get("a"))
         assertEquals("installer b", one.get("b"))
 
-        assertEquals(listOf("a", "b"), made)
+        assertEquals(listOf("a after null", "b after installer a"), made)
         assertEquals(listOf("installer a"), cancelled)
     }
 

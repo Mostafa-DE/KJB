@@ -61,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -69,8 +68,6 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.settings.LibraryTab
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -79,39 +76,34 @@ import kotlinx.coroutines.launch
 // page): Library's friends row with the newest card a friend sent, their faces on the player and the Now bar, and the
 // bar's Huddle item's live dot.
 
-/** Huddle's friends row and the newest card a friend sent ([HuddleFriends]), as the first row of Library's [tab] list. */
-fun LazyListScope.huddleFriends(tab: LibraryTab) = item(key = "huddle", contentType = "huddle") {
-    HuddleFriends(tab, rowMotion(LocalReducedMotion.current))
+/** Huddle's friends row and the newest card a friend sent ([HuddleFriends]), as the first row of Library's [tab] list while [head] has it there. */
+fun LazyListScope.huddleFriends(tab: LibraryTab, head: LibraryHead) {
+    if (tab == head.opensOn && head.friends) item(key = "huddle", contentType = "huddle") { HuddleFriends(head, rowMotion(LocalReducedMotion.current)) }
 }
 
 /** The same as the first row of Library's [tab] grid (Albums, Books): the friends row reaches past the grid's sides. */
-fun LazyGridScope.huddleFriends(tab: LibraryTab) = item(key = "huddle", span = { GridItemSpan(maxLineSpan) }, contentType = "huddle") {
-    HuddleFriends(tab, rowMotion(LocalReducedMotion.current), bleed = ScreenPadding)
+fun LazyGridScope.huddleFriends(tab: LibraryTab, head: LibraryHead) {
+    if (tab == head.opensOn && head.friends) item(key = "huddle", span = { GridItemSpan(maxLineSpan) }, contentType = "huddle") { HuddleFriends(head, rowMotion(LocalReducedMotion.current), bleed = ScreenPadding) }
 }
 
 /**
  * Library's friends (the approved mockup's parts 1 and 4.1), on the tab Library opens on once there is a friend
- * ([friendsRowShows]): the friends row (Invite first, a lock while you listen privately, then friends playing now with
+ * ([LibraryHead]): the friends row (Invite first, a lock while you listen privately, then friends playing now with
  * their live rings, then the others), and under it the newest card a friend sent ([newestCard]) with Play, Send back and
  * Hide. A face opens that friend's song ([HuddleSheet.Peek]). [bleed]: how far past the list's sides the row reaches.
  */
 @Composable
-private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp) {
-    val context = LocalContext.current
+private fun HuddleFriends(head: LibraryHead, modifier: Modifier, bleed: Dp = 0.dp) {
     val nav = LocalNavigator.current
     val huddle = rememberHuddle()
     val scope = rememberCoroutineScope()
-    val settings by remember(context) { Lyrify.settings(context).settings }.collectAsStateWithLifecycle(null)
-    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
     val player = { nav.show(FullScreen.Player) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
-    val state = rememberHuddleState() ?: return
-    val read = settings ?: return
-    if (!friendsRowShows(tab, libraryOpensOn(shownLibraryTabs(read.library, (library as? LibraryState.Ready)?.library), read.library.opensOn), state)) return
+    val state = head.huddle.value ?: return
     val now by rememberNow()
     val matcher = rememberCardMatcher()
     Column(modifier.fillMaxWidth()) {
@@ -129,7 +121,7 @@ private fun HuddleFriends(tab: LibraryTab, modifier: Modifier, bleed: Dp = 0.dp)
             onInvite = { sheet = HuddleSheet.Ticket },
             onPrivately = { sheet = HuddleSheet.Privately },
         )
-        newestCard(state, rememberHuddleInbox().orEmpty())?.let { received ->
+        newestCard(state, head.inbox.value.orEmpty())?.let { received ->
             val friend = state.friends.firstOrNull { it.id == received.friend } ?: return@let
             FromCard(
                 received,
@@ -303,7 +295,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
 fun NowBarFriend(title: String, artist: String?) {
     val nav = LocalNavigator.current
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
     // Not someone in this phone's Camp (fx5, item 14), as on the player.
@@ -332,7 +324,7 @@ fun NowBarFriend(title: String, artist: String?) {
 internal fun PlayerFriendChip(title: String, artist: String?) {
     val nav = LocalNavigator.current
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
     // Not someone in this phone's Camp: they play it with you (fx5).

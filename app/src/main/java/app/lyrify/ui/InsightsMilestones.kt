@@ -37,10 +37,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,8 +74,6 @@ import androidx.compose.ui.unit.sp
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.library.Album
-import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -92,11 +86,8 @@ import app.lyrify.stats.MilestonesCard
 import app.lyrify.stats.NextMilestone
 import app.lyrify.stats.PagePeriod
 import app.lyrify.stats.SpokenCard
-import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Trait
 import app.lyrify.stats.TraitKind
-import app.lyrify.stats.recapDue
-import app.lyrify.stats.recapMonthOf
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
@@ -544,31 +535,17 @@ internal fun monthText(month: YearMonth, today: YearMonth = YearMonth.now(), sho
 }
 
 /**
- * The start screen's recap card (plan Q1.2), the first row of Library's [tab], shown only on the tab Library opens on
- * (the first in its order, or "Open here first"): from the first open of a month, "Your October" while that month has
- * a recap and the user has not opened or closed it. A tap opens its page (KJB 4.2), which plays the story from its top;
+ * The start screen's recap card (plan Q1.2) for [month], the first row of the tab Library opens on (the first in its
+ * order, or "Open here first"): from the first open of a month, "Your October" while that month has a recap and the
+ * user has not opened or closed it ([LibraryHead]). A tap opens its page (KJB 4.2), which plays the story from its top;
  * the X, a swipe or TalkBack's action closes it. Either way it is gone for good, and the story stays on Insights' stories
  * row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RecapStartCard(tab: LibraryTab, modifier: Modifier) {
-    val context = LocalContext.current
+private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
     val nav = LocalNavigator.current
     val change = rememberSettingsChange()
-    val settings by remember(context) { Lyrify.settings(context).settings }.collectAsState(null)
-    val library by remember(context) { LibraryGraph.repository(context).state }.collectAsState()
-    // The day, so an app kept running across the 1st (the player keeps it alive) turns to the new month's card.
-    val today = rememberToday()
-    val read = settings ?: return
-    if (tab != libraryOpensOn(shownLibraryTabs(read.library, (library as? LibraryState.Ready)?.library), read.library.opensOn)) return
-    val zone = ZoneId.systemDefault()
-    val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }
-    // Opened or closed already this month: no need to read the plays.
-    if (read.nav.recapSeen?.let { it >= month } == true) return
-    // Read again when a song is left out of Insights or let back in: a month whose plays all left has no recap.
-    val months by produceState<List<YearMonth>?>(null, month, read.library.leftOutOfInsights) { value = StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) }
-    if (!recapDue(month, months ?: return, read.nav.recapSeen)) return
     val done = { change { it.copy(nav = it.nav.copy(recapSeen = month)) } }
     val title = stringResource(R.string.insights_recap_title, monthText(month))
     val close = stringResource(R.string.insights_close)
@@ -597,14 +574,20 @@ private fun RecapStartCard(tab: LibraryTab, modifier: Modifier) {
     }
 }
 
-/** The recap card ([RecapStartCard]) as the first row of Library's [tab] list. */
-fun LazyListScope.recapCard(tab: LibraryTab) = item(key = "recap", contentType = "recap") {
-    RecapStartCard(tab, rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
+/** The recap card ([RecapStartCard]) as the first row of Library's [tab] list while [head] has it there. */
+fun LazyListScope.recapCard(tab: LibraryTab, head: LibraryHead) {
+    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
+    item(key = "recap", contentType = "recap") {
+        RecapStartCard(month, rowMotion(LocalReducedMotion.current).padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp, bottom = 4.dp))
+    }
 }
 
 /** The recap card as the first row of Library's [tab] grid (Albums, Books), whose sides are the grid's. */
-fun LazyGridScope.recapCard(tab: LibraryTab) = item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
-    RecapStartCard(tab, rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
+fun LazyGridScope.recapCard(tab: LibraryTab, head: LibraryHead) {
+    val month = head.recap?.takeIf { tab == head.opensOn } ?: return
+    item(key = "recap", span = { GridItemSpan(maxLineSpan) }, contentType = "recap") {
+        RecapStartCard(month, rowMotion(LocalReducedMotion.current).padding(top = 8.dp, bottom = 4.dp))
+    }
 }
 
 private const val REACHED = 4

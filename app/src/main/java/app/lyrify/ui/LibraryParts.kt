@@ -31,10 +31,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -55,6 +55,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,18 +103,24 @@ import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
-import app.lyrify.player.QueueTarget
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.launch
 import java.io.Serializable
 
 // What every Library page is built from: the state it reads, the list header, rows and tiles, and the song-list frame.
 
-/** What every Library page reads: the library, the settings, playlists and Favourites, the queues, and the ledger's lyrics. */
+/**
+ * What every Library page reads: the library, the settings, playlists and Favourites, and the ledger's lyrics
+ * ([ledgerState], the shell's [LocalLedger]: a ledger write makes no new one, so no page that lists songs is drawn again
+ * for it, area council u4). Not the queues: the tap that plays a song makes a new one, and would draw every tab again.
+ */
 @Stable
-class LibraryUi(val state: LibraryState, val settings: Settings, val playlists: PlaylistsState, val queues: List<QueueTarget>, val ledger: LedgerState) {
+class LibraryUi(val state: LibraryState, val settings: Settings, val playlists: PlaylistsState, private val ledgerState: State<LedgerState>) {
     /** Null while the songs are read, or cannot be. */
     val library: Library? get() = (state as? LibraryState.Ready)?.library
+
+    /** The ledger now: what reads it in a composition is drawn again on each write. */
+    val ledger: LedgerState get() = ledgerState.value
 
     private val favourites: Set<String> by lazy { playlists.favouriteSongs.mapTo(HashSet()) { it.path } }
 
@@ -131,10 +139,9 @@ fun rememberLibraryUi(): LibraryUi? {
     val state by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
     val settings by remember(context) { Lyrify.settings(context).settings }.collectAsStateWithLifecycle(null)
     val playlists by remember(context) { LibraryGraph.playlists(context).state }.collectAsStateWithLifecycle(PlaylistsState())
-    val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
-    val ledger = LocalLyrics.current.ledger
+    val ledger = LocalLedger.current
     val read = settings ?: return null
-    return remember(state, read, playlists, queues, ledger) { LibraryUi(state, read, playlists, queues, ledger) }
+    return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
 }
 
 /** Changes the settings in the background; a change that could not be stored says so. */
@@ -191,8 +198,9 @@ class PageSongs(
  * A page of songs under its own top bar ([topBar], or the selection's while it selects): the list, its selection and
  * its sheets. [content] adds the list's items, the header and the rows ([songRows]) among them, the rows last; [index]
  * is theirs for the index strip of a long list ([IndexedList]). [loaded] false: [songs] is empty only because the list
- * is still being read. [sheet] is the page's own sheet on its songs (an album's or an artist's "⋯"), always in the
- * composition.
+ * is still being read, and it has no items yet, so a place restored after a turn of the phone or the process ending
+ * lands where it was, never on the header alone (area council u4). [sheet] is the page's own sheet on its songs (an
+ * album's or an artist's "⋯"), always in the composition.
  */
 @Composable
 fun SongListFrame(
@@ -209,7 +217,7 @@ fun SongListFrame(
     SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
         IndexedList(index, state, padding) {
             LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-                content(list)
+                if (loaded) content(list)
             }
         }
     }
@@ -233,7 +241,8 @@ fun SongPageFrame(
     var selection by rememberSaveable(stateSaver = SongSelection.Saver) { mutableStateOf(SongSelection()) }
     val playback = rememberPlayback()
     val name = sourceLabel(LocalResources.current, source)
-    val list = PageSongs(ui, songs, source, sheets, selection, { selection = it }, playback, name)
+    // Made again only when what it holds changes: every row's taps hold it (area council u4).
+    val list = remember(ui, songs, source, sheets, selection, playback, name) { PageSongs(ui, songs, source, sheets, selection, { selection = it }, playback, name) }
     SelectionHost(selection, songs, loaded, ui, sheets) { selection = it }
     LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, songs, under, backdrop) { selection = it } } else null)
     PageFrame(
@@ -535,7 +544,9 @@ fun SongRow(
     val colors = MaterialTheme.colorScheme
     val title = shownTitle?.text ?: ui.title(song)
     val artist = song.artist ?: stringResource(R.string.check_no_artist)
-    val marks = rowMarks(ui.status(song), song.path, LocalPlayingPath.current)
+    // Its own status only: a ledger write that leaves it as it was does not draw this row again.
+    val status by remember(ui, song) { derivedStateOf { ui.status(song) } }
+    val marks = rowMarks(status, song.path, LocalPlayingPath.current)
     val markWords = when (marks.lyrics) {
         LyricsMark.SYNCED -> stringResource(R.string.lib_mark_synced)
         LyricsMark.PLAIN -> stringResource(R.string.lib_mark_plain)
@@ -689,6 +700,13 @@ fun lengthWords(ms: Long): String = spokenLength(ms).map { (words, count) -> plu
  * redraws the rows that read it, not the whole shell under it (area council u1).
  */
 val LocalPlayingPath = compositionLocalOf<String?> { null }
+
+/**
+ * The ledger as the shell has it, as a state whose reads are followed: a row reads its own status through it, so a write
+ * (one per song a sweep looks up) redraws the rows whose status it changed, never every page that lists songs (area
+ * council u4).
+ */
+val LocalLedger = compositionLocalOf<State<LedgerState>> { error("No ledger: AppShell provides it") }
 
 /** A selected row's fill: the brand's container at 62% (.srow.sel). */
 private const val SELECTED_ALPHA = 0.62f
@@ -857,9 +875,8 @@ fun AlbumCard(title: String, sub: String?, cover: Song?, modifier: Modifier = Mo
             .testTag(ALBUM_CARD_TAG)
             .padding(bottom = 8.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            SongCover(cover?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = maxWidth, shape = RoundedCornerShape(20.dp))
-        }
+        // Square across the card, without measuring its width in a subcomposition per card (council round 2).
+        SongCover(cover?.let { SongArt(it.path, it.ref.mediaStoreId) }, Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(20.dp))
         Text(title, style = CardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {})
         if (sub != null) Text(sub, style = CardLine, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
     }

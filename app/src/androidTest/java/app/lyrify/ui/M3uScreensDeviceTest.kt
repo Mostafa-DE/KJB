@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.test.assertIsDisplayed
@@ -88,7 +89,7 @@ class M3uScreensDeviceTest {
     fun aPlaylistsMenuHasExport() {
         val playlist = Playlist("road-trip", "Road Trip", songs = emptyList(), createdAt = 1_000)
         val library = Library.of(emptyList(), Settings())
-        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(listOf(playlist)), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(listOf(playlist)), ledgerState = mutableStateOf(LedgerState()))
         val pickers = FakePickers()
         compose.setContent { Shell(pickers) { PlaylistPage(ui, library, playlist.id) } }
 
@@ -200,6 +201,7 @@ class M3uScreensDeviceTest {
         CompositionLocalProvider(
             LocalNavigator provides nav,
             LocalLyrics provides shellLyrics(),
+            LocalLedger provides rememberUpdatedState(LedgerState()),
             LocalToasts provides toasts,
             LocalActivityResultRegistryOwner provides pickers,
             content = content,

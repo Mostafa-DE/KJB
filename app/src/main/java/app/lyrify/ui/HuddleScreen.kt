@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,7 +114,6 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.settings.DockTab
-import app.lyrify.settings.LibraryTab
 import java.text.Collator
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -372,9 +372,6 @@ data class HuddleLive(val joined: Boolean = true, val playing: List<String> = em
 fun huddleLive(state: HuddleState, now: Long): HuddleLive =
     HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
 
-/** Whether Library's [tab] leads with the friends row: the tab Library [opensOn], once there is a friend. */
-fun friendsRowShows(tab: LibraryTab, opensOn: LibraryTab, state: HuddleState): Boolean = tab == opensOn && state.friends.isNotEmpty()
-
 /** A paused friend leaves Listening now this long after the pause. */
 private const val PAUSED_KEPT_MS: Long = 10 * 60_000L
 
@@ -489,7 +486,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     }
     link?.let { AcceptInviteSheet(it, onDismiss = { link = null }) { received -> opened = received } }
     ReceivedHost(opened, onPlayer, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = true) { opened = null }
-    HuddleSheetsHost(sheet, ledger, onPlayer, onPage = null) { sheet = it }
+    HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
         if (state.friends.isEmpty() || notificationsAsked) return@LaunchedEffect
@@ -907,7 +904,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             opened = received
         }
     }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
 }
 

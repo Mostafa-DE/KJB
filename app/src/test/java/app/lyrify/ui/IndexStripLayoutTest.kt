@@ -17,8 +17,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -113,7 +117,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aLongSongPageKeepsEveryItemFullWidthAndItsStripSitsAtTheScreensEdge() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
@@ -239,9 +243,53 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun aSlideOnTheStripGoesOnWhileTheListsIndexIsWorkedOutAgain() {
+        // Area council u4: Songs works its index out again on a ledger write or a play logged; that cancelled the finger's
+        // slide and hid the bubble, as the handle's never was.
+        val names = songs.map { it.title }
+        val state = LazyListState()
+        var index by mutableStateOf(listIndex(names) { IndexKey.Name(it) })
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(names, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val strip = compose.onNodeWithContentDescription(stripWords).getBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput {
+            down(Offset(width * 0.4f, height * 0.7f))
+            moveBy(Offset(0f, -40.dp.toPx()))
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(300)
+        val per = ((strip.bottom - strip.top).value - 16f) / 27
+        val fingerY = strip.top.value + 8f + per * 6.5f
+        compose.onRoot().performTouchInput { down(Offset(strip.left.toPx() + 13.dp.toPx(), fingerY.dp.toPx())) }
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+        // The same rows' index, worked out again while the finger is on the strip.
+        index = listIndex(names) { IndexKey.Name(it) }
+        compose.mainClock.advanceTimeBy(100)
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, (per * 15).dp.toPx())) }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("U made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+        // Still held: the bubble names the stop under the finger.
+        assertEquals("the bubble", 1, compose.onAllNodesWithText("U").fetchSemanticsNodes().size)
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun theStripNeverShowsAtRestOrWhileTheAppMovesTheListAndTheMoreUnderItTakesTaps() {
         // The owner's r8: near the top of Songs the strip sat over the rows' "⋯", and a tap meant for one moved the list.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         // Opened with the rows at the top, as a page coming back to its place is.
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
@@ -303,7 +351,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aFingerOnTheListShowsTheStripItHidesASecondAfterTheListStopsAndTheMoreThenTakesTaps() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
         backEdges(32.dp)
@@ -398,7 +446,7 @@ class IndexStripLayoutTest {
     @Test
     fun theStripStaysHiddenWhileAnyOfTheHeaderShowsEvenWhileTheListMoves() {
         // The owner's r3: near the top of Songs, with the tiles and the header on screen, the strip faded in over them.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledger = LedgerState())
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
@@ -1009,7 +1057,7 @@ class IndexStripLayoutTest {
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val toasts = remember { ToastState() }
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalToasts provides toasts, content = content)
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
     private fun lyrics() = LyricsUi(

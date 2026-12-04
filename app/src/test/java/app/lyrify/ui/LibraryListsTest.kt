@@ -104,6 +104,14 @@ class LibraryListsTest {
     }
 
     @Test
+    fun `a ledger write filters the Songs tab's kept sort again and sorts nothing`() {
+        // The sort kept from before (area council u4), here in an order no sort gives: a write only filters it.
+        val kept = listOf(water, bell, lantern, clock)
+        assertEquals(kept, songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE), sorted = kept))
+        assertEquals(listOf(water, clock), songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE, songFilter = LyricsFilter.NONE), sorted = kept))
+    }
+
+    @Test
     fun `the Songs tab goes the other way round when reversed, and sorts by plays it is given`() {
         assertEquals(listOf(clock, water, lantern, bell).reversed(), songsTab(songs, status, LibrarySettings(songSort = SortSongs.TITLE, songReversed = true)))
         assertEquals(listOf(bell, water, lantern, clock), songsTab(songs, status, LibrarySettings(songSort = SortSongs.RECENTLY_ADDED, songReversed = true)))
@@ -220,7 +228,7 @@ class LibraryListsTest {
         // Huddle's friends row and a card a friend sent (the tab Library opens on), then Built for you (For you's card in
         // v4; its tiles of For you, the Weekly mix and On Repeat in 4.2, rp1; cards with Favourites last since fx7, so no
         // Favourites row of its own), at the top of Library.
-        assertTrue(songsTab.indexOf("huddleFriends(LibraryTab.SONGS)") in 0 until songsTab.indexOf("item(key = \"built for you\""))
+        assertTrue(songsTab.indexOf("huddleFriends(LibraryTab.SONGS, head)") in 0 until songsTab.indexOf("item(key = \"built for you\""))
         assertEquals(listOf("built for you", "header"), items.take(2))
         assertFalse("CoversTagsEntry" in screen)
         assertFalse("CoversTagsEntry" in File("src/main/java/app/lyrify/ui/CoversTagsScreen.kt").readText())
@@ -236,10 +244,84 @@ class LibraryListsTest {
             "val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }",
             "val shown = LocalLayerHeaded.current && uncovered",
             "val keys = remember(sections) { sections.map { songRowKeys(it.third) } }",
-            "(null, library, ledger, settings, plays, shown) {",
-            "if (!shown || sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@produceState",
+            "(null, library, settings, plays, shown, now) {",
+            "if (sortedFor.value?.zip(inputs)?.all { (kept, now) -> kept === now } == true) return@collectLatest",
             "sortedFor.value = inputs",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
+        // The ledger is read only under a "Show" filter, in the producer, never by the tab itself; a write filters the
+        // sort kept and sorts nothing, and leaves the list as it was unless its songs changed (area council u4).
+        listOf(
+            "snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->",
+            // Sorted once, before any write is read, kept by what the order reads only (council round 2, Opus P2-A).
+            "val all = inOrder.value?.takeIf { (by, _) -> by[0] === library && by[1] == sorting && by[2] === known }?.second",
+            "?: withContext(Dispatchers.Default) { sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known) }",
+            // A list left as it was only when nothing but the ledger changed (council round 2, Opus P3-A).
+            "val onlyLedger = sortedFor.value?.let { it[0] === library && it[2] === settings && it[3] === known && it[4] === today } == true",
+            "if (onlyLedger && songs == before?.first) return@withContext before",
+        ).forEach { assertTrue(it, songsTab.contains(it)) }
+        // Only the open sort sheet reads it, for its counts.
+        assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
+        // Library > Songs with a lyrics filter: by title once, off the main thread, a write filtering it again there.
+        val page = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("fun SongsPage(").substringBefore("\n}\n")
+        listOf(
+            "val all = withContext(Dispatchers.Default) { sortSongs(library.songs, SortSongs.TITLE, settings) }",
+            "snapshotFlow { Kept(ui.ledger) }.collectLatest { kept ->",
+            "value = withContext(Dispatchers.Default) {",
+        ).forEach { assertTrue(it, page.contains(it)) }
+        assertFalse(page.contains("ui.ledger,"))
+    }
+
+    @Test
+    fun `the Songs tab's Today and This week headings turn with the day in an app kept running`() {
+        // Kept from the library's change alone, the headings said yesterday's Today until the library changed again
+        // (area council u4, P3-10). The day comes from the phone's clock, as Insights' does, and a list whose songs are
+        // the same is headed again when the day has turned.
+        val songsTab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun SongsTab(").substringBefore("\n}\n")
+        listOf(
+            "val today = rememberToday()",
+            "val now = remember(library, today) { System.currentTimeMillis() }",
+            "val inputs = listOf(library, ledger, settings, known, today)",
+            // Changed on purpose (council round 2): the day is one of what only a ledger write leaves as it was.
+            "it[4] === today } == true",
+        ).forEach { assertTrue(it, songsTab.contains(it)) }
+    }
+
+    @Test
+    fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
+        // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
+        // u4, P3-7).
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        listOf(
+            "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
+            "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
+        ).forEach { assertTrue(it, sheet.contains(it)) }
+    }
+
+    @Test
+    fun `a queue edit makes no new LibraryUi, so playing a song draws no tab again`() {
+        // Council round 2 (Opus P3-B): LibraryUi held the queues, so the tap that starts a song (a new queue) made a new
+        // one and drew every kept tab's rows again. The two that list queues read them themselves.
+        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
+        assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
+        assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
+    }
+
+    @Test
+    fun `the Playlists tab finds its songs and counts off the main thread, and shows once they are found`() {
+        // Favourites, every playlist's songs and each row's count were found on the main thread, a row's on each draw
+        // (area council u4, P3-6). Found together off it, the rows never read 0 first.
+        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        val found = tab.substringAfter("val listed by produceState<").substringBefore("\n    }\n")
+        assertTrue(found.contains("value = withContext(Dispatchers.Default) {"))
+        // Every lookup is in that producer.
+        val lookups = Regex(Regex.escape("library.listed("))
+        assertEquals(2, lookups.findAll(found).count())
+        assertEquals(2, lookups.findAll(tab).count())
+        assertTrue(tab.contains("val (favourites, songs) = listed ?: return@LazyColumn"))
+        assertTrue(tab.contains("items(playlists, key = { \"playlist \${it.first.id}\" }, contentType = { \"row\" }) { (playlist, count) ->"))
     }
 
     private companion object {

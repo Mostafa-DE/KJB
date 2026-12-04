@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -378,7 +380,10 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val stripWords = stringResource(R.string.index_strip)
     val density = LocalDensity.current
     val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after, index.size)) } }
-    var held by remember(index) { mutableStateOf<Int?>(null) }
+    // A slide goes on through a new index of the same stops (Songs works its index out again on a ledger write or a play
+    // logged), as the handle's drag does; it reads the newest.
+    val latest by rememberUpdatedState(index)
+    var held by remember(count) { mutableStateOf<Int?>(null) }
     var fingerY by remember { mutableFloatStateOf(0f) }
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
@@ -410,7 +415,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     // It takes touches and keeps Back off for as long as it is drawn, through its fade too.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     fun jump(stop: Int) {
-        index.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, index.size, it)) }
+        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, latest.size, it)) }
     }
     // Read here, so TalkBack's words follow the list.
     val shownFirst = current
@@ -428,7 +433,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                     if (!drawn) {
                         Modifier
                     } else {
-                        Modifier.pointerInput(index, strip, after) {
+                        Modifier.pointerInput(strip, after, count) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
@@ -437,7 +442,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
                                     val stop = stopAt(y - STRIP_PAD.toPx(), size.height - STRIP_PAD.toPx() * 2, count)
                                     held = stop
                                     fingerY = y
-                                    val land = landing(index.stops, stop)
+                                    val land = landing(latest.stops, stop)
                                     if (land != landed) {
                                         if (landed >= 0) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                         landed = land
@@ -577,12 +582,15 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
     val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) } }
-    // Read here, so the bubble's and TalkBack's words follow the list, as the strip's do.
-    val where = when (val key = index.key(top)) {
-        is IndexKey.Added -> key.at?.let { DateUtils.formatDateTime(LocalContext.current, it, MONTH_YEAR) }
-        is IndexKey.Year -> key.year?.toString() ?: stringResource(R.string.lib_no_year)
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    // Worked out only where read, the drag's bubble and TalkBack, so they follow the list as the strip's do, and never as
+    // the thumb is drawn: that would draw it again for each row a fling passes (council round 2).
+    fun where(): String = when (val key = index.key(top)) {
+        is IndexKey.Added -> key.at?.let { DateUtils.formatDateTime(context, it, MONTH_YEAR) }
+        is IndexKey.Year -> key.year?.toString() ?: resources.getString(R.string.lib_no_year)
         else -> null
-    } ?: stringResource(R.string.index_row_state, top + 1, index.rows)
+    } ?: resources.getString(R.string.index_row_state, top + 1, index.rows)
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
@@ -629,7 +637,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                 )
                 .semantics {
                     contentDescription = handleWords
-                    stateDescription = where
+                    stateDescription = where()
                     progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                     setProgress { value ->
                         jumps.trySend(handleItem(value, strip.total(), strip.shown()))
@@ -648,7 +656,8 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
             }
         }
         if (dragging) {
-            StripBubble(where, null, where, reduced, Modifier.align(Alignment.TopEnd)) {
+            val words = where()
+            StripBubble(words, null, words, reduced, Modifier.align(Alignment.TopEnd)) {
                 val y = (travelPx * fraction + HANDLE_TOUCH_HEIGHT.toPx() / 2 - BUBBLE.toPx() / 2).roundToInt().coerceIn(0, (maxHeight - BUBBLE).roundToPx().coerceAtLeast(0))
                 IntOffset(-(STRIP_WIDTH + BUBBLE_GAP).roundToPx(), y)
             }

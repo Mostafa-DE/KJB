@@ -10,12 +10,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -105,7 +109,7 @@ import java.io.IOException
 @Serializable
 data class EditLine(val text: String, val timeMs: Long? = null)
 
-/** A stamp Undo can take back: line [index] had the time [before] (null: none) until it was stamped. */
+/** A stamp or a nudge Undo can take back: line [index] had the time [before] (null: none) until it was stamped or nudged. */
 @Serializable
 data class Stamp(val index: Int, val before: Long?)
 
@@ -138,7 +142,7 @@ sealed interface SaveCheck {
 
 /**
  * The editor's lines, pure: Stamp sets the time of the line at [cursor] and moves on, Undo takes back the last of
- * [stamps], a line can be nudged by [NUDGE_MS] and its words fixed. [changed] once anything was, so leaving asks first.
+ * [stamps] (a nudge's too), a line can be nudged by [NUDGE_MS] and its words fixed. [changed] once anything was, so leaving asks first.
  * Save writes the lines in their order, each with its time, once every line has one and none starts before the line
  * above ([check]). Kept across a turn of the phone ([EDIT_SAVER]).
  */
@@ -164,16 +168,16 @@ data class SyncEdit(
         return copy(lines = at(cursor) { it.copy(timeMs = time) }, cursor = cursor + 1, stamps = stamps + Stamp(cursor, lines[cursor].timeMs), changed = true)
     }
 
-    /** The last stamp taken back: its line gets its time before, and is up again. */
+    /** The last stamp or nudge taken back: its line gets its time before, and is up again. */
     fun undo(): SyncEdit {
         val last = stamps.lastOrNull() ?: return this
         return copy(lines = at(last.index) { it.copy(timeMs = last.before) }, cursor = last.index, stamps = stamps.dropLast(1))
     }
 
-    /** Line [index] [deltaMs] later (earlier when negative), never before the start; a line without a time stays. */
+    /** Line [index] [deltaMs] later (earlier when negative), never before the start; a line without a time stays. Undo takes it back. */
     fun nudge(index: Int, deltaMs: Long): SyncEdit {
         val time = lines.getOrNull(index)?.timeMs ?: return this
-        return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, changed = true)
+        return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, stamps = stamps + Stamp(index, time), changed = true)
     }
 
     /** Line [index] reads [text]: one line, without control characters. */
@@ -285,7 +289,7 @@ private val editorScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob()
 /**
  * Make synced or Edit timing, over everything: the song plays in the editor's own player (KJB's queue, or another app,
  * pauses), with its lines listed. Stamp sets the line up to where the song is and moves on; a line picked plays from just
- * before its time, which can be nudged, and its words fixed; Undo takes back the last stamp; Preview plays the result
+ * before its time, which can be nudged, and its words fixed; Undo takes back the last stamp or nudge; Preview plays the result
  * with the lines lit by their new times. Save, once every line has a time, writes the `.lrc` ([LrcEdits]) and closes,
  * its message offering Undo. Leaving with changes asks first. The screen stays on meanwhile.
  */
@@ -304,14 +308,17 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
     var edit by rememberSaveable(view, stateSaver = EDIT_SAVER) { mutableStateOf(null) }
     var nothing by remember { mutableStateOf(false) }
     var previewing by remember { mutableStateOf(false) }
-    var fixing by remember { mutableStateOf<Int?>(null) }
-    var leaving by remember { mutableStateOf(false) }
+    // Open dialogs, kept across a turn of the phone with the words typed in Fix text.
+    var fixing by rememberSaveable { mutableStateOf<Int?>(null) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     // Kept across a turn of the phone and the app's death: a Save under way is not started twice, the song not again.
     var saving by rememberSaveable { mutableStateOf(false) }
     val resumedSave = remember { saving }
     var started by rememberSaveable { mutableStateOf(false) }
     var position by rememberSaveable { mutableLongStateOf(0L) }
     val player = remember(context) { EditorPlayer(context) }
+    // A finger on Stamp, which stamped as it landed: its click stamps nothing more.
+    val pressing = remember { Kept(false) }
     var ready by remember { mutableStateOf(false) }
 
     // The lines, once: what the file or the ledger do later never replaces the user's work here. A book's part has none
@@ -346,7 +353,9 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
     }
     DisposableEffect(player) { onDispose { player.release() } }
     LaunchedEffect(player.playing) {
-        position = player.positionMs
+        // Never before the song is open: the 0 of a player not open yet took the place of a playhead brought back after a
+        // turn of the phone or the app's death (Grok, u5fix).
+        if (ready) position = player.positionMs
         if (!player.playing) previewing = false
         while (player.playing) {
             delay(TICK_MS)
@@ -439,12 +448,34 @@ fun SyncEditorView(view: FullScreen.SyncEditor) {
         if (current != null && song != null) {
             GlassSurface(null, RoundedCornerShape(32.dp), Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val stamps = ready && !previewing && !current.atEnd
                     LyrifyButton(
                         stringResource(if (current.atEnd) R.string.sync_all_stamped else R.string.sync_stamp),
-                        { edit = current.stamp(player.positionMs) },
-                        Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                        // TalkBack's double-tap, which comes without a finger; a finger's tap stamped as it landed.
+                        { if (!pressing.value) edit = edit?.stamp(player.positionMs) },
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            // A finger stamps as it lands: on its lift, every line was a press's length late (u5fix).
+                            .pointerInput(stamps) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    if (!stamps) return@awaitEachGesture
+                                    edit = edit?.stamp(player.positionMs)
+                                    pressing.value = true
+                                    // Until the lift's click, if any, is done; or the last line's stamp, which ends the
+                                    // gesture as All stamped turns it off, so TalkBack can stamp again after an Undo.
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Final)
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        pressing.value = false
+                                    }
+                                }
+                            },
                         icon = R.drawable.ic_touch_app,
-                        enabled = ready && !previewing && !current.atEnd,
+                        enabled = stamps,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LyrifyButton(stringResource(R.string.sync_undo), { edit = current.undo() }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_undo, enabled = current.stamps.isNotEmpty())
@@ -661,6 +692,7 @@ private fun EditorLines(
                         .semantics { contentDescription = label }
                         .padding(horizontal = 12.dp, vertical = 13.dp),
                 ) {
+                    // Never wrapped, at any text size: it grows instead.
                     Text(
                         time?.let(::stampText) ?: stringResource(R.string.sync_no_time),
                         style = MaterialTheme.typography.bodyMedium.tabular(),
@@ -669,7 +701,8 @@ private fun EditorLines(
                             time == null -> colors.outline
                             else -> colors.onSurfaceVariant
                         },
-                        modifier = Modifier.width(64.dp),
+                        maxLines = 1,
+                        modifier = Modifier.widthIn(min = 64.dp),
                     )
                     Text(
                         words,
@@ -682,7 +715,8 @@ private fun EditorLines(
                     )
                 }
                 if (on && !previewing) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 88.dp, end = 12.dp, bottom = 8.dp)) {
+                    // On as many rows as they need at large text sizes, Fix text never squeezed off.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 88.dp, end = 12.dp, bottom = 8.dp)) {
                         if (time != null) {
                             NudgeChip(R.string.sync_earlier, R.string.sync_earlier_cd) { onNudge(i, -SyncEdit.NUDGE_MS) }
                             NudgeChip(R.string.sync_later, R.string.sync_later_cd) { onNudge(i, SyncEdit.NUDGE_MS) }

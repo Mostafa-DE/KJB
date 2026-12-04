@@ -56,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.Media3Chapters
 import app.lyrify.books.looksLikeBook
@@ -392,7 +394,9 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val view = rememberCampView()
     val huddle = rememberHuddleState()
     val camp = campAdds(view, huddle?.self)
-    val targets = remember(ui.queues, ui.playlists.playlists, camp) { addTargets(ui.queues, ui.playlists.playlists, camp) }
+    val context = LocalContext.current
+    val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
+    val targets = remember(queues, ui.playlists.playlists, camp) { addTargets(queues, ui.playlists.playlists, camp) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme
@@ -456,7 +460,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 AddTarget.NewQueue -> NewRow(stringResource(R.string.lib_new_queue)) { onTarget(target) }
                 AddTarget.Favourites -> {
                     val favourites = ui.playlists.favouriteSongs
-                    val all = favourites.mapTo(HashSet()) { it.path }.containsAll(paths)
+                    val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
                         title = stringResource(R.string.lib_favourites),
                         sub = pluralStringResource(R.plurals.lib_songs, favourites.size, favourites.size),
@@ -465,7 +469,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                     ) { onTarget(target) }
                 }
                 is AddTarget.ToPlaylist -> {
-                    val all = target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths)
+                    val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
                         title = target.playlist.name,
                         sub = pluralStringResource(R.plurals.lib_songs, target.playlist.songs.size, target.playlist.songs.size),

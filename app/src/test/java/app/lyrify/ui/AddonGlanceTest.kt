@@ -122,12 +122,12 @@ class AddonGlanceTest {
     }
 
     @Test
-    fun `while Android asks to confirm, the page says so, with Cancel`() {
+    fun `while Android asks to confirm, the page says so, with no Cancel, only Android's dialog stops a committed install`() {
         val glance = aiGlance(state(install = InstallState.Installing), waiting = 3)
 
         assertEquals(text(R.string.ai_addon_confirm), glance.line)
         assertEquals(text(R.string.ai_addon_confirm_detail), glance.sheet)
-        assertEquals(AiActionKind.CANCEL_INSTALL, glance.action?.kind)
+        assertEquals(null, glance.action)
     }
 
     @Test
