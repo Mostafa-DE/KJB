@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -271,6 +272,19 @@ class ToneFilesTest {
         assertTrue(heldWhileEncoding.isNotEmpty())
         assertTrue(heldWhileEncoding.all { it })
         assertFalse(song in s.held)
+    }
+
+    @Test
+    fun `a lyrics lookup on the song does not hold a tone save back`() = runBlocking {
+        val s = Setup()
+        val lookup = CompletableDeferred<Unit>()
+        val looking = launch(Dispatchers.Unconfined) { s.locks.exclusive(song) { lookup.await() } }
+        val result = withTimeout(10_000) { s.files.save(request) {} }
+
+        assertTrue(result is SaveResult.Saved)
+        assertTrue(looking.isActive)
+        lookup.complete(Unit)
+        looking.join()
     }
 
     @Test

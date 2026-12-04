@@ -1,5 +1,8 @@
 package app.lyrify.dupes
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -168,6 +171,38 @@ class DuplicatesStoreTest {
         assertEquals(setOf("1,2"), loaded?.notDuplicates)
         assertEquals(emptySet<String>(), loaded?.reviewed)
         assertEquals(listOf(6L), loaded?.pendingTrash?.map { it.id })
+    }
+
+    @Test
+    fun `identical groups an earlier build's 64 MB rule could have got wrong are dropped, and everything else stays`() {
+        val big = 64L * 1024 * 1024
+        fun wav(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.wav", displayName = "$id Lanterns.wav", mimeType = "audio/x-wav")
+        fun flac(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.flac", displayName = "$id Lanterns.flac", mimeType = "audio/flac")
+        val suspect = DuplicateGroup(Confidence.IDENTICAL, listOf(wav(1, big), wav(2, big)))
+        val kept = listOf(
+            DuplicateGroup(Confidence.IDENTICAL, listOf(wav(3, big - 1), wav(4, big - 1))),
+            DuplicateGroup(Confidence.IDENTICAL, listOf(flac(5, big * 2), flac(6, big * 2))),
+            DuplicateGroup(Confidence.SAME_SONG, listOf(wav(7, big), wav(8, big + 9))),
+        )
+        val stored = memory.copy(results = memory.results?.copy(groups = listOf(suspect) + kept), pendingTrash = listOf(wav(2, big)))
+
+        val earlier = JsonObject(Json.parseToJsonElement(DuplicatesJson.encode(stored)).jsonObject - "fullHashes").toString()
+        val loaded = DuplicatesJson.decode(earlier)
+        assertEquals(kept, loaded?.results?.groups)
+        assertEquals(listOf(2L), loaded?.pendingTrash?.map { it.id })
+        assertEquals(memory.notDuplicates, loaded?.notDuplicates)
+        assertEquals(memory.trashed, loaded?.trashed)
+        assertEquals(2, DuplicatesJson.VERSION)
+    }
+
+    @Test
+    fun `a scan this build saved keeps its large identical groups`() {
+        val big = 64L * 1024 * 1024
+        fun wav(id: Long) = file(id, big).copy(path = "/storage/emulated/0/Music/$id Lanterns.wav", displayName = "$id Lanterns.wav", mimeType = "audio/x-wav")
+        val groups = listOf(DuplicateGroup(Confidence.IDENTICAL, listOf(wav(1), wav(2))))
+        val stored = memory.copy(results = memory.results?.copy(groups = groups))
+
+        assertEquals(groups, DuplicatesJson.decode(DuplicatesJson.encode(stored))?.results?.groups)
     }
 
     @Test

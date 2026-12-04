@@ -1,6 +1,7 @@
 package app.lyrify.dupes
 
 import app.lyrify.data.StartedOver
+import app.lyrify.tags.AudioFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
@@ -70,6 +72,7 @@ object DuplicatesJson {
     fun encode(memory: DuplicatesMemory): String {
         val root = buildMap<String, JsonElement> {
             put(VERSION_KEY, JsonPrimitive(VERSION))
+            put(FULL_HASHES_KEY, JsonPrimitive(true))
             memory.results?.let { put(RESULTS_KEY, json.encodeToJsonElement(ScanResults.serializer(), it)) }
             put(NOT_DUPLICATES_KEY, JsonArray(memory.notDuplicates.sorted().map(::JsonPrimitive)))
             put(REVIEWED_KEY, JsonArray(memory.reviewed.sorted().map(::JsonPrimitive)))
@@ -88,7 +91,9 @@ object DuplicatesJson {
         } ?: return null
         val version = (root[VERSION_KEY] as? JsonPrimitive)?.intOrNull ?: 1
         return DuplicatesMemory(
-            results = (root[RESULTS_KEY] as? JsonObject)?.takeIf { version >= VERSION }?.let(::results),
+            results = (root[RESULTS_KEY] as? JsonObject)?.takeIf { version >= VERSION }?.let {
+                results(it, fullHashes = (root[FULL_HASHES_KEY] as? JsonPrimitive)?.booleanOrNull == true)
+            },
             notDuplicates = strings(root[NOT_DUPLICATES_KEY]).mapTo(mutableSetOf(), ::idsOnly),
             reviewed = strings(root[REVIEWED_KEY]).mapTo(mutableSetOf(), ::idsOnly),
             pendingTrash = items(root[PENDING_TRASH_KEY], AudioFile.serializer()),
@@ -96,11 +101,23 @@ object DuplicatesJson {
         )
     }
 
-    /** The results, with the groups this version reads (and that still are groups); null without a scan time. */
-    private fun results(stored: JsonObject): ScanResults? {
+    /**
+     * The results, with the groups this version reads (and that still are groups); null without a scan time. Builds
+     * that did not write [FULL_HASHES_KEY] called files of [OLD_FULL_LIMIT] or more in a format with no audio-only hash
+     * Identical on their first and last bytes alone, so those Identical groups are dropped from what such a build
+     * stored ([fullHashes] false); the next scan finds them again if they are.
+     */
+    private fun results(stored: JsonObject, fullHashes: Boolean): ScanResults? {
         val scannedAt = (stored[SCANNED_AT_KEY] as? JsonPrimitive)?.longOrNull ?: return null
         val scanned = (stored[SCANNED_KEY] as? JsonPrimitive)?.intOrNull ?: 0
-        return ScanResults(scannedAt, scanned, items(stored[GROUPS_KEY], DuplicateGroup.serializer()).filter { it.files.size > 1 })
+        val groups = items(stored[GROUPS_KEY], DuplicateGroup.serializer()).filter { group ->
+            group.files.size > 1 && !(
+                !fullHashes &&
+                    group.confidence == Confidence.IDENTICAL &&
+                    group.files.any { it.size >= OLD_FULL_LIMIT && it.path.substringAfterLast('.', "").lowercase() !in AudioFormat.EXTENSIONS }
+                )
+        }
+        return ScanResults(scannedAt, scanned, groups)
     }
 
     private fun <T> items(element: JsonElement?, serializer: KSerializer<T>): List<T> =
@@ -128,6 +145,8 @@ object DuplicatesJson {
     private const val SCANNED_AT_KEY: String = "scannedAt"
     private const val SCANNED_KEY: String = "scanned"
     private const val GROUPS_KEY: String = "groups"
+    private const val FULL_HASHES_KEY: String = "fullHashes"
+    private const val OLD_FULL_LIMIT: Long = 64L * 1024 * 1024
 }
 
 /**

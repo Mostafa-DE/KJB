@@ -265,8 +265,7 @@ class ToneFiles(
         if (!allows(SharedWrite.TONE_SAVE, request.kind, entry.displayName)) return@withContext SaveResult.Failed(SaveFailure.NOT_SAVED)
         held.hold(request.songPath)
         try {
-            locks.hold(request.songPath)
-            locks.release(request.songPath)
+            locks.awaitWriters(request.songPath)
             if (locks.pinned(request.songPath)) {
                 log("tone not saved: the song waits for its tag write to be settled")
                 return@withContext SaveResult.Failed(SaveFailure.SONG_UNREADABLE)

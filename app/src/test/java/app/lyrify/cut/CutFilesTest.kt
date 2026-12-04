@@ -24,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -149,6 +150,7 @@ class CutFilesTest {
         val scanned = mutableListOf<File>()
         val logs = mutableListOf<String>()
         var onEncode: (Int) -> Unit = {}
+        var onScan: () -> Unit = {}
 
         /** Hears each new file a save makes in a folder (its part file, then its name), just before it is made. */
         var onCreate: (File) -> Unit = {}
@@ -167,7 +169,7 @@ class CutFilesTest {
             newEncoder = { fd, bitRate, codec -> FileEncoder(fd, bitRate, codec, failAt).also { it.onEncode = onEncode; encoders += it } },
             music = music,
             canWrite = { it.isDirectory && it !in refused },
-            scan = { file -> scanned += file; if (scanFails) throw IOException("no scanner") },
+            scan = { file -> onScan(); scanned += file; if (scanFails) throw IOException("no scanner") },
             log = { logs += it },
             io = Dispatchers.Unconfined,
             createFile = { file ->
@@ -443,6 +445,38 @@ class CutFilesTest {
     }
 
     @Test
+    fun `a noted path with a new line in a folder's name is still swept whole`() {
+        val dead = Setup()
+        val odd = File(dead.music, "Harbour\nGlass").apply { mkdirs() }
+        val song = File(odd, "Tin Roof.mp3").apply { writeBytes(dead.songBytes) }
+        val made = CountDownLatch(1)
+        dead.afterCreate = { file ->
+            if (!CutNames.isPart(file.name)) {
+                made.countDown()
+                CountDownLatch(1).await()
+            }
+        }
+        thread(isDaemon = true) { runBlocking { dead.files.save(dead.request().copy(songPath = song.path)) {} } }
+        assertTrue(made.await(10, TimeUnit.SECONDS))
+        assertEquals(listOf(".Tin Roof (cut).m4a.part", "Tin Roof (cut).m4a", "Tin Roof.mp3"), odd.list()?.sorted())
+
+        val restarted = Setup()
+        restarted.files.sweep(song.path)
+        assertEquals(listOf("Tin Roof.mp3"), odd.list()?.toList())
+    }
+
+    @Test
+    fun `a note in the old one-path-a-line form is dropped, and what it names is left alone`() {
+        val s = Setup()
+        val empty = File(s.album, "Paper Lanterns (cut).m4a").apply { createNewFile() }
+        val notes = File(s.work.apply { mkdirs() }, "claims").apply { writeText("${s.album.path}/.Paper Lanterns (cut).m4a.part\n${empty.path}") }
+        s.files.sweep(s.song.path)
+
+        assertTrue(empty.isFile)
+        assertFalse(notes.exists())
+    }
+
+    @Test
     fun `the cutter opened while a save takes its name leaves that save be, and it is saved whole`() {
         for (stopAt in listOf<(File) -> Boolean>({ CutNames.isPart(it.name) }, { !CutNames.isPart(it.name) })) {
             val s = Setup()
@@ -603,6 +637,29 @@ class CutFilesTest {
         assertTrue(heldWhileEncoding.all { it })
         assertFalse(s.song.path in s.held)
         assertTrue(s.locks.tryHold(s.song.path))
+    }
+
+    @Test
+    fun `the song is let go once its audio is read, before the cut is scanned`() = runBlocking {
+        val s = Setup()
+        val heldAtScan = mutableListOf<Boolean>()
+        s.onScan = { heldAtScan += s.song.path in s.held }
+        assertTrue(s.files.save(s.request()) {} is CutResult.Saved)
+        assertEquals(listOf(false), heldAtScan)
+        assertFalse(s.song.path in s.held)
+    }
+
+    @Test
+    fun `a lyrics lookup on the song does not hold a cut back`() = runBlocking {
+        val s = Setup()
+        val lookup = CompletableDeferred<Unit>()
+        val looking = launch(Dispatchers.Unconfined) { s.locks.exclusive(s.song.path) { lookup.await() } }
+        val result = withTimeout(10_000) { s.files.save(s.request()) {} }
+
+        assertEquals(CutResult.Saved(File(s.album, "Paper Lanterns (cut).m4a"), tagged = true), result)
+        assertTrue(looking.isActive)
+        lookup.complete(Unit)
+        looking.join()
     }
 
     @Test
