@@ -171,8 +171,9 @@ class SearchScreenTest {
     @Test
     fun `View all of In lyrics read again for the same words reads as many rows as it showed, so it keeps its length and place`() {
         val results = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("private fun rememberSearchResults(").substringBefore("\n}\n")
-        assertTrue(results.contains("var size = maxOf(LYRICS_PAGE, value?.lyrics?.size ?: 0)"))
-        assertTrue(Regex("""lyrics\.find\(query, searched, shown, from, size\)[\s\S]{0,80}from \+= size\s+size = LYRICS_PAGE""").containsMatchIn(results))
+        // Pages of the store, read on until the hits reach the rows shown (a song gone from the library is no hit).
+        assertTrue(results.contains("val shownRows = value?.lyrics?.size ?: 0"))
+        assertTrue(Regex("""lyrics\.find\(query, searched, shown, from, LYRICS_PAGE\)[^\n]*\s+from \+= LYRICS_PAGE\s+[^\n]*\s+if \(read\.size < shownRows && from < total\) continue\s+value = """).containsMatchIn(results))
     }
 
     @Test

@@ -362,13 +362,13 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
         }
         var read = emptyList<LyricHit>()
         var from = 0
-        // The same words read again (a play counted, the index read again) first read as many rows as were shown, so the
-        // list keeps its length and place.
-        var size = maxOf(LYRICS_PAGE, value?.lyrics?.size ?: 0)
+        // The same words read again (a play counted, the index read again) read on to as many rows as were shown before
+        // they show, so the list keeps its length and place.
+        val shownRows = value?.lyrics?.size ?: 0
         do {
-            read = read + withContext(Dispatchers.Default) { lyrics.find(query, searched, shown, from, size) }
-            from += size
-            size = LYRICS_PAGE
+            read = read + withContext(Dispatchers.Default) { lyrics.find(query, searched, shown, from, LYRICS_PAGE) }
+            from += LYRICS_PAGE
+            if (read.size < shownRows && from < total) continue
             value = value?.copy(lyrics = read, lyricsCount = total)
             // The next page once the list comes within half a page of the rows read (its first item is the header).
             val rows = read.size

@@ -75,10 +75,16 @@ fun TagHistoryPage() {
     val toasts = LocalToasts.current
     val access = rememberNotificationAccess()
     var undoing by remember { mutableStateOf<Long?>(null) }
-    // Read again after each write and Undo; an Undo's button stays off until the list read after it is in.
+    // The count an Undo here ended at: its button stays off until a list read from then on is in.
+    var undone by remember { mutableStateOf<Int?>(null) }
+    // Read again after each write and Undo.
     val rows by produceState<List<HistoryRow>?>(null, finished) {
+        val from = finished
         value = withContext(Dispatchers.IO) { historyRows(TagsGraph.undo(context).memory()) }
-        undoing = null
+        if (undone?.let { from >= it } == true) {
+            undoing = null
+            undone = null
+        }
     }
     PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.edit_history), under, backdrop) { nav.back() } }) { padding ->
         FadeThrough(rows, Modifier.fillMaxSize(), kind = { it == null }) { read ->
@@ -98,7 +104,7 @@ fun TagHistoryPage() {
                             val app = context.applicationContext
                             edits.launch {
                                 val result = undoEdit(app, row.id)
-                                finished++
+                                undone = ++finished
                                 toasts.show(undoneToast(resources, result))
                             }
                         }

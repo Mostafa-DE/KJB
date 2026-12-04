@@ -338,8 +338,9 @@ class EditTagsUiTest {
         val page = history.substringAfter("fun TagHistoryPage(").substringBefore("\n}\n")
         val write = history.substringAfter("internal fun startWrite(").substringBefore("\n}\n")
 
-        assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+undoing = null""").containsMatchIn(page))
-        assertTrue(Regex("""undoEdit\(app, row\.id\)\s+finished\+\+""").containsMatchIn(page))
+        // Only a list read from the Undo's own end on turns its button on again: never a write that ended meanwhile.
+        assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+val from = finished\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+if \(undone\?\.let \{ from >= it \} == true\) \{\s+undoing = null\s+undone = null""").containsMatchIn(page))
+        assertTrue(Regex("""undoEdit\(app, row\.id\)\s+undone = \+\+finished""").containsMatchIn(page))
         assertTrue(Regex("""val result = writeEdit\(app, plans, kind, label\)\s+finished\+\+""").containsMatchIn(write))
         assertTrue(Regex("""undoEdit\(app, entry\)\.also \{ finished\+\+ \}""").containsMatchIn(write))
     }
