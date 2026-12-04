@@ -70,6 +70,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
@@ -720,15 +721,17 @@ class LibrarySmoothnessTest {
     @Test
     fun builtInRowsKeepTheirTwoLinesWhileTheirCountsAreRead() {
         // Council round 3 (Opus P3-2): a built-in row drew its name alone in the middle, then moved it up as its count
-        // arrived; with large words the row grew and pushed the rows under it.
-        val now = System.currentTimeMillis()
-        useLibrary(songs.map { it.copy(addedAt = now) })
+        // arrived; with large words the row grew and pushed the rows under it. Most played over 30 days reads the plays
+        // Insights keep, held here, so the row is measured before its count and again after.
         val activity = compose.activity
-        val names = listOf(R.string.lib_most_played, R.string.lib_recently_played, R.string.lib_recently_added, R.string.lib_not_played).map { activity.getString(it) }
-        // Each row's heights from its first frame until counted: one, whether a frame shows it before its count or not
-        // (the counts can be read before the rows show).
-        val heights = names.associateWith { mutableSetOf<Int>() }
-        compose.mainClock.autoAdvance = false
+        val held = PlayStats::class.java.getDeclaredField("held").apply { isAccessible = true }.get(StatsGraph.stats(activity)) as Mutex
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(songs)
+        val name = activity.getString(R.string.lib_most_played)
+        fun row() = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
+            .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(listPeriods = it.library.listPeriods + (SongList.MOST_PLAYED to ListPeriod.DAYS_30))) }) }
+        runBlocking { held.lock() }
         try {
             compose.setContent {
                 Shell(remember { mutableStateOf(LedgerState()) }) {
@@ -736,27 +739,38 @@ class LibrarySmoothnessTest {
                     CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) { PlaylistsPage() }
                 }
             }
-            val until = System.currentTimeMillis() + 10_000
-            while (System.currentTimeMillis() < until) {
-                compose.mainClock.advanceTimeByFrame()
-                val counted = names.map { name ->
-                    val row = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
-                        .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }
-                    row?.let { heights.getValue(name) += it.size.height }
-                    row != null && row.config[SemanticsProperties.ContentDescription].first() != name
-                }
-                if (counted.all { it }) break
-                Thread.sleep(10)
+            compose.waitUntil(10_000) { row() != null }
+            // Its height read now: a node's size is read from the row as it is at the time.
+            val unread = row()!!.let { node ->
+                assertEquals(name, node.config[SemanticsProperties.ContentDescription].first())
+                node.size.height
             }
-            names.forEach { name -> assertEquals(name, 1, heights.getValue(name).size) }
+            held.unlock()
+            compose.waitUntil(10_000) { row()?.config?.get(SemanticsProperties.ContentDescription)?.first() != name }
+            assertEquals(unread, row()!!.size.height)
         } finally {
-            compose.mainClock.autoAdvance = true
+            if (held.isLocked) held.unlock()
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
         }
     }
 
     @Test
     fun aSlideThatLandsOnTheLetterStripStaysTheStripsEvenLeaningSideways() {
         // Council round 3 (Grok P3): a slide on the strip more sideways than upright turned Library's tab.
+        slideLeaningSidewaysOnTheIndex(lettered = true)
+    }
+
+    @Test
+    fun aSlideThatLandsOnTheListHandleStaysTheHandlesEvenLeaningSideways() {
+        // Grok's review of round 3: the handle, a list's index by date, year, plays or length, still let the tab take it.
+        slideLeaningSidewaysOnTheIndex(lettered = false)
+    }
+
+    /**
+     * Two tab pages, the first a long list with the letter strip ([lettered]) or the handle: a drag of the list wakes it,
+     * then a finger lands on it and slides down and well to the side. The list moves; the tab stays.
+     */
+    private fun slideLeaningSidewaysOnTheIndex(lettered: Boolean) {
         val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up row $it" } }
         val state = LazyListState()
         var tabs: TabPager<String>? = null
@@ -765,7 +779,7 @@ class LibrarySmoothnessTest {
                 val pager = rememberTabPager(listOf("one", "two"), 0) {}.also { tabs = it }
                 TabPages(pager, Modifier.fillMaxSize()) { tab ->
                     val list = if (tab == "one") state else rememberLazyListState()
-                    val index = remember { listIndex(names) { IndexKey.Name(it) } }
+                    val index = remember { listIndex(names) { if (lettered) IndexKey.Name(it) else null } }
                     IndexedList(index, list, PaddingValues()) {
                         LazyColumn(Modifier.fillMaxSize(), state = list) {
                             items(names, key = { it }) { name -> Text(name, Modifier.height(64.dp)) }
@@ -777,12 +791,12 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         try {
-            // A drag of the list wakes the strip.
             compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.6f, durationMillis = 200) }
             compose.mainClock.advanceTimeBy(100)
             val before = state.firstVisibleItemIndex
+            val handle = if (lettered) null else compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.index_handle)).onFirst().getBoundsInRoot()
             compose.onRoot().performTouchInput {
-                down(Offset(right - 20f, centerY))
+                down(handle?.let { Offset(((it.left + it.right) / 2).toPx(), ((it.top + it.bottom) / 2).toPx()) } ?: Offset(right - 20f, centerY))
                 repeat(8) { moveBy(Offset(-30f, 12f)) }
                 up()
             }

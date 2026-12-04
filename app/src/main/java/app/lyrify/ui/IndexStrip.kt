@@ -608,6 +608,12 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     val jumps = remember(strip) { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(jumps) { for (item in jumps) strip.scrollTo(item) }
     val thumbAt = remember { Kept<LayoutCoordinates?>(null) }
+    // As the strip's: Library's tab pages leave a finger landing on it to it while it shows (Grok's review of round 3).
+    val rows = LocalSidewaysRows.current
+    DisposableEffect(rows, strip, drawn) {
+        if (drawn) thumbAt.value?.takeIf { it.isAttached }?.let { rows?.set(strip, it.boundsInWindow()) }
+        onDispose { rows?.remove(strip) }
+    }
     BoxWithConstraints(modifier) {
         val travel = (maxHeight - HANDLE_TOUCH_HEIGHT).coerceAtLeast(0.dp)
         val travelPx = with(LocalDensity.current) { travel.toPx() }
@@ -618,7 +624,10 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
                 .offset { IntOffset(0, (travelPx * fraction).roundToInt()) }
                 .size(HANDLE_TOUCH_WIDTH, HANDLE_TOUCH_HEIGHT)
                 .graphicsLayer { this.alpha = alpha.value }
-                .onGloballyPositioned { thumbAt.value = it }
+                .onGloballyPositioned {
+                    thumbAt.value = it
+                    if (drawn) rows?.set(strip, it.boundsInWindow())
+                }
                 .then(
                     if (!drawn) {
                         Modifier
