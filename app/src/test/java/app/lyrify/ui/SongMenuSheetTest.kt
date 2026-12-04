@@ -141,7 +141,7 @@ class SongMenuSheetTest {
         val ledger = mutableStateOf(withStatus(LyricsStatus.SYNCED))
         val sheets = SongSheets(OpenSheet.Lyrics(bell.ref))
         compose.setContent {
-            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, queues = emptyList(), ledgerState = ledger)) }
+            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, ledgerState = ledger)) }
         }
         LyricsStatus.entries.forEach { each ->
             compose.runOnIdle { ledger.value = withStatus(each) }
