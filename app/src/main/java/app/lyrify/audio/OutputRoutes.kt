@@ -123,13 +123,13 @@ fun musicOutput(routed: List<OutputDevice>, connected: () -> List<OutputDevice>)
 
 /**
  * [musicOutput] as the phone reports it now: on Android 13 and later where it routes music (getAudioDevicesForAttributes);
- * on 12 where the media playing plays ([mediaOutputs]).
+ * on 12 where the media playing plays ([mediaOutputs]), only while KJB is [playing]: the phone lists paused players too.
  */
-fun readOutput(audio: AudioManager): OutputKey {
+fun readOutput(audio: AudioManager, playing: Boolean): OutputKey {
     val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     val routed = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> audio.getAudioDevicesForAttributes(music).map { it.toOutputDevice() }
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && playing -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })
         else -> emptyList()
     }
     return musicOutput(routed) { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } }
@@ -220,7 +220,7 @@ class OutputRoutesPart : ServicePart {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         scope.launch {
-            followOutputs(events, routes, { readOutput(audio) }, live) { output ->
+            followOutputs(events, routes, { readOutput(audio, service.playbackEngine.isPlaying) }, live) { output ->
                 Toast.makeText(context, context.getString(R.string.eq_switched, outputLabel(output) { context.getString(it) }), Toast.LENGTH_SHORT).show()
             }
         }

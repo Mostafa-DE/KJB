@@ -5,7 +5,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.ai.AudioTooLongException
 import app.lyrify.ai.MixDecoder
 import app.lyrify.ai.MixSource
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrites
+import app.lyrify.tags.HeldPaths
 import app.lyrify.tags.TagLibFile
 import app.lyrify.tones.AacToneEncoder
 import app.lyrify.tones.FadeCurve
@@ -83,6 +85,8 @@ class CutDeviceTest {
         scan = {},
         log = {},
         io = Dispatchers.IO,
+        held = HeldPaths(),
+        locks = PathLocks(),
     )
 
     private fun request(quality: CutQuality, encoder: String?) = CutRequest(

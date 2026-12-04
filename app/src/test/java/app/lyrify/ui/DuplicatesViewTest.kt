@@ -146,10 +146,11 @@ class DuplicatesViewTest {
 
         override suspend fun loaded() = Unit
 
-        override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory) {
+        override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory): Boolean {
             // Stored on disk: a suspension, during which the screen may go.
             yield()
             memory = change(memory)
+            return true
         }
 
         override fun changed(ids: Set<Long>) = Unit

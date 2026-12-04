@@ -136,7 +136,7 @@ class Duplicates(
 
             override suspend fun loaded() = loading.join()
 
-            override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory) = commit { memory ->
+            override suspend fun commit(moved: Set<Long>, change: (TrashMemory) -> TrashMemory): Boolean = commit { memory ->
                 val kept = change(TrashMemory(memory.pendingTrash, memory.trashed))
                 without(memory, moved).copy(pendingTrash = kept.pending, trashed = kept.trashed)
             }
@@ -229,7 +229,9 @@ class Duplicates(
      * "Move to trash" in [group]'s sheet with the files [ids] checked: KJB's own dialog asks first ([TrashStep.Confirm]).
      * Any files of the group, the suggested keep too (it is only a hint), but never every copy left, so one always stays.
      * What an earlier request left waiting is settled first ([SongTrash.settleLeftover]): a copy the phone did move is
-     * gone, and the checked ones are weighed against the copies really left. The answer says what happened.
+     * gone, and the checked ones are weighed against the copies really left. The scan's copies left unchecked are
+     * checked against MediaStore before the phone is asked ([TrashStep.Confirm.keep]): one deleted by another app since
+     * keeps nothing. The answer says what happened.
      */
     suspend fun askTrash(group: DuplicateGroup, ids: Set<Long>): TrashAsk {
         if (ids.isEmpty()) return TrashAsk.NONE_CHECKED
@@ -244,7 +246,7 @@ class Duplicates(
         return when {
             files.size != ids.size || shown.key in now.stale -> TrashAsk.CHANGED
             files.size >= shown.files.size -> TrashAsk.KEEP_ONE
-            trash.ask(files) -> TrashAsk.ASKED
+            trash.ask(files, keep = shown.files.filter { it.id !in ids }) -> TrashAsk.ASKED
             else -> TrashAsk.NONE_CHECKED
         }
     }
@@ -308,10 +310,10 @@ class Duplicates(
         }
     }
 
-    /** Changes the memory now and stores it before returning. */
-    private suspend fun commit(change: (DuplicatesMemory) -> DuplicatesMemory) {
+    /** Changes the memory now and stores it before returning; false when it could not be stored. */
+    private suspend fun commit(change: (DuplicatesMemory) -> DuplicatesMemory): Boolean {
         _state.update { it.copy(memory = change(it.memory)) }
-        persist()
+        return persist()
     }
 
     /** Changes the memory now and stores it in the background. */
@@ -320,9 +322,7 @@ class Duplicates(
         scope.launch(io) { persist() }
     }
 
-    private suspend fun persist() {
-        withContext(io) { saving.withLock { store.save(state.value.memory) } }
-    }
+    private suspend fun persist(): Boolean = withContext(io) { saving.withLock { store.save(state.value.memory) } }
 
     /** [memory] without the files with the MediaStore ids [moved]; a group opened before is still reviewed with fewer files. */
     private fun without(memory: DuplicatesMemory, moved: Set<Long>): DuplicatesMemory {
