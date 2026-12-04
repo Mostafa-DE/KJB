@@ -103,13 +103,14 @@ class ReceivedCardTest {
                 Column {
                     // Found: the library has the copy (CardMatcher's saved map), Play plays it.
                     HaveChip(Match.Found(app.lyrify.library.song("Music/Rips/Paper Lantern.mp3")), had = true)
-                    // Before the library lists it: the same words, and Play to come, not the words again.
+                    // The library no longer lists it (deleted since): as any card, Not in your library (council).
                     HaveChip(Match.Missing, file = had.stage to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(had), onPlay = {})
                 }
             }
         }
-        assertEquals(2, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
         compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).assertIsNotEnabled()
     }

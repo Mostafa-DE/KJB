@@ -223,7 +223,8 @@ class HuddlePush(
                 notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
             }
             message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
-            message is Message.CampSignal && message.type == CampSignalType.WANT -> {
+            // A need it (u6) names its file: it answers a card on request, never an ask (council).
+            message is Message.CampSignal && message.type == CampSignalType.WANT && message.fileId == null -> {
                 val song = message.song ?: return
                 if (asks().any { it.friendId == friend.id && it.fileId == null && it.song == song }) notices.show(PushNotice.SongAsked(friend.id, friend.shownName, song, copy = true))
             }

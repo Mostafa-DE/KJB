@@ -320,8 +320,11 @@ data class Want(val friendId: String, val song: CardSong, val at: Long, val notH
 /** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
 
-/** How a Camp's Save went (fx14, u6): saved, the same audio here already, another version here (asked first), or not saved. */
-enum class KeepAnswer { SAVED, HAD, OTHER_COPY, NOT_SAVED }
+/**
+ * How a Camp's Save went (fx14, u6): saved, the same audio here already, another version here (asked first), not saved, or
+ * not saved as the library cannot be read now.
+ */
+enum class KeepAnswer { SAVED, HAD, OTHER_COPY, NOT_SAVED, NOT_READ }
 
 /** How a background job's run went: done, to be tried again, or over for good. */
 enum class FileStep { DONE, RETRY, FAILED }
@@ -1675,7 +1678,7 @@ class SongFiles(
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
         // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
-        if (phone.songs() == null) return KeepAnswer.NOT_SAVED
+        if (phone.songs() == null) return KeepAnswer.NOT_READ
         val copy = alreadyHere(entry.song, entry.file)
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED

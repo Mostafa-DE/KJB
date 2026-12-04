@@ -2501,7 +2501,7 @@ class SongFilesTest {
                 delay(300)
 
                 receiver.phone.unreadable = true
-                assertEquals(KeepAnswer.NOT_SAVED, files.keep(file.fileId))
+                assertEquals("said, not a silent close (Grok review)", KeepAnswer.NOT_READ, files.keep(file.fileId))
                 assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
                 receiver.phone.unreadable = false
                 assertEquals(KeepAnswer.OTHER_COPY, files.keep(file.fileId))
