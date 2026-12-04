@@ -3133,8 +3133,9 @@ class SongFilesTest {
             assertFalse(entry.had)
             assertTrue(File(entry.saved!!).isFile)
         }
-        // In the app that Wi-Fi only job is queued after the ack's job while it runs, never dropped (council).
-        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").contains("ExistingWorkPolicy.APPEND_OR_REPLACE"))
+        // In the app that Wi-Fi only job is queued after the ack's job while it runs, never dropped, and only once; never a
+        // Wi-Fi only job's follower on any network (council, Grok review).
+        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").let { it.contains("wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE") && it.contains("!it.state.isFinished && it.constraints.requiredNetworkType == network") })
     }
 
     @Test
@@ -3232,6 +3233,71 @@ class SongFilesTest {
         assertEquals(card.file!!.token, files.incoming.value.getValue(fileId).file.token)
         assertEquals(FileStep.DONE, files.receive(fileId))
         assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
+    fun `a send that finds the file ended while a waiting card cannot go keeps it for the upload, and the next send is granted the new file (Grok review)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper, robbet))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(91).nextBytes(200_000))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Kept for its upload"))
+        server.grantsLeft = 0
+        sender.friends.delivers = false
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id)))
+        sender.friends.delivers = true
+        server.grantsLeft = Int.MAX_VALUE
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(robbet.id)))
+        assertEquals(2, server.calls.count { it == "create" })
+    }
+
+    @Test
+    fun `a send that hears Gone while the upload hands the same waiting card on sends that card once (Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val sender = Side("sender", server, listOf(wren, juniper))
+                val files = sender.files(scope)
+                val song = sender.song(Random(92).nextBytes(200_000))
+                assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Just once"))
+                val ended = server.files.keys.single()
+                server.expire()
+                // A send of the same song while the upload hands Wren's card on.
+                var racing: Deferred<SendAnswer>? = null
+                sender.friends.onSend = {
+                    val send = racing ?: scope.async { files.send(song, listOf(juniper.id)) }.also { racing = it }
+                    runBlocking { withTimeoutOrNull(1_000) { send.join() } }
+                }
+                assertEquals(FileStep.FAILED, files.upload(ended))
+                assertEquals(SendAnswer.SENT, racing!!.await())
+                sender.friends.onSend = {}
+                assertEquals(listOf("Just once"), sender.friends.cards.filter { it.first == wren.id }.map { it.second.note })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a row taken again for a newer ask gives back the token it held, so the server can let the file go (Grok review)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(93).nextBytes(90_000), backgroundScope)
+        server.files.getValue(fileId).tokens += "t-wren2"
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 1_000, card))
+        receiver.phone.room = false
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(fileId).stage)
+
+        now = 2_000
+        assertTrue(files.getCopy(juniper.id, card.songs.single()))
+        files.received(juniper, Message.Share("m2", 2_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertEquals("t-wren2", files.incoming.value.getValue(fileId).file.token)
+        assertEquals(setOf(card.file!!.token), server.files.getValue(fileId).acked)
     }
 
     @Test
