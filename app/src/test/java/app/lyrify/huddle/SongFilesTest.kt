@@ -1333,8 +1333,9 @@ class SongFilesTest {
             val server = FakeFiles { 1_000L }
             val (same, other) = campFiles(server, scope, 52, 53)
             val receiver = Side("receiver", server, listOf(juniper))
-            // This phone's own copy of the first song, the same audio, and so another version of the second (u6).
-            val own = receiver.song(Random(52).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99), at = "Music/Rips/Paper Lantern.mp3")
+            // This phone's own copy of the first song, the same audio under its own tags, and so another version of the second (u6).
+            val theirs = Random(52).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+            val own = receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Paper Lantern.mp3")
             receiver.phone.library += own
             val files = receiver.files(scope, windowRecords = 8)
             for (file in listOf(same, other)) {
@@ -1351,8 +1352,12 @@ class SongFilesTest {
             assertTrue(had.had)
             assertFalse(had.temporary)
             assertTrue("nothing saved", receiver.phone.saves.isEmpty())
-            assertFalse("the temporary file goes", File(temporaryPath).exists())
-            assertEquals("the Camp plays this phone's copy", SongRef(own.path), files.playable(same.hash))
+            // Changed on purpose (council P1): theirs stays till the Camp ends, as it may still read it at kjbfile://.
+            assertTrue("their file stays for the Camp", File(temporaryPath).exists())
+            assertEquals("a Save acts on this phone's copy", SongRef(own.path), files.playable(same.hash))
+            val first = ByteArray(1_000)
+            assertEquals(first.size, files.source(same.fileId)!!.read(0, first, 0, first.size))
+            assertArrayEquals("the Camp reads theirs, never this phone's file", theirs.copyOf(first.size), first)
 
             assertEquals(KeepAnswer.OTHER_COPY, files.keep(other.fileId))
             assertTrue("still the temporary copy", files.incoming.value.getValue(other.fileId).temporary)
@@ -1361,6 +1366,47 @@ class SongFilesTest {
             assertEquals(KeepAnswer.SAVED, files.keep(other.fileId, other = true))
             assertEquals(1, receiver.phone.saves.size)
             assertFalse(files.incoming.value.getValue(other.fileId).temporary)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song kept whose audio is here under other tags plays theirs to its end and after a seek, till the Camp ends (council P1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 90)
+                val theirs = Random(90).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
+                val receiver = Side("receiver", server, listOf(juniper))
+                // The same audio under this phone's own tags: a file of another length.
+                val own = receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Track 07.mp3")
+                receiver.phone.library += own
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                files.fetch(file, CampFetch.KEEP)
+                while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
+                assertTrue("nothing saved", receiver.phone.saves.isEmpty())
+                assertEquals(own.path, files.incoming.value.getValue(file.fileId).saved)
+
+                // The Camp plays on at kjbfile://, opened again for each seek: theirs to its end, and from the middle.
+                val source = files.source(file.fileId)!!
+                assertEquals(file.size, source.size)
+                val read = ByteArray(theirs.size)
+                var at = 0
+                while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at)).also { assertTrue(it > 0) }
+                assertArrayEquals(theirs, read)
+                val middle = ByteArray(1_000)
+                val from = Messages.FILE_PART_BYTES.toInt() + 7
+                val got = files.source(file.fileId)!!.read(from.toLong(), middle, 0, middle.size)
+                assertArrayEquals(theirs.copyOfRange(from, from + got), middle.copyOf(got))
+
+                files.ended()
+                while (File(receiver.root, "camp").list().orEmpty().isNotEmpty()) delay(10)
+                assertEquals("this phone's copy once the Camp is over", FileStage.SAVED, files.incoming.value.getValue(file.fileId).stage)
+                assertEquals(own.path, files.incoming.value.getValue(file.fileId).saved)
+            }
         } finally {
             scope.cancel()
         }
@@ -2691,7 +2737,10 @@ class SongFilesTest {
 
         fun hashOf(bytes: ByteArray): String = "test:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let(::hashOf)
+        /** [bytes]' audio: a made-up tag block ("TAG|...|") before it left out, as KJB's hash leaves out tags. */
+        private fun audioOf(bytes: ByteArray): ByteArray = if (bytes.size > 4 && String(bytes, 0, 4) == "TAG|") bytes.copyOfRange((4 until bytes.size).first { bytes[it] == '|'.code.toByte() } + 1, bytes.size) else bytes
+
+        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
 
         override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails || !access) return null
@@ -2732,7 +2781,7 @@ class SongFilesTest {
 
         override suspend fun sameAudio(paths: List<String>, hash: String): String? = paths.firstOrNull { path ->
             hashed += path
-            File(path).takeIf { it.isFile }?.readBytes()?.let(::hashOf) == hash
+            File(path).takeIf { it.isFile }?.readBytes()?.let { hashOf(audioOf(it)) } == hash
         }
 
         override suspend fun song(ref: SongRef): Song? = library.firstOrNull { it.ref == ref }

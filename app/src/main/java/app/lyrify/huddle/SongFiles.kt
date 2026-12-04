@@ -1282,7 +1282,17 @@ class SongFiles(
                 // The same audio landed meanwhile (a friend's copy of it saved first, u6): nothing saved, as [received] does.
                 // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
                 // must not write LRCLIB's first (Grok review).
-                had ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
+                had?.also {
+                    // A Camp's (council P1): it may still read theirs at kjbfile://, so theirs stays as its temporary copy, read
+                    // there ([source]) till the Camp ends, never this phone's file at their offsets.
+                    if (now.file.campId != null) withContext(Dispatchers.IO) {
+                        try {
+                            Files.move(part.toPath(), File(temporaryDir.apply { mkdirs() }, part.name).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        } catch (e: IOException) {
+                            log("song file: theirs not kept for the Camp (${e.javaClass.simpleName})")
+                        }
+                    }
+                } ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
                     ?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: run {
                 // Tried again while All files access is not given; else only so often (c5): then failed, or no room on a full disk.
@@ -1297,10 +1307,10 @@ class SongFiles(
             // The token stays till its ack went: the next run sends it again.
             val acked = entry.file.token?.let { server.ackFile(entry.fileId, it) } ?: true
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
-            // a temporary copy goes back to it (Grok review).
+            // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save.
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { temporary }, had = had != null, temporary = temporary) else it }) }
-                ?: return FileStep.RETRY.also { if (temporary) withContext(Dispatchers.IO) { File(saved).renameTo(part) } }
+                ?: return FileStep.RETRY.also { if (temporary || had != null) withContext(Dispatchers.IO) { File(temporaryDir, part.name).renameTo(part) } }
             acked to saved.takeUnless { temporary || now.lyrics != null || had != null }
         }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
@@ -1605,7 +1615,8 @@ class SongFiles(
      * Save on the Camp song [fileId]'s temporary copy (fx14): kept as Keep would have, into the kjb folder, at once when it
      * is here, else when its download lands ([finish]). Not saved when it is no temporary copy, or could not be saved. One
      * here takes its lyrics along as [finish] does (4.3); one without goes to the usual lookup off Save's wait, as it may take
-     * a while. With the same audio on this phone already nothing is saved, and the Camp plays this phone's copy; with another
+     * a while. With the same audio on this phone already nothing is saved: Save acts on this phone's copy, while the Camp
+     * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6).
      */
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
@@ -1629,9 +1640,10 @@ class SongFiles(
         if (!here || copy?.path != null) {
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(temporary = false, saved = saved, lyrics = it.lyrics.takeUnless { here }, had = here, yes = it.yes || other) else it }) } ?: return KeepAnswer.NOT_SAVED
         }
-        if (here) {
+        // The same audio here: the temporary copy stays till the Camp ends, as it may still read it ([source], council P1).
+        if (here && copy?.path == null) {
             withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
-            if (entry.lyrics == null && copy?.path == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
+            if (entry.lyrics == null) saved?.let { scope.launch { phone.lyrics(it, entry.song, null) } }
         }
         if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
     }
@@ -1665,7 +1677,8 @@ class SongFiles(
         arrivals[fileId]?.let { return it }
         val entry = _incoming.value[fileId] ?: return null
         return when (entry.stage) {
-            FileStage.SAVED -> entry.saved?.let { Arrival(File(it), entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file.
+            FileStage.SAVED -> (File(temporaryDir, "$fileId.${entry.file.ext}").takeIf { it.isFile } ?: entry.saved?.let(::File))?.let { Arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
             else -> null
         }
