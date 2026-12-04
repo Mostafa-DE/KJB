@@ -1210,8 +1210,9 @@ class SongFiles(
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
                 val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
                 if (!server.ackFile(fileId, token)) return FileStep.RETRY
-                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(file = it.file.copy(token = null)) else it }) }
-                return FileStep.DONE
+                // Asked for again meanwhile (a had copy gone, Grok review): its new token kept, and fetched by this job, which goes on.
+                val now = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+                return if (now?.incoming?.firstOrNull { it.fileId == fileId }?.stage in UNDER_WAY) receive(fileId, progress) else FileStep.DONE
             }
             // Not to be had, or left on the server till Download ([download]).
             FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY -> return FileStep.FAILED

@@ -748,6 +748,8 @@ class HuddleScreenTest {
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("private fun ReceivedSheet(").substringBefore("return\n    }\n    LyrifySheet(")
         assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
+        assertTrue(sheet.contains("had = arriving?.had == true,"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
         // Changed on purpose (fx13): its Get <name>'s copy is the friend's song's one button, whose steps it shows.
         assertTrue(sheet.contains("answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth())"))

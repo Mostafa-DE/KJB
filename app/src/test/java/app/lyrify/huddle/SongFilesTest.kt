@@ -3057,6 +3057,43 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a had song asked for again while its late ack is under way keeps the new grant's token and is fetched in that same job (Grok review)`() = runTest(timeout = 30.seconds) {
+        val bytes = Random(83).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        server.files.getValue(fileId).tokens += setOf("t-rook", "t-wren2")
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val own = receiver.song(bytes, at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.library += own
+        val files = receiver.files(backgroundScope)
+        // Its ack got no answer: a job acks it later.
+        server.acksLeft = 0
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertTrue(files.incoming.value.getValue(fileId).had)
+        server.acksLeft = Int.MAX_VALUE
+
+        now += 60_000
+        receiver.phone.library.clear()
+        assertTrue(File(own.path).delete())
+        assertTrue(files.getCopy(juniper.id, card.songs.single()))
+        // Their phone grants the same file again, a new token, while that job's ack goes; the job keeps running (KEEP).
+        var regranted = false
+        server.beforeAck = {
+            if (!regranted) {
+                regranted = true
+                files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file!!.copy(token = "t-wren2"))))
+            }
+        }
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertTrue(regranted)
+        val entry = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, entry.stage)
+        assertFalse(entry.had)
+        assertTrue(File(entry.saved!!).isFile)
+    }
+
+    @Test
     fun `a card whose file comes on request is answered for that file alone, have it, need it at once, or as Get it or No thanks is tapped`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val receiver = Side("receiver", server, listOf(juniper))
