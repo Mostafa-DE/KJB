@@ -103,6 +103,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
@@ -356,7 +358,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
                 // screen shown then.
                 if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) {
                     withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator?.takeIf { view !in it.state.views } }.first { it != null } }
-                        ?.replaceTop(Page.Album(view.key), Page.Album(moved))
+                        ?.rename(Page.Album(view.key), Page.Album(moved))
                 }
             }
         }
@@ -685,22 +687,23 @@ internal fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: Cover
 
     // A cover chosen: shown at once, and kept for a turn of the phone and the process's end.
     suspend fun use(picture: TagPicture) {
+        unreadDrafts -= token
         onCover(CoverEdit.Replace(picture))
         keepDraft(drafts, token, picture)
     }
     // After the process ended, the cover chosen comes back from its draft, read off the main thread; one gone or no
     // picture any more is lost, and the editor says so.
     LaunchedEffect(token) {
-        if (unreadDrafts.remove(token)) {
-            val data = withContext(Dispatchers.IO) { readDraft(File(drafts, token))?.takeIf { AndroidImageCodec.size(it) != null } }
-            when {
-                // A cover picked meanwhile wins.
-                token in coverDrafts -> Unit
-                data == null -> lostCovers += token
-                else -> TagPicture(data, "", FRONT_COVER, "image/jpeg").let {
-                    coverDrafts[token] = it
-                    onCover(CoverEdit.Replace(it))
-                }
+        if (token !in unreadDrafts) return@LaunchedEffect
+        val data = withContext(Dispatchers.IO) { readDraft(File(drafts, token))?.takeIf { AndroidImageCodec.size(it) != null } }
+        // A cover chosen or removed meanwhile wins.
+        if (!unreadDrafts.remove(token)) return@LaunchedEffect
+        if (data == null) {
+            lostCovers += token
+        } else {
+            TagPicture(data, "", FRONT_COVER, "image/jpeg").let {
+                coverDrafts[token] = it
+                onCover(CoverEdit.Replace(it))
             }
         }
     }
@@ -733,7 +736,10 @@ internal fun CoverEditor(songs: List<Song>, opus: Map<String, Int>, cover: Cover
             LyrifyButton(stringResource(R.string.edit_cover_library), onClick = { browsing = true }, kind = ButtonKind.GHOST, icon = R.drawable.ic_library_music, enabled = changeable, compact = true)
             LyrifyButton(
                 stringResource(R.string.edit_cover_remove),
-                onClick = { onCover(CoverEdit.Remove) },
+                onClick = {
+                    unreadDrafts -= token
+                    onCover(CoverEdit.Remove)
+                },
                 kind = ButtonKind.GHOST,
                 icon = R.drawable.ic_hide_image,
                 compact = true,
@@ -1002,16 +1008,20 @@ internal suspend fun keepDraft(dir: File, token: String, picture: TagPicture) {
     coverDrafts[token] = picture
     lostCovers -= token
     val kept = coverDrafts.keys.toSet()
-    withContext(NonCancellable + Dispatchers.IO) {
-        try {
-            dir.mkdirs()
-            // Whole under another name first: a write the process's end cuts short is never read as the draft.
-            val part = File(dir, token + PART)
-            part.writeBytes(picture.data)
-            if (!part.renameTo(File(dir, token))) part.delete()
-            dir.listFiles()?.filter { it.name.removeSuffix(PART) !in kept }?.forEach(File::delete)
-        } catch (_: IOException) {
-            // safe: it still comes back across a turn of the phone, from memory
+    withContext(NonCancellable) {
+        draftFiles.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    dir.mkdirs()
+                    // Whole under another name first: a write the process's end cuts short is never read as the draft.
+                    val part = File(dir, token + PART)
+                    part.writeBytes(picture.data)
+                    if (!part.renameTo(File(dir, token))) part.delete()
+                    dir.listFiles()?.filter { it.name.removeSuffix(PART) !in kept }?.forEach(File::delete)
+                } catch (_: IOException) {
+                    // safe: it still comes back across a turn of the phone, from memory
+                }
+            }
         }
     }
 }
@@ -1021,11 +1031,14 @@ internal fun dropDraft(dir: File, token: String) {
     coverDrafts.remove(token)
     unreadDrafts -= token
     lostCovers -= token
-    edits.launch(Dispatchers.IO) { File(dir, token).delete() }
+    edits.launch { draftFiles.withLock { withContext(Dispatchers.IO) { File(dir, token).delete() } } }
 }
 
+/** The drafts' writes and deletes, one at a time in the order the editors asked (taken on the main thread). */
+private val draftFiles = Mutex()
+
 private fun readDraft(file: File): ByteArray? = try {
-    file.takeIf(File::isFile)?.readBytes()
+    file.takeIf(File::exists)?.readBytes()
 } catch (_: IOException) {
     null
 }

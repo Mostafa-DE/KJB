@@ -84,6 +84,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -103,6 +104,7 @@ import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 
 /**
  * Edit tags: its fields with the keyboard up (the trace of 4.2's "the keyboard pushes the content up and down"), Reset
@@ -490,6 +492,31 @@ class EditTagsUiTest {
         waitFor { navNow.state.pages.lastOrNull() == Page.Artist("Kit Callaway") }
     }
 
+    /** Grok review of round 3: an album renamed while History was open left the page under it on the old name. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `an album renamed while History is open takes its page to the new name under History`() {
+        val ember = written("Ember Road", 66, album = "Harbour Glas")
+        val ash = written("Ash Line", 67, album = "Harbour Glas")
+        val salt = song("Music/Harbour Glass/07 Salt Map.mp3", artist = "Kit Calloway", album = "Harbour Glass", id = 48)
+        val key = albumKey(ember)!!
+        open(emptyList(), library = listOf(ember, ash, salt), view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        field(0).performTextReplacement("Harbour Glass")
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)).fetchSemanticsNodes().isNotEmpty() }
+        synchronized(TagsGraph) {
+            change()
+            // History while it says Saving: no question.
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+            waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        }
+        waitForToast(compose.activity.getString(R.string.edit_album_saved))
+
+        waitFor { navNow.state.stacks[DockTab.LIBRARY]?.lastOrNull()?.page == Page.Album(albumKey(salt)!!) }
+        compose.runOnUiThread { navNow.back() }
+        assertEquals(Page.Album(albumKey(salt)!!), navNow.state.pages.lastOrNull())
+    }
+
     /** Council u7 r3 (Opus P2-1): History from an editor closed the editor first, so Back went to Tools. */
     @Test(timeout = TIMEOUT_MS)
     fun `History opened from an editor goes back to the editor, over the page it was on`() {
@@ -658,6 +685,47 @@ class EditTagsUiTest {
 
         waitFor { compose.onAllNodesWithText("The cover you picked was lost. Pick it again.").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(CoverEdit.Keep, cover)
+    }
+
+    /** Grok review of round 3: a Remove tapped while the draft was read lost to the draft. */
+    @Test(timeout = TIMEOUT_MS)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `a cover choice made while the draft is read wins over the draft`() {
+        val picture = TagPicture(jpeg(), "", FRONT_COVER, "image/jpeg")
+        val saved = with(coverSaver("editor-slow")) { saverScope.save(CoverEdit.Replace(picture)) }!!
+        coverDrafts.clear()
+        drafts.mkdirs()
+        // A pipe: reading the draft waits until the test writes it.
+        val pipe = File(drafts, "editor-slow")
+        assertEquals(0, ProcessBuilder("mkfifo", pipe.path).start().waitFor())
+        var cover by mutableStateOf(coverSaver("editor-slow").restore(saved)!!)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                CoverEditor(listOf(lantern), emptyMap(), cover, { cover = it }, "Harbour Glass", "Kit Calloway", token = "editor-slow", drafts = drafts)
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_cover_remove)).performClick()
+        // Read-write never waits for a reader, and the picture fits in the pipe.
+        RandomAccessFile(pipe, "rw").use { it.write(picture.data) }
+        waitFor { "editor-slow" !in unreadDrafts }
+
+        assertEquals(CoverEdit.Remove, cover)
+    }
+
+    /** Grok review of round 3: a draft write still running when its editor ended put the file back after it was deleted. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a draft dropped while it is still being written is gone once both end`() {
+        val picture = TagPicture(ByteArray(8 shl 20) { 4 }, "", FRONT_COVER, "image/jpeg")
+
+        edits.launch { keepDraft(drafts, "editor-11", picture) }
+        dropDraft(drafts, "editor-11")
+        waitFor { drafts.list().orEmpty().none { it.endsWith(".part") } && !File(drafts, "editor-11").exists() }
+        Thread.sleep(500)
+        waitFor { true }
+
+        assertFalse(File(drafts, "editor-11").exists())
     }
 
     /** A real JPEG, as the cover pipeline makes one. */

@@ -289,13 +289,6 @@ internal suspend fun awaitLibrary(context: Context, ready: (Library) -> Boolean)
     return withTimeoutOrNull(LIBRARY_WAIT_MS) { repository.state.first { state -> (state as? LibraryState.Ready)?.library?.let(ready) == true } } != null
 }
 
-/** Puts [new] in place of [old] when [old] is the page on top, nothing over it: a renamed album or artist. */
-internal fun Navigator.replaceTop(old: Page, new: Page) {
-    if (state.views.isNotEmpty() || state.pages.lastOrNull() != old) return
-    back()
-    open(new)
-}
-
 private const val LIBRARY_WAIT_MS = 5_000L
 /** How long a write's end waits for the new screen a turn of the phone makes. */
 internal const val TURN_WAIT_MS = 5_000L

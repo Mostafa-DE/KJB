@@ -424,6 +424,9 @@ data class NavState(
 
     private fun visit(tab: DockTab): NavState = if (tab == this.tab) this else copy(tab = tab, history = history - tab + this.tab)
 
+    /** [old] as [new] wherever it is on the stacks, where it was: a renamed album or artist. */
+    fun rename(old: Page, new: Page): NavState = copy(stacks = stacks.mapValues { (_, stack) -> stack.map { if (it.page == old) it.copy(page = new) else it } })
+
     /**
      * The state once only [reachable] tabs can be reached (the bar's items, and Search and Tools, whose buttons Library's
      * top bar shows when the bar leaves them off): a tab out of reach leaves the history, with its pages; shown, Library
@@ -656,6 +659,10 @@ class Navigator(initial: NavState) {
 
     fun close(view: FullScreen) {
         state = state.close(view)
+    }
+
+    fun rename(old: Page, new: Page) {
+        state = state.rename(old, new)
     }
 
     /**
