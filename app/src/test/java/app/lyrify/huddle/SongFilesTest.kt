@@ -1480,6 +1480,8 @@ class SongFilesTest {
                         withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != card) delay(10) }
                         assertEquals(name, card, files.cards.value[camp.fileId])
                     }
+                    // [SongFiles.cards] follows the book a dispatch later.
+                    withTimeoutOrNull(5_000) { while (files.cards.value != files.incoming.value.mapValues { (_, it) -> it.card ?: it }) delay(10) }
                     assertTrue(name, files.cards.value.values.none { it.friendId != null && it.temporary })
                     if (row != Before.FRIEND_EXPIRED) assertNotNull(name, files.playable(camp.hash))
 
@@ -1530,6 +1532,7 @@ class SongFilesTest {
                 files.putIncoming(listOf(held))
                 files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
                 while (files.incoming.value[camp.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != held) delay(10) }
                 assertEquals(held, files.cards.value[camp.fileId])
                 // KJB stopped before the Camp ended: the next start puts the card back, its token still the card's.
                 val again = receiver.files(scope, windowRecords = 8)
@@ -1629,6 +1632,7 @@ class SongFilesTest {
                 )
                 listOf(asked, held).forEach { files.fetch(it.copy(token = "t-camp"), CampFetch.TEMPORARY) }
                 while (listOf(asked, held).any { files.incoming.value[it.fileId]?.let { row -> row.stage == FileStage.SAVED && row.temporary } != true }) delay(10)
+                withTimeoutOrNull(5_000) { while (files.cards.value[asked.fileId]?.stage != FileStage.OTHER_COPY) delay(10) }
                 assertEquals(FileStage.OTHER_COPY, files.cards.value[asked.fileId]?.stage)
                 assertFalse("t-card" in server.files.getValue(asked.fileId).acked)
 
@@ -1675,6 +1679,7 @@ class SongFilesTest {
 
                 assertTrue(files.decline(camp.fileId))
                 assertTrue("t-card" in server.files.getValue(camp.fileId).acked)
+                withTimeoutOrNull(5_000) { while (files.cards.value.values.any { it.friendId == juniper.id }) delay(10) }
                 assertNull("the card goes", files.cards.value.values.firstOrNull { it.friendId == juniper.id })
                 assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
                 assertNotNull(files.source(camp.fileId))
