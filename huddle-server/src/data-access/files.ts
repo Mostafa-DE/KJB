@@ -25,12 +25,17 @@ function uploadLinks(file: string, size: number, parts: number[]) {
   return Promise.all(parts.map((part) => signedLink("PUT", partKey(file, part), sealedPartBytes(size, part))))
 }
 
-/** Deletes an ended file's parts now; when the bucket fails, the cleanup tries again (src/data-access/store.ts). */
+/**
+ * Deletes an ended file's parts now; when the bucket fails, the cleanup tries again (src/data-access/store.ts). Answers
+ * whether they went.
+ */
 async function deleteParts(file: string) {
   try {
     await deleteObjects(`f/${file}/`)
+    return true
   } catch (error) {
     console.error("huddle: song file parts left for the cleanup:", describeError(error))
+    return false
   }
 }
 
@@ -172,7 +177,7 @@ export async function deleteOwnedFile(owner: string, file: string) {
 /**
  * Keeps in the bucket guard each file not done whose upload links ended since the cleanups before but that holds parts
  * already: it counts another hour, then is looked at again. One that holds none counts no more, until `done` signs it
- * new links. A bucket failure throws and leaves the rest for the next cleanup.
+ * new links. A file the bucket fails on is left for the next cleanup, and the others still looked at.
  */
 export async function keepCountingUploads(now: Date) {
   const linksEnded = now.getTime() - LIMITS.fileLinkMs
@@ -188,20 +193,24 @@ export async function keepCountingUploads(now: Date) {
       ),
     )
   for (const { id } of uploading) {
-    if ((await listObjects(`f/${id}/`)).length > 0) await db.update(files).set({ createdAt: now }).where(eq(files.id, id))
+    const held = await listObjects(`f/${id}/`).catch((error: unknown) => {
+      console.error("huddle: song file upload left for the cleanup:", describeError(error))
+      return []
+    })
+    if (held.length > 0) await db.update(files).set({ createdAt: now }).where(eq(files.id, id))
   }
 }
 
 /**
  * Deletes the parts of every ended file, also any an upload link put after its end, and the row once no link it handed
- * out still works (an hour after its end); answers how many rows went. A bucket failure throws and leaves the rest for
- * the next cleanup.
+ * out still works (an hour after its end); answers how many rows went. A file the bucket fails on keeps its row for the next
+ * cleanup, and the others still go.
  */
 export async function deleteEndedFiles(now: Date) {
   const ended = await db.select({ id: files.id, expiresAt: files.expiresAt }).from(files).where(lte(files.expiresAt, now))
   let deleted = 0
   for (const { id, expiresAt } of ended) {
-    await deleteObjects(`f/${id}/`)
+    if (!(await deleteParts(id))) continue
     if (expiresAt.getTime() <= now.getTime() - LIMITS.fileLinkMs) {
       deleted += (await db.delete(files).where(eq(files.id, id))).rowCount ?? 0
     }

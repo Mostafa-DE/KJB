@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { eq } from "drizzle-orm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { db } from "@/db"
 import { files, invites, messages } from "@/db/schema"
@@ -134,9 +135,9 @@ describe("deleteExpiredRows for song files", () => {
 
     advanceClock(3 * DAY_MS + HOUR_MS)
     bucket.garbledList = true
-    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+    const failed = await deleteExpiredRows(new Date())
 
-    expect(failed).toBeInstanceOf(Error)
+    expect(failed.files).toBe(0)
     expect(await db.$count(files)).toBe(1)
     expect(bucket.objects.size).toBe(1)
   })
@@ -147,15 +148,53 @@ describe("deleteExpiredRows for song files", () => {
 
     advanceClock(3 * DAY_MS + HOUR_MS)
     bucket.down = true
-    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+    const failed = await deleteExpiredRows(new Date())
     const rowsWhileDown = await db.$count(files)
     bucket.down = false
     const later = await deleteExpiredRows(new Date())
 
-    expect(failed).toBeInstanceOf(Error)
+    expect(failed.files).toBe(0)
     expect(rowsWhileDown).toBe(1)
     expect(later.files).toBe(1)
     expect(bucket.objects.size).toBe(0)
+  })
+
+  /** Makes the bucket fail every call about `file`'s parts, as an object it keeps refusing. */
+  function failCallsFor(file: string) {
+    const bucketFetch = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) =>
+      decodeURIComponent(input instanceof Request ? input.url : String(input)).includes(`f/${file}/`)
+        ? new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 })
+        : bucketFetch(input, init),
+    )
+  }
+
+  it("deletes the other ended files when the bucket keeps failing on one", async () => {
+    const bucket = useFakeBucket()
+    const stuck = await uploadedFile()
+    await uploadedFile()
+    failCallsFor(stuck.file)
+
+    advanceClock(3 * DAY_MS + HOUR_MS)
+    const deleted = await deleteExpiredRows(new Date())
+
+    expect(deleted.files).toBe(1)
+    expect([...bucket.objects.keys()]).toEqual([`f/${stuck.file}/0000`])
+    expect(await db.$count(files)).toBe(1)
+  })
+
+  it("keeps counting the other uploads in the bucket guard when the bucket keeps failing on one", async () => {
+    useFakeBucket()
+    const stuck = await uploadedFile()
+    const other = await uploadedFile()
+    failCallsFor(stuck.file)
+
+    advanceClock(LIMITS.fileLinkMs + LIMITS.cleanupEveryMs)
+    const now = new Date()
+    await deleteExpiredRows(now)
+    const [counted] = await db.select({ createdAt: files.createdAt }).from(files).where(eq(files.id, other.file))
+
+    expect(counted.createdAt).toEqual(now)
   })
 })
 

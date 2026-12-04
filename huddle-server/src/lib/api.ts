@@ -1,4 +1,4 @@
-import { isIPv6 } from "node:net"
+import { isIPv4, isIPv6 } from "node:net"
 import { z } from "zod"
 import { LIMITS } from "@/lib/limits"
 
@@ -118,7 +118,9 @@ export function clientIp(request: Request) {
 /** `clientIp` from the raw X-Real-IP value, as a socket's upgrade request carries it. */
 export function clientIpFrom(realIp: string | undefined) {
   const ip = realIp?.trim().toLowerCase() || "unknown"
-  if (!isIPv6(ip)) return ip
+  // A value that is no address (never one from Railway's edge) is counted with a missing one.
+  if (isIPv4(ip)) return ip
+  if (!isIPv6(ip)) return "unknown"
 
   // Eight 16-bit groups: a dotted IPv4 tail becomes the last two, and `::` the zeros it stands for.
   const dotted = ip.match(/^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1)
