@@ -744,9 +744,9 @@ class SongFiles(
     /** A Camp's temporary copies (fx14): the app's own folder beside [dir], never the library's or the kjb folder. */
     private val temporaryDir = File(dir.parentFile, "camp")
 
-    /** Each saved row's copy and its copy kept for a Camp, there or not, as last looked at ([seen]). */
-    private val looked = ConcurrentHashMap<IncomingFile, Pair<Boolean, Boolean>>()
-    private val looking: MutableSet<IncomingFile> = ConcurrentHashMap.newKeySet()
+    /** By file id, the saved path looked at, and whether that copy and its copy kept for a Camp were there ([seen]). */
+    private val looked = ConcurrentHashMap<String, Triple<String?, Boolean, Boolean>>()
+    private val looking: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** One fetch per file at a time, and one of Get it and No thanks ([download], [decline], c5). */
     private val pulling = ConcurrentHashMap<String, Mutex>()
@@ -816,7 +816,8 @@ class SongFiles(
         if (song.sizeBytes > Messages.FILE_MAX_BYTES) return SendAnswer.TOO_BIG
         // A friend's Get <name>'s copy of it waiting on the Huddle page: this answers it, as its Send would, naming the song
         // as their ask does and to a KJB that asked for a file (Grok review, Opus).
-        val asks = if (campId == null) book().asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null } else emptyList()
+        // A friend's newest of those: their card names one song, and their other asks wait (Grok review).
+        val asks = if (campId == null) book().asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
         val askers = asks.associate { it.friendId to it.song }
         val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }.map { if (it.id in askers) asker(it) else it }, note, campId, onRequest = campId == null, askers = askers)
         if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
@@ -830,7 +831,7 @@ class SongFiles(
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
-        all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, card) }
+        all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, askers[it.id]?.let { asked -> card.copy(songs = listOf(asked)) } ?: card) }
         val takers = all.filter { it.level >= Messages.FILE_LEVEL && CutFormats.reads(path) }
         if (takers.isEmpty()) return SendAnswer.SENT
         val file = File(path)
@@ -1636,20 +1637,20 @@ class SongFiles(
     /**
      * Whether saved [entry]'s copy, and its copy kept for a Camp, were there when last looked at; looked at again on [io] for
      * the next ask, so [playable]'s callers (the follower's step on the main thread, Camp's lock) never wait on the disk
-     * (council). Before its first look, as a song just saved: its copy there.
+     * (council). Before the first look at its path, as a song just saved: its copy there.
      */
     private fun seen(entry: IncomingFile): Pair<Boolean, Boolean> {
         look(entry)
-        return looked[entry] ?: (true to false)
+        return looked[entry.fileId]?.takeIf { it.first == entry.saved }?.let { it.second to it.third } ?: (true to false)
     }
 
     private fun look(entry: IncomingFile) {
-        if (!looking.add(entry)) return
+        if (!looking.add(entry.fileId)) return
         scope.launch(io) {
             try {
-                looked[entry] = (entry.saved?.let { File(it).isFile } == true) to File(temporaryDir, "${entry.fileId}.${entry.file.ext}").isFile
+                looked[entry.fileId] = Triple(entry.saved, entry.saved?.let { File(it).isFile } == true, File(temporaryDir, "${entry.fileId}.${entry.file.ext}").isFile)
             } finally {
-                looking.remove(entry)
+                looking.remove(entry.fileId)
             }
         }
     }
@@ -1679,7 +1680,7 @@ class SongFiles(
         }
         scope.launch {
             var taken: IncomingFile? = null
-            change { book ->
+            val written = change { book ->
                 val before = book.incoming.firstOrNull { it.fileId == file.fileId }
                 when {
                     before == null -> book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]))
@@ -1691,15 +1692,14 @@ class SongFiles(
                     }
                     else -> book
                 }
-            }?.let {
-                taken?.let { before ->
-                    // The token its row still held, given back unless this card names it (Grok review); a card on request asked
-                    // first: its sender hears this phone needs it, as Get it says.
-                    before.file.token?.takeIf { it != file.token }?.let { server.ackFile(file.fileId, it) }
-                    if (before.stage == FileStage.OTHER_COPY && before.file.onRequest) before.friendId?.let { tell(it, before.song, file.fileId, have = false) }
-                }
-            }
+            } != null
             phone.receiveLater(file.fileId, false)
+            // Once its download is queued (Grok review): the token its row still held given back unless this card names it; a
+            // card on request asked first, its sender hears this phone needs it, as Get it says.
+            taken?.takeIf { written }?.let { before ->
+                before.file.token?.takeIf { it != file.token }?.let { server.ackFile(file.fileId, it) }
+                if (before.stage == FileStage.OTHER_COPY && before.file.onRequest) before.friendId?.let { tell(it, before.song, file.fileId, have = false) }
+            }
             receive(file.fileId)
         }
     }
@@ -1916,9 +1916,10 @@ class SongFiles(
         kept = book
         // A song under way says what is here on disk, whatever this write was (Grok review): the book keeps no count.
         _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
-        // A saved row looked for on disk once now, so [playable] has its answer when asked (council).
-        looked.keys.retainAll(book.incoming.toSet())
-        book.incoming.filter { it.stage == FileStage.SAVED && !looked.containsKey(it) }.forEach(::look)
+        // A saved row looked for on disk now, so [playable] has its answer when asked: a new one, or one not there last time
+        // (saved again, council).
+        looked.keys.retainAll(book.incoming.mapTo(HashSet()) { it.fileId })
+        book.incoming.filter { it.stage == FileStage.SAVED && looked[it.fileId]?.let { last -> last.first != it.saved || !last.second } != false }.forEach(::look)
         _asks.value = book.asks
         _wants.value = book.wants
         sentFiles.value = book.sent

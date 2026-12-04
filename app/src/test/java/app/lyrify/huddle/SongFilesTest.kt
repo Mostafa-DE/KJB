@@ -1338,6 +1338,9 @@ class SongFilesTest {
             assertEquals(SongRef(saved), files.playable(kept.hash))
             io.scheduler.advanceUntilIdle()
             assertNull(files.playable(kept.hash))
+            // Its row written again (its token let go, say): still not here, never back to here till a look says so (Grok review).
+            files.putIncoming(files.incoming.value.values.map { it.copy(file = it.file.copy(token = null), at = it.at + 1) })
+            assertNull(files.playable(kept.hash))
         } finally {
             scope.cancel()
         }
@@ -1354,7 +1357,11 @@ class SongFilesTest {
             val receiver = Side("receiver", server, listOf(juniper))
             val files = receiver.files(scope, windowRecords = 8)
             // The same file a friend's card brought before (the host's send reuses it), on request for the one asked first.
-            files.putIncoming(stages.zip(camp).map { (stage, file) -> IncomingFile(file.fileId, juniper.id, lantern, file.copy(campId = null, onRequest = stage == FileStage.OTHER_COPY), stage, at = 1_000) })
+            // The one left on the server holds another token than the Camp's card: given back, once its download is queued (Grok review).
+            files.putIncoming(stages.zip(camp).map { (stage, file) -> IncomingFile(file.fileId, juniper.id, lantern, file.copy(campId = null, onRequest = stage == FileStage.OTHER_COPY, token = if (stage == FileStage.HELD) "t-friend" else file.token), stage, at = 1_000) })
+            server.files.getValue(camp[0].fileId).tokens += "t-friend"
+            val queuedAtAck = ArrayList<Set<String>>()
+            server.beforeAck = { queuedAtAck += receiver.phone.receives.map { it.first }.toSet() }
             camp.forEach { files.fetch(it, CampFetch.KEEP) }
             for ((stage, file) in stages.zip(camp)) {
                 withTimeout(5_000) {
@@ -1365,6 +1372,8 @@ class SongFilesTest {
                 assertEquals("$stage", lantern, entry.song)
                 assertTrue("$stage", File(entry.saved!!).isFile)
             }
+            assertTrue("t-friend" in server.files.getValue(camp[0].fileId).acked)
+            assertTrue(camp[0].fileId in queuedAtAck.first())
             // The one asked first: its sender hears this phone needs it, as Get it says.
             val (to, _, need) = receiver.friends.posts.single()
             assertEquals(juniper.id, to)
@@ -3345,11 +3354,13 @@ class SongFilesTest {
         // Their Get <name>'s copy waits on the Huddle page; the owner sends the song from the library instead.
         sender.phone.askFirst = true
         // Their card names it otherwise (a remaster): the card that answers it names it so, or their phone does not take it (Grok review).
+        // Of two of their asks it matches, the newest is answered; the other waits.
         val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        files.received(kit, Message.CampSignal("w0", 1_000, null, CampSignalType.WANT, song = lantern))
         files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
         // One listed here below 4.2 asked too: its ask says it reads files (Opus).
         files.received(rook, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
-        assertEquals(listOf(kit.id, rook.id), files.asks.value.map { it.friendId })
+        assertEquals(listOf(kit.id, kit.id, rook.id), files.asks.value.map { it.friendId })
         assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id, rook.id), note = "Here"))
         assertEquals(remaster, sender.friends.cards.last { it.first == kit.id }.second.songs.single())
         assertEquals(fileId, last(rook).fileId)
@@ -3357,11 +3368,31 @@ class SongFilesTest {
         assertFalse(last(kit).token == first.getValue(kit.id))
         assertTrue(last(kit).token in server.files.getValue(fileId).tokens)
         assertEquals(first.getValue(robbet.id), last(robbet).token)
-        // Answered, the ask goes: a send after keeps that new token (Grok review).
+        // Answered, the ask goes; their other one goes with the next send, and a send after keeps that new token (Grok review).
+        assertEquals(listOf(kit.id to lantern), files.asks.value.map { it.friendId to it.song })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Again"))
+        assertEquals(lantern, sender.friends.cards.last { it.first == kit.id }.second.songs.single())
         assertEquals(emptyList<ResendAsk>(), files.asks.value)
         val asked = last(kit).token
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Again"))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Once more"))
         assertEquals(asked, last(kit).token)
+    }
+
+    @Test
+    fun `a song no KJB plays sent from the library to a friend whose ask waits names the song as their ask does (Grok review)`() = runTest(timeout = 30.seconds) {
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val sender = Side("sender", FakeFiles { 1_000L }, listOf(kit))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(90).nextBytes(100_000), at = "Paper Lantern.wma")
+        sender.phone.library += song
+        sender.phone.askFirst = true
+        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+        assertEquals(listOf(kit.id), files.asks.value.map { it.friendId })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id)))
+        val card = sender.friends.cards.single().second
+        assertNull(card.file)
+        assertEquals(remaster, card.songs.single())
     }
 
     @Test
