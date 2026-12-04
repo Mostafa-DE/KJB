@@ -671,6 +671,53 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun theLookingUpGlyphSweepsOnlyWhileItsPageShows() {
+        // Council round 3 (Opus P3-1): the glyph swept every frame on a page kept but not shown: Library behind another
+        // dock destination, a tab beside the one shown, or Library under the player.
+        val glyph = "app.lyrify.ui.BrandGlyph"
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        var headed by mutableStateOf(false)
+        var current by mutableStateOf(true)
+        var nav: Navigator? = null
+        compose.mainClock.autoAdvance = false
+        try {
+            val hidden = composed(glyph) {
+                compose.setContent {
+                    Shell(remember { mutableStateOf(LedgerState()) }) {
+                        nav = LocalNavigator.current
+                        CompositionLocalProvider(LocalLayerHeaded provides headed, LocalTabCurrent provides current) {
+                            SongListFrame(ui, emptyList(), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, loaded = false) {}
+                        }
+                    }
+                }
+                compose.mainClock.advanceTimeBy(600)
+                // Each change is let through before the clock moves on (writes outside a frame wait for the idle loop).
+                compose.runOnUiThread {
+                    headed = true
+                    current = false
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+                compose.runOnUiThread {
+                    current = true
+                    nav!!.show(FullScreen.Player)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+            }
+            assertEquals(mapOf(glyph to 0), hidden)
+            val shown = composed(glyph) {
+                compose.runOnUiThread { nav!!.close(FullScreen.Player) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+            }
+            assertTrue("$shown", shown.getValue(glyph) > 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun anAlbumCardsCoverFillsItsWidthWithoutASubcompositionPerCard() {
         // Council round 2 (Grok P3): each card measured its width in a subcomposition of its own (BoxWithConstraints),
         // once per cell on an Albums fling.

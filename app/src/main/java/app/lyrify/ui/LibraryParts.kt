@@ -252,13 +252,18 @@ fun SongPageFrame(
     ) { padding ->
         body(list, padding)
         // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E; on
-        // Favourites too, council round 3).
-        if (!loaded) {
-            val late by produceState(false) {
-                delay(HEAD_WAIT_MS)
-                value = true
+        // Favourites too, council round 3). Only while the page shows: kept behind another dock destination, beside the
+        // tab shown or under the player, it would sweep every frame unseen (council round 3, Opus P3-1).
+        if (!loaded && LocalLayerHeaded.current && LocalTabCurrent.current) {
+            val nav = LocalNavigator.current
+            val uncovered by remember(nav) { derivedStateOf { nav.state.views.isEmpty() } }
+            if (uncovered) {
+                val late by produceState(false) {
+                    delay(HEAD_WAIT_MS)
+                    value = true
+                }
+                if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
             }
-            if (late) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { BrandGlyph(width = 28.dp, sweeping = true) }
         }
     }
     SongSheetsHost(sheets, ui) { selection = SongSelection() }
