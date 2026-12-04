@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -226,7 +225,8 @@ class BuiltForYouLayoutTest {
 
     @Test
     fun theRowScrollsSidewaysToTheScreensEdgeAndKeepsTheTabsFingerWhileItCan() {
-        val rows = HashMap<ScrollableState, Rect>()
+        // Changed on purpose (council round 3): the index strip is told to the tab pages through the same map.
+        val rows = HashMap<Any, Rect>()
         compose.setContent {
             Shell {
                 // A screen narrower than one card.

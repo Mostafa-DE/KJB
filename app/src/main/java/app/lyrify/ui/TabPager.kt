@@ -597,7 +597,7 @@ fun <K : Any> TabPages(state: TabPager<K>, modifier: Modifier = Modifier, swipe:
     val density = LocalDensity.current
     val window = LocalWindowInfo.current
     val origin = remember { Kept(Offset.Zero) }
-    val rows = remember { HashMap<ScrollableState, Rect>() }
+    val rows = remember { HashMap<Any, Rect>() }
     val edge = rememberUpdatedState { at: Offset ->
         inGestureEdge(origin.value.x + at.x, window.containerSize.width.toFloat(), gestures.getLeft(density, direction).toFloat(), gestures.getRight(density, direction).toFloat())
     }
@@ -706,18 +706,20 @@ private val TabSettle = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiff
 
 /**
  * The rows on [TabPages]' pages that scroll sideways themselves (Library's friends row), each with where it is in the
- * window: a sideways finger on one is the row's while it can scroll that way ([rowKeeps]). Null off the tab pages.
+ * window: a sideways finger on one is the row's while it can scroll that way ([rowKeeps]); and the index strip while it
+ * shows, which keeps every finger landing on it. Null off the tab pages.
  */
-val LocalSidewaysRows = staticCompositionLocalOf<MutableMap<ScrollableState, Rect>?> { null }
+val LocalSidewaysRows = staticCompositionLocalOf<MutableMap<Any, Rect>?> { null }
 
 /**
  * Whether one of [rows] (each with where it is in the window) under a finger [at] a place in the window, moved [dx] px
  * across, keeps it, as ViewPager asks its children before it swipes: while that row can still scroll that way (back
  * towards its start, forward towards its end; [rtl]: its start on the right), else the tabs take it, at the row's end
- * (user 2026-11-25: Library's friends row never scrolled).
+ * (user 2026-11-25: Library's friends row never scrolled). One that is not a scroll (the index strip) keeps it always
+ * (council round 3).
  */
-fun rowKeeps(at: Offset, dx: Float, rtl: Boolean, rows: Map<ScrollableState, Rect>): Boolean =
-    rows.any { (row, bounds) -> bounds.contains(at) && if ((dx < 0f) != rtl) row.canScrollForward else row.canScrollBackward }
+fun rowKeeps(at: Offset, dx: Float, rtl: Boolean, rows: Map<out Any, Rect>): Boolean =
+    rows.any { (row, bounds) -> bounds.contains(at) && (row !is ScrollableState || if ((dx < 0f) != rtl) row.canScrollForward else row.canScrollBackward) }
 
 /** Whether the tab page around this is the one shown: only it answers the dock tapped again (it goes to its top). */
 val LocalTabCurrent = compositionLocalOf { true }

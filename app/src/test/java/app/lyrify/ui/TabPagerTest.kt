@@ -198,6 +198,11 @@ class TabPagerTest {
         assertTrue(rowKeeps(inside, dx = 30f, rtl = true, rows = onward))
         assertFalse(rowKeeps(inside, dx = -30f, rtl = true, rows = onward))
         assertFalse(rowKeeps(inside, dx = -30f, rtl = false, rows = emptyMap()))
+        // What does not scroll sideways (the index strip, council round 3) keeps every finger landing on it, either way.
+        val strip = mapOf<Any, Rect>(Any() to bounds)
+        assertTrue(rowKeeps(inside, dx = -30f, rtl = false, rows = strip))
+        assertTrue(rowKeeps(inside, dx = 30f, rtl = false, rows = strip))
+        assertFalse(rowKeeps(Offset(50f, 300f), dx = -30f, rtl = false, rows = strip))
         // The pages ask with the finger's place in the window before they take it, and give every page the rows' list.
         val pager = File("src/main/java/app/lyrify/ui/TabPager.kt").readText()
         val swipes = pager.substringAfter("private suspend fun PointerInputScope.swipes(").substringBefore("\n}\n")

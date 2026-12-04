@@ -718,6 +718,46 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun aSlideThatLandsOnTheLetterStripStaysTheStripsEvenLeaningSideways() {
+        // Council round 3 (Grok P3): a slide on the strip more sideways than upright turned Library's tab.
+        val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up row $it" } }
+        val state = LazyListState()
+        var tabs: TabPager<String>? = null
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val pager = rememberTabPager(listOf("one", "two"), 0) {}.also { tabs = it }
+                TabPages(pager, Modifier.fillMaxSize()) { tab ->
+                    val list = if (tab == "one") state else rememberLazyListState()
+                    val index = remember { listIndex(names) { IndexKey.Name(it) } }
+                    IndexedList(index, list, PaddingValues()) {
+                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                            items(names, key = { it }) { name -> Text(name, Modifier.height(64.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            // A drag of the list wakes the strip.
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.6f, durationMillis = 200) }
+            compose.mainClock.advanceTimeBy(100)
+            val before = state.firstVisibleItemIndex
+            compose.onRoot().performTouchInput {
+                down(Offset(right - 20f, centerY))
+                repeat(8) { moveBy(Offset(-30f, 12f)) }
+                up()
+            }
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals(0, tabs!!.pager.currentPage)
+            assertNotEquals(before, state.firstVisibleItemIndex)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun anAlbumCardsCoverFillsItsWidthWithoutASubcompositionPerCard() {
         // Council round 2 (Grok P3): each card measured its width in a subcomposition of its own (BoxWithConstraints),
         // once per cell on an Albums fling.
