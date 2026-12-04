@@ -377,8 +377,9 @@ class EditTagsUiTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun `the album editor keeps what was typed when an earlier write renames its album under it`() {
-        open(emptyList(), library = listOf(lantern, tide, porch), view = FullScreen.EditAlbum(albumKey(lantern)!!))
+    fun `the album editor keeps what was typed when an earlier write renames its album under it, across a turn of the phone too`() {
+        val restoration = StateRestorationTester(compose)
+        open(emptyList(), library = listOf(lantern, tide, porch), restoration, view = FullScreen.EditAlbum(albumKey(lantern)!!))
         // Album, Album artist, Year, Genre.
         field(2).performTextReplacement("2020")
         compose.waitForIdle()
@@ -387,8 +388,32 @@ class EditTagsUiTest {
         repository.refresh()
         compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.album(albumKey(lantern)!!) == null }
         compose.waitForIdle()
+        assertEquals("2020", text(field(2)))
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
 
         assertEquals("2020", text(field(2)))
+    }
+
+    /** Grok review of round 2: an album renamed into one the library already had left its page behind. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `an album renamed into one the library already has takes its page there`() {
+        val ember = written("Ember Road", 61, album = "Harbour Glas")
+        val ash = written("Ash Line", 62, album = "Harbour Glas")
+        val salt = song("Music/Harbour Glass/07 Salt Map.mp3", artist = "Kit Calloway", album = "Harbour Glass", id = 47)
+        val key = albumKey(ember)!!
+        open(emptyList(), library = listOf(ember, ash, salt), view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        field(0).performTextReplacement("Harbour Glass")
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)).fetchSemanticsNodes().isNotEmpty() }
+
+        change()
+
+        waitForToast(compose.activity.getString(R.string.edit_album_saved))
+        waitFor { navNow.state.pages.lastOrNull() == Page.Album(albumKey(salt)!!) }
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
 
     /** Council u7 r2 (Opus P3-A): the end went to the Navigator and messages captured before a turn of the phone. */
@@ -413,6 +438,27 @@ class EditTagsUiTest {
     }
 
     /** Council u7 r2 (Grok P3): a turn while a write's message showed parked it for good, on a ToastState no screen had. */
+    /** Grok review of round 2: once the editor had closed, a turn lost its Saved and Undo. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `Saved and Undo cut short by a turn of the phone after the editor closed show again on the new screen`() {
+        val restoration = StateRestorationTester(compose)
+        val lamp = written("Lamp Oil", 55)
+        open(listOf(lamp), library = listOf(lamp, porch), restoration)
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        change()
+        val saved = compose.activity.getString(R.string.edit_saved)
+        waitForToast(saved)
+        waitFor { navNow.state.views.isEmpty() }
+        val before = toastsNow
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        assertTrue(before.ended)
+        waitForToast(saved)
+        assertTrue(toastsNow !== before)
+    }
+
     @Test(timeout = TIMEOUT_MS)
     fun `a write's message cut short by a turn of the phone shows again on the new screen`() {
         val restoration = StateRestorationTester(compose)
@@ -624,7 +670,7 @@ class EditTagsUiTest {
      * Edit tags for [edited] (or [view]), over [library], with notification access on and the window edge to edge as
      * KJB's is; the view drawn from the navigator, as the app draws it.
      */
-    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null, view: FullScreen = FullScreen.EditTags(edited.map { it.ref })) {
+    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null, view: FullScreen = FullScreen.EditTags(edited.map { it.ref }), page: Page? = null) {
         shelf = library
         val source = object : LibrarySource {
             override fun read() = SongsRead.Songs(shelf)
@@ -637,7 +683,9 @@ class EditTagsUiTest {
         Secure.putString(compose.activity.contentResolver, "enabled_notification_listeners", ComponentName(compose.activity, NowPlayingListener::class.java).flattenToString())
         compose.runOnUiThread { compose.activity.enableEdgeToEdge() }
         val content: @Composable () -> Unit = {
-            val nav = rememberSaveable(saver = NavState.saver(DockTab.LIBRARY)) { Navigator(NavState.start(DockTab.LIBRARY).show(view)) }
+            val nav = rememberSaveable(saver = NavState.saver(DockTab.LIBRARY)) {
+                Navigator(NavState.start(DockTab.LIBRARY).let { start -> page?.let(start::open) ?: start }.show(view))
+            }
             val toasts = rememberToastState(null)
             navNow = nav
             toastsNow = toasts
@@ -698,13 +746,15 @@ class EditTagsUiTest {
     private var writerBack: () -> Unit = {}
 
     /** [title] as a made-up file the [rig] writes, and as the library lists it; the app's writer is the rig's from now. */
-    private fun written(title: String, id: Long): Song {
-        val target = rig.song(title, id, mapOf("TITLE" to listOf(title), "ARTIST" to listOf("Kit Calloway"), "ALBUM" to listOf("Harbour Glass")))
+    private fun written(title: String, id: Long, album: String = "Harbour Glass"): Song {
+        val target = rig.song(title, id, mapOf("TITLE" to listOf(title), "ARTIST" to listOf("Kit Calloway"), "ALBUM" to listOf(album)))
         val field = TagsGraph::class.java.getDeclaredField("writer").apply { isAccessible = true }
         val before = field.get(TagsGraph)
-        field.set(TagsGraph, rig.writer)
-        writerBack = { field.set(TagsGraph, before) }
-        return song("Music/KJB test/Harbour Glass/$title.mp3", title = title, artist = "Kit Calloway", album = "Harbour Glass", id = id).copy(ref = SongRef(target.path, id))
+        if (before !== rig.writer) {
+            field.set(TagsGraph, rig.writer)
+            writerBack = { field.set(TagsGraph, before) }
+        }
+        return song("Music/KJB test/Harbour Glass/$title.mp3", title = title, artist = "Kit Calloway", album = album, id = id).copy(ref = SongRef(target.path, id))
     }
 
     /** The [index]th text field, in the editor's order. */

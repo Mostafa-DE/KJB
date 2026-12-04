@@ -219,14 +219,14 @@ internal fun startWrite(
 }
 
 /**
- * Shows [toast] on [toasts]' state; when a turn of the phone ends that state first, on the next one the screen gives
- * within [TURN_WAIT_MS] (none when the screen that wrote has closed). True when its action was tapped.
+ * Shows [toast] on [toasts]' state; when a turn of the phone ends that state first, on the new activity's
+ * ([newestToasts]) once it is made, within [TURN_WAIT_MS]. True when its action was tapped.
  */
 private suspend fun showOnScreen(toasts: () -> ToastState, toast: Toast): Boolean {
     val state = toasts()
     if (state.show(toast)) return true
     if (!state.ended) return false
-    return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow(toasts).first { !it.ended } }?.show(toast) == true
+    return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestToasts }.first { it?.ended == false } }?.show(toast) == true
 }
 
 /** What a write says. */

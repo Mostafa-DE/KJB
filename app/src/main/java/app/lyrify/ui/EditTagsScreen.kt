@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -99,8 +100,10 @@ import app.lyrify.tags.pickedCover
 import app.lyrify.tags.wroteAny
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -266,21 +269,20 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
     val toasts = LocalToasts.current
     val ui = rememberLibraryUi() ?: return
     val library = ui.library ?: return
+    val token = rememberSaveable { UUID.randomUUID().toString() }
+    val run = rememberEditorRun(token)
     // After a rename (an earlier write's, too) the album is gone under its old key: the editor keeps the songs it had.
-    var held by remember { mutableStateOf<Album?>(null) }
-    val album = library.album(view.key) ?: held
+    val album = library.album(view.key) ?: run.album
     if (album == null) {
         LaunchedEffect(Unit) { nav.close(view) }
         return
     }
-    SideEffect { held = album }
+    run.album = album
     val songs = remember(album, view.byTitle, ui.settings.library) { if (view.byTitle) sortSongs(album.songs, SortSongs.TITLE, ui.settings.library) else album.songs }
     var form by rememberSaveable(stateSaver = FORM_SAVER) { mutableStateOf(TagForm.of(songs, TagEdits.ALBUM_FIELDS)) }
     var numberInOrder by rememberSaveable { mutableStateOf(false) }
-    val token = rememberSaveable { UUID.randomUUID().toString() }
     val drafts = remember(context) { File(context.cacheDir, COVER_DRAFTS) }
     var cover by rememberSaveable(stateSaver = coverSaver(token, drafts)) { mutableStateOf<CoverEdit>(CoverEdit.Keep) }
-    val run = rememberEditorRun(token)
     val opus = rememberOpusHeaders(songs)
     var problems by remember { mutableStateOf(emptyMap<TagField, FieldProblem>()) }
     val plans = remember(songs, form, cover, numberInOrder, opus) { opus?.let { TagEdits.album(songs.filter(TagEdits::changeable), form, cover, numberInOrder, it) }.orEmpty() }
@@ -347,8 +349,11 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
                     return@startWrite
                 }
                 run.done = true
-                // The album's page follows it to its new name, once a song has it.
-                if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) run.nav.replaceTop(Page.Album(view.key), Page.Album(moved))
+                // The album's page follows it to its new name, once a song has it and this editor has closed.
+                if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) {
+                    withTimeoutOrNull(CLOSE_WAIT_MS) { snapshotFlow { run.nav?.state?.views.orEmpty() }.first { view !in it } }
+                    run.nav?.replaceTop(Page.Album(view.key), Page.Album(moved))
+                }
             }
         }
     }
@@ -1014,7 +1019,10 @@ internal class EditorRun {
 
     /** The write changed every song: the editor closes, on the screen it is on then. */
     var done by mutableStateOf(false)
-    lateinit var nav: Navigator
+
+    /** Edit album's album as it last read it: an earlier write may rename it under its key. */
+    var album: Album? = null
+    var nav by mutableStateOf<Navigator?>(null)
     var toasts by mutableStateOf(ToastState.Detached)
 }
 
@@ -1040,6 +1048,7 @@ private const val REMOVE = "remove"
 private const val REPLACE = "replace"
 private const val MAX_DRAFTS = 4
 private const val COVER_DRAFTS = "cover-drafts"
+private const val CLOSE_WAIT_MS = 1_000L
 private val OGG_EXTENSIONS = setOf("ogg", "opus")
 
 private val FORM_JSON = Json { ignoreUnknownKeys = true }
