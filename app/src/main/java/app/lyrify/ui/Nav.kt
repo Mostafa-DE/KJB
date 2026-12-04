@@ -424,8 +424,16 @@ data class NavState(
 
     private fun visit(tab: DockTab): NavState = if (tab == this.tab) this else copy(tab = tab, history = history - tab + this.tab)
 
-    /** [old] as [new] wherever it is on the stacks, where it was: a renamed album or artist. */
-    fun rename(old: Page, new: Page): NavState = copy(stacks = stacks.mapValues { (_, stack) -> stack.map { if (it.page == old) it.copy(page = new) else it } })
+    /**
+     * [old] as [new] wherever it is on the stacks, where it was: a renamed album or artist. Onto the same page right
+     * under it, it is that page once, Back going where the upper one's would.
+     */
+    fun rename(old: Page, new: Page): NavState = copy(
+        stacks = stacks.mapValues { (_, stack) ->
+            val renamed = stack.map { if (it.page == old) it.copy(page = new) else it }
+            renamed.filterIndexed { at, entry -> renamed.getOrNull(at + 1)?.page != entry.page }
+        },
+    )
 
     /**
      * The state once only [reachable] tabs can be reached (the bar's items, and Search and Tools, whose buttons Library's

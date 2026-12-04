@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,15 +98,15 @@ fun TagHistoryPage() {
                 }
                 items(shown, key = { it.id }, contentType = { "edit" }) { row ->
                     Box(rowMotion(reduced)) {
-                        HistoryLine(row, enabled = access && undoing == null && readFrom >= undoneAt) {
-                            undoing = row.id
+                        HistoryLine(row, enabled = access && undoing == 0 && readFrom >= undoneAt) {
+                            undoing++
                             val app = context.applicationContext
                             edits.launch {
                                 val result = try {
                                     undoOrNull(app, row.id)
                                 } finally {
                                     undoneAt = ++finished
-                                    undoing = null
+                                    undoing--
                                 }
                                 showOnScreen({ toasts }, undoneToast(resources, result))
                             }
@@ -170,8 +169,8 @@ internal val edits = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate
 /** How many writes and Undos [edits] has finished: History reads its list again at each. */
 private var finished by mutableIntStateOf(0)
 
-/** The History entry an Undo runs for now, from any History page: every Undo stays off meanwhile, across a turn too. */
-private var undoing by mutableStateOf<Long?>(null)
+/** How many Undos run now, from any History page or message: every Undo stays off meanwhile, across a turn too. */
+private var undoing by mutableIntStateOf(0)
 
 /** The count History's last Undo ended at ([finished]). */
 private var undoneAt by mutableIntStateOf(0)
@@ -211,7 +210,15 @@ internal fun startWrite(
             val toast = result?.let { writtenToast(resources, it, saved, plans.count { plan -> plan.job != null }) }
                 ?: Toast(resources.getString(R.string.edit_save_failed), R.drawable.ic_error, Tone.ERROR)
             if (showOnScreen(toasts, toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
-                showOnScreen(toasts, undoneToast(resources, undoOrNull(app, entry).also { finished++ }))
+                // History's Undo buttons stay off meanwhile, as for their own.
+                undoing++
+                val undone = try {
+                    undoOrNull(app, entry)
+                } finally {
+                    undoneAt = ++finished
+                    undoing--
+                }
+                showOnScreen(toasts, undoneToast(resources, undone))
             }
         }
         after(result)
@@ -228,6 +235,9 @@ private suspend fun showOnScreen(toasts: () -> ToastState, toast: Toast): Boolea
     if (!state.ended) return false
     return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestToasts }.first { it?.ended == false } }?.show(toast) == true
 }
+
+/** The newest activity's [Navigator], the one made by a turn of the phone waited for ([TURN_WAIT_MS]); null when none came. */
+internal suspend fun awaitNavigator(): Navigator? = withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator }.first { it != null } }
 
 /** Undoes History entry [entry] ([undoEdit]); null, logged, when it failed unexpectedly. */
 private suspend fun undoOrNull(app: Context, entry: Long): BatchResult? = try {
