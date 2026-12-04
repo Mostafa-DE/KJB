@@ -140,6 +140,21 @@ class EqualizerTest {
     }
 
     @Test
+    fun `a seek inside the song starts the bands and the limiter again, as a new stream, never with the reduction from before it (Grok review, c9fix)`() {
+        // Kept across a seek, the limiter's reduction for a loud passage turned the music after the seek down for its release.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val seek = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val after = sine.copyOfRange(seek, sine.size)
+        val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = song)
+        val chain = audioChain({ loud }, { SongLevels.NONE })
+        Signals.run(chain, sine.copyOfRange(0, seek), stream = song)
+        val sought = Signals.run(chain, after, stream = song)
+        assertEquals("the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - sought[it]) }, 0f)
+    }
+
+    @Test
     fun `a long silence after a tone leaves every filter state at exactly zero, never a denormal`() {
         val processor = EqualizerProcessor { eq(BuiltInPreset.BASS_AND_TREBLE.bandsDb, bassBoostDb = 12f) }
         val tone = Signals.sine(31.0, 0.5f, seconds = 0.5)

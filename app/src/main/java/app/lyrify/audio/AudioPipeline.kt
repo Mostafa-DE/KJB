@@ -84,6 +84,9 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
         private set
     private var frame = FloatArray(0)
 
+    /** The song the last stream was of (Media3's period), null after a reset or when the sink does not say. */
+    private var period: Any? = null
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             throw UnhandledAudioFormatException(inputAudioFormat)
@@ -93,14 +96,17 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
 
     /** A new stream, a seek or a new format. */
     override fun onFlush(streamMetadata: StreamMetadata) {
-        val sameFormat = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount
+        val next = streamMetadata.periodUid
+        val joined = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount && next != null && next != period
+        period = next
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
         if (frame.size != channels) frame = FloatArray(channels)
-        start(streamMetadata, sameFormat)
+        start(streamMetadata, joined)
     }
 
     override fun onReset() {
+        period = null
         sampleRate = 0
         channels = 0
         frame = FloatArray(0)
@@ -121,10 +127,11 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
     }
 
     /**
-     * After every flush, before the stream's first buffer; [sameFormat] when the stream before had this format (a gapless
-     * join, a seek), so a stage that rings on may go on from where it was instead of clicking.
+     * After every flush, before the stream's first buffer; [joined] when it is the next song after a stream in this format
+     * (a gapless join, a skip), so a stage that rings on may go on from where it was instead of clicking. A seek inside
+     * the song starts it again.
      */
-    protected abstract fun start(stream: StreamMetadata, sameFormat: Boolean)
+    protected abstract fun start(stream: StreamMetadata, joined: Boolean)
 
     /** Once per buffer, with the settings of the moment. */
     protected abstract fun begin(settings: AudioPipelineSettings)

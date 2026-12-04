@@ -317,8 +317,12 @@ class OutputRoutesTest {
         // the music moved to the speaker played the buds' profile there. Android 12 names each playback's device, with no
         // app's own told apart: the media playing is KJB's while it plays.
         val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
-        assertTrue(routes.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo }"))
-        assertEquals(OutputKey.SPEAKER, musicOutput(listOf(speaker)) { listOf(speaker, buds) })
+        assertTrue(routes.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })"))
+        assertEquals(OutputKey.SPEAKER, musicOutput(mediaOutputs(listOf(speaker))) { listOf(speaker, buds) })
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, buds))) { listOf(speaker, buds) })
+        // Media playing on two outputs (another app's on its own device): no telling which is KJB's, so the ones connected decide.
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(speaker, buds))) { listOf(speaker, buds) })
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, speaker))) { listOf(speaker, buds) })
     }
 
     @Test
