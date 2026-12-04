@@ -73,7 +73,7 @@ import kotlin.math.abs
 /**
  * The synced lines following the song on screen (u5fix): where the line playing is in the first frames after the lines
  * open, the wait after words were selected or a touch with no finger (TalkBack's), the line playing changing as its line
- * starts, and a song change. Made-up names and lines only.
+ * starts, a song change, and the lock screen while lyrics are found. Made-up names and lines only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -300,6 +300,18 @@ class LyricsFollowTest {
             assertFalse("frame $frames: the first song's lines with the next one playing", shown && shows("Paper lanterns over the bay"))
         } while (!shows("A brass bell rings at noon 0") && frames < 500)
         assertTrue("the next song's lines never showed", shows("A brass bell rings at noon 0"))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theLockScreenShowsNothingWhileTheLyricsAreFoundAndNoLyricsYetOnlyOnceNoneWere() {
+        // As on the player: loading is blank, never "No lyrics yet" (the lead's rule, u5fix round 2).
+        var lyrics by mutableStateOf<PanelLyrics?>(PanelLyrics.Finding)
+        compose.setContent { LyrifyTheme { LockLines(lyrics, position = { 0L }, playing = false) {} } }
+        compose.waitForIdle()
+        val none = compose.activity.getString(R.string.player_no_lyrics)
+        compose.onAllNodesWithText(none).assertCountEquals(0)
+        compose.runOnIdle { lyrics = PanelLyrics.None }
+        compose.onNodeWithText(none).assertExists()
     }
 
     private companion object {
