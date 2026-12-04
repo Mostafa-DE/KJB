@@ -27,9 +27,12 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -40,8 +43,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -85,6 +90,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -616,6 +622,28 @@ class LibrarySmoothnessTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun favouritesWithSearchTextKeepTheirPlaceOverATurnOfThePhone() {
+        // Council round 3 (Grok P2): with text in Search in this list, Favourites laid out its head and the field before
+        // the songs the search leaves were found again, so the place restored after a turn of the phone was lost.
+        val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
+        val library = Library.of(many, Settings())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(favouriteSongs = many.map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("made-up")
+        compose.waitForIdle()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(41)
+        compose.waitForIdle()
+        val top = rows().first()
+        assertTrue(top, top > "Kit made-up song 30")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        assertEquals(top, rows().first())
     }
 
     @Test
