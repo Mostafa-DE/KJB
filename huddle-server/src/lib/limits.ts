@@ -47,17 +47,17 @@ export const LIMITS = {
     ipBytesDay: { limit: 640 * MIB, windowMs: DAY_MS },
     // Cards and profiles from one address, into any mailboxes, and its invite answers (kept 7 days): they stay 30 days
     // unless read, so this is what one address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
-    // song, 1,053 bytes sealed, some of a few or a long list) and a 3-hour Camp's song-file cards, send about 6 MiB; 50
-    // a day each about 9.7 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
-    // at most 2 x 31 x 10 x 4/3 = 827 MiB, under the 1 GiB store guard with room for everyone else's.
-    ipCardBytes: { limit: 10 * MIB, windowMs: DAY_MS },
+    // song, 1,053 bytes sealed, some of a few or a long list) and a 3-hour Camp's song-file cards, send about 6 MiB; 45
+    // a day each about 8.8 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
+    // at most 2 x 31 x 9 x 4/3 = 744 MiB, under the 1 GiB store guard with room for everyone else's.
+    ipCardBytes: { limit: 9 * MIB, windowMs: DAY_MS },
     // Plays, and apart Camp signals, from one address, into any mailboxes: kept a day and 12 hours, so a window's edge
     // holds two days' worth. 10 phones behind it, each playing 8 hours (a song every 2.5 minutes, each play 1,053 bytes
     // sealed to 9 friends), send 17.4 MiB of plays; an 8-hour Camp of them all (160 songs: the host's 5 signals a song
     // to each of 9 members, each member's 2, a tenth of those an ADD of 4,029 bytes) 10.9 MiB of signals. Two addresses
-    // at all three caps hold at most 2 x (31 x 10 + 2 x 22 + 2 x 14) x 4/3 = 1,019 MiB, under the 1 GiB store guard.
-    ipPlayBytes: { limit: 22 * MIB, windowMs: DAY_MS },
-    ipSignalBytes: { limit: 14 * MIB, windowMs: DAY_MS },
+    // at all three caps hold at most 2 x (31 x 9 + 2 x 26 + 2 x 16) x 4/3 = 968 MiB, under the 1 GiB store guard.
+    ipPlayBytes: { limit: 26 * MIB, windowMs: DAY_MS },
+    ipSignalBytes: { limit: 16 * MIB, windowMs: DAY_MS },
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
     inboxWaits: { limit: 3000, windowMs: 10 * MINUTE_MS },
