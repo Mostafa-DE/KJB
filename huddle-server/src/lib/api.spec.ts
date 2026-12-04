@@ -193,6 +193,21 @@ describe("the address a limit counts", () => {
     expect(clientIpFrom("x".repeat(4_000))).toBe("unknown")
   })
 
+  it("logs one fixed line the first time a call has no address, never the value it had", async () => {
+    vi.resetModules()
+    const fresh = await import("@/lib/api")
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {})
+
+    fresh.clientIpFrom("10.1.2.3")
+    fresh.clientIpFrom("forged-k3q9x1")
+    fresh.clientIpFrom(undefined)
+    const lines = logged.mock.calls.map((line) => line.join(" "))
+    logged.mockRestore()
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).not.toContain("k3q9x1")
+  })
+
   it("is the same /64 or IPv4 address in upper-case hex and in the IPv4-mapped form written out in full", () => {
     expect(addressOf("2001:DB8:1:2::1")).toBe(addressOf("2001:db8:1:2:ffff:ffff:ffff:ffff"))
     expect(addressOf("0:0:0:0:0:FFFF:10.1.2.3")).toBe("10.1.2.3")

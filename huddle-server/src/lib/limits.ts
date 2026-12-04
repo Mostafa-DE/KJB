@@ -45,17 +45,19 @@ export const LIMITS = {
     inviteAccept: { limit: 60, windowMs: HOUR_MS },
     ipBytes: { limit: 64 * MIB, windowMs: HOUR_MS },
     ipBytesDay: { limit: 640 * MIB, windowMs: DAY_MS },
-    // Cards and profiles from one address, into any mailboxes: they stay 30 days unless read, so this is what one
-    // address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
+    // Cards and profiles from one address, into any mailboxes, and its invite answers (kept 7 days): they stay 30 days
+    // unless read, so this is what one address can hold of the store. 10 phones behind it, each sharing 30 cards a day with all 9 friends (most of one
     // song, 1,053 bytes sealed, some of a few or a long list) and a 3-hour Camp's song-file cards, send about 6 MiB; 50
     // a day each about 9.7 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
     // at most 2 x 31 x 10 x 4/3 = 827 MiB, under the 1 GiB store guard with room for everyone else's.
     ipCardBytes: { limit: 10 * MIB, windowMs: DAY_MS },
-    // Plays and signals from one address, into any mailboxes: kept a day and 12 hours, so a window's edge holds two
-    // days' worth. 10 phones behind it, each playing 8 hours (a song every 2.5 minutes, each play 1,053 bytes sealed to
-    // 9 friends) and in a 3-hour Camp, send about 22 MiB. Two addresses at this cap hold at most 2 x 2 x 32 x 4/3 =
-    // 171 MiB, so with the cards' 827 MiB still under the 1 GiB store guard.
-    ipPlayBytes: { limit: 32 * MIB, windowMs: DAY_MS },
+    // Plays, and apart Camp signals, from one address, into any mailboxes: kept a day and 12 hours, so a window's edge
+    // holds two days' worth. 10 phones behind it, each playing 8 hours (a song every 2.5 minutes, each play 1,053 bytes
+    // sealed to 9 friends), send 17.4 MiB of plays; an 8-hour Camp of them all (160 songs: the host's 5 signals a song
+    // to each of 9 members, each member's 2, a tenth of those an ADD of 4,029 bytes) 10.9 MiB of signals. Two addresses
+    // at all three caps hold at most 2 x (31 x 10 + 2 x 22 + 2 x 14) x 4/3 = 1,019 MiB, under the 1 GiB store guard.
+    ipPlayBytes: { limit: 22 * MIB, windowMs: DAY_MS },
+    ipSignalBytes: { limit: 14 * MIB, windowMs: DAY_MS },
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
     inboxWaits: { limit: 3000, windowMs: 10 * MINUTE_MS },
@@ -91,6 +93,8 @@ export const LIMITS = {
   storeCheckMs: 5 * MINUTE_MS,
   // Expired rows and ended song files; often enough that a file is gone from the bucket minutes after its end.
   cleanupEveryMs: 10 * MINUTE_MS,
+  // A cleanup still going after this (a database that stopped answering) is let go, so the next one can start.
+  cleanupWaitMs: HOUR_MS,
   // Song files (API.md, "Song files"): a song of 150 MiB at most, sealed on the phone in records of 64 KiB (each 16
   // bytes longer sealed), 16 records to a part, so a part holds 1 MiB of the song. Sent to 9 friends at most, kept 3
   // days at most, each link the server signs works an hour. The bucket guard (`HUDDLE_MAX_BUCKET_MB`) counts songs'
@@ -115,4 +119,9 @@ export const LIMITS = {
   // A wake-up's access token is fetched again this long before Google's expiry, and each call to Google waits this.
   pushTokenMarginMs: 5 * MINUTE_MS,
   pushWaitMs: 5_000,
+  // Each call to the bucket waits this, its retries included, so a bucket that never answers cannot hold the cleanup.
+  bucketWaitMs: 15_000,
+  // A stored card, profile, play or signal counts at least this on its daily cap above: a row's hash, header and index
+  // entries take a few hundred bytes whatever its data, and every real one is 1,053 bytes sealed or more.
+  storedMinBytes: KIB,
 }
