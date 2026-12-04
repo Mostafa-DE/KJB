@@ -1486,7 +1486,8 @@ class SongFilesTest {
                     // [SongFiles.cards] follows the book a dispatch later.
                     withTimeoutOrNull(5_000) { while (files.cards.value != files.incoming.value.mapValues { (_, it) -> it.card ?: it }) delay(10) }
                     assertTrue(name, files.cards.value.values.none { it.friendId != null && it.temporary })
-                    if (row != Before.FRIEND_EXPIRED) assertNotNull(name, files.playable(camp.hash))
+                    // A fresh look: [SongFiles.playable] keeps the look that found this path gone until its next look on io returns, and a KEEP saves at that same path.
+                    if (row != Before.FRIEND_EXPIRED) assertNotNull(name, files.playableNow(camp.hash))
 
                     // Get <name>'s copy during the Camp, answered with the same file.
                     if (ask) {
