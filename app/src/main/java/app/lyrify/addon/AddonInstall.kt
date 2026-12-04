@@ -329,17 +329,18 @@ fun verifiedAddon(file: File, addon: KjbAddon, archive: (File) -> ApkSigning?): 
 }
 
 /**
- * Room on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes: free space less
- * the phone's low-storage reserve, plus cache it may clear), and no more than free space itself, which KJB's own writes
- * (the APK's download) need. Long.MAX_VALUE when Android cannot tell: it decides.
+ * Room on [folder]'s volume for an APK's install: all of it by the measure Android's installer uses for its session
+ * (getAllocatableBytes: free space less the phone's low-storage reserve, plus cache it may clear), and beyond the
+ * session's [copy] in free space itself, as KJB's own writes (the download) get no cache cleared for them.
+ * Long.MAX_VALUE when Android cannot tell: it decides.
  */
-internal fun roomFor(context: Context, folder: File): Long = runCatching {
+internal fun roomFor(context: Context, folder: File, copy: Long): Long = runCatching {
     val storage = context.getSystemService(StorageManager::class.java)
-    minOf(storage.getAllocatableBytes(storage.getUuidForPath(folder)), StatFs(folder.path).availableBytes)
+    minOf(storage.getAllocatableBytes(storage.getUuidForPath(folder)), StatFs(folder.path).availableBytes + copy)
 }.getOrDefault(Long.MAX_VALUE)
 
-/** [bytes] do not fit on [folder]'s volume ([roomFor]). False when Android cannot tell: it decides. */
-internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = roomFor(context, folder) < bytes
+/** The install session's copy of [bytes] does not fit on [folder]'s volume ([roomFor]). False when Android cannot tell. */
+internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = roomFor(context, folder, bytes) < bytes
 
 /** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
 internal fun fullDisk(e: Throwable): Boolean =
@@ -564,7 +565,7 @@ internal class AndroidInstallPort(private val context: Context, private val addo
             File(context.cacheDir, addon.folder).deleteRecursively()
         }
         // The install's measure of room, so a download it would find no room for never starts.
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it) }, log = { Log.d(LOG_TAG, "${addon.label}: $it") })
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it, addon.apk.bytes) }, log = { Log.d(LOG_TAG, "${addon.label}: $it") })
             .downloadAll(progress)
     }
 

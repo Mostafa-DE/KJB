@@ -563,7 +563,7 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
             File(context.cacheDir, FOLDER).deleteRecursively()
         }
         // The install's measure of room, so a download it would find no room for never starts.
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it) }, log = { Log.d(LOG_TAG, "update: $it") })
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it, apk.bytes) }, log = { Log.d(LOG_TAG, "update: $it") })
             .downloadAll(progress)
     }
 

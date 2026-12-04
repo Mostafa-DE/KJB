@@ -85,13 +85,13 @@ class InstallReceiverTest {
 
     @Test
     @Config(shadows = [InstallerRoom::class])
-    fun `cache Android may clear is no room for the install, the APK waiting in KJB's cache is some of it`() {
-        // Grok's review of c6fix round 2: clearing cache for the session can delete the downloaded APK itself.
+    fun `cache Android may clear is room for the install's copy, the APK waiting outside the cache`() {
+        // Round 2 counted only free space, the APK being in the cache then; Grok's review of round 3: no longer so.
         InstallerRoom.allocatable = 500L * 1024 * 1024
         ShadowStatFs.registerStats(context.cacheDir, 1_000, 100, 100)
 
-        assertEquals(true, noRoomFor(context, context.cacheDir, 101L * 4096))
-        assertEquals(false, noRoomFor(context, context.cacheDir, 99L * 4096))
+        assertEquals(false, noRoomFor(context, context.cacheDir, 101L * 4096))
+        assertEquals(true, noRoomFor(context, context.cacheDir, 501L * 1024 * 1024))
     }
 
     /** An add-on and an update pinned to [APK]'s bytes, at an address the download refuses, so no test goes online. */
@@ -131,6 +131,16 @@ class InstallReceiverTest {
             ShadowStatFs.registerStats(apk.parentFile!!, 1_000_000, 1_000_000, 1_000_000)
 
             assertEquals(apk.path, Download.Interrupted("not enough free space: ${APK.size * 2L} bytes needed", noRoom = true), port.download { _, _ -> })
+        }
+
+        // Grok's review of round 3: the download itself needs free space, the install's copy may come from cache cleared.
+        InstallerRoom.allocatable = 500L * 1024 * 1024
+        for ((apk, port) in ports()) {
+            ShadowStatFs.registerStats(apk.parentFile!!, 1_000, 0, 0)
+            assertEquals(apk.path, Download.Interrupted("not enough free space: ${APK.size * 2L} bytes needed", noRoom = true), port.download { _, _ -> })
+
+            ShadowStatFs.registerStats(apk.parentFile!!, 1_000, 1, 1)
+            assertEquals(apk.path, Download.Failed("${apk.name}: not an allowed address"), port.download { _, _ -> })
         }
     }
 
