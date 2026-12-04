@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -284,7 +285,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     val files = remember(context) { HuddleGraph.files(context) }
     val incoming by files.incoming.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
-    val wifiOnly = rememberSettings().huddle.wifiOnly
+    // Its file waits for Wi-Fi only off Wi-Fi (council).
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     // Answers to "Is this the song?", by the song's place in the card.
     var said by rememberSaveable(id) { mutableStateOf(emptyMap<Int, Boolean>()) }
     val state = rememberHuddleState() ?: return
@@ -439,7 +441,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             }
             // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
             if (match != null || arriving != null) {
-                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = card.file?.let { incoming[it.fileId] }?.had == true, file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.had == true, file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
             }
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
@@ -778,7 +780,8 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val files = remember(context) { HuddleGraph.files(context) }
-    val wifiOnly = rememberSettings().huddle.wifiOnly
+    // Its file waits for Wi-Fi only off Wi-Fi (council).
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     val name = friend.shownName
     when (offer) {
         PeekOffer.Waiting -> {
@@ -813,8 +816,8 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                // Its audio here already (u6): Play, once the library lists that copy; the chip says the rest.
-                FileStage.SAVED -> stringResource(if (file.had) R.string.huddle_play else R.string.huddle_file_saved) to null
+                // Its audio here once (u6), that copy gone since: their copy, asked for anew (council).
+                FileStage.SAVED -> if (file.had) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }

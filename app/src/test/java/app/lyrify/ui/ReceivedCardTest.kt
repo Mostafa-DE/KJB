@@ -13,14 +13,17 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.SongFile
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -114,7 +117,29 @@ class ReceivedCardTest {
         assertEquals(2, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
-        compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+        // Its copy gone (the library no longer lists it): Get Wren's copy, never a Play that does nothing (council).
+        compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
+    }
+
+    @Test
+    fun aSongFileStillToComeSaysWaitingForWiFiOnlyOffWiFi() {
+        // Wi-Fi only on (council): on Wi-Fi it is fetched or waits for its sender, never for Wi-Fi.
+        runBlocking { Lyrify.settings(compose.activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = true)) } }
+        val waiting = IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.WAITING)
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        try {
+            compose.setContent { Shell { FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(waiting), onPlay = {}) } }
+            compose.waitForIdle()
+            HuddleGraph.unmetered.value = true
+            compose.waitForIdle()
+            compose.onNodeWithText(compose.activity.getString(R.string.huddle_get_getting)).assertExists()
+            HuddleGraph.unmetered.value = false
+            compose.waitForIdle()
+            compose.onNodeWithText("Waiting for Wi-Fi to get the song file").assertExists()
+        } finally {
+            HuddleGraph.unmetered.value = false
+            runBlocking { Lyrify.settings(compose.activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) } }
+        }
     }
 
     @Composable

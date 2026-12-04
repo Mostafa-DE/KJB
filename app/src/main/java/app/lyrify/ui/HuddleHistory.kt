@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -294,7 +295,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
     val incoming by files.incoming.collectAsStateWithLifecycle()
-    val wifiOnly = rememberSettings().huddle.wifiOnly
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
     // One ask for a friend's copy at a time: a second tap while it goes is not a second ask (u6).

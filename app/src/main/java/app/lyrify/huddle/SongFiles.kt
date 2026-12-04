@@ -927,6 +927,8 @@ class SongFiles(
         sending.getOrPut(sent.hash) { Mutex() }.withLock {
             if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
                 if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
+                // A card that could not go before still goes, its note too (Grok review).
+                if (cards(fileId) == FileStep.RETRY) return FileStep.RETRY
                 drop(fileId)
                 return FileStep.DONE
             }
@@ -944,6 +946,7 @@ class SongFiles(
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
                     FileDone.Gone -> {
                         log("song file: upload ended by the server")
+                        if (cards(fileId) == FileStep.RETRY) return FileStep.RETRY
                         drop(fileId)
                         return FileStep.FAILED
                     }
@@ -978,7 +981,8 @@ class SongFiles(
             // under the same nonces, which GCM must never do. It goes.
             if (CHANGED in answers) {
                 log("song file: the song changed during its upload, not sent")
-                server.deleteFile(owner, fileId)
+                // Kept till the server let it go (council): a later run deletes it again.
+                if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
                 drop(fileId)
                 return FileStep.FAILED
             }
@@ -1072,7 +1076,7 @@ class SongFiles(
                     // the same file again for a newer ask: that ask is answered too, and a copy that failed, found no room or
                     // was left on the server is fetched again.
                     if (before != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > before.at }) return@change book
-                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY)
+                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.had && copy?.path == null)
                     val wanted = book.wants.any { it.friendId == friend.id && it.song == song }
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
                     if (!added) return@change book.copy(wants = wants)
@@ -1206,8 +1210,9 @@ class SongFiles(
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
                 val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
                 if (!server.ackFile(fileId, token)) return FileStep.RETRY
-                change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(file = it.file.copy(token = null)) else it }) }
-                return FileStep.DONE
+                // Asked for again meanwhile (a had copy gone, Grok review): its new token kept, and fetched by this job, which goes on.
+                val now = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+                return if (now?.incoming?.firstOrNull { it.fileId == fileId }?.stage in UNDER_WAY) receive(fileId, progress) else FileStep.DONE
             }
             // Not to be had, or left on the server till Download ([download]).
             FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY -> return FileStep.FAILED
@@ -1827,7 +1832,8 @@ class SongFiles(
 
     private fun show(book: FileBook) {
         kept = book
-        _incoming.value = book.incoming.associateBy { it.fileId }
+        // A song under way says what is here on disk, whatever this write was (Grok review): the book keeps no count.
+        _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
         _asks.value = book.asks
         _wants.value = book.wants
         sentFiles.value = book.sent
