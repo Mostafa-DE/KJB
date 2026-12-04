@@ -206,7 +206,7 @@ internal sealed interface InstallTarget {
  */
 internal class InstallSessions {
     private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>) {
-        /** Android's dialog for it, once asked for; [lost] while Android could not show it, [unanswered] see [returned]. */
+        /** Android's dialog for it, once asked for; [lost] while Android could not show it, [unanswered] see [left]. */
         @Volatile
         var dialog: InstallVerdict.Confirm? = null
 
@@ -248,14 +248,15 @@ internal class InstallSessions {
     }
 
     /**
-     * KJB came back to the front: a dialog shown before may be gone (Home on it), or may still be up, or just answered
-     * (a confirm screen that covers KJB whole). It is never started again by itself, the user taps Try again ([unanswered]).
+     * KJB left the front, the screen on: a dialog shown before may be gone with it (Home on it), or may be up or just
+     * answered (a confirm screen that covers KJB whole). It is never started again by itself; on return the user taps
+     * Try again ([unanswered]).
      */
-    fun returned() {
+    fun left() {
         pending.values.forEach { if (it.dialog != null && !it.lost) it.unanswered = true }
     }
 
-    /** [target]'s install had no answer when KJB came back to the front ([returned]); told once. */
+    /** [target]'s install had no answer when KJB left the front ([left]); told once. */
     fun unanswered(target: InstallTarget): Boolean =
         pending.values.filter { it.target == target && it.unanswered }.onEach { it.unanswered = false }.isNotEmpty()
 
@@ -741,8 +742,8 @@ class InstallReceiver : BroadcastReceiver() {
         /** The installs of this process waiting for the installer's word. */
         private val sessions = InstallSessions()
 
-        /** KJB came back to the front: a dialog it showed before gets Try again ([InstallSessions.returned]). */
-        fun returned() = sessions.returned()
+        /** KJB left the front, the screen on, not made again: a dialog it showed gets Try again on return ([InstallSessions.left]). */
+        fun left() = sessions.left()
 
         internal fun unanswered(target: InstallTarget): Boolean = sessions.unanswered(target)
 

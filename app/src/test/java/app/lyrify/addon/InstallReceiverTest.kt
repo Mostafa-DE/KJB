@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.os.PowerManager
 import android.os.Process
 import android.os.storage.StorageManager
 import androidx.compose.ui.test.hasClickAction
@@ -190,7 +191,7 @@ class InstallReceiverTest {
             assertNull("once", started.nextStartedActivity)
 
             // Lead's call, round 3: a return never starts a shown dialog by itself, Try again does.
-            InstallReceiver.returned()
+            InstallReceiver.left()
             InstallReceiver.back(context)
             assertNull("never by itself", started.nextStartedActivity)
             assertEquals(true, InstallReceiver.unanswered(InstallTarget.Addon(KjbAddons.AI)))
@@ -261,6 +262,37 @@ class InstallDialogReturnTest {
         } finally {
             InstallReceiver.forget(update)
             InstallReceiver.forget(ai)
+        }
+    }
+
+    @Test
+    fun `a turn or the screen going off behind Android's dialog is no leaving it, so no Try again`() {
+        // Opus's council round 4: Try again showed for seconds over a dialog still up, and during the install it started.
+        installerOnPhone(context)
+        inFront(context, true)
+        val update = session(context.packageName)
+        InstallReceiver.expect(update, InstallTarget.Kjb)
+        val screen = shadowOf(context.getSystemService(PowerManager::class.java))
+        try {
+            drawn()
+            InstallReceiver().onReceive(context, asking(update))
+            val kjb = compose.activityRule.scenario
+            kjb.recreate()
+            drawn()
+            assertFalse("a turn", InstallReceiver.unanswered(InstallTarget.Kjb))
+
+            screen.setIsInteractive(false)
+            kjb.moveToState(Lifecycle.State.CREATED)
+            screen.setIsInteractive(true)
+            kjb.moveToState(Lifecycle.State.RESUMED)
+            drawn()
+            assertFalse("the screen off and on", InstallReceiver.unanswered(InstallTarget.Kjb))
+
+            kjb.moveToState(Lifecycle.State.CREATED)
+            kjb.moveToState(Lifecycle.State.RESUMED)
+            assertTrue("Home on it", InstallReceiver.unanswered(InstallTarget.Kjb))
+        } finally {
+            InstallReceiver.forget(update)
         }
     }
 }

@@ -798,7 +798,7 @@ class AddonInstallTest {
     }
 
     @Test
-    fun `KJB back in front leaves each shown dialog unanswered for Try again, never starting one by itself`() {
+    fun `KJB leaving the front leaves each shown dialog unanswered for Try again on return, never starting one by itself`() {
         // Lead's call, round 3: a full-screen confirm also stops KJB, so a return never starts a dialog by itself.
         sessions.expect(1, update)
         sessions.expect(2, ai)
@@ -808,7 +808,7 @@ class AddonInstallTest {
         sessions.asked(updateDialog, shown = true)
         sessions.asked(aiDialog, shown = true)
 
-        sessions.returned()
+        sessions.left()
         sessions.end(2, InstallOutcome.Aborted)
 
         assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
@@ -824,7 +824,7 @@ class AddonInstallTest {
         sessions.expect(1, update)
         sessions.asked(InstallVerdict.Confirm("com.android.packageinstaller", 1), shown = false)
 
-        sessions.returned()
+        sessions.left()
 
         assertEquals(1, sessions.lost().size)
         assertEquals(false, sessions.unanswered(update))
