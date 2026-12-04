@@ -204,6 +204,8 @@ class ReplayGainTest {
         val first = Signals.run(listOf(processor), sine)
         val second = Signals.run(listOf(processor), sine, stream = StreamMetadata.DEFAULT.buildUpon().setPeriodUid("second").build())
         assertEquals(-6.0, Signals.gainDb(sine, first, settle = 0.0), 0.01)
-        assertEquals(-12.0, Signals.gainDb(sine, second, settle = 0.0), 0.01)
+        // The second stream joins the first gaplessly (the same format, a new song): its gain glides there over about
+        // 50 ms instead of stepping mid-wave (c9 round 3, LevellingTagsTest), then holds the song's own.
+        assertEquals(-12.0, Signals.gainDb(sine, second, settle = 0.1), 0.01)
     }
 }
