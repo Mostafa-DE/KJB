@@ -222,6 +222,12 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     var notifications by remember { mutableStateOf(notificationsAllowed(context)) }
     var aiExempt by remember { mutableStateOf(AddonExemptions.exempt(context, KjbAddons.AI)) }
 
+    // Before the resume hook, and before the settings are read: a KJB made again while away marks Android's dialog
+    // before any install reads it.
+    LifecycleStartEffect(Unit) {
+        InstallReceiver.returned()
+        onStopOrDispose { }
+    }
     // The grants are switched in Settings; check again whenever the user comes back.
     LifecycleResumeEffect(Unit) {
         access = Access.of(context)
@@ -451,7 +457,6 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     UpdateHost()
     LifecycleStartEffect(context) {
         val front = Updates.checker(context).checkWhileInFront()
-        InstallReceiver.returned()
         onStopOrDispose { front.cancel() }
     }
     AiAskSheets(
