@@ -8,6 +8,7 @@ import app.lyrify.huddle.Timeline.Start
 import app.lyrify.huddle.Timeline.Tapped
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicLong
@@ -72,11 +73,11 @@ class TimelineCheckTest {
     /** What a phone's screen shows (17.1): [start] at [positionMs]. */
     private data class Face(val start: Start, val positionMs: Long)
 
-    /** A phone: the last state it took ([got]) from [host], its taps so far ([count]), its last tap unanswered ([waiting]), and whether it left ([out]). */
-    private data class Phone(val got: Timeline.Sent? = null, val host: String = ROOK, val count: Long = 0, val waiting: Long? = null, val out: Boolean = false)
+    /** A phone: the last state it took ([got]) from [host] as the wire gave it ([wired]), its taps so far ([count]), its last tap unanswered ([waiting]), and whether it left ([out]). */
+    private data class Phone(val got: Message.CampState? = null, val host: String = ROOK, val count: Long = 0, val waiting: Long? = null, val out: Boolean = false)
 
-    /** A member's tap on its way to [to], its host when it tapped; [again] once its resend is the one left to come. */
-    private data class Post(val to: String, val command: Command, val by: Tapped, val again: Boolean = false)
+    /** A member's tap on its way to [to], its host when it tapped, as its phone posts it ([signal]); [again] once its resend is the one left to come. */
+    private data class Post(val to: String, val signal: Message.CampSignal, val by: Tapped, val again: Boolean = false)
 
     /**
      * What the trace says of one tap (C1): its [kind], what its phone showed ([face]) and the seq it had [seen] when it
@@ -364,7 +365,7 @@ class TimelineCheckTest {
         val phone = phones.getValue(name)
         val t = phone.count + 1
         val by = Tapped(name, t)
-        val seen = phone.got?.state?.seq ?: 0
+        val seen = phone.got?.seq ?: 0
         val a = unanswered(name)
         val x = when (kind) {
             Kind.SEEK -> if ((face?.positionMs ?: 0) > 3_000) 1_000L else 5_000L
@@ -394,7 +395,15 @@ class TimelineCheckTest {
             else -> face
         }
         val made = copy(phones = phones + (name to phone.copy(count = t, waiting = if (asks || name == host) phone.waiting else t)), truths = truths + (by to Truth(kind, face, seen, a.takeUnless { asks }, x, now, guess)))
-        return if (name == host) made.folded(command, by) else made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, command, by)))
+        if (name == host) return made.folded(command, by)
+        // A member's tap as its phone posts it (step 1's wire): a CONTROL, PICK or REMOVE with its `t`, `a` and face, or an ask to skip.
+        val signal = when (command) {
+            is Command.Tap -> Message.CampSignal("p$t", 0, CAMP, CampSignalType.CONTROL, action = command.action, positionMs = command.positionMs, seq = seen, t = t, a = a, face = command.c)
+            is Command.Pick -> Message.CampSignal("p$t", 0, CAMP, CampSignalType.PICK, hash = phone.got?.next?.lastOrNull { it.id == x }?.hash, nth = 0, t = t, a = a, entry = x)
+            is Command.Remove -> Message.CampSignal("p$t", 0, CAMP, CampSignalType.REMOVE, t = t, a = a, face = command.c, entry = x)
+            else -> Message.CampSignal("p$t", 0, CAMP, CampSignalType.ASK_SKIP, seq = seen)
+        }
+        return made.copy(up = up + (name to up[name].orEmpty() + Post(phone.host, signal, by)))
     }
 
     /**
@@ -409,11 +418,17 @@ class TimelineCheckTest {
         val post = queue.first()
         val rest = if (again && !post.again) listOf(post.copy(again = true)) + queue.drop(1) else queue.drop(1)
         val world = copy(up = up + (name to rest))
-        return when {
-            post.to != host && !forwarded -> world
+        if (post.to != host && !forwarded) return world
+        // The host reads the post as the wire gave it, as Camp's hostHeard does.
+        val signal = wired(post.signal)
+        val by = Tapped(name, signal.t ?: 0)
+        return when (signal.type) {
             // The host answers an ask to skip with a Skip of its own from the start the member showed (18.11).
-            post.command is Command.Skip -> world.tapped(host, Kind.SKIP, null, truths.getValue(post.by).face)
-            else -> world.folded(post.command, post.by)
+            CampSignalType.ASK_SKIP -> world.tapped(host, Kind.SKIP, null, truths.getValue(post.by).face)
+            // The wire carries no pick place: a pick here starts its song at PICK_MS, as before.
+            CampSignalType.PICK -> world.folded(Command.Pick(by, signal.a, signal.entry ?: 0, PICK_MS), post.by)
+            CampSignalType.REMOVE -> world.folded(Command.Remove(by, signal.a, signal.entry ?: 0, signal.face), post.by)
+            else -> world.folded(Command.Tap(by, signal.a, signal.action!!, signal.seq ?: 0, signal.face, signal.positionMs ?: 0), post.by)
         }
     }
 
@@ -783,14 +798,15 @@ class TimelineCheckTest {
     /** [to] takes [sent] from [from] if it is newer; its tap unanswered is answered by `k`, or dropped by a new host's first state (18.3). */
     private fun World.took(from: String, to: String, sent: Timeline.Sent): World {
         val phone = phones.getValue(to)
-        if (phone.out || (phone.got?.state?.seq ?: -1) >= sent.state.seq) return this
-        val answer = sent.k[to]
+        if (phone.out || (phone.got?.seq ?: -1) >= sent.state.seq) return this
+        val got = wired(sent, to)
+        val answer = got.k
         val waiting = when {
             from != phone.host -> null
             phone.waiting != null && answer != null && answer.t >= phone.waiting && answer.outcome != Outcome.HELD -> null
             else -> phone.waiting
         }
-        return copy(phones = phones + (to to phone.copy(got = sent, host = from, waiting = waiting)))
+        return copy(phones = phones + (to to phone.copy(got = got, host = from, waiting = waiting)))
     }
 
     /**
@@ -801,9 +817,11 @@ class TimelineCheckTest {
     private fun World.handedOver(): World {
         var world = this
         while (world.down[host to WREN].orEmpty().isNotEmpty()) world = world.delivered(host, WREN)
-        val last = world.phones.getValue(WREN).got!!
-        val seq = last.state.seq + HAND_OVER_GAP - 1
-        val ids = listOf(last.c!!) + last.ids
+        // Wren rebuilds from its last state as the wire gave it: its entry, start number, next ids and rev (16.1, Rebuild).
+        val got = world.phones.getValue(WREN).got!!
+        val ids = listOf(got.c ?: broken("codec", "state ${got.seq} came with no entry")) + got.next.map { it.id ?: broken("codec", "state ${got.seq} came with no next ids") }
+        val last = Timeline.Sent(got, got.c, got.cn ?: broken("codec", "state ${got.seq} came with no start number"), ids.drop(1), got.rev ?: broken("codec", "state ${got.seq} came with no rev"), emptyMap())
+        val seq = last.state.seq + Camp.SEQ_HANDOVER_GAP - 1
         val songs = ids.zip(listOf(CampSong(last.state.song!!, last.state.hash!!, last.state.by, last.state.favourite)) + last.state.next) { id, next -> Song(id, next.song.title, next.song.durationMs, next.hash, next.by, next.favourite) }
         val place = campPlace(last.state, now)
         val nextId = ids.max() + 1
@@ -853,7 +871,7 @@ class TimelineCheckTest {
             phones.forEach { (name, phone) ->
                 val face = phone.face(now)
                 val sounds = room.heard(now)
-                if (!phone.out && phone.host == host && phone.got?.state?.seq == seq && face != sounds) {
+                if (!phone.out && phone.host == host && phone.got?.seq == seq && face != sounds) {
                     broken("P6", "${name.cap()} shows ${title(face?.start?.entryId)}#${face?.start?.n} at ${face?.positionMs} ms from the last send, the room sounds ${title(sounds?.start?.entryId)}#${sounds?.start?.n} at ${sounds?.positionMs} ms")
                 }
             }
@@ -902,7 +920,7 @@ class TimelineCheckTest {
                 events += Event.Post(name)
                 if (profile.resends && !queue.first().again) events += Event.Post(name, again = true)
                 if (queue.first().to != host) events += Event.Post(name, forwarded = true)
-                if (profile.losses && queue.size > 1 && queue[0].to == queue[1].to && queue.take(2).none { it.command is Command.Skip }) events += Event.Post(name, late = true)
+                if (profile.losses && queue.size > 1 && queue[0].to == queue[1].to && queue.take(2).none { it.signal.type == CampSignalType.ASK_SKIP }) events += Event.Post(name, late = true)
             }
         }
         val room = room.at(now)
@@ -935,7 +953,7 @@ class TimelineCheckTest {
     private fun World.target(name: String, kind: Kind): Long? {
         val phone = phones.getValue(name)
         return when (kind) {
-            Kind.PICK -> if (name == host) room.songs.lastOrNull { !it.gone }?.id else phone.got?.ids?.lastOrNull()
+            Kind.PICK -> if (name == host) room.songs.lastOrNull { !it.gone }?.id else phone.got?.next?.lastOrNull()?.id
             Kind.REMOVE -> shows(name)?.start?.entryId
             Kind.SKIP -> phone.face(now)?.start?.entryId?.takeIf { name != host }
             else -> null
@@ -974,9 +992,9 @@ class TimelineCheckTest {
             val phone = phones.getValue(name)
             val waiting = phone.waiting ?: return phone.face(now)
             val tap = truths.getValue(Tapped(name, waiting))
-            val held = phone.got?.k?.get(name)?.let { it.outcome == Outcome.HELD && it.t >= (tap.a ?: waiting) } == true
+            val held = phone.got?.k?.let { it.outcome == Outcome.HELD && it.t >= (tap.a ?: waiting) } == true
             return tap.guess?.let { guess ->
-                val ms = phone.got?.let { sent -> (listOfNotNull(sent.c) + sent.ids).zip(listOfNotNull(sent.state.song) + sent.state.next.map { it.song }).firstOrNull { it.first == guess.start.entryId } }
+                val ms = phone.got?.let { got -> (listOf(got.c) + got.next.map { it.id }).zip(listOfNotNull(got.song) + got.next.map { it.song }).firstOrNull { it.first == guess.start.entryId } }
                 Face(guess.start, if (held) guess.positionMs else (guess.positionMs + now - tap.at).coerceAtMost(ms?.second?.durationMs ?: Long.MAX_VALUE))
             }
         }
@@ -986,12 +1004,12 @@ class TimelineCheckTest {
     }
 
     private fun Phone.face(now: Long): Face? {
-        val sent = got ?: return null
-        val c = sent.c ?: return null
-        val ids = listOf(c) + sent.ids
-        campPlace(sent.state, now)?.let { return Face(Start(ids[it.index], sent.cn + it.index), it.positionMs) }
-        val song = (listOfNotNull(sent.state.song) + sent.state.next.map { it.song }).lastOrNull() ?: return null
-        return Face(Start(ids.last(), sent.cn + ids.lastIndex), song.durationMs)
+        val got = got ?: return null
+        val ids = listOf(got.c ?: return null) + got.next.map { it.id }
+        val cn = got.cn ?: return null
+        campPlace(got, now)?.let { place -> return ids[place.index]?.let { Face(Start(it, cn + place.index), place.positionMs) } }
+        val song = (listOfNotNull(got.song) + got.next.map { it.song }).lastOrNull() ?: return null
+        return ids.last()?.let { Face(Start(it, cn + ids.lastIndex), song.durationMs) }
     }
 
     // The search
@@ -1143,13 +1161,13 @@ class TimelineCheckTest {
                 Kind.PLAY -> if (event.phone == host) "plays again on its own phone, at the live place" else "plays again, its older KJB sending a PLAY CONTROL"
                 else -> "taps ${event.kind.name.lowercase()}"
             }
-            "${event.phone.cap()} $what, showing $face (state ${phone.got?.state?.seq}${unanswered(event.phone)?.let { ", tap $it unanswered" } ?: ""})"
+            "${event.phone.cap()} $what, showing $face (state ${phone.got?.seq}${unanswered(event.phone)?.let { ", tap $it unanswered" } ?: ""})"
         }
         is Event.Deliver -> down.getValue(event.from to event.to).first().let { sent ->
             val said = "state ${sent.state.seq} (${title(sent.c)}#${sent.cn} at ${sent.state.positionMs} ms${if (sent.state.startMs != null) ", starts at ${sent.state.startMs}" else ""}, k ${sent.k[event.to]})"
             if (event.lost) "$said to ${event.to.cap()} is lost" else "${event.to.cap()} gets $said from ${event.from.cap()}"
         }
-        is Event.Post -> if (event.late) up.getValue(event.phone).let { "${event.phone.cap()}'s tap ${it[0].by.t} is lost on the way, its resend behind its tap ${it[1].by.t}" } else up.getValue(event.phone).first().let { "${if (event.forwarded) "${host.cap()} gets, sent to ${it.to.cap()} who left," else "${it.to.cap()} gets"} ${event.phone.cap()}'s ${if (it.command is Command.Skip) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
+        is Event.Post -> if (event.late) up.getValue(event.phone).let { "${event.phone.cap()}'s tap ${it[0].by.t} is lost on the way, its resend behind its tap ${it[1].by.t}" } else up.getValue(event.phone).first().let { "${if (event.forwarded) "${host.cap()} gets, sent to ${it.to.cap()} who left," else "${it.to.cap()} gets"} ${event.phone.cap()}'s ${if (it.signal.type == CampSignalType.ASK_SKIP) "ask to skip, and answers Skip" else "tap ${it.by.t}"}${if (event.again) ", and its resend comes again later" else ""}" }
         is Event.Host -> when (event.doing) {
             Doing.SEND -> "${host.cap()} sends state ${seq + 1}"
             Doing.SHORT -> "100 ms pass"
@@ -1192,6 +1210,28 @@ class TimelineCheckTest {
     }
 
     private fun broken(promise: String, what: String): Nothing = throw Broken("$promise: $what")
+
+    /** [sent] as [to] takes it: the send with [to]'s own `k` through Messages, each `by` a phone's self on the wire, back as it went. Each one once a test, up to [WIRED_MAX] kept: the search meets the same send in many orders. */
+    private fun wired(sent: Timeline.Sent, to: String): Message.CampState = states.also { if (it.size > WIRED_MAX) it.clear() }.getOrPut(sent to to) {
+        val out = sent.wire(sent.k[to]).let { it.copy(by = it.by?.let(::self), next = it.next.map { song -> song.copy(by = song.by?.let(::self)) }) }
+        val back = Messages.decode(Messages.encode(out)) as? Message.CampState ?: broken("codec", "state ${out.seq} did not decode")
+        if (back != out) broken("codec", "state ${out.seq} came back as $back, sent as $out")
+        back.copy(by = back.by?.trimEnd('-'), next = back.next.map { it.copy(by = it.by?.trimEnd('-')) })
+    }
+
+    private val states = ConcurrentHashMap<Pair<Timeline.Sent, String>, Message.CampState>()
+
+    /** A member's [post] as its host takes it, through Messages, back as it went. */
+    private fun wired(post: Message.CampSignal): Message.CampSignal = posts.also { if (it.size > WIRED_MAX) it.clear() }.getOrPut(post) {
+        val back = Messages.decode(Messages.encode(post)) as? Message.CampSignal ?: broken("codec", "${post.type} ${post.t} did not decode")
+        if (back != post) broken("codec", "${post.type} ${post.t} came back as $back, sent as $post")
+        back
+    }
+
+    private val posts = ConcurrentHashMap<Message.CampSignal, Message.CampSignal>()
+
+    /** A phone's name as a self on the wire (22 characters). */
+    private fun self(name: String): String = name.padEnd(22, '-')
 
     private fun exhaustive(profile: Profile) {
         val depth = (System.getenv("TIMELINE_DEPTH")?.toIntOrNull() ?: GATE_DEPTH) - profile.shallower
@@ -1342,8 +1382,8 @@ class TimelineCheckTest {
         /** Where a pick starts its song (pk1): past the 3 s rule, so a duplicate of a pick, or a tap chained on it, carries a place a Previous restarts from. */
         const val PICK_MS: Long = 7_000
 
-        /** A deliberate hand-over's seq gap (5.2, SEQ_HANDOVER_GAP; tl2a puts it in Camp). */
-        const val HAND_OVER_GAP: Long = 100
+        /** The most sends and posts kept decoded at once ([wired]). */
+        const val WIRED_MAX = 100_000
 
         /** The gate's search depth and random traces; TIMELINE_DEPTH=10 TIMELINE_TRACES=1000000 is the full run (17.4). */
         const val GATE_DEPTH = 7
@@ -1380,7 +1420,9 @@ class TimelineCheckTest {
         val GORSE = CardSong("Gorse", "Rook Avery", "Low Tide", 19_000)
         val HEATH = CardSong("Heath", "Rook Avery", "Low Tide", 2_000)
 
-        val TEMPLATE = Message.CampState(id = "", at = 0, campId = "camp", seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
+        val CAMP = "c".repeat(22)
+
+        val TEMPLATE = Message.CampState(id = "s", at = 0, campId = CAMP, seq = 0, serverMs = 0, positionMs = 0, playing = true, song = null, hash = null)
 
         val EVERYTHING = Profile("everything", emptySet(), setOf(ROOK, WREN, KIT), Kind.entries.toSet() - Kind.PLAY_NOW, Doing.entries.toSet(), resends = true, losses = true)
     }

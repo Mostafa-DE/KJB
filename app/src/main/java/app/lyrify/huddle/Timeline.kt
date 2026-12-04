@@ -106,9 +106,13 @@ data class Timeline(
 
     /**
      * One send of the timeline (section 6): [state] in today's wire form, the entry it names ([c], `c`) in its start [cn],
-     * the ids of its next songs ([ids], `i`), [rev], and each phone's last answer ([k]). tl2a puts the four on the wire.
+     * the ids of its next songs ([ids], `i`), [rev], and each phone's last answer ([k]), on the wire as [wire] puts them.
      */
-    data class Sent(val state: Message.CampState, val c: Long?, val cn: Long, val ids: List<Long>, val rev: Long, val k: Map<String, Answer>)
+    data class Sent(val state: Message.CampState, val c: Long?, val cn: Long, val ids: List<Long>, val rev: Long, val k: Map<String, Answer>) {
+        /** This send as it goes to a phone whose last answer is [answer] (tl2a): its entry, start, ids and rev on the state. */
+        fun wire(answer: Answer?): Message.CampState =
+            state.copy(c = c, cn = cn.takeIf { c != null }, rev = rev, k = answer, next = state.next.zip(ids) { song, id -> song.copy(id = id) })
+    }
 
     /** A change to the timeline (section 3). */
     sealed interface Command {
@@ -235,6 +239,21 @@ data class Timeline(
 
     /** The timeline once a send went: [seq] one higher, and every tap folded and out of the held-move slot shown at it (17.3). */
     fun sent(): Timeline = copy(seq = seq + 1, taps = taps.map { if (it.shownAt == null && it.outcome != Outcome.HELD) it.copy(shownAt = seq + 1) else it })
+
+    /**
+     * How long a send of this timeline, changed from [before] at [serverNow], may wait (14.4): none, unless only songs past the
+     * one right after the song playing changed (a later song's hash read); then [HASH_BATCH_MS] at most, and never past the song
+     * playing's end, where a walk makes the next of them that song.
+     */
+    fun sendWithin(before: Timeline, serverNow: Long, template: Message.CampState): Long {
+        val was = before.at(serverNow, template)
+        val now = at(serverNow, template)
+        if (was.state.copy(next = was.state.next.take(1)) != now.state.copy(next = now.state.next.take(1)) || listOf(was.c, was.cn, was.ids.take(1), was.k) != listOf(now.c, now.cn, now.ids.take(1), now.k)) return 0
+        val song = now.state.song ?: return 0
+        // A song of no known length never ends, and no walk comes.
+        if (song.durationMs <= 0) return HASH_BATCH_MS
+        return minOf(HASH_BATCH_MS, (now.state.startMs ?: serverNow) - serverNow + song.durationMs - now.state.positionMs).coerceAtLeast(0)
+    }
 
     /**
      * This timeline moved on to [serverNow]: a start whose time came begun, then natural walks from the current place, each
@@ -646,6 +665,9 @@ data class Timeline(
 
         /** A folded tap stays in the log this long (16.1), enough for any tap still on its way. */
         const val LOG_MS: Long = 60_000
+
+        /** Hashes read past the song right after the one playing go together, within this (14.4). */
+        const val HASH_BATCH_MS: Long = 1_000
 
         /** A Camp started on [songs], the one at [playing] playing at [positionMs] at [serverNow], its first start (5.1); none: it has run out. */
         fun started(host: String, songs: List<Entry>, playing: Int, positionMs: Long, serverNow: Long): Timeline {

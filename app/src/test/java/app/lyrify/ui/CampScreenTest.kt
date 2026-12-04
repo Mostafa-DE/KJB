@@ -632,12 +632,14 @@ class CampScreenTest {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
-            ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Pause for everyone<", ">Resume for everyone<", ">Hand the Camp to:<", ">End for everyone<",
+            ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Hand the Camp to:<", ">End for everyone<",
             ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
         )) {
             assertTrue(words, words in strings)
         }
         assertTrue("A4's block follows A3's", strings.indexOf("name=\"camp_queue\"") < strings.indexOf("Camp (lane A4"))
+        // No group pause: the Camp always plays on (18.14, 18.27 item 3).
+        assertFalse(">Pause for everyone<" in strings)
         // No em-dashes in the Camp's words.
         assertFalse(strings.substringAfter("Camp (lane A4").contains('\u2014'))
     }

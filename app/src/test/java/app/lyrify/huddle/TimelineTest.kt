@@ -618,6 +618,43 @@ class TimelineTest {
     }
 
     @Test
+    fun `a hash of the song right after the one playing goes at once, a later one within HASH_BATCH_MS and never past the walk that makes it that song (14_4)`() {
+        val cold = camp(cold = setOf(2, 3, 4))
+        val birch = cold.does(Command.Hashed(2, "h-2"), 5_000)
+        assertEquals("Birch, after Alder", 0, birch.sendWithin(cold, 5_000, TEMPLATE))
+        // Driftwood behind Cedar, still unread: nothing a phone reads changes yet.
+        val driftwood = birch.does(Command.Hashed(4, "h-4"), 5_100)
+        assertEquals(Timeline.HASH_BATCH_MS, driftwood.sendWithin(birch, 5_100, TEMPLATE))
+        val cedar = driftwood.does(Command.Hashed(3, "h-3"), 5_200)
+        assertEquals(listOf("h-2", "h-3", "h-4", "h-5"), cedar.wire(5_200).state.next.map { it.hash })
+        assertEquals(Timeline.HASH_BATCH_MS, cedar.sendWithin(driftwood, 5_200, TEMPLATE))
+        // Read 400 ms before Alder ends: it goes by then, as the walk makes Cedar the song after Birch.
+        val late = SONG_MS - 1_000 - 400
+        assertEquals(400, driftwood.does(Command.Hashed(3, "h-3"), late).sendWithin(driftwood, late, TEMPLATE))
+    }
+
+    @Test
+    fun `a later song's hash behind a song of no known length, or behind a start still to come, waits HASH_BATCH_MS (14_4, tl2a Grok r2)`() {
+        val unknown = Timeline.started(ROOK, listOf(songs[0].copy(card = songs[0].card.copy(durationMs = 0), hash = "h-1"), songs[1].copy(hash = "h-2")) + songs.drop(2), playing = 0, positionMs = 1_000, serverNow = 0)
+        assertEquals(Timeline.HASH_BATCH_MS, unknown.does(Command.Hashed(3, "h-3"), 30_000).sendWithin(unknown, 30_000, TEMPLATE))
+        val starting = camp(cold = setOf(4)).tap(CampAction.NEXT, 5_000)
+        assertEquals(Timeline.HASH_BATCH_MS, starting.does(Command.Hashed(4, "h-4"), 5_100).sendWithin(starting, 5_100, TEMPLATE))
+    }
+
+    @Test
+    fun `a hash that starts a held move, the song right after a boundary wait, and any other change go at once (14_4)`() {
+        val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000)
+        assertEquals(0, held.does(Command.Hashed(2, "h-2"), 6_000).sendWithin(held, 6_000, TEMPLATE))
+        // Alder ended with Birch unread, the walk waiting on it.
+        val waiting = camp(cold = setOf(2, 3))
+        assertEquals(0, waiting.does(Command.Hashed(2, "h-2"), SONG_MS).sendWithin(waiting, SONG_MS, TEMPLATE))
+        // The song right after Alder read again as other audio: its card on the wire changes.
+        assertEquals(0, camp().does(Command.Hashed(2, "h-2b"), 5_000).sendWithin(camp(), 5_000, TEMPLATE))
+        val skipped = camp().tap(CampAction.NEXT, 5_000)
+        assertEquals(0, skipped.sendWithin(camp(), 5_000, TEMPLATE))
+    }
+
+    @Test
     fun `a later move replaces the held one`() {
         val replaced = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000).pick(4, 5_100)
         assertEquals(Place(4, 3, 0, 5_550), replaced.pending)
