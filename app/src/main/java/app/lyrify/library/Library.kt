@@ -321,9 +321,11 @@ fun sortSongs(songs: List<Song>, sort: SortSongs, settings: LibrarySettings, rev
  * its own direction ([SortSongs]), [reversed] the other way, songs without a value last either way: by title as shown
  * ([displayTitle]); by artist, then the newest year, album and track; by album, then album artist and track; by year,
  * then album and track; the latest added, the most played (then the latest played), the latest played or the longest
- * first, each then by title; or by file name. Names in [nameOrder]; ties keep the order given (path order).
+ * first, each then by title; or by file name. Names in [nameOrder]; ties keep the order given (path order). Favourites'
+ * latest added are those made favourites latest, by [favourited] (when each became one, by path; owner 2026-12-04), the
+ * songs without that date after them by their files'.
  */
-fun songOrder(sort: SortSongs, settings: LibrarySettings, reversed: Boolean = false, plays: Map<String, SongPlays> = emptyMap()): Comparator<Song> {
+fun songOrder(sort: SortSongs, settings: LibrarySettings, reversed: Boolean = false, plays: Map<String, SongPlays> = emptyMap(), favourited: Map<String, Long> = emptyMap()): Comparator<Song> {
     val collator = collator()
     val names = nameOrder(collator)
     val byTitle = compareBy<Song, String>(names) { displayTitle(it, settings) }
@@ -342,7 +344,7 @@ fun songOrder(sort: SortSongs, settings: LibrarySettings, reversed: Boolean = fa
         SortSongs.YEAR -> first(reverseOrder<Int>()) { it.year }
             .thenBy(nullsLast(names)) { text(it.album) }
             .then(trackOrder(collator))
-        SortSongs.RECENTLY_ADDED -> first(reverseOrder<Long>()) { it.addedAt }.then(byTitle)
+        SortSongs.RECENTLY_ADDED -> first(reverseOrder<Long>()) { favourited[it.path] }.then(first(reverseOrder<Long>()) { it.addedAt }).then(byTitle)
         SortSongs.PLAY_COUNT -> first(reverseOrder<Int>(), ::count).thenBy(nullsLast(reverseOrder())) { lastPlayed(it) }.then(byTitle)
         SortSongs.LAST_PLAYED -> first(reverseOrder<Long>(), ::lastPlayed).then(byTitle)
         // MediaStore gives 0 when it could not read the length: no length.

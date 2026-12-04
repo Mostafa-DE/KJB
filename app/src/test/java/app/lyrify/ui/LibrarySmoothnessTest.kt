@@ -267,6 +267,33 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun favouritesByDateAddedGoByWhenEachBecameAFavouriteTheUndatedAfterByTheirFiles() {
+        // Owner's call (2026-12-04, A): on Favourites, Date added is when the song became a favourite, newest first even
+        // when its file is the oldest. Songs with no such date (made favourites before KJB kept it, or imported) come
+        // after, by their files' date the same way round.
+        val birch = made("Kit made-up song Birch").copy(addedAt = 1_000_000L)
+        val ash = made("Kit made-up song Ash").copy(addedAt = 3_000_000L)
+        val dune = made("Kit made-up song Dune").copy(addedAt = 4_000_000L)
+        val elm = made("Kit made-up song Elm").copy(addedAt = 500_000L)
+        val library = Library.of(listOf(ash, birch, dune, elm), Settings())
+        val playlists = PlaylistsState(favouriteSongs = listOf(elm, dune, ash, birch).map { it.ref }, favouriteAdded = mapOf(birch.path to 30_000_000L, ash.path to 20_000_000L))
+        var sort by mutableStateOf(ListSort(SortSongs.RECENTLY_ADDED))
+        compose.setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            Shell(ledger) {
+                val settings = Settings().let { it.copy(library = it.library.copy(listSorts = mapOf(SongList.FAVOURITES to sort))) }
+                FavouritesPage(remember(settings) { LibraryUi(LibraryState.Ready(library), settings, playlists, ledgerState = ledger) }, library, root = false)
+            }
+        }
+        val newest = listOf(birch, ash, dune, elm).map { it.title }
+        compose.waitUntil(5_000) { rows().size == 4 }
+        assertEquals(newest, rows())
+        sort = ListSort(SortSongs.RECENTLY_ADDED, reversed = true)
+        val oldest = listOf(ash, birch, elm, dune).map { it.title }
+        compose.waitUntil(5_000) { rows() == oldest }
+    }
+
+    @Test
     fun withAFriendTheFriendsRowIsInTheFirstFrameLibrarysSongsShowIn() {
         // Nothing moves in above the first song after it shows (area council u4): the friends row, read before the
         // songs show, is in the same frame as them, never a frame later pushing them down.

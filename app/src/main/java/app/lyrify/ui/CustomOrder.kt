@@ -108,32 +108,32 @@ import java.time.ZoneId
  * order (an album's tracks, the custom order) as they are; else by its key ([songOrder], [plays] by path), ties in
  * their own order.
  */
-fun <T> inOrder(entries: List<T>, sort: ListSort, settings: LibrarySettings, plays: Map<String, SongPlays> = emptyMap(), song: (T) -> Song): List<T> {
+fun <T> inOrder(entries: List<T>, sort: ListSort, settings: LibrarySettings, plays: Map<String, SongPlays> = emptyMap(), favourited: Map<String, Long> = emptyMap(), song: (T) -> Song): List<T> {
     val key = sort.key ?: return entries
-    return entries.sortedWith(compareBy(songOrder(key, settings, sort.reversed, plays), song))
+    return entries.sortedWith(compareBy(songOrder(key, settings, sort.reversed, plays, favourited), song))
 }
 
 /**
  * [inOrder] once the [plays] its key needs are read; null while they are not (null), so a list sorted by plays is never
  * shown first in the order of a list without any. The own order and the other keys need none.
  */
-fun <T> inOrderOnce(entries: List<T>, sort: ListSort, settings: LibrarySettings, plays: Map<String, SongPlays>?, song: (T) -> Song): List<T>? {
+fun <T> inOrderOnce(entries: List<T>, sort: ListSort, settings: LibrarySettings, plays: Map<String, SongPlays>?, favourited: Map<String, Long> = emptyMap(), song: (T) -> Song): List<T>? {
     if (sort.key?.needsPlays == true && plays == null) return null
-    return inOrder(entries, sort, settings, plays.orEmpty(), song)
+    return inOrder(entries, sort, settings, plays.orEmpty(), favourited, song)
 }
 
 /**
  * [entries] (each a song, [song] of it) in [sort], worked out off the main thread, as natural order compares names piece
  * by piece. The own order at once; a key's order once it and the plays it needs are ready, the order shown before
  * meanwhile (null before the first). [given]: the plays a list sorts by itself (Most played's in its period), else every
- * song's, read when the key needs them.
+ * song's, read when the key needs them. [favourited]: Favourites' dates ([songOrder]).
  */
 @Composable
-fun <T> rememberInOrder(entries: List<T>, sort: ListSort, settings: LibrarySettings, given: Map<String, SongPlays>? = null, song: (T) -> Song): List<T>? {
+fun <T> rememberInOrder(entries: List<T>, sort: ListSort, settings: LibrarySettings, given: Map<String, SongPlays>? = null, favourited: Map<String, Long> = emptyMap(), song: (T) -> Song): List<T>? {
     val read = rememberPlays(given == null && sort.key?.needsPlays == true)
     val plays = given ?: read
-    val sorted by produceState<List<T>?>(null, entries, sort, settings, plays) {
-        val ready = withContext(Dispatchers.Default) { inOrderOnce(entries, sort, settings, plays, song) }
+    val sorted by produceState<List<T>?>(null, entries, sort, settings, plays, favourited) {
+        val ready = withContext(Dispatchers.Default) { inOrderOnce(entries, sort, settings, plays, favourited, song) }
         if (ready != null) value = ready
     }
     return if (sort.key == null) entries else sorted
