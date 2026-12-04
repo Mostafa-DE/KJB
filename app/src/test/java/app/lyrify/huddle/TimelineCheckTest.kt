@@ -1211,17 +1211,22 @@ class TimelineCheckTest {
 
     private fun broken(promise: String, what: String): Nothing = throw Broken("$promise: $what")
 
-    /** [sent] as [to] takes it: the send with [to]'s own `k` through Messages, each `by` a phone's self on the wire. Each one once a test, up to [WIRED_MAX] kept: the search meets the same send in many orders. */
+    /** [sent] as [to] takes it: the send with [to]'s own `k` through Messages, each `by` a phone's self on the wire, back as it went. Each one once a test, up to [WIRED_MAX] kept: the search meets the same send in many orders. */
     private fun wired(sent: Timeline.Sent, to: String): Message.CampState = states.also { if (it.size > WIRED_MAX) it.clear() }.getOrPut(sent to to) {
         val out = sent.wire(sent.k[to]).let { it.copy(by = it.by?.let(::self), next = it.next.map { song -> song.copy(by = song.by?.let(::self)) }) }
         val back = Messages.decode(Messages.encode(out)) as? Message.CampState ?: broken("codec", "state ${out.seq} did not decode")
+        if (back != out) broken("codec", "state ${out.seq} came back as $back, sent as $out")
         back.copy(by = back.by?.trimEnd('-'), next = back.next.map { it.copy(by = it.by?.trimEnd('-')) })
     }
 
     private val states = ConcurrentHashMap<Pair<Timeline.Sent, String>, Message.CampState>()
 
-    /** A member's [post] as its host takes it, through Messages. */
-    private fun wired(post: Message.CampSignal): Message.CampSignal = posts.also { if (it.size > WIRED_MAX) it.clear() }.getOrPut(post) { Messages.decode(Messages.encode(post)) as? Message.CampSignal ?: broken("codec", "${post.type} ${post.t} did not decode") }
+    /** A member's [post] as its host takes it, through Messages, back as it went. */
+    private fun wired(post: Message.CampSignal): Message.CampSignal = posts.also { if (it.size > WIRED_MAX) it.clear() }.getOrPut(post) {
+        val back = Messages.decode(Messages.encode(post)) as? Message.CampSignal ?: broken("codec", "${post.type} ${post.t} did not decode")
+        if (back != post) broken("codec", "${post.type} ${post.t} came back as $back, sent as $post")
+        back
+    }
 
     private val posts = ConcurrentHashMap<Message.CampSignal, Message.CampSignal>()
 
