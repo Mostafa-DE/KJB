@@ -877,10 +877,11 @@ class SongFiles(
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
-                    // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council).
-                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null) it.waiting else it.waiting + card) else it }) }
+                    // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council); a friend still asked's
+                    // too, as their first (council).
+                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
-                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null }?.let { file ->
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null || friend.id in it.asked }?.let { file ->
                         // One that could not go: a Camp's waits with the upload (c5); once it is uploaded, or not kept for it
                         // either, a new file for them (Grok review).
                         if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
@@ -916,8 +917,9 @@ class SongFiles(
         val owner = sent.owner ?: return FileStep.FAILED
         val key = sent.key?.let(HuddleCrypto::decode) ?: return FileStep.FAILED
         if (sent.done) return cards(fileId)
-        // Its cards went on request (u6): it goes up once a friend needs it, or after a while; when none does, never.
-        withTimeoutOrNull(sent.askedUntil - clock()) { sentFiles.first { all -> all.none { it.fileId == fileId && it.tokens.isNotEmpty() && it.tokens.keys.all(it.asked::contains) } } }
+        // Its cards went on request (u6): it goes up once a friend needs it, or after a while (never longer, a clock set back
+        // aside); when none does, never.
+        val answered = withTimeoutOrNull(minOf(askMs, sent.askedUntil - clock())) { sentFiles.first { all -> all.none { it.fileId == fileId && it.tokens.isNotEmpty() && it.tokens.keys.all(it.asked::contains) } } } != null || sent.asked.isEmpty()
         // Under the send lock: a send of this song now is granted the file only while it stays.
         sending.getOrPut(sent.hash) { Mutex() }.withLock {
             if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
@@ -926,7 +928,8 @@ class SongFiles(
                 return FileStep.DONE
             }
         }
-        var urls: Map<Int, String> = links.remove(fileId)?.withIndex()?.associate { it.index to it.value }.orEmpty()
+        // A wait run out may have lost a have it whose ack ended the file (council): files/done first, which says so.
+        var urls: Map<Int, String> = links.remove(fileId)?.takeIf { answered }?.withIndex()?.associate { it.index to it.value }.orEmpty()
         repeat(DONE_ROUNDS) {
             if (urls.isEmpty()) {
                 when (val done = server.doneFile(owner, fileId)) {

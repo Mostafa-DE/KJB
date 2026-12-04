@@ -2873,6 +2873,77 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a send whose wait for answers ran out asks files_done first, so nothing goes up into a file its friend ended (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit))
+                val files = sender.files(scope, askMs = 200)
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(75).nextBytes(200_000)), listOf(kit.id)))
+                val file = sender.friends.cards.single().second.file!!
+                // Kit's phone had the song and acknowledged it; its have it never came.
+                assertTrue(server.ackFile(file.fileId, file.token!!))
+                assertEquals(FileStep.FAILED, files.upload(file.fileId))
+                assertTrue("nothing went up", server.puts.isEmpty())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a send's wait for answers is its 3 min at most, even with the phone's clock set back (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                var now = 10 * 60 * 60_000L
+                val sender = Side("sender", server, listOf(kit), clock = { now })
+                val files = sender.files(scope, askMs = 200)
+                assertEquals(SendAnswer.SENT, files.send(sender.song(Random(76).nextBytes(200_000)), listOf(kit.id)))
+                val fileId = sender.friends.cards.single().second.file!!.fileId
+                now -= 5 * 60 * 60_000L
+                assertEquals("up after its wait, not 5 h on", FileStep.DONE, withTimeoutOrNull(10_000) { files.upload(fileId) })
+                assertTrue(server.files.getValue(fileId).complete)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `the same song sent again to a friend still asked goes as its card at once, so a have it loses neither card nor note (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+                val sender = Side("sender", server, listOf(kit))
+                val files = sender.files(scope, askMs = 60_000)
+                val song = sender.song(Random(77).nextBytes(200_000))
+                assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id)))
+                assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "The live one, track two"))
+                assertEquals("the second card at once", 2, sender.friends.cards.size)
+                val again = sender.friends.cards.last().second
+                assertEquals("The live one, track two", again.note)
+                assertTrue(again.file!!.onRequest)
+                val fileId = again.file!!.fileId
+                assertEquals(sender.friends.cards.first().second.file!!.fileId, fileId)
+
+                files.received(kit, Message.CampSignal("a1", 2_000, null, CampSignalType.HAVE, fileId = fileId))
+                assertEquals(FileStep.DONE, files.upload(fileId))
+                assertTrue(server.puts.isEmpty())
+                assertEquals(2, sender.friends.cards.size)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a card whose file comes on request is answered for that file alone, have it, need it at once, or as Get it or No thanks is tapped`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val receiver = Side("receiver", server, listOf(juniper))
