@@ -183,7 +183,7 @@ internal class ReplayGainProcessor(
     private var target = 1f
     private var fresh = true
 
-    override fun start(stream: StreamMetadata) {
+    override fun start(stream: StreamMetadata, joined: Boolean) {
         levels = songLevels(stream)
         gain.setRate(sampleRate)
         fresh = true
