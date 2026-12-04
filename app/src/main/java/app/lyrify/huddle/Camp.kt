@@ -2755,7 +2755,7 @@ class Camp(
         val now = nowMs()
         val player = player
         val found = songs.map { song -> player?.copy(song.song, song.hash) }
-        val copies = songs.indices.map { at -> found[at]?.same ?: files.playable(songs[at].hash) }
+        val copies = songs.indices.map { at -> found[at]?.same ?: files.playableNow(songs[at].hash) }
         val waiting = songs.indices.fold(emptyList<Addition>()) { made, at -> made + Addition(songs[at], name, now, made.lastOrNull(), copies[at]) }
         // This host's library not read yet (cs2 item 2): no answer, found or not, so no NEED for a song it may have. The ADD
         // waits whole, after any held before it, and goes in once the library is read, looked at again each second
@@ -2852,7 +2852,7 @@ class Camp(
                 continue
             }
             _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
-            if (files.playable(song.hash) != null) continue
+            if (files.playableNow(song.hash) != null) continue
             val host = v.hostId ?: continue
             if (state.autoSend) {
                 link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash) }

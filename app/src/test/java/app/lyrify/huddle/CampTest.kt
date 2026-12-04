@@ -1794,6 +1794,11 @@ class CampTest {
 
         override fun playable(hash: String): SongRef? = here[hash]
 
+        /** Songs [playable] still names from an earlier look, though their files were deleted since. */
+        val gone = mutableSetOf<String>()
+
+        override suspend fun playableNow(hash: String): SongRef? = here[hash]?.takeIf { hash !in gone }
+
         override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = hash in here
 
         override fun played(hash: String) {
@@ -3023,6 +3028,27 @@ class CampTest {
         wait(6_000)
         assertEquals(listOf("h-tin", "h-copper", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         assertTrue(net.signals(CampSignalType.NEED, to = "kit").isEmpty())
+    }
+
+    @Test
+    fun `a Camp file deleted after an earlier look is asked for, by a member at its look and by the host of a member's addition (u6fix round 10)`() = runTest {
+        val stale = SongRef("kjbfile://h-old")
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), beforeJoins = {
+            it["kit"].files.here["h-lantern"] = stale
+            it["kit"].files.gone += "h-lantern"
+        })
+        advanceTimeBy(5_000)
+        assertEquals(listOf("h-lantern"), net.signals(CampSignalType.NEED, to = "wren").map { (it.message as Message.CampSignal).hash })
+        val host = net["wren"]
+        val kit = net["kit"]
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
+        host.files.here += mapOf("h-tin" to stale, "h-copper" to stale)
+        host.files.gone += "h-copper"
+        assertTrue(kit.camp.add(listOf(tinRoof, copper)))
+        runCurrent()
+        assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
     }
 
     @Test
