@@ -1093,6 +1093,11 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
             when (val answer = files.keep(fileId, anyway)) {
                 KeepAnswer.OTHER_COPY -> other = true
                 KeepAnswer.NOT_SAVED -> onDismiss()
+                // Not a silent close (Grok review): a tap once it can be read saves it.
+                KeepAnswer.NOT_READ -> {
+                    onDismiss()
+                    launch { toasts.say(resources, R.string.launch_unreadable) }
+                }
                 KeepAnswer.SAVED, KeepAnswer.HAD -> {
                     onDismiss()
                     if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) }
