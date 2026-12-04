@@ -312,6 +312,16 @@ class CampTest {
     }
 
     @Test
+    fun `a new Camp whose first state names the same start past its end as the last Camp did wakes the follower for its own bound (14_6, tl2b N4)`() {
+        val follower = CampFollower { 0 }
+        val end = SERVER + lantern.durationMs
+        fun beat(campId: String, serverMs: Long) = follower.step(state(positionMs = lantern.durationMs, serverMs = serverMs, next = emptyList()).copy(campId = campId, c = 1, cn = 1), serverMs + 100, 0, at(lanternCopy.path, lantern.durationMs, playing = false, durationMs = lantern.durationMs, ended = true), mapOf("h-lantern" to lanternCopy)::get) { _, _ -> null }
+        assertEquals(CampFollower.PAST_END_WAKE_MS - 100, beat(camp, end).wakeMs)
+        assertNull(beat(camp, end + 60_000).wakeMs)
+        assertEquals("another Camp: its own bound", CampFollower.PAST_END_WAKE_MS - 100, beat("$camp-2", end + 120_000).wakeMs)
+    }
+
+    @Test
     fun `a member puts the Camp's song on at the aim plus the seek lead, with the next one queued, then corrects drift`() {
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
@@ -5749,6 +5759,20 @@ class CampTest {
         net["wren"].camp.decoded("h-ferry", 230_000)
         wait(1_000)
         assertEquals(230_000L, net.states("kit").last().song!!.durationMs)
+    }
+
+    @Test
+    fun `a founding host's pick of a row its Timeline already left after the switch plays nothing (tl2b N1)`() = runTest {
+        val net = away()
+        net["kit"].camp.control(CampAction.NEXT)
+        wait(5_000)
+        assertEquals("h-bell", net["wren"].view.state!!.hash)
+        // Its list not yet redrawn: the bell row tapped, though the bell plays now and the shown list names only the ferry.
+        net["wren"].camp.pick("h-bell", 0)
+        wait(2_000)
+        val place = campPlace(net.states("kit").last(), net["kit"].camp.serverNow()!!)!!
+        assertTrue("the bell played on: ${place.positionMs}", place.hash == "h-bell" && place.positionMs >= 5_000)
+        assertTrue(net["wren"].camp.taps.none { it.by.phone == "s-wren" })
     }
 
     @Test

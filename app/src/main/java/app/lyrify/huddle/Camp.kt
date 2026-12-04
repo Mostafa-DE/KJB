@@ -404,8 +404,8 @@ class CampFollower(private val ticks: () -> Long) {
         if (!startTimed) leads[CampSeek.START] = soundMs.coerceAtMost(SEEK_LEAD_MAX_MS)
     }
 
-    /** The start (song, entry, start number) [step] last saw past its end, and when it ended as first seen (server's clock, 14.6). */
-    private var pastEnd: Pair<Triple<String?, Long?, Long?>, Long>? = null
+    /** The start (Camp, song, entry, start number) [step] last saw past its end, and when it ended as first seen (server's clock, 14.6). */
+    private var pastEnd: Pair<Pair<String, Triple<String?, Long?, Long?>>, Long>? = null
 
     /** This phone timed a start ([sounded]) and a held move's readiness ([prepared]) of its own: a put-on no longer stands in. */
     private var startTimed = false
@@ -432,7 +432,7 @@ class CampFollower(private val ticks: () -> Long) {
             // A named song playing past its end (a boundary wait, 13.4): awake for the start its host stamps, so long at most (14.6).
             val past = state.song?.takeIf { state.playing }?.let { song -> state.positionMs + (serverNow - (state.startMs ?: state.serverMs)).coerceAtLeast(0) - song.durationMs - state.next.sumOf { it.song.durationMs } }
             // From when this start was first seen past its end: a ran-out host sends it again, pinned there, each heartbeat.
-            val start = Triple(state.hash, state.c, state.cn)
+            val start = state.campId to Triple(state.hash, state.c, state.cn)
             pastEnd = past?.let { start to (pastEnd?.takeIf { it.first == start }?.second ?: (serverNow - it)) }
             return CampStep(playing = false, wakeMs = pastEnd?.let { PAST_END_WAKE_MS - (serverNow - it.second) }?.takeIf { it > 0 })
         }
@@ -1878,7 +1878,7 @@ class Camp(
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
         // The song's entry for a Timeline host (tl2a); its hash and copy for a host on its own queue.
         val entry = v.state?.next?.entry(hash, nth)
-        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> (entry ?: rebuiltFrom?.next?.entry(hash, nth))?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
+        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> (entry ?: rebuiltFrom?.takeIf { v.state?.c == null }?.next?.entry(hash, nth))?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
         // None went: a tap again goes at once.
         if (!done) lock.withLock { pickedAt = last }
         return done
