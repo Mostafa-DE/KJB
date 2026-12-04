@@ -2,7 +2,7 @@ import { sign } from "node:crypto"
 import { z } from "zod"
 import { isWatched } from "@/data-access/messages"
 import { storageKey } from "@/db"
-import { ApiError, describeError, enforceRate } from "@/lib/api"
+import { ApiError, describeError, enforceRates } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 
 /** A phone's wake-up address: its Firebase token, as a friend's sealed profile carries it (KJB 4.2 spec 4). */
@@ -92,8 +92,11 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
     return "skipped"
   }
   try {
-    enforceRate(`pushes:${storageKey(token)}`, LIMITS.rate.tokenPushes)
-    enforceRate(`pushes-ip:${ip}`, LIMITS.rate.ipPushes)
+    // Both or neither, so wake-ups an address may not send never spend the phone's.
+    enforceRates([
+      { key: `pushes:${storageKey(token)}`, rule: LIMITS.rate.tokenPushes, cost: 1 },
+      { key: `pushes-ip:${ip}`, rule: LIMITS.rate.ipPushes, cost: 1 },
+    ])
   } catch (error) {
     if (error instanceof ApiError) return "failed"
     throw error

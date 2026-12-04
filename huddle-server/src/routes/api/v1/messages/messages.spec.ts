@@ -333,6 +333,63 @@ describe("POST /api/v1/messages/send", () => {
     expect(other.status).toBe(201)
   })
 
+  it("counts no card a full mailbox refused in the mailbox's sends or the address's data, as the phone tries it again at each sync", async () => {
+    const ip = randomIp()
+    const full = randomId()
+    for (let i = 0; i < LIMITS.mailboxBytes / LIMITS.dataBytes.card; i++) await send(full, "card", sealed(LIMITS.dataBytes.card))
+    // All but one card's and one play's worth of the address's hour and day spent already.
+    const left = LIMITS.dataBytes.card + LIMITS.dataBytes.play
+    enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, LIMITS.rate.ipBytes.limit - left)
+    enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, LIMITS.rate.ipBytesDay.limit - left)
+    const answers = []
+    for (let i = 0; i < LIMITS.rate.mailboxSends.limit; i++) {
+      answers.push((await call(handleSendMessage, { mailbox: full, kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })).status)
+    }
+
+    const play = await call(handleSendMessage, { mailbox: full, kind: "play", data: sealed(LIMITS.dataBytes.play) }, { ip })
+    const other = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })
+
+    expect(answers).toEqual(Array(answers.length).fill(409))
+    expect(play.status).toBe(201)
+    expect(other.status).toBe(201)
+  })
+
+  it("allows 32 MiB of plays and signals a day from one address, whatever mailboxes they go to, so two addresses cannot fill the store", async () => {
+    const ip = randomIp()
+    // All but one play's and one signal's worth of the day spent already, as some 30,000 earlier plays would have.
+    enforceRate(`play-bytes:${ip}`, LIMITS.rate.ipPlayBytes, LIMITS.rate.ipPlayBytes.limit - LIMITS.dataBytes.play - LIMITS.dataBytes.signal)
+    await send(randomId(), "play", sealed(LIMITS.dataBytes.play), ip)
+    await send(randomId(), "signal", sealed(LIMITS.dataBytes.signal), ip)
+
+    const play = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) }, { ip })
+    const signal = await call(handleSendMessage, { mailbox: randomId(), kind: "signal", data: sealed(20) }, { ip })
+    const card = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(20) }, { ip })
+    const now = await call(handleSendMessage, { mailbox: randomId(), kind: "now", data: sealed(20) }, { ip })
+    advanceClock(DAY_MS)
+    const nextDay = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) }, { ip })
+    // Stored as base64url (4/3): cards and profiles 30 days, so 31 days' windows; plays and signals two.
+    const twoAddressesHold = 2 * (31 * LIMITS.rate.ipCardBytes.limit + 2 * LIMITS.rate.ipPlayBytes.limit) * (4 / 3)
+
+    expect(play).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(Number(play.headers.get("Retry-After"))).toBeGreaterThan(DAY_MS / 1000 - HOUR_MS / 1000)
+    expect(signal).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(card.status).toBe(201)
+    expect(now.status).toBe(201)
+    expect(nextDay.status).toBe(201)
+    expect(twoAddressesHold).toBeLessThan(LIMITS.storeMbDefault * MIB)
+  })
+
+  it("takes a heavy day of plays and Camp signals from 10 phones on one address", () => {
+    const ip = randomIp()
+    // 8 hours of music, a song every 2.5 minutes, each play (1 KiB padded, 1,053 bytes sealed) to 9 friends; and a 3-hour
+    // Camp of 60 songs: the host's 5 signals a song to each of 9 members, and each member's 2 a song, some an ADD of
+    // several songs (4 KiB, 4,029 sealed).
+    const plays = 10 * 192 * 9 * 1_053
+    const camp = 60 * 9 * 5 * 1_053 + 9 * 60 * 2 * (0.9 * 1_053 + 0.1 * 4_029)
+
+    expect(() => enforceRate(`play-bytes:${ip}`, LIMITS.rate.ipPlayBytes, Math.ceil(1.3 * (plays + camp)))).not.toThrow()
+  })
+
   it("allows 64 MiB of data an hour from one address", async () => {
     const ip = randomIp()
     // All but two cards' worth of the hour spent already, as some 5,000 earlier nows with covers would have.
