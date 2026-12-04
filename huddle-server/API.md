@@ -185,8 +185,9 @@ album or playlist lists before sealing.
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
 Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
 1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP, and of that
-10 MiB of cards and profiles and 32 MiB of plays and signals per day per IP), `503 storage_full`. A send refused
-with `409` or `503` counts in none of these. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
+10 MiB of cards and profiles, 22 MiB of plays and 14 MiB of signals per day per IP, each such message counted as
+1,024 bytes at least), `503 storage_full` (never for a `now` or a `camp`). A send refused with `409` or `503` counts in
+none of these. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
 `wake` (optional) wakes the friend's phone through Firebase, once the message is stored: see "Wake-ups".
 
@@ -578,11 +579,13 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
 | Cards and profiles sent, per IP, counted apart too | 10 MiB per day |
-| Plays and signals sent, per IP, counted apart too | 32 MiB per day |
+| Plays sent, per IP, counted apart too | 22 MiB per day |
+| Signals sent, per IP, counted apart too | 14 MiB per day |
+| Least a stored card, profile, play or signal counts in its per-IP day | 1,024 bytes |
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
 | Wake-ups (`wake`) | 120 per hour per token, 600 per hour per IP; past either, `wake: "failed"` and the message is still sent |
-| Storage guard (all messages and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes get `503 storage_full` above it |
+| Storage guard (messages but nows and Camp states, and invites) | 1 GiB by default (`HUDDLE_MAX_STORE_MB`); writes but nows and Camp states get `503 storage_full` above it |
 | Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
 | Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 2 GiB of songs per hour and 10 GiB per day |
 | Song files into one mailbox | 2 GiB per day |

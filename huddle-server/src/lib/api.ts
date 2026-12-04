@@ -115,12 +115,18 @@ export function clientIp(request: Request) {
   return clientIpFrom(request.headers.get("x-real-ip") ?? undefined)
 }
 
+let unknownLogged = false
+
 /** `clientIp` from the raw X-Real-IP value, as a socket's upgrade request carries it. */
 export function clientIpFrom(realIp: string | undefined) {
   const ip = realIp?.trim().toLowerCase() || "unknown"
-  // A value that is no address (never one from Railway's edge) is counted with a missing one.
   if (isIPv4(ip)) return ip
-  if (!isIPv6(ip)) return "unknown"
+  if (!isIPv6(ip)) {
+    // Never from Railway's edge: such calls share one key, so the owner learns of it once (README.md, after a deploy).
+    if (!unknownLogged) console.warn("huddle: a call had no X-Real-IP address; all such calls share one rate key")
+    unknownLogged = true
+    return "unknown"
+  }
 
   // Eight 16-bit groups: a dotted IPv4 tail becomes the last two, and `::` the zeros it stands for.
   const dotted = ip.match(/^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1)

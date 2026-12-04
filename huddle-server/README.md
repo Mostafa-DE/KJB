@@ -81,6 +81,8 @@ curl -i https://kjb-huddle.up.railway.app/.well-known/assetlinks.json
 # 200, content-type application/json, package app.lyrify with the release key's fingerprint, no redirect
 curl "https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://kjb-huddle.up.railway.app&relation=delegate_permission/common.handle_all_urls"
 # lists app.lyrify
+railway logs --service huddle --deployment --lines 200 | grep "no X-Real-IP"
+# nothing: every call came with its address (if the line shows, all such calls share one rate key)
 ```
 
 Later, for `huddle.kjb.mostafade.com`: add `domains: ["huddle.kjb.mostafade.com"]` to the `huddle` service in

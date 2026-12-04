@@ -1,18 +1,26 @@
-import { gt, isNotNull, lte, or, sql } from "drizzle-orm"
+import { gt, isNotNull, lte, notInArray, or, sql } from "drizzle-orm"
 import { deleteEndedFiles, keepCountingUploads } from "@/data-access/files"
 import { db } from "@/db"
 import { files, invites, messages } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
 
+let cleaning: Promise<{ messages: number; invites: number; files: number }> | undefined
+
 /**
  * Deletes every message and invite whose time is up (reads already skip them), and ended song files from the bucket;
- * keeps song files still uploading in the bucket guard; answers how many rows went.
+ * keeps song files still uploading in the bucket guard; answers how many rows went. A call while one runs (a slow
+ * bucket can hold one past the 10 minutes) gets that one's answer.
  */
-export async function deleteExpiredRows(now: Date) {
-  const deletedMessages = await db.delete(messages).where(lte(messages.expiresAt, now))
-  const deletedInvites = await db.delete(invites).where(lte(invites.expiresAt, now))
-  await keepCountingUploads(now)
-  return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0, files: await deleteEndedFiles(now) }
+export function deleteExpiredRows(now: Date) {
+  cleaning ??= (async () => {
+    const deletedMessages = await db.delete(messages).where(lte(messages.expiresAt, now))
+    const deletedInvites = await db.delete(invites).where(lte(invites.expiresAt, now))
+    await keepCountingUploads(now)
+    return { messages: deletedMessages.rowCount ?? 0, invites: deletedInvites.rowCount ?? 0, files: await deleteEndedFiles(now) }
+  })().finally(() => {
+    cleaning = undefined
+  })
+  return cleaning
 }
 
 /**
@@ -36,7 +44,8 @@ let storeMeasure: Promise<boolean> | undefined
 
 /**
  * True when the stored data has reached `HUDDLE_MAX_STORE_MB` (1 GiB by default), so writes stop before the
- * database volume fills. Measured at most every 5 minutes, once for all the writes waiting on it, on live data
+ * database volume fills. Nows and Camp states (10 minutes, one per mailbox) are left out, as they are never refused.
+ * Measured at most every 5 minutes, once for all the writes waiting on it, on live data
  * rather than file sizes, which Postgres does not shrink after deletes.
  */
 export async function storeIsFull() {
@@ -48,7 +57,7 @@ export async function storeIsFull() {
   const maxBytes = (Number.isFinite(configured) && configured >= 0 ? configured : LIMITS.storeMbDefault) * 1024 * 1024
   storeMeasure ??= db
     .execute<{ bytes: string }>(sql`
-      select (select coalesce(sum(length(${messages.data})), 0) from ${messages})
+      select (select coalesce(sum(length(${messages.data})), 0) from ${messages} where ${notInArray(messages.kind, ["now", "camp"])})
            + (select coalesce(sum(length(${invites.data})), 0) from ${invites}) as bytes
     `)
     .then((held) => {
