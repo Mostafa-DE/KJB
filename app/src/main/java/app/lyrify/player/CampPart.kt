@@ -37,6 +37,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SPEED_FROM_MS
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campCrossfadeMs
 import app.lyrify.huddle.campDip
 import app.lyrify.huddle.campRamp
@@ -47,6 +48,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
+import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -639,9 +641,10 @@ class CampTurns(
         // Placed and playing, the gain comes back up (after a hush, a start's fade out cut short before its hold, or a dip cut
         // short by a song put on: as it comes in over its fade, never at once on the song going out), unless a dip brings it
         // up itself or the music fades out for a start. A start let go from its hold plays at full gain from its first note,
-        // as the host's does (council round 3, fx2 item 1).
+        // as the host's does (council round 3, fx2 item 1). Silent, a song put on comes up once it plays, not while it
+        // loads: the song going out, one a Play resumed after the Camp moved on, is never heard (tl2b).
         val dipping = now.dipping && !cancelDip || step.play == null && step.seekTo != null && step.dip
-        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping && !now.holding
+        val rampUp = step.playing && step.fadeOutMs == null && !at.suppressed && !follower.placing && gain < 1f && !dipping && !now.holding && !(gain == 0f && (step.play != null || at.buffering))
         // Held for a start the player still reads as playing: no pause of the Camp's to tell apart from the user's.
         held = !step.playing && !step.held
         wasOnCamp = step.play != null || onCamp
@@ -787,13 +790,15 @@ internal class CampHands(
         if (step != null && source != null) {
             when {
                 step.play != null -> {
+                    // A host's own song playing already (its Camp's start, 5.1): carried on into the Camp's queue, never put on.
+                    val adopts = hosting && core.book.value.current?.current?.let { it.song.path == step.play.path && it.uid == engine.loaded.getOrNull(engine.index) } == true
                     // The Camp's song in over the music that played on for it (C), else over the short fade.
-                    if (step.crossfade) engine.fadeNextChange(crossfadeMs())
+                    if (step.crossfade && !adopts) engine.fadeNextChange(crossfadeMs())
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
-                    core.switch { book -> book.playAlong(step.play, step.seekTo ?: 0, source, core.now()).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    core.switch { book -> ((if (adopts) book.adopt(source, core.now()) else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                     // Its time to its first sound (findings fx6-F1 to F3).
-                    if (!step.held) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
+                    if (!step.held && !adopts) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
                 }
                 step.seekTo != null && step.dip -> {
                     val index = engine.index
@@ -1089,6 +1094,8 @@ class CampPart : ServicePart, CampPlayer {
         var decodedMs = 0L
         var move: Long? = null
         var moveUid: Long? = null
+        var around = emptyList<Pair<CardSong, SongRef>>()
+        var aroundAt = 0
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
@@ -1110,15 +1117,26 @@ class CampPart : ServicePart, CampPlayer {
             held = engine.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE
             if (engine.loaded.getOrNull(engine.index) == item.uid) decodedMs = engine.durationMs
             val next = queue.items.drop(at + 1).mapNotNull { lib.song(it.song.path) }.filter(::music).take(Messages.CAMP_NEXT_MAX)
+            val music = queue.items.mapNotNull { queued -> lib.song(queued.song.path)?.takeIf(::music)?.let { queued.uid to it } }
+            val mine = music.indexOfFirst { it.first == item.uid }
+            val from = (mine - Timeline.CAMP_BEFORE_MAX).coerceAtLeast(0)
+            around = music.drop(from).take(Timeline.CAMP_QUEUE_MAX).map { Messages.song(it.second) to it.second.ref }
+            aroundAt = mine - from
             Triple(song, next, positionMs to engine.playWhenReady)
         } ?: return null
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid, around, aroundAt)
     }
 
     override fun waitingMove(): Pair<Long, Long?>? = _waiting.value?.let { it.number to it.uid }
+
+    override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> {
+        if (!Lyrify.settings(service).settings.first().suggestions.autoplay) return emptyList()
+        val lib = ready() ?: return emptyList()
+        return SuggestionsGraph.suggestions(service).autoplay(songs.mapNotNull { lib.song(it.path) }, songs.mapTo(HashSet()) { it.path }).map { Messages.song(it.song) to it.song.ref }
+    }
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         val lib = ready() ?: return null

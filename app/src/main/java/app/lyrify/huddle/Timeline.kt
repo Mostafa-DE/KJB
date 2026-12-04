@@ -679,6 +679,9 @@ data class Timeline(
         /** The most songs a Camp holds (5.6); an add past it keeps what fits. */
         const val CAMP_QUEUE_MAX: Int = 500
 
+        /** The most songs before the one playing a Camp starts with (5.1), so Previous at its start still goes back. */
+        const val CAMP_BEFORE_MAX: Int = 100
+
         /** A folded tap stays in the log this long (16.1), enough for any tap still on its way. */
         const val LOG_MS: Long = 60_000
 

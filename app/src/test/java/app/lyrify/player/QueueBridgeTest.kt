@@ -240,6 +240,20 @@ class QueueBridgeTest {
         assertEquals(0, port.calls.count { it == "seek" })
     }
 
+    @Test
+    fun `a queue that carries the song playing on, a Camp's start, loads nothing and the player plays on`() {
+        var book = QueueBook().play(refs.take(5), 1, playlistSource, now = 1).book
+        bridge.sync(book, find)
+        port.positionMs = 50_000
+        val playing = port.current
+        book = book.adopt(QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2)!!.book
+        bridge.sync(book, find)
+        assertEquals(1, port.calls.count { it == "load" })
+        assertEquals(listOf(playing), port.loaded)
+        assertEquals(playing, port.current)
+        assertEquals(50_000L, port.positionMs)
+    }
+
     /** CR2: before CR1 an empty edit list made no engine calls; a batch of none would drop the crossfade's song waiting. */
     @Test
     fun `a change that leaves the player's songs as they are - a rename, a tap inside the queue - hands the player no batch`() {

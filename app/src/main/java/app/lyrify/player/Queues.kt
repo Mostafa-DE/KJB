@@ -216,6 +216,19 @@ data class QueueBook(
         return if (added == null) book else book.copy(nextUid = nextUid + 1)
     }
 
+    /**
+     * The song playing carried on into a new queue from [source] (a Camp's start, 5.1): the same item, so the player goes on
+     * with it and loads nothing ([QueueBridge.sync]). The queue left goes to Recent as from a tap, its copy of the song under
+     * a new uid, so no uid is in two queues. Null with no song playing.
+     */
+    fun adopt(source: QueueSource, now: Long): Switched? {
+        val old = current ?: return null
+        val item = old.current ?: return null
+        val left = edit(old.id) { queue -> queue.copy(items = queue.items.map { if (it.uid == item.uid) it.copy(uid = nextUid) else it }, unshuffled = queue.unshuffled?.map { if (it == item.uid) nextUid else it }) }
+        val queue = Queue("q$nextId", source, listOf(item), positionMs = old.positionMs, updatedAt = now, startedAt = now)
+        return left.copy(queues = left.queues + queue, nextId = nextId + 1, nextUid = nextUid + 1).switchTo(queue.id, now)
+    }
+
     /** Add to queue: [songs] at the end of the queue playing now; without one, a new queue of them ([picked]). */
     fun addToCurrent(songs: List<SongRef>, picked: QueueSource, now: Long): Added? {
         val id = currentId ?: return startWith(songs, picked, now)?.let { switched ->

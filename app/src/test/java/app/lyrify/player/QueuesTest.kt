@@ -113,6 +113,23 @@ class QueuesTest {
     }
 
     @Test
+    fun `a Camp's start carries the song playing into the Camp's queue as the same item, and the queue left keeps its own copy in Recent`() {
+        val book = playing(2)
+        val old = book.currentId!!
+        val item = book.current!!.current!!
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val adopted = book.adopt(camp, now = 2)!!
+        assertTrue(adopted.toRecent)
+        assertEquals(listOf(old), adopted.book.recent)
+        assertEquals(listOf(item), adopted.book.current!!.items)
+        assertTrue(adopted.book.current!!.from(camp))
+        val left = adopted.book.queues.first { it.id == old }
+        assertEquals(paths(book.current), paths(left))
+        assertTrue("no uid in two queues", left.items.none { it.uid == item.uid })
+        assertNull("nothing playing, nothing carried", QueueBook().adopt(camp, now = 2))
+    }
+
+    @Test
     fun `a Camp's songs go into its one queue, each once, and another Camp has its own`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val first = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book

@@ -302,6 +302,12 @@ class QueueBridge(
         val now = projected.associate { it.uid to (it.song to coverVersion(it.song.path)) }
         val start = startOf(queue, projected)
         val position = if (start >= 0 && projected[start].uid == queue.current?.uid) queue.positionMs else 0
+        // A queue carrying on with the song playing ([QueueBook.adopt]): the player goes on, its songs edited, nothing loaded.
+        val adopted = queue.current?.uid?.let { it == port.loaded.getOrNull(port.index) } == true
+        if (queue.id != loadedId && adopted) {
+            loadedId = queue.id
+            jumps = book.jumps
+        }
         if (queue.id != loadedId) {
             port.load(projected, start, position)
             loadedId = queue.id

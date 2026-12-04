@@ -1700,7 +1700,8 @@ class CampTest {
                 failReads--
                 throw CancellationException("read cut short")
             }
-            val now = at()?.copy(readMs = boot(), buffering = buffering, held = held)
+            // Its queue as the song playing and the next ones, each its own file here.
+            val now = at()?.let { it.copy(readMs = boot(), buffering = buffering, held = held, queue = it.queue.ifEmpty { (listOf(it.song to it.hash) + it.next.map { next -> next.song to next.hash }).map { (song, hash) -> song to (mine[hash] ?: SongRef("/Music/$hash.mp3")) } }) }
             if (hashMs > 0) delay(hashMs)
             return now
         }
@@ -1708,6 +1709,12 @@ class CampTest {
         private fun at(): CampNow? = now?.let { if (it.playing && !buffering && it.move == null && !held) it.copy(positionMs = it.positionMs + clock() - setAt) else it }
 
         override fun waitingMove(): Pair<Long, Long?>? = now?.let { now -> now.move?.let { it to now.moveUid } }
+
+        /** Autoplay's songs, given as they came (Autoplay off: none); each list of the Camp's songs Autoplay was asked after. */
+        var autoplays = emptyList<Pair<CardSong, SongRef>>()
+        val autoplayed = mutableListOf<List<SongRef>>()
+
+        override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = autoplays.also { autoplayed += songs }
 
         /** The library read: till then no copy is known, found or not. */
         var libraryRead = true
@@ -1866,10 +1873,10 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, beforeJoins: (Net) -> Unit = {}): Net {
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, now: CampNow = playing, beforeJoins: (Net) -> Unit = {}): Net {
         val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
         members.forEach { net[it].link.rttMs = rttMs }
-        net["wren"].player.now = playing
+        net["wren"].player.now = now
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
         members.forEach { net[it].player.mine = mapOf("h-bell" to bellCopy) }
         assertTrue(net["wren"].camp.start(members.map { "f-$it" }, settings))
@@ -1895,7 +1902,7 @@ class CampTest {
         assertTrue(host.camp.start(listOf("f-kit", "f-auk", "f-rook"), CampSettings(CampControl.EVERYONE, membersAdd = true, autoSend = false)))
         runCurrent()
         assertEquals(CampPhase.HOSTING, host.view.phase)
-        assertTrue(host.view.ownQueue)
+        assertFalse("it writes through its Timeline from its start (tl2b)", host.view.ownQueue)
         assertEquals(22, host.view.campId!!.length)
         val invites = net.signals(CampSignalType.INVITE)
         assertEquals(listOf("kit", "auk"), invites.map { it.to })
@@ -1910,6 +1917,55 @@ class CampTest {
         assertEquals(CampPhase.INVITED, net["kit"].view.phase)
         assertEquals(CampInvite(host.view.campId!!, "f-wren", "wren", lantern, SERVER), net["kit"].view.invites.single())
         assertEquals(CampPhase.NONE, net["rook"].view.phase)
+    }
+
+    @Test
+    fun `a founding host's states carry its Timeline from the start, the songs of its queue with their ids and each member's own answer (tl2b 5_1)`() = runTest {
+        val net = camped(listOf("kit"), CampSettings(CampControl.EVERYONE))
+        val host = net["wren"]
+        assertNotNull("its Timeline", host.camp.timeline)
+        assertEquals("it plays its own file of the song playing", lanternCopy, host.view.copies["h-lantern"])
+        net["kit"].camp.control(CampAction.NEXT)
+        wait(1_000)
+        val state = net.states("kit").last()
+        assertNotNull("the entry playing", state.c)
+        assertNotNull(state.cn)
+        assertNotNull(state.rev)
+        assertEquals("the songs after it, with their ids", listOf("h-ferry"), state.next.map { it.hash })
+        assertTrue(state.next.all { it.id != null })
+        assertNotNull("Kit's own answer", state.k)
+        assertEquals("the bell, for everyone", "h-bell", state.hash)
+    }
+
+    @Test
+    fun `a founding host that ends its Camp plays on with the Camp's songs after the one playing, unless it is away on its own music (tl2b 5_2)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(listOf(bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        val away = camped(listOf("kit"))
+        assertTrue(away["wren"].camp.stepOut(StepOut.OWN))
+        away["wren"].camp.end()
+        runCurrent()
+        assertEquals("its own music as it is", emptyList<List<SongRef>>(), away["wren"].player.nexts)
+    }
+
+    @Test
+    fun `a founding host's Camp with fewer than three songs to come gets Autoplay's songs at its end, read and sent like any other (tl2b 5_6)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        host.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
+        host.player.autoplays = listOf(tin to tinRoof)
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals("asked after the Camp's songs", listOf(lanternCopy, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3")), host.player.autoplayed.first())
+        assertEquals(listOf("h-bell", "h-ferry", "h-tin"), net.states("kit").last().next.map { it.hash })
     }
 
     @Test
@@ -2028,8 +2084,7 @@ class CampTest {
         wait(1_000)
         val (kitBefore, aukBefore) = net.states("kit").size to net.states("auk").size
         host.link.failStates["f-kit"] = 1
-        host.player.now = playing.copy(song = bell, hash = "h-bell", positionMs = 0, next = listOf(CampSong(ferry, "h-ferry")))
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         wait(Camp.COALESCE_MS + 100)
         val sent = host.view.state!!
         assertEquals("h-bell", sent.hash)
@@ -2056,12 +2111,11 @@ class CampTest {
         wait(1_000)
         val kitBefore = net.states("kit").size
         host.link.failStates["f-kit"] = 1
-        val start = host.camp.startOf(1)!!
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         wait(Camp.COALESCE_MS + 100)
         val sent = host.link.failed.single().second
-        assertEquals(listOf("h-bell", start), listOf(sent.hash, sent.startMs))
+        val start = sent.startMs!!
+        assertEquals("h-bell", sent.hash)
         assertEquals("auk has the start at once", start, net.states("auk").last().startMs)
         assertEquals("kit not yet", kitBefore, net.states("kit").size)
         wait(500)
@@ -2325,7 +2379,7 @@ class CampTest {
     }
 
     @Test
-    fun `a host whose player stopped, or paused for everyone, with no one in the Camp, ends it after 15 minutes too`() = runTest {
+    fun `a host whose player stopped with no one in the Camp ends it after 15 minutes too`() = runTest {
         val net = Net(this, listOf("wren", "kit", "auk"))
         val wren = net["wren"]
         wren.player.now = playing
@@ -2334,15 +2388,6 @@ class CampTest {
         wren.camp.attach(null)
         wait(Camp.EMPTY_PAUSED_MS + 2_000)
         assertEquals("its player stopped", CampPhase.ENDED, wren.view.phase)
-        val kit = net["kit"]
-        kit.player.now = playing
-        assertTrue(kit.camp.start(listOf("f-auk"), CampSettings()))
-        runCurrent()
-        kit.camp.pauseForEveryone()
-        wait(Camp.EMPTY_PAUSED_MS - 1_000)
-        assertEquals(CampPhase.HOSTING, kit.view.phase)
-        wait(3_000)
-        assertEquals("paused for everyone", CampPhase.ENDED, kit.view.phase)
     }
 
     @Test
@@ -2445,108 +2490,6 @@ class CampTest {
     }
 
     @Test
-    fun `a host's own queue that ran out ends the timeline with no step out, and songs added then play on its player now (cs1 item 12)`() = runTest {
-        // Owner, 2026-12-02: the pause KJB makes at the queue's end stepped the host out, and its Add to Camp then waited for
-        // a Play.
-        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
-        val wren = net["wren"]
-        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
-        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
-        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(wren.camp.add(listOf(tinRoof)))
-        runCurrent()
-        assertEquals("the timeline plays: after the song playing, as ever", emptyList<List<SongRef>>(), wren.player.playedNow)
-        wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
-        wren.camp.changed()
-        wait(3_000)
-        // Its last song played out; the player waits at its first song, paused by KJB (CampPart tells the Camp nothing).
-        wren.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
-        wren.camp.changed()
-        wait(1_000)
-        assertNull(wren.view.away)
-        assertEquals(CampPhase.HOSTING, wren.view.phase)
-        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
-        assertTrue(wren.camp.add(listOf(tinRoof)))
-        runCurrent()
-        assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
-        // A member's song placed on it plays now too.
-        val kit = net["kit"]
-        kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
-        wren.player.mine = mapOf("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
-        assertTrue(kit.camp.add(listOf(copper)))
-        wait(1_000)
-        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")), wren.player.playedNow.last())
-    }
-
-    /**
-     * Wren hosts Kit (members add) on its own queue, which played to its end: the timeline ran out, its player parked. Asked
-     * to play songs now, its player holds the first for the Camp's start, a move of its own, as CampPart.playNext does it
-     * (campResume).
-     */
-    private suspend fun TestScope.ranOutOwnQueue(): Net {
-        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
-        val wren = net["wren"]
-        wren.player.now = playing.copy(positionMs = 199_000, next = emptyList())
-        wren.camp.changed()
-        wait(3_000)
-        wren.player.now = playing.copy(positionMs = 0, playing = false, next = emptyList())
-        wren.camp.changed()
-        wait(1_000)
-        assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
-        wren.player.playNow = { songs -> wren.player.now = CampNow(bell, wren.player.songs.getValue(songs.first().path).hash, 0, playing = true, emptyList(), move = 1) }
-        return net
-    }
-
-    @Test
-    fun `songs the host adds once its own queue ran out start the Camp again a start's lead ahead, as Resume for everyone does (fx4, fx2-F2)`() = runTest {
-        // fx2-F2: the host's player played the song at once and each member put it on after its delivery and load, about
-        // 320 ms behind the host.
-        val net = ranOutOwnQueue()
-        val wren = net["wren"]
-        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
-        wren.player.songs = mapOf(tinRoof.path to CampSong(bell, "h-tin"))
-        val tap = wren.camp.serverNow()!!
-        assertTrue(wren.camp.add(listOf(tinRoof)))
-        assertEquals(listOf(listOf(tinRoof)), wren.player.playedNow)
-        // As its player is asked to play it: the Camp's start stamped, which its own player holds for (campResume).
-        assertNotNull("a start ahead", wren.view.state!!.startMs)
-        advanceTimeBy(Camp.COALESCE_MS + 50)
-        runCurrent()
-        val sent = net.states("kit").last()
-        assertEquals(listOf("h-tin", 0L, true), listOf(sent.hash, sent.positionMs, sent.playing))
-        assertTrue("its start at least the coalescing ahead of the add: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
-        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
-    }
-
-    @Test
-    fun `a member's song placed in the host's own queue once it ran out starts the Camp again a start's lead ahead (fx4, fx2-F2)`() = runTest {
-        val net = ranOutOwnQueue()
-        val wren = net["wren"]
-        val kit = net["kit"]
-        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
-        val mine = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
-        kit.player.songs = mapOf(copper.path to CampSong(bell, "h-copper"))
-        wren.player.mine = mapOf("h-copper" to mine)
-        wren.player.songs = mapOf(mine.path to CampSong(bell, "h-copper"))
-        // Its player asked to play it with the Camp's start stamped, which it holds for (campResume).
-        var stamped: Long? = null
-        val holds = wren.player.playNow
-        wren.player.playNow = { songs ->
-            stamped = wren.view.state?.startMs
-            holds(songs)
-        }
-        val tap = wren.camp.serverNow()!!
-        assertTrue(kit.camp.add(listOf(copper)))
-        wait(1_000)
-        assertEquals(listOf(listOf(mine)), wren.player.playedNow)
-        assertNotNull("a start ahead as its player is asked to play it", stamped)
-        val sent = net.states("kit").first { it.serverMs >= tap && it.hash == "h-copper" }
-        assertEquals(0L, sent.positionMs)
-        assertTrue("its start at least the coalescing ahead of the placing: ${sent.startMs?.minus(tap)}", sent.startMs!! - tap >= Camp.COALESCE_MS)
-        assertTrue("sent before its start", sent.serverMs < sent.startMs!!)
-    }
-
-    @Test
     fun `a handed-over host's songs added once its timeline ran out start a start's lead ahead, its own player and its members at one time (fx4)`() = runTest {
         val kit = handedOver(paused = false)
         wait(700_000)
@@ -2564,24 +2507,21 @@ class CampTest {
     }
 
     @Test
-    fun `a host's own Pause still steps it out, and songs added once the timeline ran out bring it back in, playing (cs1 item 12)`() = runTest {
+    fun `a host's own Pause steps it out, and songs added once the timeline ran out play for the Camp, leaving it paused (18_14 item 1, cs1 item 12)`() = runTest {
         val net = camped(members = listOf("kit"))
         val wren = net["wren"]
-        wren.player.now = playing.copy(positionMs = 190_000, next = emptyList())
-        wren.camp.changed()
-        wait(1_000)
         pause(wren)
-        assertEquals("the host's own Pause, as before", StepOut.PAUSED, wren.view.away)
-        wait(15_000)
+        assertEquals("the host's own Pause", StepOut.PAUSED, wren.view.away)
+        wait(700_000)
         assertNull("the timeline ran out", campPlace(wren.view.state!!, wren.camp.serverNow()!!))
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
         assertTrue(wren.camp.add(listOf(tinRoof)))
         wait(1_000)
-        assertNull("back in", wren.view.away)
-        assertTrue("its player follows the timeline, which plays the song", wren.view.follows)
         assertEquals("h-tin", campPlace(wren.view.state!!, wren.camp.serverNow()!!)?.hash)
-        assertTrue("its members are told", net.signals(CampSignalType.REJOIN).any { it.from == "wren" && it.to == "kit" })
+        assertEquals("an add never pulls the host back", StepOut.PAUSED, wren.view.away)
+        assertFalse(wren.view.follows)
+        assertTrue(net.signals(CampSignalType.REJOIN).none { it.from == "wren" })
     }
 
     @Test
@@ -2604,16 +2544,14 @@ class CampTest {
     }
 
     @Test
-    fun `a host alone on its own queue playing a book or a podcast, which the Camp does not share, keeps its Camp (cs1 item 12, Grok review)`() = runTest {
+    fun `a founding host alone playing a book or a podcast, which the Camp does not share, keeps its Camp (cs1 item 12, Grok review)`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         val host = net["wren"]
         host.player.now = playing
         assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
         runCurrent()
-        host.player.now = null
-        host.camp.changed()
+        assertTrue(host.camp.stepOut(StepOut.OWN))
         wait(2 * Camp.EMPTY_PAUSED_MS)
-        assertNull(host.view.state!!.song)
         assertEquals(CampPhase.HOSTING, host.view.phase)
     }
 
@@ -2645,17 +2583,15 @@ class CampTest {
     }
 
     @Test
-    fun `the host sends its state every 15 s while live, playing or paused for everyone`() = runTest {
+    fun `the host sends its state every 15 s while live, its own Pause too`() = runTest {
         val net = camped(members = listOf("kit"))
         val before = net.states("kit").size
         advanceTimeBy(15_500)
         assertEquals(before + 1, net.states("kit").size)
-        net["wren"].camp.pauseForEveryone()
-        advanceTimeBy(200)
-        assertEquals(before + 2, net.states("kit").size)
+        pause(net["wren"])
         advanceTimeBy(15_500)
-        assertEquals(before + 3, net.states("kit").size)
-        assertFalse(net.states("kit").last().playing)
+        assertEquals(before + 2, net.states("kit").size)
+        assertTrue("the Camp plays on (18.14)", net.states("kit").last().playing)
     }
 
     @Test
@@ -2688,52 +2624,43 @@ class CampTest {
         host.camp.played()
         runCurrent()
         assertNull(host.view.away)
-        val (ahead, positionMs, hash) = host.player.jumps.single()
-        assertEquals(1, ahead)
-        assertTrue(positionMs in 19_000..20_000)
-        assertEquals("only onto the Camp's song (council round 5, Fable P1)", "h-bell", hash)
-        assertEquals("found from the song it paused on (council round 6)", "h-lantern", host.player.pausedOns.single())
+        assertTrue("its player follows the timeline", host.view.follows)
+        val place = campPlace(host.view.state!!, host.camp.serverNow()!!)!!
+        assertEquals("h-bell", place.hash)
+        assertTrue(place.positionMs in 19_000..20_000)
     }
 
     @Test
-    fun `Pause for everyone stops the Camp with its place, a Pause it causes is no one's own, and Resume starts it from there`() = runTest {
+    fun `a paused host's Next moves its Camp for everyone at once, and the host stays silent till its Play (18_14 item 3)`() = runTest {
         val net = camped(members = listOf("kit"))
         val host = net["wren"]
-        host.camp.pauseForEveryone()
-        assertEquals(CampAction.PAUSE to null, host.player.controls.single())
         host.camp.paused()
+        host.player.now = playing.copy(playing = false)
+        advanceTimeBy(2_000)
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(200)
-        // The member's player pausing for it is no step out either.
-        net["kit"].camp.paused()
-        runCurrent()
-        assertNull(host.view.away)
-        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
-        val paused = net.states("kit").last()
-        assertFalse(paused.playing)
-        advanceTimeBy(30_000)
-        host.camp.resumeForEveryone()
-        advanceTimeBy(200)
-        val resumed = net.states("kit").last()
-        assertTrue(resumed.playing)
-        assertTrue(campPlace(resumed, resumed.serverMs)!!.positionMs - paused.positionMs in 0..200)
-        assertTrue(resumed.serverMs >= paused.serverMs + 30_000)
+        val moved = net.states("kit").last()
+        assertEquals("every phone on the bell", "h-bell", moved.hash)
+        assertTrue("the Camp plays on", moved.playing)
+        assertEquals(StepOut.PAUSED, host.view.away)
+        assertFalse("its player stays out", host.view.follows)
+        assertTrue("no Play on its player", host.player.controls.none { it.first == CampAction.PLAY })
     }
 
     @Test
-    fun `under Everyone controls a member's pause and skip go to the host's player, and under Only I control they do not`() = runTest {
+    fun `under Everyone controls a member's skip moves the host's Camp, and under Only I control it does not`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
         net["kit"].camp.control(CampAction.NEXT)
-        net["kit"].camp.pauseForEveryone()
         advanceTimeBy(200)
-        assertEquals(listOf(CampAction.NEXT to null, CampAction.PAUSE to null), net["wren"].player.controls)
+        assertEquals("h-bell", net["wren"].view.state!!.hash)
         val only = camped(members = listOf("kit"))
         only["kit"].camp.control(CampAction.NEXT)
         advanceTimeBy(200)
-        assertTrue(only["wren"].player.controls.isEmpty())
+        assertEquals("h-lantern", only["wren"].view.state!!.hash)
     }
 
     @Test
-    fun `Ask to skip shows the host who asks for 10 s, and Skip moves its player on`() = runTest {
+    fun `Ask to skip shows the host who asks for 10 s, and Skip moves the Camp on`() = runTest {
         val net = camped(members = listOf("kit"))
         net["kit"].camp.askSkip()
         runCurrent()
@@ -2746,7 +2673,7 @@ class CampTest {
         net["kit"].camp.askSkip()
         runCurrent()
         net["wren"].camp.answerSkip(true)
-        assertEquals(CampAction.NEXT to null, net["wren"].player.controls.single())
+        assertEquals("h-bell", net["wren"].view.state!!.hash)
         assertNull(net["wren"].view.asking)
     }
 
@@ -2760,7 +2687,7 @@ class CampTest {
         net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
-        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")), net["wren"].player.playedNext)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net["wren"].view.state!!.next.map { it.hash })
         assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), net["wren"].said)
         // One the host lacks: it asks Kit for the file, which goes with the Camp's id.
         assertTrue(kit.camp.add(listOf(copper)))
@@ -2778,11 +2705,12 @@ class CampTest {
         val net = camped(members = listOf("kit"))
         val host = net["wren"]
         val songs = List(12) { SongRef("/storage/emulated/0/Music/Song $it.mp3") }
+        host.player.songs = songs.withIndex().associate { (at, song) -> song.path to CampSong(bell, "h-$at") }
         advanceTimeBy(1_000)
         val before = net.states("kit").size
         assertTrue(host.camp.add(songs))
         advanceTimeBy(1_000)
-        assertEquals(listOf(songs.take(Messages.CAMP_ADD_MAX)), host.player.nexts)
+        assertEquals(List(Messages.CAMP_ADD_MAX) { "h-$it" } + listOf("h-bell", "h-ferry"), net.states("kit").last().next.map { it.hash })
         assertEquals(before + 1, net.states("kit").size)
         // A host on a handed-over timeline: after its earlier additions, in their order, in one change; one it cannot read is left out.
         val handed = camped()
@@ -2820,31 +2748,27 @@ class CampTest {
             gale.path to CampSong(bell, "h-gale"),
             moss.path to CampSong(ferry, "h-moss"),
         )
-        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
-        val hostReed = SongRef("/storage/emulated/0/Music/Mine/Reed Song.mp3")
-        val hostMoss = SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3")
-        host.player.mine = host.player.mine + mapOf("h-tin" to hostTin, "h-reed" to hostReed, "h-moss" to hostMoss)
+        host.player.mine = host.player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-reed" to SongRef("/storage/emulated/0/Music/Mine/Reed Song.mp3"), "h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
         assertTrue(kit.camp.add(listOf(tinRoof, copper, reed)))
         runCurrent()
         val add = net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal
         assertEquals(listOf(CampSong(ferry, "h-tin"), CampSong(bell, "h-copper", favourite = true), CampSong(lantern, "h-reed")), add.songs)
         // Tin Roof goes in at once; Copper Moon is asked of Kit, and Reed Song waits behind it.
-        assertEquals(listOf(listOf(hostTin)), host.player.nexts)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
         assertEquals(Triple(copper, listOf("f-wren"), camp(net)), kit.files.sent.single())
-        val hostCopper = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
-        host.files.here["h-copper"] = hostCopper
+        host.files.here["h-copper"] = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
         advanceTimeBy(2_000)
-        assertEquals(listOf(listOf(hostTin), listOf(hostCopper, hostReed)), host.player.nexts)
+        val next = host.view.state!!.next.map { it.copy(id = null) }
+        assertEquals(listOf("h-tin", "h-copper", "h-reed", "h-bell", "h-ferry"), next.map { it.hash })
         assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry), CampSaid.Added("kit", bell, more = 1)), host.said)
-        assertEquals(CampSong(bell, "h-copper", "s-kit", true), host.view.addedBy["h-copper"])
-        assertEquals(CampSong(lantern, "h-reed", "s-kit"), host.view.addedBy[hostReed.path])
+        assertEquals(listOf(CampSong(bell, "h-copper", "s-kit", true), CampSong(lantern, "h-reed", "s-kit")), next.subList(1, 3))
         // A file that never comes holds the songs after it back for a while only.
         assertTrue(kit.camp.add(listOf(gale, moss)))
         advanceTimeBy(Camp.ADD_ORDER_MS - 2_000)
-        assertEquals(2, host.player.nexts.size)
+        assertFalse("h-moss" in host.view.state!!.next.map { it.hash })
         advanceTimeBy(3_000)
-        assertEquals(listOf(hostMoss), host.player.nexts.last())
+        assertTrue("h-moss" in host.view.state!!.next.map { it.hash })
     }
 
     @Test
@@ -2858,30 +2782,26 @@ class CampTest {
         val tide = SongRef("/storage/emulated/0/Music/Tide Glass.mp3")
         kit.player.songs = mapOf(gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(ferry, "h-moss"), reed.path to CampSong(lantern, "h-reed"))
         net["juniper"].player.songs = mapOf(tide.path to CampSong(ferry, "h-tide"))
-        val hostMoss = SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3")
-        host.player.mine = host.player.mine + ("h-moss" to hostMoss)
+        host.player.mine = host.player.mine + ("h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
         assertTrue(kit.camp.add(listOf(gale, moss)))
         runCurrent()
         // Gale again, still on its way: Moss Hollow still waits for the first.
         assertTrue(kit.camp.add(listOf(gale)))
         runCurrent()
         advanceTimeBy(2_000)
-        assertTrue(host.player.nexts.isEmpty())
-        val hostGale = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
-        host.files.here["h-gale"] = hostGale
+        assertEquals(listOf("h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
+        host.files.here["h-gale"] = SongRef("/storage/emulated/0/Music/Camp/Gale.mp3")
         advanceTimeBy(2_000)
-        assertEquals(listOf(listOf(hostGale, hostMoss, hostGale)), host.player.nexts)
+        assertEquals(listOf("h-gale", "h-moss", "h-gale", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         // Kit's Reed Song, then Juniper's Tide Glass, both on their way, come in together: in the order they were added.
         assertTrue(kit.camp.add(listOf(reed)))
         runCurrent()
         assertTrue(net["juniper"].camp.add(listOf(tide)))
         runCurrent()
-        val hostReed = SongRef("/storage/emulated/0/Music/Camp/Reed Song.mp3")
-        val hostTide = SongRef("/storage/emulated/0/Music/Camp/Tide Glass.mp3")
-        host.files.here["h-reed"] = hostReed
-        host.files.here["h-tide"] = hostTide
+        host.files.here["h-reed"] = SongRef("/storage/emulated/0/Music/Camp/Reed Song.mp3")
+        host.files.here["h-tide"] = SongRef("/storage/emulated/0/Music/Camp/Tide Glass.mp3")
         advanceTimeBy(2_000)
-        assertEquals(listOf(listOf(hostReed), listOf(hostTide)), host.player.nexts.drop(1))
+        assertEquals(listOf("h-gale", "h-moss", "h-gale", "h-reed", "h-tide", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
     }
 
     @Test
@@ -2893,18 +2813,14 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), gale.path to CampSong(bell, "h-gale"), moss.path to CampSong(lantern, "h-moss"))
         net["wren"].player.mine = net["wren"].player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-moss" to SongRef("/storage/emulated/0/Music/Mine/Moss Hollow.mp3"))
-        // Tin Roof, which Wren has, goes in at once: its player plays it next.
+        // Tin Roof, which Wren has, goes in at once.
         assertTrue(auk.camp.add(listOf(tinRoof)))
-        advanceTimeBy(1_000)
-        assertEquals(1, net["wren"].player.nexts.size)
-        net["wren"].player.now = playing.copy(positionMs = 61_000, next = listOf(CampSong(ferry, "h-tin")) + playing.next)
-        net["wren"].camp.changed()
         advanceTimeBy(1_000)
         assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
         // Gale's file is on its way to Wren, Moss Hollow waits behind it, as Wren hands the Camp to Kit.
         assertTrue(auk.camp.add(listOf(gale, moss)))
         advanceTimeBy(1_000)
-        assertEquals(1, net["wren"].player.nexts.size)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), net.states("auk").last().next.map { it.hash })
         assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
         advanceTimeBy(2_000)
         val kit = net["kit"]
@@ -2994,14 +2910,14 @@ class CampTest {
         val kitFriend = host.state.friends.first { it.id == "f-kit" }
         host.camp.received(kitFriend, Message.CampSignal("m-add", 1, camp(net), CampSignalType.ADD, songs = songs))
         runCurrent()
-        assertEquals(listOf(songs.take(10).map { host.player.mine.getValue(it.hash) }), host.player.nexts)
-        assertEquals(songs.take(10).map { it.copy(by = "s-kit") }, songs.take(10).map { host.view.addedBy.getValue(it.hash) })
+        assertEquals(songs.take(10).map { it.copy(by = "s-kit") }, host.view.state!!.next.take(10).map { it.copy(id = null) })
+        assertEquals(listOf("h-bell", "h-ferry"), host.view.state!!.next.drop(10).map { it.hash })
         // A Camp whose members do not add: none of them goes in, and none is asked for.
         val closed = camped(members = listOf("kit"), v43 = setOf("wren", "kit"))
         closed["wren"].camp.received(closed["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-add", 1, camp(closed), CampSignalType.ADD, songs = songs))
         runCurrent()
         advanceTimeBy(2_000)
-        assertTrue(closed["wren"].player.nexts.isEmpty())
+        assertEquals(listOf("h-bell", "h-ferry"), closed["wren"].view.state!!.next.map { it.hash })
         assertTrue(closed.signals(CampSignalType.NEED, to = "kit").isEmpty())
         // A member's own add of 12 sends the first 10.
         val kit = net["kit"]
@@ -3045,17 +2961,16 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
-        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
-        host.player.mine = host.player.mine + ("h-tin" to hostTin)
+        host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         host.player.libraryRead = false
         assertTrue(kit.camp.add(listOf(tinRoof, copper)))
         wait(3_000)
         assertEquals("nothing asked of the member yet", emptyList<String>(), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
-        assertEquals("nothing in yet", emptyList<List<SongRef>>(), host.player.nexts)
+        assertEquals("nothing in yet", listOf("h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         // Read: the song it has goes in, and only the one it lacks is asked for.
         host.player.libraryRead = true
         wait(1_000)
-        assertEquals(listOf(listOf(hostTin)), host.player.nexts)
+        assertEquals(listOf("h-tin", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         assertEquals(listOf("h-copper"), net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
         assertEquals(listOf<CampSaid>(CampSaid.Added("kit", ferry)), host.said)
     }
@@ -3070,9 +2985,7 @@ class CampTest {
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
         kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copper.path to CampSong(bell, "h-copper"))
-        val hostTin = SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")
-        val hostCopper = SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3")
-        host.player.mine = host.player.mine + mapOf("h-tin" to hostTin, "h-copper" to hostCopper)
+        host.player.mine = host.player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
         host.player.libraryRead = false
         assertTrue(kit.camp.add(listOf(tinRoof)))
         wait(1_500)
@@ -3082,7 +2995,7 @@ class CampTest {
         wait(1_000)
         assertTrue(kit.camp.add(listOf(copper)))
         wait(6_000)
-        assertEquals(listOf(listOf(hostTin), listOf(hostCopper)), host.player.nexts)
+        assertEquals(listOf("h-tin", "h-copper", "h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
         assertTrue(net.signals(CampSignalType.NEED, to = "kit").isEmpty())
     }
 
@@ -3445,25 +3358,6 @@ class CampTest {
     }
 
     @Test
-    fun `the host's new order of its Camp queue reaches every member in the state 4_2_0 already reads, and each shows that order`() = runTest {
-        // v4.3 cq1: a drag in the host's Camp queue moves the song in its own queue, whose next songs the state lists.
-        val net = camped()
-        val host = net["wren"]
-        val tin = CampSong(lantern, "h-tin")
-        host.player.now = playing.copy(next = listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry"), tin))
-        host.camp.changed()
-        advanceTimeBy(200)
-        host.player.now = playing.copy(next = listOf(tin, CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
-        host.camp.changed()
-        advanceTimeBy(200)
-        for (member in listOf("kit", "auk")) {
-            assertEquals(member, listOf("h-tin", "h-bell", "h-ferry"), net.states(member).last().next.map { it.hash })
-            assertEquals(member, listOf("h-tin", "h-bell", "h-ferry"), net[member].view.state!!.next.map { it.hash })
-            assertEquals("the song playing stays", "h-lantern", net[member].view.state!!.hash)
-        }
-    }
-
-    @Test
     fun `a member on their own music pauses and plays it as their own, and only Rejoin brings them back`() = runTest {
         val net = camped(members = listOf("kit"))
         val kit = net["kit"]
@@ -3547,27 +3441,6 @@ class CampTest {
     }
 
     @Test
-    fun `the host's Play while the Camp is paused for everyone keeps it paused, and only Resume for everyone starts it`() = runTest {
-        val net = camped(members = listOf("kit"))
-        val host = net["wren"]
-        host.camp.pauseForEveryone()
-        advanceTimeBy(200)
-        // The host's own Play: its player is paused again, and the Camp stays paused.
-        host.player.now = host.player.now!!.copy(playing = true)
-        host.camp.played()
-        advanceTimeBy(15_500)
-        assertEquals(listOf(CampAction.PAUSE to null, CampAction.PAUSE to null), host.player.controls)
-        assertFalse(net.states("kit").last().playing)
-        assertNull(host.view.away)
-        host.camp.resumeForEveryone()
-        advanceTimeBy(200)
-        assertTrue(net.states("kit").last().playing)
-        // Its Pause is its own again.
-        host.camp.paused()
-        assertEquals(StepOut.PAUSED, host.view.away)
-    }
-
-    @Test
     fun `a member asks for the song after the one playing on the timeline now, not after the state's first`() = runTest {
         val net = camped(members = listOf("kit"))
         val kit = net["kit"]
@@ -3626,11 +3499,9 @@ class CampTest {
         val net = camped(members = listOf("kit"))
         val host = net["wren"]
         host.link.slowMs = 1_000
-        host.player.now = playing.copy(positionMs = 100_000)
-        host.camp.changed()
+        host.camp.control(CampAction.SEEK, 100_000)
         advanceTimeBy(500)
-        host.player.now = playing.copy(positionMs = 150_000)
-        host.camp.changed()
+        host.camp.control(CampAction.SEEK, 150_000)
         advanceTimeBy(3_000)
         val last = net.states("kit").last()
         assertTrue(campPlace(last, last.serverMs)!!.positionMs >= 150_000)
@@ -3651,10 +3522,10 @@ class CampTest {
         assertTrue(heard.membersAdd)
         assertFalse(heard.autoSend)
         assertEquals(CampControl.EVERYONE, net["kit"].view.state!!.control)
-        // Everyone controls now: a member's Next goes through to the host's player.
+        // Everyone controls now: a member's Next moves the Camp.
         net["kit"].camp.control(CampAction.NEXT)
         runCurrent()
-        assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
+        assertEquals("h-bell", host.view.state!!.hash)
         // A member cannot change them.
         net["kit"].camp.changeRules(CampSettings())
         advanceTimeBy(200)
@@ -3665,42 +3536,19 @@ class CampTest {
         advanceTimeBy(200)
         net["kit"].camp.control(CampAction.NEXT)
         runCurrent()
-        assertEquals(1, host.player.controls.size)
-    }
-
-    @Test
-    fun `the host's Camp queue knows who added each song a member added, until the next Camp`() = runTest {
-        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
-        val kit = net["kit"]
-        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
-        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        net["wren"].player.mine = mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
-        assertTrue(kit.camp.add(listOf(tinRoof)))
-        runCurrent()
-        // By the song's hash and by the host's own copy (its own queue's rows), whatever tags the member's copy has: Kit's.
-        val added = CampSong(ferry, "h-tin", by = "s-kit")
-        assertEquals(mapOf("h-tin" to added, "/storage/emulated/0/Music/Mine/Tin Roof.mp3" to added), net["wren"].view.addedBy)
-        net["wren"].camp.end()
-        runCurrent()
-        net["wren"].player.now = playing
-        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
-        assertEquals(emptyMap<String, CampSong>(), net["wren"].view.addedBy)
+        assertEquals("h-bell", host.view.state!!.hash)
     }
 
     @Test
     fun `the host's state names who added each song, the host its own with its favourites, a member theirs as their add told (4_3)`() = runTest {
-        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
+        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true), now = playing.copy(favourite = true, next = listOf(CampSong(bell, "h-bell", favourite = true), CampSong(ferry, "h-ferry"))))
         val host = net["wren"]
         val kit = net["kit"]
-        // The host's own queue: each song the host's, a favourite of its own as its player tells, from the first state on.
-        assertEquals("s-wren", net.states("kit").first().by)
-        host.player.now = playing.copy(favourite = true, next = listOf(CampSong(bell, "h-bell", favourite = true), CampSong(ferry, "h-ferry")))
-        host.camp.changed()
-        advanceTimeBy(200)
-        val own = net.states("kit").last()
+        // The host's queue: each song the host's, a favourite of its own as its player tells, from the first state on.
+        val own = net.states("kit").first()
         assertEquals("s-wren", own.by)
         assertTrue(own.favourite)
-        assertEquals(listOf(CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), own.next)
+        assertEquals(listOf(CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), own.next.map { it.copy(id = null) })
         // Kit adds one of their favourites: their add tells it, and the host's state names Kit, whatever the host thinks of it.
         val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
         val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
@@ -3709,53 +3557,9 @@ class CampTest {
         assertTrue(kit.camp.add(listOf(tinRoof)))
         runCurrent()
         assertTrue((net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).favourite)
-        host.player.now = host.player.now!!.copy(next = listOf(CampSong(tin, "h-tin")) + host.player.now!!.next)
-        host.camp.changed()
         advanceTimeBy(200)
-        assertEquals(listOf(CampSong(tin, "h-tin", "s-kit", true), CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), net.states("kit").last().next)
+        assertEquals(listOf(CampSong(tin, "h-tin", "s-kit", true), CampSong(bell, "h-bell", "s-wren", true), CampSong(ferry, "h-ferry", "s-wren")), net.states("kit").last().next.map { it.copy(id = null) })
         assertEquals(net.states("kit").last().next, kit.view.state!!.next)
-    }
-
-    @Test
-    fun `a member's add of the song playing leaves it the host's, theirs stays theirs once played, one taken out before it played is theirs no more (4_3)`() = runTest {
-        val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
-        val host = net["wren"]
-        val kit = net["kit"]
-        suspend fun sent(now: CampNow): Message.CampState {
-            host.player.now = now
-            host.camp.changed()
-            advanceTimeBy(200)
-            return net.states("kit").last()
-        }
-        val lanternTheirs = SongRef("/storage/emulated/0/Music/Paper Lantern.mp3")
-        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
-        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
-        val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
-        kit.player.songs = mapOf(
-            lanternTheirs.path to CampSong(lantern, "h-lantern", favourite = true),
-            tinRoof.path to CampSong(tin, "h-tin", favourite = true),
-            copper.path to CampSong(ferry, "h-copper", favourite = true),
-        )
-        host.player.mine = host.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")) + ("h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
-        // Kit adds Paper Lantern, playing on the host: Play next leaves it where it is, so it stays the host's.
-        assertTrue(kit.camp.add(listOf(lanternTheirs)))
-        runCurrent()
-        val lanternState = sent(playing)
-        assertEquals("s-wren" to false, lanternState.by to lanternState.favourite)
-        // Tin Roof, Kit's, plays, then the song after it; back to it with Previous, it is still Kit's.
-        assertTrue(kit.camp.add(listOf(tinRoof)))
-        runCurrent()
-        assertEquals(CampSong(tin, "h-tin", "s-kit", true), sent(playing.copy(next = listOf(CampSong(tin, "h-tin")) + playing.next)).next.first())
-        sent(CampNow(tin, "h-tin", 0, true, playing.next))
-        sent(CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry"))))
-        assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, playing.next)).by)
-        // Copper Moon, Kit's, taken out before it played, then added by the host itself: the host's.
-        assertTrue(kit.camp.add(listOf(copper)))
-        runCurrent()
-        assertEquals("s-kit", sent(CampNow(tin, "h-tin", 0, true, listOf(CampSong(ferry, "h-copper")) + playing.next)).next.first().by)
-        sent(CampNow(tin, "h-tin", 0, true, playing.next))
-        assertEquals(CampSong(ferry, "h-copper", "s-wren"), sent(CampNow(tin, "h-tin", 0, true, playing.next + CampSong(ferry, "h-copper"))).next.last())
-        assertEquals("the host's queue rows say the same", setOf("h-tin", "/storage/emulated/0/Music/Mine/Tin Roof.mp3"), host.view.addedBy.keys)
     }
 
     @Test
@@ -3763,19 +3567,14 @@ class CampTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(membersAdd = true))
         val host = net["wren"]
         val copper = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
-        val hostCopper = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
         net["kit"].player.songs = mapOf(copper.path to CampSong(ferry, "h-copper", favourite = true))
         assertTrue(net["kit"].camp.add(listOf(copper)))
         runCurrent()
-        assertTrue(host.player.playedNext.isEmpty())
-        // The file Kit sent arrives: Play next, and the host's state names Kit with their heart.
-        host.files.here["h-copper"] = hostCopper
+        assertEquals(listOf("h-bell", "h-ferry"), host.view.state!!.next.map { it.hash })
+        // The file Kit sent arrives: it goes in, and the host's state names Kit with their heart.
+        host.files.here["h-copper"] = SongRef("/storage/emulated/0/Music/Camp/Copper Moon.mp3")
         advanceTimeBy(2_000)
-        assertEquals(listOf(hostCopper), host.player.playedNext)
-        host.player.now = playing.copy(next = listOf(CampSong(ferry, "h-copper")) + playing.next)
-        host.camp.changed()
-        advanceTimeBy(200)
-        assertEquals(CampSong(ferry, "h-copper", "s-kit", true), net.states("kit").last().next.first())
+        assertEquals(CampSong(ferry, "h-copper", "s-kit", true), net.states("kit").last().next.first().copy(id = null))
     }
 
     @Test
@@ -3849,23 +3648,20 @@ class CampTest {
         net["kit"].camp.askSkip()
         runCurrent()
         assertEquals(CampSong(lantern, "h-lantern"), host.view.asking!!.song)
-        // The host's song moves on by itself before it answers.
-        host.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
-        host.camp.changed()
+        // The host's song moves on before it answers.
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(200)
         assertNull(host.view.asking)
         host.camp.answerSkip(true)
-        assertTrue(host.player.controls.isEmpty())
+        assertEquals("h-bell", host.view.state!!.hash)
         // The song ends with no new state yet (5 s left when asked): Skip does not skip the next one either.
-        host.player.now = playing.copy(positionMs = 195_000)
-        host.camp.changed()
-        advanceTimeBy(200)
+        advanceTimeBy(bell.durationMs - 5_200)
         net["kit"].camp.askSkip()
         runCurrent()
         advanceTimeBy(6_000)
         assertNotNull(host.view.asking)
         host.camp.answerSkip(true)
-        assertTrue(host.player.controls.isEmpty())
+        assertEquals("h-ferry", campPlace(host.view.state!!, host.camp.serverNow()!!)!!.hash)
         assertNull(host.view.asking)
     }
 
@@ -4125,102 +3921,6 @@ class CampTest {
     }
 
     @Test
-    fun `a seek while a reaction's state reads the player still goes as the host's change, never the place before it`() = runTest {
-        // Grok's round 2: the reaction's state took the seek's change as its own and sent the place before it; the seek's
-        // state then sent that place on as the timeline, while the player buffered.
-        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        wren.player.hashMs = 300
-        assertTrue(wren.camp.react("🔥"))
-        advanceTimeBy(100)
-        runCurrent()
-        wren.player.now = playing.copy(positionMs = 150_000)
-        wren.player.buffering = true
-        wren.camp.changed()
-        advanceTimeBy(2_000)
-        runCurrent()
-        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
-        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
-    }
-
-    @Test
-    fun `a seek while the heartbeat's state reads the player still goes as the host's change, never the place before it`() = runTest {
-        // rx1's round 2 left it (hb1): the heartbeat's state took the seek's change as its own and sent the place before
-        // it; the seek's state then sent that place on as the timeline, while the player buffered.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        wren.player.hashMs = 300
-        val reads = wren.player.reads
-        // The state went at COALESCE_MS; its heartbeat reads the player HEARTBEAT_MS after it, for 300 ms.
-        advanceTimeBy(Camp.COALESCE_MS + Camp.HEARTBEAT_MS - 1_000 + 100)
-        runCurrent()
-        assertEquals("the heartbeat reads the player", reads + 1, wren.player.reads)
-        wren.player.now = playing.copy(positionMs = 150_000)
-        wren.player.buffering = true
-        wren.camp.changed()
-        advanceTimeBy(2_000)
-        runCurrent()
-        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
-        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
-    }
-
-    @Test
-    fun `a seek while a change's state reads the player goes in a state right after it, not at the heartbeat`() = runTest {
-        // hb1: the change's state cleared the seek's change with its own and sent the place before it; nothing else went
-        // till the heartbeat, 15 s on.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.player.hashMs = 300
-        wren.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 100)
-        runCurrent()
-        wren.player.now = playing.copy(positionMs = 150_000)
-        wren.camp.changed()
-        advanceTimeBy(2_000)
-        runCurrent()
-        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
-        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
-    }
-
-    @Test
-    fun `a host's change while its player loads the song goes once the music moves, stamped from there, never ahead of the host`() = runTest {
-        // cs1 item 4 (Grok #4): KJB 4.3 stamped a Next at once as playing from the place it stalled at; members started
-        // before the host's music did, ahead of it by the rest of its load till the next state.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        // The host's Next: the bell, its player loading it for 450 ms.
-        wren.player.buffering = true
-        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
-        wren.camp.changed()
-        advanceTimeBy(450)
-        runCurrent()
-        assertTrue("nothing of the bell while it loads", net.states("kit").none { it.hash == "h-bell" })
-        // It plays: the state goes (CampPart tells the Camp on the player's playing edge), from the bell's place then.
-        wren.player.buffering = false
-        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
-        val started = currentTime
-        wren.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 200)
-        runCurrent()
-        val first = net.states("kit").first { it.hash == "h-bell" }
-        assertTrue(first.playing)
-        assertEquals("the host's own place in the bell", (currentTime - started).toDouble(), campPlace(first, SERVER + currentTime)!!.positionMs.toDouble(), 5.0)
-    }
-
-    @Test
     fun `a host held by a call sends its timeline played on, never the place the call holds its player at (cs1 item 15)`() = runTest {
         // Council round 2 (Fable P1): the host's state had no hold, so every heartbeat stamped the place the call froze as
         // playing, and the members went back to it each time.
@@ -4243,48 +3943,6 @@ class CampTest {
         advanceTimeBy(Camp.COALESCE_MS + 100)
         runCurrent()
         assertEquals((from + currentTime - heldAt).toDouble(), campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
-    }
-
-    @Test
-    fun `a host's change whose song is still loading after a while goes as it is, so members are not left on the song before`() = runTest {
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        wren.player.buffering = true
-        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        assertTrue(net.states("kit").none { it.hash == "h-bell" })
-        advanceTimeBy(1_000)
-        runCurrent()
-        assertEquals("h-bell", net.states("kit").last().hash)
-    }
-
-    @Test
-    fun `a heartbeat's slow read of the player never lands after a change's state read later, so members keep the newer place`() = runTest {
-        // Grok's review of hb1: two states read the player at once, and the one read first took the higher seq.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        wren.player.hashMs = 2_000
-        val reads = wren.player.reads
-        advanceTimeBy(Camp.COALESCE_MS + Camp.HEARTBEAT_MS - 1_000 + 100)
-        runCurrent()
-        assertEquals("the heartbeat reads the player", reads + 1, wren.player.reads)
-        wren.player.hashMs = 0
-        wren.player.now = playing.copy(positionMs = 150_000)
-        wren.camp.changed()
-        advanceTimeBy(3_000)
-        runCurrent()
-        val place = campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs
-        assertTrue("the seek's place, not the one before it: $place", place >= 150_000)
     }
 
     @Test
@@ -4312,35 +3970,6 @@ class CampTest {
         val rules = net.states("kit").last()
         assertEquals(CampControl.EVERYONE, rules.control)
         assertEquals("the timeline, not the stalled place", campPlace(timeline, SERVER + currentTime), campPlace(rules, SERVER + currentTime))
-    }
-
-    @Test
-    fun `Pause and Resume for everyone while the host's player waits for its song's data stop and start the Camp at its timeline's place`() = runTest {
-        // Grok's round 2 of hb1: they went as a move of the host's player, and the Camp stopped at the stalled place.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.now = playing
-        wren.camp.changed()
-        advanceTimeBy(1_000)
-        runCurrent()
-        val timeline = net.states("kit").last()
-        wren.player.buffering = true
-        advanceTimeBy(3_000)
-        runCurrent()
-        wren.camp.pauseForEveryone()
-        advanceTimeBy(500)
-        runCurrent()
-        val paused = net.states("kit").last()
-        assertFalse(paused.playing)
-        assertEquals("the timeline's place, not the stalled one", campPlace(timeline, paused.serverMs), campPlace(paused, paused.serverMs))
-        advanceTimeBy(5_000)
-        runCurrent()
-        wren.camp.resumeForEveryone()
-        advanceTimeBy(500)
-        runCurrent()
-        val resumed = net.states("kit").last()
-        assertTrue(resumed.playing)
-        assertEquals("from where it stopped", campPlace(paused, resumed.serverMs), campPlace(resumed, resumed.serverMs))
     }
 
     @Test
@@ -4375,22 +4004,6 @@ class CampTest {
         net.asleepMs = 120_000
         assertEquals(SERVER + currentTime + 120_000, net["kit"].camp.serverNow())
         assertEquals(SERVER + currentTime + 120_000, net["wren"].camp.serverNow())
-    }
-
-    @Test
-    fun `Resume for everyone takes fresh clock samples on the host and on each member`() = runTest {
-        val net = camped(listOf("kit"))
-        advanceTimeBy(5_000)
-        runCurrent()
-        net["wren"].camp.pauseForEveryone()
-        advanceTimeBy(1_000)
-        runCurrent()
-        val reads = net["wren"].link.clockReads to net["kit"].link.clockReads
-        net["wren"].camp.resumeForEveryone()
-        advanceTimeBy(1_000)
-        runCurrent()
-        assertEquals(reads.first + 3, net["wren"].link.clockReads)
-        assertEquals(reads.second + 3, net["kit"].link.clockReads)
     }
 
     /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */
@@ -4540,21 +4153,6 @@ class CampTest {
     }
 
     @Test
-    fun `the host's state places its song where it is when sent, however long its songs took to read`() = runTest {
-        // Audit issue 6: the host read its place, then hashed up to 21 files (seconds for a new queue), then stamped the time.
-        val net = camped(listOf("kit"))
-        val wren = net["wren"]
-        wren.player.hashMs = 2_000
-        wren.player.now = playing.copy(positionMs = 100_000)
-        val setAt = currentTime
-        wren.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 2_100)
-        runCurrent()
-        val hostAt = 100_000 + (currentTime - setAt)
-        assertEquals(hostAt.toDouble(), campPlace(net.states("kit").last(), SERVER + currentTime)!!.positionMs.toDouble(), 50.0)
-    }
-
-    @Test
     fun `a host whose player waits for its song's data sends the timeline meanwhile, never its stalled place, and looks each second`() = runTest {
         // Audit issue 7: KJB 4.2 stamped the stalled place every 15 s, and every member jumped back by the stall. Grok review:
         // sending nothing instead let a long stall hand the Camp over (60 s) or end it (3 min) on the members.
@@ -4587,8 +4185,7 @@ class CampTest {
         assertEquals(CampPlace(0, bell, "h-bell", 0, SERVER + currentTime), campPlace(kit.view.state!!, kit.camp.serverNow()!!))
         assertEquals(seq, kit.view.state!!.seq)
         runCurrent()
-        assertEquals(listOf(CampAction.NEXT to null), net["wren"].player.controls)
-        net["wren"].player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
+        assertEquals("h-bell", net["wren"].view.state!!.hash)
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
@@ -4614,167 +4211,6 @@ class CampTest {
         assertEquals(answer, kit.view.timeline)
         assertEquals(answer, kit.view.state)
         assertTrue("its start ahead", answer.startMs!! > kit.camp.serverNow()!!)
-    }
-
-    @Test
-    fun `a host's own move goes to every member with its start in its own key, the same start while it waits, and every state till then names it (ss1)`() = runTest {
-        val net = camped()
-        val host = net["wren"]
-        val next = listOf(CampSong(ferry, "h-ferry"))
-        // Its Next as its player takes it (CampPart): a start ahead of the tap by its state's coalescing and a lead.
-        val tap = host.camp.serverNow()!!
-        val first = host.camp.startOf(1)!!
-        assertTrue("${first - tap}", first - tap in Camp.COALESCE_MS + 1..Camp.COALESCE_MS + 1_500)
-        // Council round 3, Grok review: till its state is stamped it is as far ahead as it would be then, moving on.
-        advanceTimeBy(30)
-        assertEquals(first + 30, host.camp.startOf(1))
-        // Waiting for it: the bell from its start, a lead after its stamp, fixed then.
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        val sentAt = host.camp.serverNow()!!
-        runCurrent()
-        val move = net.states("kit").last()
-        val start = sentAt + first - tap - Camp.COALESCE_MS
-        assertEquals(listOf("h-bell", 0L, true, start, sentAt), listOf(move.hash, move.positionMs, move.playing, move.startMs, move.serverMs))
-        advanceTimeBy(100)
-        assertEquals("asked later, the same", start, host.camp.startOf(1))
-        assertEquals("the same start to each", start, net.states("auk").last().startMs)
-        // Lead ruling (ss1): 50 ms before the start, the host's player already playing the bell (it plays a start's lead
-        // before) and its move no longer waiting, a state (a member's change) still names the start and the bell's place
-        // then: no member starts early.
-        advanceTimeBy(start - host.camp.serverNow()!! - 50 - Camp.COALESCE_MS)
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next)
-        host.camp.changed(player = false)
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        assertEquals(start - 50, host.camp.serverNow())
-        val tick = net.states("kit").last()
-        assertEquals(listOf("h-bell", 0L, start, start - 50), listOf(tick.hash, tick.positionMs, tick.startMs, tick.serverMs))
-        // From its start on: the place as the player plays it, no start.
-        wait(1_000)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val after = net.states("kit").last()
-        assertNull(after.startMs)
-        assertEquals(host.camp.serverNow(), after.serverMs)
-        assertEquals("h-bell", after.hash)
-    }
-
-    @Test
-    fun `a host's state for a second after its move's start still names that start, never its player's place read as its audio starts (fx6 item 4, P3-2)`() = runTest {
-        // Council round 4 (Fable P3-2): the host's state as its player played read its place before its audio came out,
-        // the timeline moving members off the start they all made.
-        val net = camped()
-        val host = net["wren"]
-        val next = listOf(CampSong(ferry, "h-ferry"))
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val start = net.states("kit").last().startMs!!
-        // 200 ms past its start the host's player plays, read 80 ms short of where its start is (its audio just started).
-        advanceTimeBy(start + 200 - host.camp.serverNow()!! - Camp.COALESCE_MS)
-        host.player.now = CampNow(bell, "h-bell", 120, playing = true, next)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val settling = net.states("kit").last()
-        assertEquals(listOf("h-bell", 0L, start), listOf(settling.hash, settling.positionMs, settling.startMs))
-        // A second on, its place as its player plays it.
-        advanceTimeBy(CampFollower.SETTLE_MS)
-        host.player.now = CampNow(bell, "h-bell", 1_300, playing = true, next)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val after = net.states("kit").last()
-        assertEquals(listOf("h-bell", null), listOf(after.hash, after.startMs))
-        assertTrue("${after.positionMs}", after.positionMs >= 1_300)
-    }
-
-    @Test
-    fun `a host without its player a moment after its move's start sends the song the timeline is on, never the move's song past its end (fx6, Grok review)`() = runTest {
-        // Grok review (fx6 item 4, P3-2): off its player the host sends its timeline moved on, which may be on the next
-        // song already; the start kept after it put the move's song back with the songs after the next one.
-        val net = camped()
-        val host = net["wren"]
-        host.player.now = CampNow(bell, "h-bell", 187_000, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val start = net.states("kit").last().startMs!!
-        advanceTimeBy(start + 600 - host.camp.serverNow()!!)
-        host.camp.attach(null)
-        host.camp.changed(player = false)
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val state = net.states("kit").last()
-        assertEquals(listOf("h-ferry", null), listOf(state.hash, state.startMs))
-    }
-
-    @Test
-    fun `once a host's own move started, its next state goes within a second from where its player plays, not the start's estimate, with no change of its own (fx4, fx2-F2)`() = runTest {
-        // fx2-F2: the host's player let go a start's lead before its start (an estimate, 120 ms till learnt) sounded 80 ms
-        // early; the last state named the start, so its members followed the start and stayed 80 ms behind till the
-        // heartbeat 15 s on.
-        val net = camped()
-        val host = net["wren"]
-        val next = listOf(CampSong(ferry, "h-ferry"))
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next, move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val start = net.states("kit").last().startMs!!
-        // Let go early, and told before the start: the state still names the start.
-        advanceTimeBy(start - host.camp.serverNow()!! - 200)
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, next)
-        val playedFrom = host.camp.serverNow()!!
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        assertEquals(start, net.states("kit").last().startMs)
-        val told = net.states("kit").size
-        // Its start's settle first, its states keeping the start till then (council round 4, Fable P3-2, fx6 item 4).
-        wait(CampFollower.SETTLE_MS + 1_100)
-        val after = net.states("kit").drop(told)
-        assertEquals("one state after the start: $after", 1, after.size)
-        val state = after.single()
-        assertTrue("after the start's settle", state.serverMs >= start + CampFollower.SETTLE_MS)
-        assertNull(state.startMs)
-        assertTrue("from where its player plays: ${state.positionMs} vs ${state.serverMs - playedFrom}", abs(state.positionMs - (state.serverMs - playedFrom)) <= 20)
-        wait(3_000)
-        assertEquals("no more till a change or the heartbeat", told + 1, net.states("kit").size)
-    }
-
-    @Test
-    fun `a second move before the first one's start replaces it with a start of its own, and pausing for everyone meanwhile stops at its place with no start (ss1)`() = runTest {
-        val net = camped()
-        val host = net["wren"]
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val first = net.states("kit").last().startMs!!
-        advanceTimeBy(200)
-        host.player.now = CampNow(ferry, "h-ferry", 30_000, playing = true, emptyList(), move = 2)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val second = net.states("kit").last()
-        assertEquals(listOf("h-ferry", 30_000L), listOf(second.hash, second.positionMs))
-        assertTrue(second.startMs!! > first)
-        // A state before either start (a member's change) names the second.
-        host.camp.changed(player = false)
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        assertEquals(listOf("h-ferry", 30_000L, second.startMs), net.states("kit").last().let { listOf(it.hash, it.positionMs, it.startMs) })
-        // Pause for everyone before its start (Opus review): the Camp stops at the move's place, and nothing starts.
-        host.camp.pauseForEveryone()
-        advanceTimeBy(Camp.COALESCE_MS)
-        runCurrent()
-        val paused = net.states("kit").last()
-        assertEquals(listOf("h-ferry", 30_000L, false, null), listOf(paused.hash, paused.positionMs, paused.playing, paused.startMs))
     }
 
     @Test
@@ -4831,8 +4267,7 @@ class CampTest {
         // A move that took a second to come, past its start: Kit's HERE goes at once, its lead raised to it.
         host.link.slowMs = 1_000
         val told = net.heres("kit").size
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(Camp.COALESCE_MS + 1_000)
         runCurrent()
         assertTrue(net.states("kit").last().startMs!! < net["kit"].camp.serverNow()!!)
@@ -4848,27 +4283,25 @@ class CampTest {
         val net = camped()
         val host = net["wren"]
         host.link.slowTo["f-auk"] = 15_000
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(Camp.COALESCE_MS + 10)
         runCurrent()
         assertEquals("h-bell", net["kit"].view.state!!.hash)
-        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList())
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(Camp.COALESCE_MS + 10)
         runCurrent()
         assertEquals("the second change too", "h-ferry", net["kit"].view.state!!.hash)
-        host.player.now = CampNow(lantern, "h-lantern", 0, playing = true, emptyList())
-        host.camp.changed()
+        host.camp.control(CampAction.SEEK, 100_000)
         advanceTimeBy(Camp.COALESCE_MS + 10)
         runCurrent()
-        assertEquals("h-lantern", net["kit"].view.state!!.hash)
+        assertTrue(net["kit"].view.state!!.positionMs >= 100_000)
         // Auk's first post comes back 15 s on; then only the newest goes to it, in order, none in between.
         val before = net.states("auk").size
         advanceTimeBy(31_000)
         runCurrent()
-        assertEquals("h-lantern", net["auk"].view.state!!.hash)
-        assertEquals(listOf("h-bell", "h-lantern"), net.states("auk").drop(before).take(2).map { it.hash })
+        val (first, newest) = net.states("auk").drop(before).take(2)
+        assertEquals(listOf("h-bell", "h-ferry"), listOf(first.hash, newest.hash))
+        assertTrue("the seek's, none in between", newest.positionMs >= 100_000)
         assertTrue(net.states("auk").map { it.seq }.zipWithNext().all { (a, b) -> a < b })
     }
 
@@ -4918,93 +4351,6 @@ class CampTest {
         assertTrue("${net.heres("kit").first().leadMs}", net.heres("kit").first().leadMs!! < 500 + 240)
     }
 
-    @Test
-    fun `a move's start is for the player that numbered it, and a player started again gets a new one (fx1, Grok review)`() = runTest {
-        // Grok review: a start was kept by move number for the Camp's life, so a new player's first move took a start long gone.
-        val net = camped()
-        val host = net["wren"]
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 10)
-        runCurrent()
-        assertNotNull(net.states("kit").last().startMs)
-        wait(5_000)
-        host.camp.attach(null)
-        host.camp.attach(host.player)
-        assertTrue(host.camp.startOf(1)!! > host.camp.serverNow()!!)
-    }
-
-    @Test
-    fun `a move of the host's own that no state names within 1,5 s moves at once, and one a state named keeps its start (council round 4, P1)`() = runTest {
-        // Council round 4 (Opus, Fable P1): a move to a song the Camp cannot name (its audio unread) was never stamped, its
-        // start always ahead: the host silent for good under a face that read playing.
-        val net = camped()
-        val host = net["wren"]
-        assertNotNull(host.camp.startOf(1))
-        advanceTimeBy(1_400)
-        assertNotNull("its state may still come", host.camp.startOf(1))
-        advanceTimeBy(200)
-        assertNull("none came: it moves at once", host.camp.startOf(1))
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 2)
-        assertNotNull(host.camp.startOf(2))
-        host.camp.changed()
-        wait(Camp.COALESCE_MS + 10)
-        val start = net.states("kit").last().startMs!!
-        advanceTimeBy(1_600)
-        assertEquals("named, it keeps its start", start, host.camp.startOf(2))
-    }
-
-    @Test
-    fun `a move of the host's own whose songs take over 1,5 s to hash keeps its start, never let go while it is read (council round 4, Grok review)`() = runTest {
-        // Grok review: a tap on another queue hashes its song and the 20 after it the first time, over the stall.
-        val net = camped()
-        val host = net["wren"]
-        host.player.hashMs = 2_000
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        assertNotNull(host.camp.startOf(1))
-        host.camp.changed()
-        advanceTimeBy(1_600)
-        assertNotNull("still being read: it waits", host.camp.startOf(1))
-        wait(Camp.COALESCE_MS + 400)
-        val start = net.states("kit").last().startMs
-        assertNotNull("its state names it", start)
-        assertEquals(start, host.camp.startOf(1))
-    }
-
-    @Test
-    fun `a move of the host's own whose song is replaced while it is hashed is never stamped for the old song (council round 4, Grok F2)`() = runTest {
-        // Grok review F2: the move whose song left the queue keeps its number, and the read of the old song still in flight
-        // was stamped for it.
-        val net = camped()
-        val host = net["wren"]
-        host.player.hashMs = 1_000
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1, moveUid = 101)
-        host.camp.changed()
-        wait(Camp.COALESCE_MS + 500)
-        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 1, moveUid = 102)
-        host.camp.changed()
-        wait(4_000)
-        val moves = net.states("kit").filter { it.startMs != null }
-        assertEquals("only the song now waiting is named: ${moves.map { it.hash }}", listOf("h-ferry"), moves.map { it.hash }.distinct())
-    }
-
-    @Test
-    fun `a move of the host's own overtaken by another while its song was hashed is never stamped nor sent, the newer one is (council round 4, GPT P1)`() = runTest {
-        val net = camped()
-        val host = net["wren"]
-        host.player.hashMs = 1_000
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
-        wait(Camp.COALESCE_MS + 500)
-        // A second Next while the first one's song is hashed.
-        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
-        host.camp.changed()
-        wait(4_000)
-        val moves = net.states("kit").filter { it.startMs != null }
-        assertEquals("only the newer move is named: ${moves.map { it.hash }}", listOf("h-ferry"), moves.map { it.hash }.distinct())
-        assertEquals(moves.first().startMs, host.camp.startOf(2))
-    }
-
     /**
      * Wren's post of its Camp's state to Kit hangs 3 s (its answer null when [gone]: Kit's key read no more); meanwhile Kit
      * leaves, Wren ends that Camp and starts another for Kit, who joins it. The two Camps' ids.
@@ -5047,20 +4393,6 @@ class CampTest {
         val (net, _) = newCampWhilePosting(gone = true)
         assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
         assertTrue("kit is in the new Camp: ${net["wren"].view.state!!.members}", net["wren"].view.state!!.members.any { it.name == "kit" })
-    }
-
-    @Test
-    fun `a read of the host's player cut short leaves its next changes going (council round 4, P3)`() = runTest {
-        // Council round 4 (P3): the change's job ended on it, never letting `pending` go, so no change went any more.
-        val net = camped()
-        val host = net["wren"]
-        host.player.failReads = 1
-        host.camp.changed()
-        wait(Camp.COALESCE_MS + 10)
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")))
-        host.camp.changed()
-        wait(Camp.COALESCE_MS + 10)
-        assertEquals("h-bell", net.states("kit").last().hash)
     }
 
     @Test
@@ -5119,8 +4451,7 @@ class CampTest {
         // The move starts 540 + 150 ms after its send and takes 600 ms: it comes 90 ms before its start, under Kit's 240.
         host.link.slowMs = 600
         val told = net.heres("kit").size
-        host.player.now = CampNow(bell, "h-bell", 0, playing = true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(Camp.COALESCE_MS + 10)
         runCurrent()
         // Grok review: another state naming the same start, on its way slower still, tells nothing more of that start.
@@ -5139,8 +4470,7 @@ class CampTest {
         assertEquals("the next move waits for it", 600L + 240 + Camp.COALESCE_MS, host.camp.serverNow()!!.let { tap -> host.camp.startOf(2)!! - tap - Camp.COALESCE_MS })
         // One with that time left and more comes in time: nothing told.
         host.link.slowMs = 600
-        host.player.now = CampNow(ferry, "h-ferry", 0, playing = true, emptyList(), move = 2)
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         advanceTimeBy(Camp.COALESCE_MS + 600)
         runCurrent()
         assertEquals(told + 1, net.heres("kit").size)
@@ -5182,32 +4512,6 @@ class CampTest {
     }
 
     @Test
-    fun `a member's control no state confirms rolls back after 2_5 s, and a state the host sent a second on says what holds`() = runTest {
-        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
-        val kit = net["kit"]
-        val before = kit.view.state
-        net["wren"].link.online = false
-        kit.camp.control(CampAction.PAUSE)
-        assertFalse("paused at once", kit.view.state!!.playing)
-        advanceTimeBy(2_000)
-        runCurrent()
-        assertFalse(kit.view.state!!.playing)
-        advanceTimeBy(600)
-        runCurrent()
-        assertEquals("rolled back", before, kit.view.state)
-        // Again, and the host, back 1.2 s on, sends its Camp as it is: that holds at once.
-        kit.camp.control(CampAction.SEEK, 150_000)
-        assertEquals(150_000L, campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.positionMs)
-        advanceTimeBy(1_200)
-        runCurrent()
-        net["wren"].link.online = true
-        net["wren"].camp.changed()
-        advanceTimeBy(Camp.COALESCE_MS + 50)
-        runCurrent()
-        assertEquals(net.states("kit").last(), kit.view.state)
-    }
-
-    @Test
     fun `on a slow connection a state the host sent before a member's Next got there is not its answer, and the guess holds`() = runTest {
         // cs1 item 6: on a slow uplink a state the host sent a second after the tap, before it heard the Next, counted as
         // its answer: the old song came back for a moment, then the Next.
@@ -5227,53 +4531,10 @@ class CampTest {
         assertEquals("the guess holds", "h-bell", kit.view.state!!.hash)
         advanceTimeBy(300)
         runCurrent()
-        assertEquals(listOf(CampAction.NEXT to null), wren.player.controls)
-        wren.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")))
-        wren.camp.changed()
+        assertEquals("h-bell", wren.view.state!!.hash)
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
-    }
-
-    @Test
-    fun `a member's control that got to the host late rolls back 2_5 s after it got there, not after the tap`() = runTest {
-        // cs1 item 6: the guess rolled back 2.5 s after the tap, though its answer could still be on its way.
-        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
-        val kit = net["kit"]
-        val before = kit.view.state
-        net["wren"].link.online = false
-        kit.link.slowMs = 2_000
-        launch { kit.camp.control(CampAction.PAUSE) }
-        runCurrent()
-        assertFalse(kit.view.state!!.playing)
-        advanceTimeBy(3_000)
-        runCurrent()
-        assertFalse("there at 2 s: its answer may still come", kit.view.state!!.playing)
-        advanceTimeBy(1_600)
-        runCurrent()
-        assertEquals("rolled back", before, kit.view.state)
-    }
-
-    @Test
-    fun `a member's control whose post takes over 2_5 s is not rolled back on its way, and waits 2_5 s once there`() = runTest {
-        // Grok review (cs1 item 6): the 2.5 s from the tap still ran, so a post that took longer rolled the guess back
-        // before it got to the server, and nothing waited for its answer.
-        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
-        val kit = net["kit"]
-        val before = kit.view.state
-        net["wren"].link.online = false
-        kit.link.slowMs = 3_000
-        launch { kit.camp.control(CampAction.PAUSE) }
-        runCurrent()
-        advanceTimeBy(2_900)
-        runCurrent()
-        assertFalse("on its way: the guess holds", kit.view.state!!.playing)
-        advanceTimeBy(2_400)
-        runCurrent()
-        assertFalse("there at 3 s: its answer may still come", kit.view.state!!.playing)
-        advanceTimeBy(300)
-        runCurrent()
-        assertEquals("rolled back", before, kit.view.state)
     }
 
     @Test
@@ -5286,9 +4547,9 @@ class CampTest {
         val shown = only["kit"].view.state
         only["kit"].camp.control(CampAction.NEXT)
         assertEquals(shown, only["kit"].view.state)
-        // The host's own Next goes to its player at once, before its state.
+        // The host's own Next moves its Camp at once, before its state goes.
         only["wren"].camp.control(CampAction.NEXT)
-        assertEquals(listOf(CampAction.NEXT to null), only["wren"].player.controls)
+        assertEquals("h-bell", only["wren"].view.state!!.hash)
     }
 
     @Test
@@ -5516,15 +4777,6 @@ class CampTest {
         assertEquals(taps[0].t, taps[1].a)
     }
 
-    @Test
-    fun `a host on its own queue plays a member's Next or Previous as before, passing over its place (tl2a)`() = runTest {
-        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
-        net["kit"].camp.control(CampAction.PREVIOUS)
-        runCurrent()
-        assertTrue(net.taps().single().positionMs != null)
-        assertEquals(listOf(CampAction.PREVIOUS to null), net["wren"].player.controls)
-    }
-
     // Every host off its own queue writes through the Timeline (4.4, tl2a step 4, design-v11 18.27 item 2)
 
     /** Wren hands its Camp to Kit; Auk and Rook listen, and everyone controls. */
@@ -5545,8 +4797,7 @@ class CampTest {
     @Test
     fun `a new host sends its Timeline, ids in play order, seq a gap past the old host's, and each member's own answer, two hand-overs in a row too (5_2, tl2a)`() = runTest {
         val net = camped(listOf("kit", "auk", "rook"), settings = CampSettings(CampControl.EVERYONE))
-        val before = net.states("auk").last()
-        assertNull("a host on its own queue sends none", before.rev)
+        assertNotNull("a founding host sends its Timeline too (tl2b)", net.states("auk").last().rev)
         assertTrue(net["wren"].camp.leave("f-kit"))
         wait(2_000)
         val first = net.from("kit", "auk").first()
@@ -5695,7 +4946,7 @@ class CampTest {
     }
 
     @Test
-    fun `a host away from its own queue moves onto the Timeline from its own last state, no seq gap, and a late hand-over from it leaves one host (18_27 item 2)`() = runTest {
+    fun `a founding host stepped out folds a member's Next with no seq gap, and a late hand-over from it leaves one host (18_27 item 2)`() = runTest {
         val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
         val wren = net["wren"]
         assertTrue(wren.camp.stepOut(StepOut.PAUSED))
@@ -5717,130 +4968,15 @@ class CampTest {
         assertEquals("f-kit", net["auk"].view.hostId)
     }
 
-    @Test
-    fun `a host's send that read its own queue as it moved onto the Timeline sends no own-queue state after the Timeline's (tl2a Grok 1)`() = runTest {
-        val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
-        val wren = net["wren"]
-        wren.player.hashMs = 1_000
-        wren.camp.changed()
-        wait(400)
-        assertTrue(wren.camp.stepOut(StepOut.PAUSED))
-        net["auk"].camp.control(CampAction.NEXT)
-        wait(3_000)
-        val states = net.states("kit")
-        val first = states.indexOfFirst { it.rev != null }
-        assertTrue("on the Timeline: ${states.map { it.seq to it.hash }}", first >= 0)
-        assertEquals("after it: ${states.drop(first).map { Triple(it.seq, it.hash, it.rev) }}", listOf("h-bell"), states.drop(first).map { it.hash }.distinct())
-    }
-
     /** The Timeline this host writes, as it keeps it. */
     private val Camp.timeline: Timeline? get() = Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(this) as Timeline?
 
     /** The taps this host's Timeline logged (17.3), as it keeps them. */
     private val Camp.taps: List<Timeline.Record> get() = timeline?.taps.orEmpty()
 
-    /** Wren founds a Camp for Kit and Auk, who control, and steps out paused: its next change moves it onto the Timeline. */
-    private suspend fun TestScope.away(): Net {
+    @Test
+    fun `on a founding host a member's fast double Next starts once, two songs on, and two members' Nexts in one coalescing skip one (tl2a council 1, tl2b)`() = runTest {
         val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
-        assertTrue(net["wren"].camp.stepOut(StepOut.PAUSED))
-        wait(1_000)
-        return net
-    }
-
-    @Test
-    fun `a founding host's own first Next, Previous and scrub at its switch onto the Timeline each apply (tl2a council 1)`() = runTest {
-        for ((action, seek) in listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 30_000L)) {
-            val net = away()
-            net["wren"].camp.control(action, seek)
-            wait(2_000)
-            val place = campPlace(net.states("kit").last(), net["kit"].camp.serverNow()!!)!!
-            when (action) {
-                CampAction.NEXT -> assertEquals("h-bell", place.hash)
-                CampAction.PREVIOUS -> assertTrue("from its start: ${place.positionMs}", place.hash == "h-lantern" && place.positionMs < 3_000)
-                else -> assertTrue("at the scrub: ${place.positionMs}", place.hash == "h-lantern" && place.positionMs in 29_000L..33_000L)
-            }
-            assertEquals("$action", listOf("s-wren" to Timeline.Outcome.APPLIED), net["wren"].camp.taps.map { it.by.phone to it.outcome })
-        }
-    }
-
-    @Test
-    fun `a founding host's own first pick at its switch onto the Timeline plays, and its player's length of it goes in (tl2a council 1)`() = runTest {
-        val net = away()
-        assertTrue(net["wren"].camp.pick("h-ferry", 0))
-        wait(2_000)
-        assertEquals("h-ferry", net.states("kit").last().hash)
-        assertEquals(listOf("s-wren" to Timeline.Outcome.APPLIED), net["wren"].camp.taps.map { it.by.phone to it.outcome })
-        net["wren"].camp.decoded("h-ferry", 230_000)
-        wait(1_000)
-        assertEquals(230_000L, net.states("kit").last().song!!.durationMs)
-    }
-
-    @Test
-    fun `a founding host's pick of a row its Timeline already left after the switch plays nothing (tl2b N1)`() = runTest {
-        val net = away()
-        net["kit"].camp.control(CampAction.NEXT)
-        wait(5_000)
-        assertEquals("h-bell", net["wren"].view.state!!.hash)
-        // Its list not yet redrawn: the bell row tapped, though the bell plays now and the shown list names only the ferry.
-        net["wren"].camp.pick("h-bell", 0)
-        wait(2_000)
-        val place = campPlace(net.states("kit").last(), net["kit"].camp.serverNow()!!)!!
-        assertTrue("the bell played on: ${place.positionMs}", place.hash == "h-bell" && place.positionMs >= 5_000)
-        assertTrue(net["wren"].camp.taps.none { it.by.phone == "s-wren" })
-    }
-
-    @Test
-    fun `a founding host's Skip at its switch onto the Timeline, for an ask made on its own queue a state before, skips (tl2a council 1)`() = runTest {
-        val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
-        assertTrue(net["auk"].camp.askSkip())
-        wait(500)
-        val seq = net.states("auk").last().seq
-        net["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE, membersAdd = true))
-        wait(500)
-        assertTrue(net.states("auk").last().seq > seq)
-        assertTrue(net["wren"].camp.stepOut(StepOut.PAUSED))
-        wait(1_000)
-        assertNotNull(net["wren"].view.asking)
-        net["wren"].camp.answerSkip(true)
-        wait(2_000)
-        assertEquals("h-bell", net.states("kit").last().hash)
-        assertEquals(listOf("s-wren" to Timeline.Outcome.APPLIED), net["wren"].camp.taps.map { it.by.phone to it.outcome })
-    }
-
-    @Test
-    fun `a founding host's Skip for an ask made on its own queue, its song restarted on the Timeline since, is stale (18_16, tl2a council 1 Grok)`() = runTest {
-        val net = away()
-        assertTrue(net["auk"].camp.askSkip())
-        wait(500)
-        net["kit"].camp.control(CampAction.PREVIOUS)
-        wait(2_000)
-        val restarted = net.states("kit").last()
-        assertNotNull(restarted.rev)
-        net["wren"].camp.answerSkip(true)
-        wait(2_000)
-        assertEquals("h-lantern", net.states("kit").last().hash)
-        assertEquals(restarted.cn, net.states("kit").last().cn)
-        assertEquals(Timeline.Outcome.STALE, net["wren"].camp.taps.last().outcome)
-    }
-
-    @Test
-    fun `a member's pick made on a founding host's own queue that comes after its Timeline changed names the song it saw, not a later copy (tl2a council 1 Grok)`() = runTest {
-        val net = away()
-        net["auk"].camp.control(CampAction.NEXT)
-        wait(2_000)
-        net["wren"].player.songs = mapOf(bellCopy.path to CampSong(bell, "h-bell"))
-        assertTrue(net["wren"].camp.add(listOf(bellCopy)))
-        wait(2_000)
-        assertEquals(listOf("h-bell", "h-ferry"), net.states("kit").last().next.map { it.hash })
-        // Kit's pick of the Brass Bell its state showed next, which named no entries, on its way meanwhile.
-        net["wren"].camp.received(friendOf("kit"), Message.CampSignal("m-pick", 1, net["wren"].view.campId, CampSignalType.PICK, hash = "h-bell", nth = 0, t = Long.MAX_VALUE / 2))
-        wait(2_000)
-        assertEquals("the later copy stays next", listOf("h-bell", "h-ferry"), net.states("kit").last().next.map { it.hash })
-    }
-
-    @Test
-    fun `after a founding host stops leading a member's fast double Next starts once, two songs on, and two members' Nexts in one coalescing skip one (tl2a council 1)`() = runTest {
-        val net = away()
         net["auk"].camp.control(CampAction.NEXT)
         advanceTimeBy(100)
         net["auk"].camp.control(CampAction.NEXT)
@@ -5848,7 +4984,7 @@ class CampTest {
         val states = net.states("kit")
         assertTrue("never a start of the song between", states.none { it.hash == "h-bell" })
         assertEquals("h-ferry", states.last().hash)
-        val two = away()
+        val two = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
         two["auk"].camp.control(CampAction.NEXT)
         advanceTimeBy(50)
         two["kit"].camp.control(CampAction.NEXT)
@@ -5858,8 +4994,8 @@ class CampTest {
     }
 
     @Test
-    fun `after a founding host stops leading a member's fast double Previous in a song's first 3 s goes back two songs (tl2a council 1)`() = runTest {
-        val net = away()
+    fun `on a founding host a member's fast double Previous in a song's first 3 s goes back two songs (tl2a council 1, tl2b)`() = runTest {
+        val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
         net["wren"].camp.control(CampAction.NEXT)
         wait(3_000)
         net["wren"].camp.control(CampAction.NEXT)
@@ -5870,16 +5006,6 @@ class CampTest {
         net["auk"].camp.control(CampAction.PREVIOUS)
         wait(3_000)
         assertEquals("h-lantern", net.states("kit").last().hash)
-    }
-
-    @Test
-    fun `a member's pick made on a founding host's own queue, which names no entries, plays at its switch onto the Timeline (tl2a council 1)`() = runTest {
-        val net = away()
-        assertTrue(net["kit"].camp.pick("h-ferry", 0))
-        wait(2_000)
-        val answered = net.from("wren", "kit").last()
-        assertEquals("h-ferry", answered.hash)
-        assertEquals(Timeline.Answer(net.lastTap("kit").t!!, Timeline.Outcome.APPLIED), answered.k)
     }
 
     // Who is in the Camp (cm1)
@@ -6209,25 +5335,6 @@ class CampTest {
     }
 
     @Test
-    fun `with no song an open Camp stays as it was (Grok review, cm1)`() = runTest {
-        // A 4.2.0 friend's ask, gone before its phone stopped waiting, is never asked: no KJB before 4.4 joins (ss1).
-        val net = Net(this, listOf("wren", "juniper", "kit"), v43 = setOf("wren", "kit"))
-        val host = net["wren"]
-        host.player.now = playing
-        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
-        runCurrent()
-        // No song (a book plays): Invite only to Free does nothing until a song plays.
-        host.camp.changeRules(CampSettings(join = CampJoin.INVITE))
-        host.player.now = null
-        wait(16_000)
-        val before = net.signals(CampSignalType.INVITE).size
-        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
-        wait(1_000)
-        assertEquals(before, net.signals(CampSignalType.INVITE).size)
-        assertEquals(CampJoin.INVITE, host.view.state!!.join)
-    }
-
-    @Test
     fun `a Camp handed over keeps who can join (cm1)`() = runTest {
         val net = camped(listOf("kit", "juniper"), settings = CampSettings(join = CampJoin.FREE))
         assertTrue(net["wren"].camp.leave("f-kit"))
@@ -6431,22 +5538,6 @@ class CampTest {
         val place = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
         assertEquals("h-bell", place.hash)
         assertTrue("walked on at the end: ${place.positionMs}", place.positionMs in 500..1_500)
-    }
-
-    @Test
-    fun `a host on its own queue keeps its song's length whatever a member's HERE names (14_8, tl2a)`() = runTest {
-        val net = camped(v43 = setOf("kit", "auk"))
-        val wren = net["wren"]
-        assertTrue(wren.view.ownQueue)
-        // Its states name no entries, so its members name no lengths to it.
-        net["auk"].camp.decoded("h-lantern", 30_000)
-        wait(1_000)
-        assertTrue(net.signals(CampSignalType.HERE, to = "wren").none { (it.message as Message.CampSignal).length != null })
-        wren.camp.received(wren.state.friends.first { it.id == "f-auk" }, Message.CampSignal("dl-1", 0, camp(net), CampSignalType.HERE, length = Timeline.Command.Length(1, 30_000)))
-        wait(1_000)
-        val state = net.states("auk").last()
-        assertEquals("h-lantern", state.hash)
-        assertEquals(lantern.durationMs, state.song!!.durationMs)
     }
 
     private val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
@@ -6691,18 +5782,18 @@ class CampTest {
         net["kit"].camp.control(CampAction.NEXT)
         net["moss"].camp.control(CampAction.NEXT)
         advanceTimeBy(200)
-        assertEquals(listOf(CampAction.NEXT to null), host.player.controls)
+        assertEquals("one Next", "h-bell", host.view.state!!.hash)
         assertTrue(net["kit"].camp.add(listOf(tinRoof)))
         assertFalse(net["moss"].camp.add(listOf(tinRoof)))
         runCurrent()
-        assertEquals(listOf(SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3")), host.player.playedNext)
+        assertEquals(listOf("h-tin", "h-ferry"), host.view.state!!.next.map { it.hash })
         // Taken back: Kit asks like the others; a control sent before its state came is not taken either.
         assertTrue(host.camp.letControl("f-kit", false))
         host.camp.received(net["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("c1", 1, camp(net), CampSignalType.CONTROL, action = CampAction.NEXT))
         wait(1_000)
         assertFalse(net.listed("kit").controls)
         assertFalse(campControls(net["kit"].view.state, "s-kit"))
-        assertEquals(1, host.player.controls.size)
+        assertEquals("h-bell", host.view.state!!.hash)
     }
 
     @Test
@@ -6722,8 +5813,7 @@ class CampTest {
 
     /** Wren hosts Kit and Moss, all on 4.3, Brass Bell twice in its queue (Bell, Ferry, Bell), and lets Kit control. */
     private suspend fun TestScope.picking(): Net {
-        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"))
-        net["wren"].player.now = playing.copy(next = playing.next + CampSong(bell, "h-bell"))
+        val net = camped(listOf("kit", "moss"), v43 = setOf("wren", "kit", "moss"), now = playing.copy(next = playing.next + CampSong(bell, "h-bell")))
         assertTrue(net["wren"].camp.letControl("f-kit", true))
         wait(1_000)
         assertEquals(listOf("h-bell", "h-ferry", "h-bell"), net.states("kit").last().next.map { it.hash })
@@ -6746,7 +5836,7 @@ class CampTest {
         val pick = net.signals(CampSignalType.PICK).single()
         assertEquals("wren", pick.to)
         assertEquals("h-bell" to 0, (pick.message as Message.CampSignal).let { it.hash to it.nth })
-        assertEquals(listOf("h-bell" to 0), net["wren"].player.picks)
+        assertEquals("h-bell" to emptyList<CampSong>(), net["wren"].view.state!!.let { it.hash to it.next })
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         assertEquals(net.states("kit").last(), kit.view.state)
@@ -6785,7 +5875,8 @@ class CampTest {
         val net = picking()
         val host = net["wren"]
         fun from(name: String) = host.state.friends.first { it.id == "f-$name" }
-        fun pick(hash: String, nth: Int) = Message.CampSignal("p-$hash-$nth", 1, camp(net), CampSignalType.PICK, hash = hash, nth = nth)
+        val ids = host.view.state!!.next.associate { it.hash to it.id }
+        fun pick(hash: String, nth: Int) = Message.CampSignal("p-$hash-$nth", 1, camp(net), CampSignalType.PICK, hash = hash, nth = nth, entry = ids[hash].takeIf { nth == 0 })
         host.camp.received(from("moss"), pick("h-bell", 0))
         host.camp.received(from("kit"), pick("h-bell", 2))
         host.camp.received(from("kit"), pick("h-tin", 0))
@@ -6793,13 +5884,12 @@ class CampTest {
         assertTrue(host.camp.letControl("f-kit", false))
         host.camp.received(from("kit"), pick("h-ferry", 0))
         wait(1_000)
-        assertEquals(emptyList<Pair<String, Int>>(), host.player.picks)
         assertEquals("h-lantern", host.view.state!!.hash)
         // Let control again, Kit's pick plays.
         assertTrue(host.camp.letControl("f-kit", true))
         host.camp.received(from("kit"), pick("h-ferry", 0))
         runCurrent()
-        assertEquals(listOf("h-ferry" to 0), host.player.picks)
+        assertEquals("h-ferry", host.view.state!!.hash)
     }
 
     @Test
@@ -6808,9 +5898,8 @@ class CampTest {
         val host = net["wren"]
         val kit = net["kit"]
         // The first Brass Bell came to play on the host as Kit tapped the second; the state saying so had not reached Kit.
-        host.player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry"), CampSong(bell, "h-bell")))
         kit.link.online = false
-        host.camp.changed()
+        host.camp.control(CampAction.NEXT)
         wait(Camp.COALESCE_MS + 50)
         assertEquals(listOf("h-ferry", "h-bell"), host.view.state!!.next.map { it.hash })
         assertEquals(listOf("h-bell", "h-ferry", "h-bell"), kit.view.state!!.next.map { it.hash })
@@ -6819,23 +5908,22 @@ class CampTest {
         assertTrue(kit.camp.pick("h-bell", 0))
         assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
         wait(1_000)
-        assertEquals(listOf("h-bell" to 0), host.player.picks)
-        assertEquals(emptyList<CampSong>(), host.player.now!!.next)
+        assertEquals("h-bell" to emptyList<CampSong>(), host.view.state!!.let { it.hash to it.next })
         assertEquals(emptyList<CampSong>(), kit.view.state!!.next)
     }
 
     @Test
-    fun `a member's pick no state confirms rolls back after 2_5 s, and one whose post is not answered at once (pk1)`() = runTest {
+    fun `a member's pick no state confirms rolls back after the longest hold, and one whose post is not answered at once (pk1, tl2a)`() = runTest {
         val net = picking()
         val kit = net["kit"]
         val before = kit.view.state
         net["wren"].link.online = false
         assertTrue(kit.camp.pick("h-ferry", 0))
         assertEquals("h-ferry", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
-        advanceTimeBy(2_000)
+        advanceTimeBy(Camp.HASH_STUCK_MS + Camp.GUESS_MS - 200)
         runCurrent()
         assertEquals("h-ferry", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
-        advanceTimeBy(600)
+        advanceTimeBy(400)
         runCurrent()
         assertEquals("rolled back", before, kit.view.state)
         kit.link.online = false
@@ -6854,12 +5942,13 @@ class CampTest {
         assertTrue(kit.camp.pick("h-bell", 1))
         assertFalse("the second tap of a double tap", kit.camp.pick("h-bell", 0))
         runCurrent()
-        assertEquals(listOf("h-bell" to 1), net["wren"].player.picks)
+        assertEquals(listOf("h-bell" to 1), net.signals(CampSignalType.PICK).map { (it.message as Message.CampSignal).let { pick -> pick.hash to pick.nth } })
+        assertEquals(listOf("h-ferry", "h-bell"), net["wren"].view.state!!.next.map { it.hash })
         wait(1_000)
         assertTrue(kit.camp.pick("h-bell", 0))
         runCurrent()
-        assertEquals(listOf("h-bell" to 1, "h-bell" to 0), net["wren"].player.picks)
         assertEquals(2, net.signals(CampSignalType.PICK).size)
+        assertEquals(emptyList<CampSong>(), net["wren"].view.state!!.next)
     }
 
     @Test
