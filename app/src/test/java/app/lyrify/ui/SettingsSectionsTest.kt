@@ -54,6 +54,14 @@ class SettingsSectionsTest {
         assertEquals(listOf("Expanded", "Collapsed", "Expand", "Collapse"), listOf("set_section_expanded", "set_section_collapsed", "set_section_expand", "set_section_collapse").map { words[it] })
     }
 
+    /** Council u7 (2026-12-02): Advanced spoke as an on and off toggle while each section says Expanded or Collapsed. */
+    @Test
+    fun `Advanced tells TalkBack whether it is expanded or collapsed, as a section's title does`() {
+        val advanced = screen.substring(screen.indexOf("item(key = \"advanced\""), screen.indexOf("if (advanced) CompositionLocalProvider"))
+        assertFalse(advanced.contains("toggleable("))
+        listOf("R.string.set_section_expanded", "R.string.set_section_collapse", "stateDescription = ", "collapse(", "expand(").forEach { assertTrue(it, advanced.contains(it)) }
+    }
+
     private fun strings(file: String): Map<String, String> =
         Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("src/main/res/values/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
 }

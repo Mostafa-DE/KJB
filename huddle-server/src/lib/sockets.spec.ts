@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
+import { type AddressInfo, connect } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import WebSocket from "ws"
@@ -541,6 +542,33 @@ describe("liveness", () => {
     closeSockets()
 
     expect((await to.closed).code).toBe(1001)
+  })
+
+  it("drops a socket whose phone does not answer the close within a second, so a phone gone off the network never holds the stop", async () => {
+    const gone = connect((server.address() as AddressInfo).port, "127.0.0.1")
+    gone.write(
+      [
+        "GET /ws HTTP/1.1",
+        "Host: 127.0.0.1",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Protocol: kjb.huddle.v1",
+        `X-Real-IP: ${randomIp()}`,
+        "",
+        "",
+      ].join("\r\n"),
+    )
+    await once(gone, "data")
+    // Takes in what comes, the close frame too, and answers nothing.
+    gone.on("data", () => {})
+
+    closeSockets()
+    const answer = await Promise.race([once(gone, "close").then(() => "dropped"), sleep(3_000).then(() => "still open")])
+    gone.destroy()
+
+    expect(answer).toBe("dropped")
   })
 })
 

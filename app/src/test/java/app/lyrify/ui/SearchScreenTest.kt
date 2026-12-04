@@ -160,6 +160,22 @@ class SearchScreenTest {
         assertTrue(page.contains("ReselectToTop(reselects) { resultList.scrollToItem(0) }"))
     }
 
+    /** Council u7 (2026-12-02): TalkBack heard "0 results" while a query's lyrics were still being searched. */
+    @Test
+    fun `the results count is said once there is something to count or the lyrics are searched, never 0 before`() {
+        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
+        assertTrue(screen.contains("if (groups.isNotEmpty() || results.lyrics != null) item(key = \"count\", contentType = \"count\")"))
+    }
+
+    /** Council u7: a play counted while View all of In lyrics was open started its list again from the first page. */
+    @Test
+    fun `View all of In lyrics read again for the same words reads as many rows as it showed, so it keeps its length and place`() {
+        val results = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText().substringAfter("private fun rememberSearchResults(").substringBefore("\n}\n")
+        // Pages of the store, read on until the hits reach the rows shown (a song gone from the library is no hit).
+        assertTrue(results.contains("val shownRows = value?.lyrics?.size ?: 0"))
+        assertTrue(Regex("""lyrics\.find\(query, searched, shown, from, LYRICS_PAGE\)[^\n]*\s+from \+= LYRICS_PAGE\s+[^\n]*\s+if \(read\.size < shownRows && from < total\) continue\s+value = """).containsMatchIn(results))
+    }
+
     @Test
     fun `a recent search picked fills the field with the caret after its words, as an Edit tags suggestion does`() {
         val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()

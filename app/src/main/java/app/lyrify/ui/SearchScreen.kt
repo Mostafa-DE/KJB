@@ -229,7 +229,8 @@ fun SearchPage() {
                 LazyColumn(state = resultList, modifier = modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
                     if (results == null || ui == null) return@LazyColumn
                     val groups = resultGroups(results)
-                    item(key = "count", contentType = "count") { Box(rowMotion(reduced)) { ResultCount(groups.sumOf { it.count }) } }
+                    // Not "0 results" while this query's lyrics are still searched.
+                    if (groups.isNotEmpty() || results.lyrics != null) item(key = "count", contentType = "count") { Box(rowMotion(reduced)) { ResultCount(groups.sumOf { it.count }) } }
                     if (groups.isEmpty() && results.lyrics != null) {
                         item(key = "none", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_search_off), stringResource(R.string.search_no_matches), rowMotion(reduced)) }
                     }
@@ -361,9 +362,13 @@ private fun rememberSearchResults(query: String, lyricPages: LazyListState? = nu
         }
         var read = emptyList<LyricHit>()
         var from = 0
+        // The same words read again (a play counted, the index read again) read on to as many rows as were shown before
+        // they show, so the list keeps its length and place.
+        val shownRows = value?.lyrics?.size ?: 0
         do {
             read = read + withContext(Dispatchers.Default) { lyrics.find(query, searched, shown, from, LYRICS_PAGE) }
             from += LYRICS_PAGE
+            if (read.size < shownRows && from < total) continue
             value = value?.copy(lyrics = read, lyricsCount = total)
             // The next page once the list comes within half a page of the rows read (its first item is the header).
             val rows = read.size

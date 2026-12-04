@@ -5,6 +5,8 @@
     <string name="edit_close">Close</string>
     <string name="edit_save">Save</string>
     <string name="edit_saving">Saving</string>
+    <!-- Save while the songs' Opus headers are still read. -->
+    <string name="edit_reading">Reading</string>
     <string name="edit_field_title">Title</string>
     <string name="edit_field_artist">Artist</string>
     <string name="edit_field_album">Album</string>
@@ -39,6 +41,8 @@
     <string name="edit_cover_library">From your library</string>
     <string name="edit_cover_remove">Remove</string>
     <string name="edit_photo_failed">Couldn\'t use that photo</string>
+    <!-- A picked cover whose draft was gone after the process ended. -->
+    <string name="edit_cover_lost">The cover you picked was lost. Pick it again.</string>
     <string name="edit_opus_note">Opus songs keep their own cover: the new one is too big for them.</string>
     <string name="edit_find_sentence">Covers for “%1$s”, from MusicBrainz and the Cover Art Archive. Pick one to use.</string>
     <string name="edit_find_sentence_by">Covers for “%1$s” by %2$s, from MusicBrainz and the Cover Art Archive. Pick one to use.</string>
@@ -130,6 +134,8 @@
         <item quantity="other">Couldn\'t change %d songs. They were left as they were</item>
     </plurals>
     <string name="edit_in_use_not_changed">Nothing changed: some songs are playing in another app, others couldn\'t be changed</string>
+    <!-- A write that failed unexpectedly. -->
+    <string name="edit_save_failed">Couldn\'t save. Nothing new was written. Try again.</string>
     <string name="edit_not_changed">Couldn\'t change the songs. They were left as they were.</string>
     <string name="edit_left_title">Not changed</string>
     <string name="edit_why_format">KJB can\'t change this kind of file</string>

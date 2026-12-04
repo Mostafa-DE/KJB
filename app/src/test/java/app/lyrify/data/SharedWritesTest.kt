@@ -474,6 +474,8 @@ class SharedWritesTest {
             "tones/ToneAudio.kt",
             // A copy of an unreadable tones list, in the app's files.
             "tones/ToneList.kt",
+            // Edit tags: a chosen cover's draft in the cache, so it outlives the process.
+            "ui/EditTagsScreen.kt",
             // KJB's own update: its APK downloaded into the cache, and the check's times in the app's preferences.
             "update/Updates.kt",
         )

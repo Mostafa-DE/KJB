@@ -90,6 +90,11 @@ export const LIMITS = {
   rateKeys: 50_000,
   rateDayKeys: 100_000,
   storeMbDefault: 1024,
+  // Nows and Camp states, outside the guard above as they are never refused for it, have a ceiling of their own: one
+  // address's most, a fixed hour window's edge of data stored as base64url (2 x 64 x 4/3 = 171 MiB), stays under it,
+  // and the 90 mailboxes of 10 phones' friends, each with one now and one Camp state (90 x 20 KiB x 4/3), under a
+  // hundredth of it.
+  briefStoreMb: 256,
   storeCheckMs: 5 * MINUTE_MS,
   // Expired rows and ended song files; often enough that a file is gone from the bucket minutes after its end.
   cleanupEveryMs: 10 * MINUTE_MS,
@@ -111,6 +116,8 @@ export const LIMITS = {
   socketHelloWaitMs: 10_000,
   socketPingMs: 25_000,
   socketPongWaitMs: 10_000,
+  // A socket closed for a stop is dropped after this, its phone's answer or not.
+  socketCloseWaitMs: 1_000,
   // Frames a socket may have waiting for their answer before the server stops reading it for a while.
   socketFramesWaiting: 16,
   // How long Firebase keeps a wake-up for a phone that is off: a signal (a Camp invite, a song asked for again) is
