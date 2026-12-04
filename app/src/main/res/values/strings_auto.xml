@@ -8,4 +8,6 @@
     <string name="auto_your_playlists">Your playlists</string>
     <!-- The car says this when a voice request matches no song. -->
     <string name="auto_nothing_found">No songs found</string>
+    <!-- The car says this when a search could not be made. -->
+    <string name="auto_search_failed">Couldn\'t search your library</string>
 </resources>
