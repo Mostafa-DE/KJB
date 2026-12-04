@@ -88,6 +88,15 @@ class AddonInstallTest {
         /** The copy into the session failing (a write error): the port ends the try failed, never committed. */
         var copyFails = false
 
+        /** KJB came back to the front while Android's dialog had no answer yet: told once. */
+        var unanswered = false
+
+        override fun unanswered(): Boolean = unanswered.also { unanswered = false }
+
+        override fun askAgain() {
+            calls += "ask again"
+        }
+
         override suspend fun install(mayCommit: () -> Boolean): InstallOutcome {
             calls += "install"
             installThrows?.let { throw it }
@@ -148,7 +157,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.resume()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         phone.outcome.complete(InstallOutcome.Installed)
         runCurrent()
@@ -165,7 +174,7 @@ class AddonInstallTest {
         installer.start()
         runCurrent()
 
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
     }
 
     @Test
@@ -182,7 +191,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.start()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
     }
 
     @Test
@@ -287,7 +296,7 @@ class AddonInstallTest {
 
         installer.cancel()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         phone.outcome.complete(InstallOutcome.Installed)
         runCurrent()
@@ -462,7 +471,7 @@ class AddonInstallTest {
         val installer = installer()
         installer.start()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
 
         advanceTimeBy(AddonInstaller.CONFIRM_TIMEOUT_MS + 1)
         runCurrent()
@@ -536,7 +545,7 @@ class AddonInstallTest {
         phone.allowed = true
         installer.resume()
         runCurrent()
-        assertEquals(InstallState.Installing, installer.state.value)
+        assertEquals(InstallState.Installing(), installer.state.value)
         assertEquals(1, failures)
     }
 
@@ -789,21 +798,77 @@ class AddonInstallTest {
     }
 
     @Test
-    fun `KJB leaving the front while Android asks starts each dialog again on return, not one shown since or ended`() {
+    fun `KJB back in front leaves each shown dialog unanswered for Try again, never starting one by itself`() {
+        // Lead's call, round 3: a full-screen confirm also stops KJB, so a return never starts a dialog by itself.
         sessions.expect(1, update)
         sessions.expect(2, ai)
         sessions.expect(3, dl)
-        val update = InstallVerdict.Confirm("com.android.packageinstaller", 1)
-        val ai = InstallVerdict.Confirm("com.android.packageinstaller", 2)
-        sessions.asked(update, shown = true)
-        sessions.asked(ai, shown = true)
-        assertEquals("shown while KJB was in front", emptyList<InstallVerdict.Confirm>(), sessions.lost())
+        val updateDialog = InstallVerdict.Confirm("com.android.packageinstaller", 1)
+        val aiDialog = InstallVerdict.Confirm("com.android.packageinstaller", 2)
+        sessions.asked(updateDialog, shown = true)
+        sessions.asked(aiDialog, shown = true)
 
-        sessions.left()
+        sessions.returned()
         sessions.end(2, InstallOutcome.Aborted)
 
-        assertEquals("the one still copying has no dialog yet", listOf(update), sessions.lost())
         assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
+        assertEquals(listOf(true, false, false), listOf(update, ai, dl).map(sessions::unanswered))
+        assertEquals("told once", false, sessions.unanswered(update))
+        assertEquals(updateDialog, sessions.askAgain(update))
+        assertEquals("ended", null, sessions.askAgain(ai))
+        assertEquals("still copying, no dialog yet", null, sessions.askAgain(dl))
+    }
+
+    @Test
+    fun `a dialog started again after a dropped start is not unanswered on the same return`() {
+        sessions.expect(1, update)
+        sessions.asked(InstallVerdict.Confirm("com.android.packageinstaller", 1), shown = false)
+
+        sessions.returned()
+
+        assertEquals(1, sessions.lost().size)
+        assertEquals(false, sessions.unanswered(update))
+    }
+
+    @Test
+    fun `back in front with Android's dialog unanswered offers Try again, which asks again and never abandons the install`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+
+        phone.unanswered = true
+        installer.resume()
+        assertEquals(InstallState.Installing(unanswered = true), installer.state.value)
+        assertEquals("never by itself", listOf("download", "verify", "install", "commit"), phone.calls)
+
+        installer.start()
+        runCurrent()
+        assertEquals(InstallState.Installing(), installer.state.value)
+        assertEquals(listOf("download", "verify", "install", "commit", "ask again"), phone.calls)
+        installer.start()
+        assertEquals("once per tap on Try again", 1, phone.calls.count { it == "ask again" })
+
+        phone.outcome.complete(InstallOutcome.Installed)
+        runCurrent()
+        assertEquals(InstallState.Idle, installer.state.value)
+        assertEquals(0, failures)
+    }
+
+    @Test
+    fun `an install that ended as KJB came back shows no Try again`() = runTest {
+        phone.allowed = true
+        val installer = installer()
+        installer.start()
+        runCurrent()
+        phone.outcome.complete(InstallOutcome.Aborted)
+        runCurrent()
+
+        phone.unanswered = true
+        installer.resume()
+
+        assertEquals(InstallState.Idle, installer.state.value)
     }
 
     private companion object {

@@ -58,8 +58,11 @@ sealed interface InstallState {
     /** The phone does not let KJB install apps yet: the user turns on "Install unknown apps" for KJB, once. */
     data object NeedsPermission : InstallState
 
-    /** Waiting for the user to confirm in Android's install dialog. */
-    data object Installing : InstallState
+    /**
+     * Waiting for the user to confirm in Android's install dialog; [unanswered]: KJB came back to the front with no answer
+     * yet, so the dialog may be gone (Home on it): Try again asks for it again.
+     */
+    data class Installing(val unanswered: Boolean = false) : InstallState
 
     data class Failed(val reason: InstallFailure) : InstallState
 }
@@ -114,6 +117,12 @@ interface InstallPort {
      * committed only when [mayCommit] says so (the try was not cancelled); once it is, only Android's dialog stops it.
      */
     suspend fun install(mayCommit: () -> Boolean): InstallOutcome
+
+    /** KJB came back to the front while Android's dialog for this install had no answer yet; told once. */
+    fun unanswered(): Boolean
+
+    /** Starts Android's dialog for this install again (Try again), the same session, which stays as it is. */
+    fun askAgain()
 }
 
 /**
@@ -197,12 +206,15 @@ internal sealed interface InstallTarget {
  */
 internal class InstallSessions {
     private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>) {
-        /** Android's dialog for it, once asked for; [lost] while it may not be on screen. */
+        /** Android's dialog for it, once asked for; [lost] while Android could not show it, [unanswered] see [returned]. */
         @Volatile
         var dialog: InstallVerdict.Confirm? = null
 
         @Volatile
         var lost = false
+
+        @Volatile
+        var unanswered = false
     }
 
     private val pending = ConcurrentHashMap<Int, Pending>()
@@ -235,10 +247,20 @@ internal class InstallSessions {
         pending[confirm.session]?.let { it.dialog = confirm; it.lost = !shown }
     }
 
-    /** KJB left the front: a dialog asked for may be gone with it (Home on it), so it is started again on return ([lost]). */
-    fun left() {
-        pending.values.forEach { if (it.dialog != null) it.lost = true }
+    /**
+     * KJB came back to the front: a dialog shown before may be gone (Home on it), or may still be up, or just answered
+     * (a confirm screen that covers KJB whole). It is never started again by itself, the user taps Try again ([unanswered]).
+     */
+    fun returned() {
+        pending.values.forEach { if (it.dialog != null && !it.lost) it.unanswered = true }
     }
+
+    /** [target]'s install had no answer when KJB came back to the front ([returned]); told once. */
+    fun unanswered(target: InstallTarget): Boolean =
+        pending.values.filter { it.target == target && it.unanswered }.onEach { it.unanswered = false }.isNotEmpty()
+
+    /** [target]'s dialog, to start again: null while its session has none (still copying) or none waits. */
+    fun askAgain(target: InstallTarget): InstallVerdict.Confirm? = pending.values.firstOrNull { it.target == target }?.dialog
 
     /** The dialogs to start again now that KJB is back in front, each once. */
     fun lost(): List<InstallVerdict.Confirm> = pending.values.mapNotNull { waiting -> waiting.dialog?.takeIf { waiting.lost }?.also { waiting.lost = false } }
@@ -405,7 +427,7 @@ class AddonInstaller(
     companion object {
         /**
          * How long Android's install dialog may wait for the user before the install is abandoned as failed: a dialog
-         * that never comes back (KJB not opened again) must not hold the page for good.
+         * the user never answers, nor asks for again with Try again, must not hold the page for good.
          */
         const val CONFIRM_TIMEOUT_MS: Long = 10 * 60_000
     }
@@ -417,7 +439,11 @@ class AddonInstaller(
      */
     @Synchronized
     fun start() {
-        if (work?.isActive == true) return
+        if (work?.isActive == true) {
+            // Try again while Android's dialog may be gone: the same dialog, the install itself goes on.
+            if (_state.compareAndSet(InstallState.Installing(unanswered = true), InstallState.Installing())) port.askAgain()
+            return
+        }
         val before = work ?: generateSequence(after) { it.after }.firstNotNullOfOrNull { it.work }
         after = null
         work = scope.launch {
@@ -436,8 +462,12 @@ class AddonInstaller(
         atSwitch = true
     }
 
-    /** Back from the phone's settings: goes on to the install once KJB may install apps. */
+    /**
+     * Back from the phone's settings: goes on to the install once KJB may install apps. Back in front with Android's
+     * dialog unanswered: Try again, never the dialog by itself.
+     */
     fun resume() {
+        if (port.unanswered()) _state.compareAndSet(InstallState.Installing(), InstallState.Installing(unanswered = true))
         val back = atSwitch
         atSwitch = false
         if (state.value != InstallState.NeedsPermission) return
@@ -490,7 +520,7 @@ class AddonInstaller(
             return InstallState.Failed(InstallFailure.NOT_KJBS)
         }
         if (!port.canInstall()) return InstallState.NeedsPermission
-        _state.value = InstallState.Installing
+        _state.value = InstallState.Installing()
         // Past the timeout the install is cancelled, which abandons Android's session.
         return when (val outcome = withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
             val attempt = currentCoroutineContext().job
@@ -576,6 +606,10 @@ internal class AndroidInstallPort(private val context: Context, private val addo
     }
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
+
+    override fun unanswered(): Boolean = InstallReceiver.unanswered(InstallTarget.Addon(addon))
+
+    override fun askAgain() = InstallReceiver.askAgain(context, InstallTarget.Addon(addon))
 
     override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
@@ -707,12 +741,18 @@ class InstallReceiver : BroadcastReceiver() {
         /** The installs of this process waiting for the installer's word. */
         private val sessions = InstallSessions()
 
-        /** KJB left the front, the screen on: Android's dialogs asked for are started again on return ([back]). */
-        fun left() = sessions.left()
+        /** KJB came back to the front: a dialog it showed before gets Try again ([InstallSessions.returned]). */
+        fun returned() = sessions.returned()
+
+        internal fun unanswered(target: InstallTarget): Boolean = sessions.unanswered(target)
+
+        internal fun askAgain(context: Context, target: InstallTarget) {
+            sessions.askAgain(target)?.let { confirm(context, it) }
+        }
 
         /**
-         * KJB is back in front: each dialog it left or that Android could not show starts again, so an install that
-         * offers no Cancel any more never waits on a dialog that is not there.
+         * KJB is back in front: each dialog Android could not show (KJB was not in front) starts now, once, so an install
+         * that offers no Cancel any more never waits on a dialog that never came.
          */
         fun back(context: Context) = sessions.lost().forEach { confirm(context, it) }
 

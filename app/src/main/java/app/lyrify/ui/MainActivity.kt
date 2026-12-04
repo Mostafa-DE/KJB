@@ -9,7 +9,6 @@ import android.content.Context
 import android.os.StrictMode
 import android.view.Window
 import android.os.Bundle
-import android.os.PowerManager
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -452,11 +451,8 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
     UpdateHost()
     LifecycleStartEffect(context) {
         val front = Updates.checker(context).checkWhileInFront()
-        onStopOrDispose {
-            front.cancel()
-            // Not the screen going off, nor KJB made again (a turn, a fold): Android's dialog on top of KJB stays there.
-            if (context.getSystemService(PowerManager::class.java).isInteractive && activity?.isChangingConfigurations != true) InstallReceiver.left()
-        }
+        InstallReceiver.returned()
+        onStopOrDispose { front.cancel() }
     }
     AiAskSheets(
         ask = asks.firstOrNull()?.takeUnless { asking },

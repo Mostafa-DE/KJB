@@ -579,6 +579,10 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
 
     override fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
+    override fun unanswered(): Boolean = InstallReceiver.unanswered(InstallTarget.Kjb)
+
+    override fun askAgain() = InstallReceiver.askAgain(context, InstallTarget.Kjb)
+
     override suspend fun install(mayCommit: () -> Boolean): InstallOutcome = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         InstallReceiver.abandonLeftBehind(installer, context.packageName)

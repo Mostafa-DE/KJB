@@ -166,7 +166,7 @@ class InstallReceiverTest {
     }
 
     @Test
-    fun `Android's dialog asked for while KJB is not in front starts once KJB is back, and one KJB left starts again`() {
+    fun `Android's dialog asked for while KJB is not in front starts once KJB is back, one shown before only on Try again`() {
         // Opus's council round 3: with no Cancel once committed, a dialog that is not on screen held the sheet 10 minutes.
         val phoneInstaller = "com.android.packageinstaller"
         val dialog = ComponentName(phoneInstaller, "$phoneInstaller.InstallStart")
@@ -199,8 +199,12 @@ class InstallReceiverTest {
             InstallReceiver.back(context)
             assertNull("once", started.nextStartedActivity)
 
-            InstallReceiver.left()
+            // Lead's call, round 3: a return never starts a shown dialog by itself, Try again does.
+            InstallReceiver.returned()
             InstallReceiver.back(context)
+            assertNull("never by itself", started.nextStartedActivity)
+            assertEquals(true, InstallReceiver.unanswered(InstallTarget.Addon(KjbAddons.AI)))
+            InstallReceiver.askAgain(context, InstallTarget.Addon(KjbAddons.AI))
             assertEquals(phoneInstaller, started.nextStartedActivity?.`package`)
         } finally {
             InstallReceiver.forget(session)

@@ -93,7 +93,7 @@ internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, on
                     openInstallSettings()
                 }
                 InstallButtons(install, installer::start, installer::cancel, toSwitch, Modifier.fillMaxWidth())
-                if (checked.failures >= INSTALL_TRIES && install !is InstallState.Downloading && install != InstallState.Installing) {
+                if (checked.failures >= INSTALL_TRIES && install !is InstallState.Downloading && install !is InstallState.Installing) {
                     LyrifyButton(stringResource(R.string.update_try_later), onClick = onTryLater, kind = ButtonKind.GHOST, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -159,7 +159,7 @@ internal fun InstallLine(install: InstallState) {
             Formatter.formatShortFileSize(context, install.totalBytes),
         )
         InstallState.NeedsPermission -> stringResource(R.string.update_allow_detail)
-        InstallState.Installing -> stringResource(R.string.update_confirm)
+        is InstallState.Installing -> stringResource(R.string.update_confirm)
         is InstallState.Failed -> stringResource(
             when (install.reason) {
                 InstallFailure.NOT_PUBLISHED -> R.string.update_failed_not_published
@@ -194,8 +194,9 @@ private fun InstallButtons(
         }
         is InstallState.Downloading ->
             LyrifyButton(stringResource(R.string.update_cancel), onClick = onCancel, kind = ButtonKind.SECONDARY, modifier = modifier, compact = compact)
-        // Android's own dialog is the one way to stop a committed install.
-        InstallState.Installing -> Unit
+        // Android's own dialog is the one way to stop a committed install; Try again asks for it again, KJB back in front.
+        is InstallState.Installing ->
+            if (install.unanswered) LyrifyButton(stringResource(R.string.update_try_again), onClick = onStart, modifier = modifier, compact = compact)
     }
 }
 
