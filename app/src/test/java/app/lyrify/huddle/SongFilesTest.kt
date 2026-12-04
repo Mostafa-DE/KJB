@@ -1292,7 +1292,10 @@ class SongFilesTest {
                 }
                 assertNotNull(files.playable(file.hash))
                 assertTrue(File(files.incoming.value.getValue(file.fileId).saved!!).delete())
-                assertNull("$how: deleted, not here", files.playable(file.hash))
+                // Looked for off the caller's thread: not here once that look came back (council).
+                withTimeout(5_000) {
+                    while (files.playable(file.hash) != null) kotlinx.coroutines.delay(10)
+                }
                 server.acksLeft = Int.MAX_VALUE
                 // The host's new card for it, with another token: the old one is given back (Grok review).
                 server.files.getValue(file.fileId).tokens += "t-again-$how"
@@ -1302,9 +1305,70 @@ class SongFilesTest {
                 }
                 val entry = files.incoming.value.getValue(file.fileId)
                 assertEquals("$how", how == CampFetch.TEMPORARY, entry.temporary)
-                assertEquals("$how", if (entry.temporary) SongRef("kjbfile://${file.fileId}") else SongRef(entry.saved!!), files.playable(file.hash))
+                val ref = if (entry.temporary) SongRef("kjbfile://${file.fileId}") else SongRef(entry.saved!!)
+                withTimeout(5_000) {
+                    while (files.playable(file.hash) != ref) kotlinx.coroutines.delay(10)
+                }
                 assertTrue("$how", file.token in server.files.getValue(file.fileId).acked)
             }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `whether a saved song's file is still there is looked at off playable's caller's thread, its last answer kept till then (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (kept) = campFiles(server, scope, 49)
+            server.files.getValue(kept.fileId).tokens += "t-other"
+            val receiver = Side("receiver", server, listOf(juniper))
+            val io = StandardTestDispatcher()
+            val files = receiver.files(scope, windowRecords = 8, io = io)
+            files.fetch(kept, CampFetch.KEEP)
+            withTimeout(5_000) {
+                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            io.scheduler.advanceUntilIdle()
+            val saved = files.incoming.value.getValue(kept.fileId).saved!!
+            assertEquals(SongRef(saved), files.playable(kept.hash))
+            assertTrue(File(saved).delete())
+            // The follower's step on the main thread, and Camp's lock, never wait on the disk: the last answer.
+            assertEquals(SongRef(saved), files.playable(kept.hash))
+            io.scheduler.advanceUntilIdle()
+            assertNull(files.playable(kept.hash))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song this phone holds as a friend's card left on the server, asked first, failed or without room is fetched for the Camp, the card keeping its row (Opus)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val stages = listOf(FileStage.HELD, FileStage.OTHER_COPY, FileStage.FAILED, FileStage.NO_ROOM)
+            val camp = campFiles(server, scope, 50, 51, 52, 53)
+            camp.forEach { server.files.getValue(it.fileId).tokens += "t-other" }
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            // The same file a friend's card brought before (the host's send reuses it), on request for the one asked first.
+            files.putIncoming(stages.zip(camp).map { (stage, file) -> IncomingFile(file.fileId, juniper.id, lantern, file.copy(campId = null, onRequest = stage == FileStage.OTHER_COPY), stage, at = 1_000) })
+            camp.forEach { files.fetch(it, CampFetch.KEEP) }
+            for ((stage, file) in stages.zip(camp)) {
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+                }
+                val entry = files.incoming.value.getValue(file.fileId)
+                assertEquals("$stage", juniper.id, entry.friendId)
+                assertEquals("$stage", lantern, entry.song)
+                assertTrue("$stage", File(entry.saved!!).isFile)
+            }
+            // The one asked first: its sender hears this phone needs it, as Get it says.
+            val (to, _, need) = receiver.friends.posts.single()
+            assertEquals(juniper.id, to)
+            assertEquals(Message.CampSignal(need.id, need.at, null, CampSignalType.WANT, song = lantern, fileId = camp[1].fileId), need)
         } finally {
             scope.cancel()
         }
@@ -3269,7 +3333,7 @@ class SongFilesTest {
     fun `a song sent from the library to a friend whose ask for it waits gives them a new token, as Send on their ask (Grok review)`() = runTest(timeout = 30.seconds) {
         val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
         val server = FakeFiles { 1_000L }
-        val sender = Side("sender", server, listOf(kit, robbet))
+        val sender = Side("sender", server, listOf(kit, robbet, rook))
         val files = sender.files(backgroundScope)
         val song = sender.song(Random(89).nextBytes(200_000))
         sender.phone.library += song
@@ -3280,9 +3344,15 @@ class SongFilesTest {
         val first = listOf(kit, robbet).associate { it.id to last(it).token }
         // Their Get <name>'s copy waits on the Huddle page; the owner sends the song from the library instead.
         sender.phone.askFirst = true
-        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
-        assertEquals(listOf(kit.id), files.asks.value.map { it.friendId })
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id), note = "Here"))
+        // Their card names it otherwise (a remaster): the card that answers it names it so, or their phone does not take it (Grok review).
+        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+        // One listed here below 4.2 asked too: its ask says it reads files (Opus).
+        files.received(rook, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertEquals(listOf(kit.id, rook.id), files.asks.value.map { it.friendId })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id, rook.id), note = "Here"))
+        assertEquals(remaster, sender.friends.cards.last { it.first == kit.id }.second.songs.single())
+        assertEquals(fileId, last(rook).fileId)
         assertEquals(fileId, last(kit).fileId)
         assertFalse(last(kit).token == first.getValue(kit.id))
         assertTrue(last(kit).token in server.files.getValue(fileId).tokens)
