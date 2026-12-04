@@ -425,7 +425,7 @@ fun CoversTagsPage() {
                         stringResource(R.string.tags_turn_on),
                         brand.highlightContainer,
                         brand.onHighlightContainer,
-                        onAction = { context.startFirst(notificationAccessIntents(context)) },
+                        onAction = { context.startFirst(notificationAccessIntents(context), toasts) },
                         modifier = Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 12.dp),
                     )
                 }

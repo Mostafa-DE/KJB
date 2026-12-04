@@ -628,7 +628,15 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
         }
         if (sorted != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
-                AboveChrome { EmptyState(EmptyArt.Glyph, stringResource(R.string.songs_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_playlist_empty)) }
+                AboveChrome {
+                    // Entries all hidden or gone from the phone, else none yet.
+                    val count = playlist.songs.size
+                    if (count > 0) {
+                        EmptyState(EmptyArt.Glyph, stringResource(R.string.lib_playlist_none_shown_title), rowMotion(reduced), text = pluralStringResource(R.plurals.lib_playlist_none_shown, count, count))
+                    } else {
+                        EmptyState(EmptyArt.Glyph, stringResource(R.string.songs_empty_title), rowMotion(reduced), text = stringResource(R.string.lib_playlist_empty))
+                    }
+                }
             }
         }
         // Remove from playlist acts on the song's place now; a song already gone has none, and no Remove.
@@ -653,7 +661,12 @@ internal fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
                 leaving = playlist
                 lifecycle.launch {
                     val deleted = actions.delete(playlist) { nav.open(Page.Playlist(id)) }
-                    if (deleted.said == Said.PlaylistDeleted) nav.back() else leaving = null
+                    // Back from this playlist only: the user may have left it meanwhile.
+                    if (deleted.said != Said.PlaylistDeleted) {
+                        leaving = null
+                    } else if (nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)) {
+                        nav.back()
+                    }
                     toasts.say(resources, deleted)
                 }
             },

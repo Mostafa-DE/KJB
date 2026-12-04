@@ -56,7 +56,7 @@ class WidgetAddActivity : ComponentActivity() {
         setContent {
             LyrifyTheme {
                 val a11y = LocalAccessibilityManager.current
-                CompositionLocalProvider(LocalToasts provides remember { ToastState(a11y) }) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(a11y)) {
                     WidgetAddSheet(song, onDismiss = ::finish)
                 }
             }

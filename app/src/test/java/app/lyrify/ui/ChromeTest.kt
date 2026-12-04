@@ -220,6 +220,21 @@ class ChromeTest {
         assertFalse(toasts.showsIn(shell))
     }
 
+    /** Council u7 r2 (Grok P3): a turn of the phone left a message's caller waiting for ever on a state no screen had. */
+    @Test
+    fun `a ToastState that ended lets its message's caller go, and drops any message shown after`() = runTest {
+        val toasts = ToastState()
+        val shown = async { toasts.show(Toast("Saved", action = "Undo")) }
+        runCurrent()
+
+        toasts.end()
+
+        assertFalse(shown.await())
+        assertTrue(toasts.ended)
+        assertEquals(false, withTimeoutOrNull(1_000) { toasts.show(Toast("Lyrics saved")) })
+        assertNull(toasts.current)
+    }
+
     @Test
     fun `without the app's ToastState a debug build fails loud`() {
         assertThrows(IllegalStateException::class.java) { missingToasts(debug = true) }
