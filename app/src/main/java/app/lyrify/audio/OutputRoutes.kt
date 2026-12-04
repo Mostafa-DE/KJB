@@ -114,17 +114,24 @@ private val OUTPUT_PRIORITY: List<OutputKind> =
     listOf(OutputKind.BLUETOOTH, OutputKind.WIRED, OutputKind.USB, OutputKind.CAR, OutputKind.OTHER, OutputKind.SPEAKER)
 
 /**
- * The output music plays on: on Android 13 and later the phone says ([routed], getAudioDevicesForAttributes), and the
- * first of those that plays music is the answer, in the phone's order. Below 13, or when it names none, the output is
- * chosen by kind among every output connected ([connected], read only then).
+ * The output music plays on: the phone says ([routed]), and the first of those that plays music is the answer, in the
+ * phone's order. Below 12, or when it names none, the output is chosen by kind among every output connected
+ * ([connected], read only then).
  */
 fun musicOutput(routed: List<OutputDevice>, connected: () -> List<OutputDevice>): OutputKey =
     routed.firstNotNullOfOrNull(::outputKey) ?: currentOutput(connected())
 
-/** [musicOutput] as the phone reports it now. */
+/**
+ * [musicOutput] as the phone reports it now: on Android 13 and later where it routes music (getAudioDevicesForAttributes);
+ * on 12 the device of each media playback, KJB's while it plays (the phone does not say whose each one is).
+ */
 fun readOutput(audio: AudioManager): OutputKey {
     val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-    val routed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) audio.getAudioDevicesForAttributes(music) else emptyList()
+    val routed = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> audio.getAudioDevicesForAttributes(music)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo }
+        else -> emptyList()
+    }
     return musicOutput(routed.map { it.toOutputDevice() }) { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } }
 }
 

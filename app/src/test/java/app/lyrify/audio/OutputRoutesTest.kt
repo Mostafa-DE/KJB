@@ -15,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 
 /** Which output plays, which profile key it has, and the profile switching as devices come and go. Made-up device names. */
@@ -22,6 +23,9 @@ import java.io.File
 class OutputRoutesTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
 
     private val speaker = OutputDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "SM-X000")
     private val earpiece = OutputDevice(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "SM-X000")
@@ -301,10 +305,20 @@ class OutputRoutesTest {
     }
 
     @Test
-    fun `below Android 13, or when the phone names no music output, the output is chosen by kind among those connected`() {
+    fun `below Android 12, or when the phone names no music output, the output is chosen by kind among those connected`() {
         assertEquals(bluetooth("Pebble Buds"), musicOutput(emptyList()) { listOf(speaker, wired, buds) })
         assertEquals(bluetooth("Pebble Buds"), musicOutput(listOf(earpiece)) { listOf(speaker, buds) })
         assertEquals(OutputKey.SPEAKER, musicOutput(emptyList()) { emptyList() })
+    }
+
+    @Test
+    fun `on Android 12 the output music plays on wins too, as each playback names its device (Grok P2)`() {
+        // Council c9 round 1 (Grok P2): below 13 the output was ranked among those connected, so buds left connected while
+        // the music moved to the speaker played the buds' profile there. Android 12 names each playback's device, with no
+        // app's own told apart: the media playing is KJB's while it plays.
+        val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
+        assertTrue(routes.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo }"))
+        assertEquals(OutputKey.SPEAKER, musicOutput(listOf(speaker)) { listOf(speaker, buds) })
     }
 
     @Test
