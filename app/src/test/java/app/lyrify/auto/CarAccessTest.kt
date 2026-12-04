@@ -622,5 +622,10 @@ class CarAccessTest {
         assertTrue(strings.contains("""<string name="auto_search_failed">Couldn\'t search your library</string>"""))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
         assertTrue(car.contains("session.sendError(browser, SessionError(SessionError.ERROR_UNKNOWN, context.getString(R.string.auto_search_failed)))"))
+        // Grok r3 P3: a library the phone never let KJB read is searched as empty, so it fails too; a library read with no
+        // match stays 0 results with no error.
+        assertTrue(car.contains("if (LibraryGraph.repository(context).state.value == LibraryState.Unreadable) null else find(query, data.library)"))
+        assertTrue(car.contains("if (songs == null) session.sendError("))
+        assertTrue(car.contains("session.notifySearchResultChanged(browser, query, songs ?: 0, params)"))
     }
 }
