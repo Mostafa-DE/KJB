@@ -185,7 +185,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
             }
         }
     }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
     if (deleting && past != null) {
         ConfirmDialog(
@@ -265,7 +265,7 @@ private fun CardsPage(onBack: () -> Unit) {
             }
         }
     }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
 }
 

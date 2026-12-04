@@ -32,8 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The APK of an add-on that this KJB pins (app/build.gradle.kts): `<stem>-<version>.apk` on KJB's GitHub release, its
- * SHA-256 (hex) and size. Kept in KJB's cache under a name of its pin, so a file an earlier KJB downloaded is never taken
- * for this one.
+ * SHA-256 (hex) and size. Kept in KJB's no-backup files under a name of its pin, so a file an earlier KJB downloaded is
+ * never taken for this one.
  */
 data class AddonApk(val stem: String, val url: String, val sha256: String, val bytes: Long) {
     /** This build pins a file: a whole SHA-256 in hex and a size (the release values may still be placeholders). */
@@ -51,7 +51,7 @@ data class AddonApk(val stem: String, val url: String, val sha256: String, val b
 /**
  * One of KJB's add-ons, as KJB gets it, checks it and binds it: its package and pinned certificate (this build type's:
  * app.lyrify.ai.debug beside KJB dev), its bound service and the bind permission it alone defines, its APK on the release,
- * and [folder], where KJB's cache keeps the APK while it is got. [label] names it in logcat. [exemption]: its activity
+ * and [folder], where KJB keeps the APK while it is got. [label] names it in logcat. [exemption]: its activity
  * that asks to be left out of the phone's battery optimisation (AddonExemptions).
  */
 data class KjbAddon(

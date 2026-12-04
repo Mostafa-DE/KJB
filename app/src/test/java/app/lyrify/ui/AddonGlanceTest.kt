@@ -123,11 +123,19 @@ class AddonGlanceTest {
 
     @Test
     fun `while Android asks to confirm, the page says so, with no Cancel, only Android's dialog stops a committed install`() {
-        val glance = aiGlance(state(install = InstallState.Installing), waiting = 3)
+        val glance = aiGlance(state(install = InstallState.Installing()), waiting = 3)
 
         assertEquals(text(R.string.ai_addon_confirm), glance.line)
         assertEquals(text(R.string.ai_addon_confirm_detail), glance.sheet)
         assertEquals(null, glance.action)
+    }
+
+    @Test
+    fun `back in front with Android's dialog unanswered, Try again asks for it again`() {
+        val glance = aiGlance(state(install = InstallState.Installing(unanswered = true)), waiting = 3)
+
+        assertEquals(text(R.string.ai_addon_confirm), glance.line)
+        assertEquals(GlanceAction(AiActionKind.GET_ADDON, text(R.string.ai_try_again)), glance.action)
     }
 
     @Test
@@ -154,7 +162,7 @@ class AddonGlanceTest {
 
     @Test
     fun `an update in progress shows as getting it, not as out of date`() {
-        val glance = aiGlance(state(addon = AddonState.Outdated(0), install = InstallState.Installing), waiting = 3)
+        val glance = aiGlance(state(addon = AddonState.Outdated(0), install = InstallState.Installing()), waiting = 3)
 
         assertEquals(text(R.string.ai_addon_confirm), glance.line)
     }

@@ -429,7 +429,8 @@ private fun AddonCard(addon: AddonState?, install: InstallState, onGet: () -> Un
         InstallState.NeedsPermission -> Banner(R.drawable.ic_lock, stringResource(R.string.dl_addon_allow), stringResource(R.string.dl_addon_allow_action)) {
             context.startFirst(listOf(AddonInstalls.installSettings(context)))
         }
-        InstallState.Installing -> Banner(R.drawable.ic_system_update, stringResource(R.string.dl_addon_confirm), null) {}
+        is InstallState.Installing ->
+            Banner(R.drawable.ic_system_update, stringResource(R.string.dl_addon_confirm), if (install.unanswered) stringResource(R.string.dl_try_again) else null, onGet)
         is InstallState.Failed -> Banner(R.drawable.ic_error, stringResource(addonFailedText(install.reason)), stringResource(R.string.dl_try_again), onGet)
         InstallState.Idle -> when (addon) {
             null, AddonState.Ready -> Unit

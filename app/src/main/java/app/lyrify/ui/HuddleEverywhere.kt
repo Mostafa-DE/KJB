@@ -101,7 +101,7 @@ private fun HuddleFriends(head: LibraryHead, modifier: Modifier, bleed: Dp = 0.d
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
     val player = { nav.show(FullScreen.Player) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
     val state = head.huddle.value ?: return
     val now by rememberNow()
@@ -295,7 +295,7 @@ internal fun FromCard(received: Received, friend: Friend, now: Long, matcher: Ca
 fun NowBarFriend(title: String, artist: String?) {
     val nav = LocalNavigator.current
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
     // Not someone in this phone's Camp (fx5, item 14), as on the player.
@@ -324,7 +324,7 @@ fun NowBarFriend(title: String, artist: String?) {
 internal fun PlayerFriendChip(title: String, artist: String?) {
     val nav = LocalNavigator.current
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
-    HuddleSheetsHost(sheet, LocalLyrics.current.ledger, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
+    HuddleSheetsHost(sheet, LocalLedger.current, { nav.show(FullScreen.Player) }, nav::open) { sheet = it }
     val state = rememberHuddleState() ?: return
     val now by rememberNow()
     // Not someone in this phone's Camp: they play it with you (fx5).

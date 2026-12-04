@@ -213,6 +213,12 @@ class ListeningScreenTest {
         // has no recap, so no card.
         assertTrue(library.contains("produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {"))
         assertTrue(library.contains("value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()"))
+        // The month's answer is kept only once this month's own read is done (Grok, u4fix round 2): on the 1st the months
+        // read last month are still shown, and a watch of them wrote their answer as the new month's.
+        assertFalse(library.contains("snapshotFlow { months }"))
+        val code = library.lines().map { it.trim() }.filterNot { it.startsWith("//") }
+        val read = code.indexOf("value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()")
+        assertEquals(listOf("if (open) {", "val due = recapDue(month, value.orEmpty(), seen)"), code.subList(read + 1, read + 3))
         // Changed on purpose (IN2U): a tap played the month's story; again in KJB 4.2 (rp1, item 148): it opens the month's
         // recap page, which plays the story from its top.
         assertTrue(card.contains("nav.open(Page.MonthRecap(month.toString()))"))
