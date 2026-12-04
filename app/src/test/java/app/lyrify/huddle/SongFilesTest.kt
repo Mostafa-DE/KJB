@@ -46,6 +46,7 @@ import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Sending and receiving song files (spec 3, lane A2): the sealed records, the upload in parts, the download by record
@@ -2446,6 +2447,53 @@ class SongFilesTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `a card whose file comes on request is answered for that file alone, have it, need it at once, or as Get it or No thanks is tapped`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper))
+        val own = Random(65).nextBytes(200_000)
+        receiver.phone.library += receiver.song(own, at = "Music/Rips/Track 07.mp3").copy(title = "Track 07", artist = null, album = null)
+        val files = receiver.files(backgroundScope)
+        fun Card.onRequest() = copy(file = file!!.copy(onRequest = true))
+        fun answers() = receiver.friends.posts.map { (to, wake, message) -> Triple(to, wake, (message as Message.CampSignal).type to message.fileId) }
+
+        // A card of before (no "r"): nothing to answer.
+        val (old, oldCard) = sent(server, Random(70).nextBytes(120_000), backgroundScope)
+        files.received(juniper, Message.Share("m0", 1_500, oldCard))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(old).stage)
+        assertTrue(receiver.friends.posts.isEmpty())
+
+        // Have it, the same audio under other tags: their card on this phone's own copy, no download, their phone told.
+        val (had, card) = sent(server, own, backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card.onRequest()))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(had).stage)
+        assertTrue(files.incoming.value.getValue(had).had)
+        assertEquals(listOf(old to false), receiver.phone.receives)
+        assertEquals(listOf(Triple(juniper.id, true, CampSignalType.HAVE to had)), answers())
+
+        // None here: need it at once, and theirs comes as today.
+        val (needed, other) = sent(server, Random(66).nextBytes(150_000), backgroundScope)
+        files.received(juniper, Message.Share("m2", 3_000, other.onRequest()))
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(needed).stage)
+        assertEquals(needed to false, receiver.phone.receives.last())
+        assertEquals(Triple(juniper.id, true, CampSignalType.WANT to needed), answers().last())
+        assertEquals(other.songs.single(), (receiver.friends.posts.last().third as Message.CampSignal).song)
+
+        // Another version here: asked first, nothing told; Get it is need it, No thanks is have it (their own copy plays).
+        receiver.phone.library += receiver.song(Random(67).nextBytes(180_000), at = "Music/Rips/Paper Lantern.mp3")
+        val (wanted, theirs) = sent(server, Random(68).nextBytes(190_000), backgroundScope)
+        files.received(juniper, Message.Share("m3", 4_000, theirs.onRequest()))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(wanted).stage)
+        assertEquals(2, receiver.friends.posts.size)
+        files.download(wanted)
+        assertEquals(Triple(juniper.id, true, CampSignalType.WANT to wanted), answers().last())
+        val (declined, rather) = sent(server, Random(69).nextBytes(170_000), backgroundScope)
+        files.received(juniper, Message.Share("m4", 5_000, rather.onRequest()))
+        assertTrue(files.decline(declined))
+        assertEquals(Triple(juniper.id, true, CampSignalType.HAVE to declined), answers().last())
+        assertEquals(4, receiver.friends.posts.size)
     }
 
     private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope): Pair<String, Card> {

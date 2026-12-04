@@ -1069,6 +1069,8 @@ class SongFiles(
                     }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
+                // A card on request (u6): have it or need it, told at once; another version waits for Get it or No thanks.
+                if (added && file.onRequest && next in setOf(FileStage.SAVED, FileStage.WAITING, FileStage.HELD)) tell(friend.id, song, file.fileId, have = next == FileStage.SAVED)
                 if (added && next == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
                 // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer.
                 if (added && next == FileStage.SAVED && (!server.ackFile(file.fileId, file.token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(file = it.file.copy(token = null)) else it }) } == null)) {
@@ -1155,6 +1157,16 @@ class SongFiles(
         }
         phone.sameAudio(received + (near + versions + listOfNotNull(loose)).map { it.path }, file.hash)?.let { return Copy(it) }
         return Copy(null).takeIf { versions.isNotEmpty() }
+    }
+
+    /**
+     * This phone's answer to [friendId]'s card on request (u6): it [have]s the song, or needs its file [fileId]. It names
+     * that file alone (and [song], as their card named it, in a need it): nothing else of this phone's library goes.
+     */
+    private suspend fun tell(friendId: String, song: CardSong, fileId: String, have: Boolean) {
+        friends.post(friendId, wake = true) { id, at ->
+            if (have) Message.CampSignal(id, at, campId = null, type = CampSignalType.HAVE, fileId = fileId) else Message.CampSignal(id, at, campId = null, type = CampSignalType.WANT, song = song, fileId = fileId)
+        }
     }
 
     /**
@@ -1447,9 +1459,14 @@ class SongFiles(
     suspend fun download(fileId: String) {
         // One at a time with No thanks ([decline], c5): the one tapped first is the answer.
         pulling.getOrPut(fileId) { Mutex() }.withLock {
+            val asked = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY && it.file.onRequest }
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING, yes = it.yes || it.stage == FileStage.OTHER_COPY) else it }) }
-            // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
-            if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+            if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) {
+                // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
+                withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+                // Get it to a card on request (u6): its sender hears this phone needs it.
+                asked?.friendId?.let { tell(it, asked.song, fileId, have = false) }
+            }
         }
     }
 
@@ -1487,6 +1504,8 @@ class SongFiles(
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@withLock true
         val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
         if (token != null && !server.ackFile(fileId, token)) return@withLock false
+        // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it.
+        if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
         change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } != null
     }
 
