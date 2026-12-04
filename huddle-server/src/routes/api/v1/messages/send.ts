@@ -4,7 +4,7 @@ import { sendMessage } from "@/data-access/messages"
 import { storeIsFull } from "@/data-access/store"
 import { storageKey } from "@/db"
 import { messageKinds } from "@/db/schema"
-import { ApiError, apiRoute, dataSchema, dataSize, enforceRate, idSchema, json } from "@/lib/api"
+import { ApiError, apiRoute, dataSchema, dataSize, enforceRates, idSchema, json } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { pushTokenSchema, wakePhone } from "@/lib/push"
 
@@ -24,27 +24,39 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
   // Keyed by the hash, so the rate counters never hold a mailbox id either. Nows (a heartbeat a minute, and each
   // skip), Camp states and signals have windows of their own, so they never use up the one cards, plays and profiles
   // share.
-  if (kind === "now") enforceRate(`nows:${storageKey(mailbox)}`, LIMITS.rate.mailboxNows)
-  else if (kind === "camp") enforceRate(`camps:${storageKey(mailbox)}`, LIMITS.rate.mailboxCamps)
-  else if (kind === "signal") enforceRate(`signals:${storageKey(mailbox)}`, LIMITS.rate.mailboxSignals)
-  else enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends)
-  enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, size)
-  enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, size)
-  // Cards and profiles stay 30 days unless read, so the store's room they take from one address has a day's cap of its
-  // own, whatever mailboxes they go to. A send that stores nothing gives it back: a phone tries a card a full mailbox
-  // refused again at each sync.
-  const giveBack = kind === "card" || kind === "profile" ? enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, size) : undefined
-  if (await storeIsFull()) {
-    giveBack?.()
+  const { counter, rule } =
+    kind === "now"
+      ? { counter: "nows", rule: LIMITS.rate.mailboxNows }
+      : kind === "camp"
+        ? { counter: "camps", rule: LIMITS.rate.mailboxCamps }
+        : kind === "signal"
+          ? { counter: "signals", rule: LIMITS.rate.mailboxSignals }
+          : { counter: "sends", rule: LIMITS.rate.mailboxSends }
+  // Cards and profiles stay 30 days unless read, plays a day and signals 12 hours, so the store's room they take from
+  // one address has a day's cap of its own, whatever mailboxes they go to. Counted in all windows or none, and a send
+  // that stores nothing gives them all back: a phone tries a card a full mailbox refused again at each sync.
+  const giveBack = enforceRates([
+    { key: `${counter}:${storageKey(mailbox)}`, rule, cost: 1 },
+    { key: `bytes:${ip}`, rule: LIMITS.rate.ipBytes, cost: size },
+    { key: `bytes-day:${ip}`, rule: LIMITS.rate.ipBytesDay, cost: size },
+    ...(kind === "card" || kind === "profile" ? [{ key: `card-bytes:${ip}`, rule: LIMITS.rate.ipCardBytes, cost: size }] : []),
+    ...(kind === "play" || kind === "signal" ? [{ key: `play-bytes:${ip}`, rule: LIMITS.rate.ipPlayBytes, cost: size }] : []),
+  ])
+  const full = await storeIsFull().catch((error: unknown) => {
+    giveBack()
+    throw error
+  })
+  if (full) {
+    giveBack()
     throw new ApiError(503, "storage_full")
   }
 
   const sent = await sendMessage(mailbox, kind, data, size).catch((error: unknown) => {
-    giveBack?.()
+    giveBack()
     throw error
   })
   if (sent.outcome === "mailbox_full") {
-    giveBack?.()
+    giveBack()
     throw new ApiError(409, "mailbox_full")
   }
   return { ...sent, wake: wake && (kind === "card" || kind === "signal") ? await wakePhone(wake, kind, mailbox, ip) : undefined }

@@ -51,6 +51,11 @@ export const LIMITS = {
     // a day each about 9.7 MiB. Kept 30 days and stored as base64url (4/3), two addresses at this cap every day hold
     // at most 2 x 31 x 10 x 4/3 = 827 MiB, under the 1 GiB store guard with room for everyone else's.
     ipCardBytes: { limit: 10 * MIB, windowMs: DAY_MS },
+    // Plays and signals from one address, into any mailboxes: kept a day and 12 hours, so a window's edge holds two
+    // days' worth. 10 phones behind it, each playing 8 hours (a song every 2.5 minutes, each play 1,053 bytes sealed to
+    // 9 friends) and in a 3-hour Camp, send about 22 MiB. Two addresses at this cap hold at most 2 x 2 x 32 x 4/3 =
+    // 171 MiB, so with the cards' 827 MiB still under the 1 GiB store guard.
+    ipPlayBytes: { limit: 32 * MIB, windowMs: DAY_MS },
     mailboxSends: { limit: 240, windowMs: HOUR_MS },
     mailboxNows: { limit: 1200, windowMs: HOUR_MS },
     inboxWaits: { limit: 3000, windowMs: 10 * MINUTE_MS },

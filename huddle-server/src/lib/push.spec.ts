@@ -2,6 +2,8 @@ import { verify } from "node:crypto"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { db } from "@/db"
 import { messages } from "@/db/schema"
+import { enforceRate } from "@/lib/api"
+import { LIMITS } from "@/lib/limits"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
 import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
 import { fakeFcm, pushToken } from "@/tests/fcm"
@@ -218,6 +220,16 @@ describe("wake-ups", () => {
 
     expect(over).toMatchObject({ status: 201, body: { wake: "failed" } })
     expect(otherAddress.body.wake).toBe("sent")
+  })
+
+  it("counts no wake-up the address's 600 refused against the phone's 120", async () => {
+    const ip = randomIp()
+    const token = pushToken()
+    enforceRate(`pushes-ip:${ip}`, LIMITS.rate.ipPushes, LIMITS.rate.ipPushes.limit)
+    for (let i = 0; i < LIMITS.rate.tokenPushes.limit; i++) expect((await sendWith(token, "signal", { ip })).body.wake).toBe("failed")
+    const fromAnotherAddress = await sendWith(token, "signal")
+
+    expect(fromAnotherAddress.body.wake).toBe("sent")
   })
 
   it("answers no wake field for a send without one", async () => {
