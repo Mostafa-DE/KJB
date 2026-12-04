@@ -135,7 +135,9 @@ import app.lyrify.audio.PresetChoice
 import app.lyrify.audio.outputLabel
 import app.lyrify.audio.readOutput
 import app.lyrify.player.PlayerGraph
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -157,8 +159,12 @@ fun EqualizerView() {
     val live = remember(context) { LiveEq.of(context.applicationContext) }
     val profiles by live.profiles.collectAsStateWithLifecycle()
     val output by live.output.collectAsStateWithLifecycle()
-    // The output playing now, also when the player is not running to follow it.
-    LaunchedEffect(live) { live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), PlayerGraph.connection(context).ui.value?.playing == true)) }
+    // The output playing now, also when the player is not running to follow it; again as KJB starts or stops playing.
+    LaunchedEffect(live) {
+        PlayerGraph.connection(context).ui.map { it?.playing == true }.distinctUntilChanged().collect { playing ->
+            live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), playing))
+        }
+    }
     EqualizerScreen(
         state = profiles?.let { eqScreenState(it, output) },
         onAction = { action -> live.change { all, at -> all.after(at, action) } },

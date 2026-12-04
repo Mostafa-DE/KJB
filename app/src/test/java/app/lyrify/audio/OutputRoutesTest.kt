@@ -329,12 +329,15 @@ class OutputRoutesTest {
     fun `on Android 12 a paused KJB is not read off the playbacks, so buds connected while paused get their own profile (Opus P3-1)`() {
         // Council c9 round 2 (Opus P3-1): Android 12 lists paused players too, and KJB's paused one still names the speaker,
         // so buds connected while paused kept the speaker's profile and the Equalizer screen edited it until play started.
-        // Only while KJB plays does its playback name the output; paused, the ones connected decide.
+        // Only while KJB plays does its playback name the output; paused, the ones connected decide. Grok review: the
+        // engine's own flag, as a Camp hold pauses the song while the session still reports playing; the Equalizer screen
+        // reads again as playing changes, also once the controller connects after the screen opened.
         val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
         assertTrue(routes.contains("fun readOutput(audio: AudioManager, playing: Boolean): OutputKey {"))
-        assertTrue(routes.contains("{ readOutput(audio, session.player.isPlaying) }"))
+        assertTrue(routes.contains("{ readOutput(audio, service.playbackEngine.isPlaying) }"))
         val screens = File("src/main/java/app/lyrify/ui/AudioScreens.kt").readText()
-        assertTrue(screens.contains("live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), PlayerGraph.connection(context).ui.value?.playing == true))"))
+        assertTrue(screens.contains("PlayerGraph.connection(context).ui.map { it?.playing == true }.distinctUntilChanged().collect { playing ->"))
+        assertTrue(screens.contains("live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), playing))"))
         assertEquals(bluetooth("Pebble Buds"), musicOutput(emptyList()) { listOf(speaker, buds) })
     }
 

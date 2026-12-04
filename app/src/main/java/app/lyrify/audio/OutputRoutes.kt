@@ -220,7 +220,7 @@ class OutputRoutesPart : ServicePart {
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         scope.launch {
-            followOutputs(events, routes, { readOutput(audio, session.player.isPlaying) }, live) { output ->
+            followOutputs(events, routes, { readOutput(audio, service.playbackEngine.isPlaying) }, live) { output ->
                 Toast.makeText(context, context.getString(R.string.eq_switched, outputLabel(output) { context.getString(it) }), Toast.LENGTH_SHORT).show()
             }
         }
