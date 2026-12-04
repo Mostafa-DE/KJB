@@ -18,6 +18,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -228,6 +229,41 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().isNotEmpty() }
         assertEquals(top, rows().first())
+    }
+
+    @Test
+    fun favouritesByDateAddedListTheNewestFirstAndTheOtherWayRoundAsTheSheetSays() {
+        // Owner's report (2026-12-04): Favourites by Date added, Newest first, did not list the newest first. Chosen in
+        // the sheet as the owner does; titles and the favourites' own order are neither date order.
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        val ash = made("Kit made-up song Ash").copy(addedAt = 3_000_000L)
+        val cedar = made("Kit made-up song Cedar").copy(addedAt = 2_000_000L)
+        val birch = made("Kit made-up song Birch").copy(addedAt = 1_000_000L)
+        val library = Library.of(listOf(ash, birch, cedar), Settings())
+        val playlists = PlaylistsState(favouriteSongs = listOf(cedar, birch, ash).map { it.ref })
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(listSorts = it.library.listSorts - SongList.FAVOURITES)) }) }
+        try {
+            compose.setContent {
+                val ledger = remember { mutableStateOf(LedgerState()) }
+                Shell(ledger) {
+                    val settings by remember { Lyrify.settings(activity).settings }.collectAsState(null)
+                    settings?.let { read -> FavouritesPage(remember(read) { LibraryUi(LibraryState.Ready(library), read, playlists, ledgerState = ledger) }, library, root = false) }
+                }
+            }
+            val newest = listOf(ash, cedar, birch).map { it.title }
+            compose.waitUntil(5_000) { rows() == listOf(cedar, birch, ash).map { it.title } }
+            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
+            compose.onAllNodesWithText(activity.getString(R.string.lib_sort_date_added)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest }
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_oldest)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest.reversed() }
+            compose.onAllNodesWithText(activity.getString(R.string.lib_way_newest)).onFirst().performClick()
+            compose.waitUntil(5_000) { rows() == newest }
+            assertEquals(ListSort(SortSongs.RECENTLY_ADDED), runBlocking { Lyrify.settings(activity).settings.first() }.library.sortOf(SongList.FAVOURITES))
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
     }
 
     @Test
