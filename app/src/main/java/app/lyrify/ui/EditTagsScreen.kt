@@ -43,7 +43,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -101,12 +100,10 @@ import app.lyrify.tags.pickedCover
 import app.lyrify.tags.wroteAny
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -128,7 +125,9 @@ fun EditTagsView(view: FullScreen.EditTags) {
     val library = ui.library ?: return
     val songs = remember(view, library) { view.songs.mapNotNull { library.resolver.find(it) } }
     if (songs.isEmpty()) {
-        LaunchedEffect(Unit) { nav.close(view) }
+        // Once really shown: a back swipe's preview draws it before Back is taken.
+        val shown = view in nav.state.views
+        LaunchedEffect(shown) { if (shown) nav.close(view) }
         return
     }
     val one = songs.size == 1
@@ -278,7 +277,9 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
     // After a rename (an earlier write's, too) the album is gone under its old key: the editor keeps the songs it had.
     val album = library.album(view.key) ?: run.album
     if (album == null) {
-        LaunchedEffect(Unit) { nav.close(view) }
+        // Once really shown: a back swipe's preview draws it before Back is taken.
+        val shown = view in nav.state.views
+        LaunchedEffect(shown) { if (shown) nav.close(view) }
         return
     }
     run.album = album
@@ -357,8 +358,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
                 // The album's page follows it to its new name, once a song has it and this editor has closed, on the
                 // screen shown then.
                 if (moved != null && result?.wroteAny() == true && awaitLibrary(context) { it.album(moved) != null }) {
-                    withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator?.takeIf { view !in it.state.views } }.first { it != null } }
-                        ?.rename(Page.Album(view.key), Page.Album(moved))
+                    awaitNavigator()?.rename(Page.Album(view.key), Page.Album(moved))
                 }
             }
         }
@@ -393,11 +393,17 @@ private fun EditorFrame(
     // Where Leave without saving goes once asked, kept across a turn of the phone: History (true) or out (false).
     var leaving by rememberSaveable { mutableStateOf<Boolean?>(null) }
     fun go(toHistory: Boolean) {
-        if (toHistory) {
-            onHistory()
-            nav.open(Page.TagHistory)
-        } else {
-            onClose()
+        when {
+            // While it saves, the editor ends: Back from History goes where the save would have left the user.
+            toHistory && saving -> {
+                onClose()
+                nav.open(Page.TagHistory, keepOrigin = true)
+            }
+            toHistory -> {
+                onHistory()
+                nav.open(Page.TagHistory)
+            }
+            else -> onClose()
         }
     }
     fun leave(toHistory: Boolean) {

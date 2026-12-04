@@ -517,6 +517,98 @@ class EditTagsUiTest {
         assertEquals(Page.Album(albumKey(salt)!!), navNow.state.pages.lastOrNull())
     }
 
+    /** Council u7 r4 (Opus P2-1): an editor whose album went closed itself only in a back swipe's preview, so it stayed, empty. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `an album editor whose album is gone closes once a back swipe from History shows it`() {
+        val key = albumKey(lantern)!!
+        val view = FullScreen.EditAlbum(key)
+        open(emptyList(), library = listOf(lantern, tide, porch), view = view, page = Page.Album(key))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+        waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        shelf = listOf(lantern.copy(album = "Harbour Glass (Live)"), tide.copy(album = "Harbour Glass (Live)"), porch)
+        repository.refresh()
+        compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.album(key) == null }
+
+        preview = listOf(view)
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            navNow.back()
+            preview = emptyList()
+        }
+        waitFor { true }
+
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** Council u7 r4 (Opus P2-1, the Edit tags twin): the same with the songs gone. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a tag editor whose songs are gone closes once a back swipe from History shows it`() {
+        val view = FullScreen.EditTags(listOf(lantern.ref))
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+        waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        shelf = listOf(porch)
+        repository.refresh()
+        compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.resolver?.find(lantern.ref) == null }
+
+        preview = listOf(view)
+        compose.waitForIdle()
+        compose.runOnUiThread {
+            navNow.back()
+            preview = emptyList()
+        }
+        waitFor { true }
+
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** Council u7 r4 (Opus P3-1): History opened while saving kept the editor under it, so Back showed a fresh one. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `History opened while saving closes the editor, and Back from History goes to the page it was over`() {
+        val lamp = written("Lamp Oil", 69)
+        val key = albumKey(lamp)!!
+        open(listOf(lamp), library = listOf(lamp, porch), page = Page.Album(key))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+            waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        }
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+
+        compose.runOnUiThread { navNow.back() }
+        compose.waitForIdle()
+
+        assertEquals(DockTab.LIBRARY, navNow.state.tab)
+        assertEquals(Page.Album(key), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** Council u7 r4 (Opus P3-2): an album editor opened again before the library read the new name kept the page old. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `an album renamed while its editor is open again still takes its page to the new name`() {
+        val ember = written("Ember Road", 71, album = "Harbour Glas")
+        val ash = written("Ash Line", 72, album = "Harbour Glas")
+        val key = albumKey(ember)!!
+        val view = FullScreen.EditAlbum(key)
+        open(emptyList(), library = listOf(ember, ash), view = view, page = Page.Album(key))
+        field(0).performTextReplacement("Harbour Glass")
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)).fetchSemanticsNodes().isNotEmpty() }
+        change()
+        waitFor { navNow.state.views.isEmpty() }
+
+        compose.runOnUiThread { navNow.show(view) }
+        waitForFields()
+        val renamed = listOf(ember, ash).map { it.copy(album = "Harbour Glass") }
+        shelf = renamed
+        repository.refresh()
+
+        waitFor { navNow.state.pages.lastOrNull() == Page.Album(albumKey(renamed.first())!!) }
+    }
+
     /** Council u7 r3 (Opus P2-1): History from an editor closed the editor first, so Back went to Tools. */
     @Test(timeout = TIMEOUT_MS)
     fun `History opened from an editor goes back to the editor, over the page it was on`() {
@@ -764,6 +856,23 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.tags_undo_failed))
     }
 
+    /** Council u7 r4 (Opus P3-4): the Saved message's Undo ran beside History's own Undo for the same edit. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `while the Saved message's Undo runs, History's Undo buttons stay off`() {
+        val lamp = written("Lamp Oil", 73)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, porch))
+        val undo = undoInHistory()
+
+        synchronized(TagsGraph) {
+            compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+            waitFor { true }
+            compose.onNodeWithContentDescription(undo).assertIsNotEnabled()
+        }
+
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+    }
+
     /** Saves "Lamp Oil (Live)" in the open editor and opens History: the Undo button's name for that edit. */
     private fun undoInHistory(): String {
         field(TITLE).performTextReplacement("Lamp Oil (Live)")
@@ -837,7 +946,8 @@ class EditTagsUiTest {
         // Set before the Undo, and cleared however it ends.
         assertTrue(Regex("""undoing = row\.id\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoOrNull\(app, row\.id\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing = null""").containsMatchIn(page))
         assertTrue(Regex("""writeEdit\(app, plans, kind, label\)""").containsMatchIn(write))
-        assertTrue(Regex("""undoOrNull\(app, entry\)\.also \{ finished\+\+ \}""").containsMatchIn(write))
+        // The message's Undo, too.
+        assertTrue(Regex("""undoing = entry\s+val undone = try \{\s+undoOrNull\(app, entry\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing = null""").containsMatchIn(write))
     }
 
     // The keyboard's action
@@ -942,6 +1052,7 @@ class EditTagsUiTest {
 
     // The navigator and messages on screen now: made again on a turn of the phone, as the app's are.
     private lateinit var navNow: Navigator
+    private var preview by mutableStateOf(emptyList<FullScreen>())
     private lateinit var toastsNow: ToastState
 
     /**
@@ -966,7 +1077,8 @@ class EditTagsUiTest {
             navNow = nav
             toastsNow = toasts
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts) {
-                nav.state.views.forEach { shown ->
+                // A back swipe's preview draws the views it goes back to before Back is taken, as the shell's layers do.
+                (nav.state.views + preview.filterNot { it in nav.state.views }).forEach { shown ->
                     key(shown) {
                         when (shown) {
                             is FullScreen.EditTags -> EditTagsView(shown)
