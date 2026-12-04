@@ -199,12 +199,13 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     val open = seen?.let { it >= month } != true
     // Read again when a song is left out of Insights or let back in: a month whose plays all left has no recap.
     // Read off the main thread; never null again once read or skipped, so a card coming due while the app runs leaves
-    // the tabs showing while it is read.
-    val months by produceState<List<YearMonth>?>(null, month, settings.library.leftOutOfInsights, open) {
-        value = if (open) withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value.orEmpty()
+    // the tabs showing while it is read. Each with the month it was read in: on the 1st, last month's list decides only
+    // last month's card, kept until this month's read is done, never the new month's (council round 3).
+    val months by produceState<Pair<YearMonth, List<YearMonth>>?>(null, month, settings.library.leftOutOfInsights, open) {
+        value = if (open) month to withContext(Dispatchers.Default) { StatsGraph.stats(context).recaps(System.currentTimeMillis(), zone) } else value ?: (month to emptyList())
         // Kept only from this read: on the 1st the months read last month are still shown until it is done.
         if (open) {
-            val due = recapDue(month, value.orEmpty(), seen)
+            val due = recapDue(month, value?.second.orEmpty(), seen)
             Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
         }
     }
@@ -218,7 +219,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     return remember(opensOn, month, seen, open, kept) {
         derivedStateOf(structuralEqualityPolicy()) {
             if (!waited && (state.value == null || inbox.value == null || (open && months == null && kept == null))) return@derivedStateOf null
-            val recap = if (open) month.takeIf { (months?.let { read -> recapDue(month, read, seen) } ?: kept) == true } else null
+            val recap = if (open) months.let { read -> if (read != null) read.first.takeIf { recapDue(it, read.second, seen) } else month.takeIf { kept == true } } else null
             LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)
         }
     }.value
@@ -448,6 +449,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         val counts by produceState<Map<LyricsFilter, Int>?>(null, library) {
             snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
         }
+        // Opened once counted, a few milliseconds: no chip widens as its count comes while the sheet slides in (council
+        // round 3).
+        val counted = counts ?: return
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
             options = SortSongs.entries.map { it to stringResource(it.words) },
@@ -463,7 +467,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
                         selected = settings.songFilter == filter,
                         onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
                         role = Role.RadioButton,
-                        count = counts?.get(filter),
+                        count = counted[filter],
                     ) {
                         Text(stringResource(filter.words), maxLines = 1)
                     }
@@ -853,7 +857,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                                 DateUtils.formatDateTime(context, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
                             ).joinToString(" · ")
                             is WeeklyMix.Waiting -> stringResource(R.string.suggest_weekly_first, weekdayText(weekly.next))
-                            null -> null
+                            null -> ""
                         },
                         rowMotion(reduced),
                         lead = { Tile(R.drawable.ic_calendar_month, brand.suggestionContainer, brand.suggestion) },
@@ -864,7 +868,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                 NavRow(
                     stringResource(R.string.suggest_on_repeat),
                     when {
-                        repeat == null -> null
+                        repeat == null -> ""
                         repeat.ready -> listOf(pluralStringResource(R.plurals.lib_songs, repeat.songs.size, repeat.songs.size), stringResource(R.string.suggest_last_30_days)).joinToString(" · ")
                         repeat.played -> pluralStringResource(R.plurals.suggest_so_far, repeat.songs.size, repeat.songs.size)
                         else -> stringResource(R.string.suggest_on_repeat_none_title)
@@ -891,11 +895,14 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
 /** The Queues row's count: every queue, the one playing too; null when there is none, so the row never reads 0. */
 internal fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
 
-/** A Built for you row: its tile, its name and how many songs it holds. */
+/**
+ * A Built for you row: its tile, its name and how many songs it holds; an empty line until counted, so its name never
+ * moves when the count comes (council round 3).
+ */
 @Composable
 private fun BuiltInRow(list: BuiltInList, count: Int?) {
     val nav = LocalNavigator.current
-    NavRow(stringResource(list.words), count?.let { pluralStringResource(R.plurals.lib_songs, it, it) }, lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
+    NavRow(stringResource(list.words), count?.let { pluralStringResource(R.plurals.lib_songs, it, it) }.orEmpty(), lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
 }
 
 /** A Built for you list's tile: the heart on the brand's container for Favourites, an icon for the others; [corner] as [Tile]'s. */

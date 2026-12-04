@@ -27,9 +27,12 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -40,8 +43,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -65,6 +70,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
 import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
@@ -85,6 +91,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -615,6 +622,221 @@ class LibrarySmoothnessTest {
             assertTrue("$late", late.getValue(glyph) > 0)
         } finally {
             compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun favouritesWithSearchTextKeepTheirPlaceOverATurnOfThePhone() {
+        // Council round 3 (Grok P2): with text in Search in this list, Favourites laid out its head and the field before
+        // the songs the search leaves were found again, so the place restored after a turn of the phone was lost.
+        val many = (1..60).map { made("Kit made-up song %02d".format(it)) }
+        val library = Library.of(many, Settings())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(favouriteSongs = many.map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("made-up")
+        compose.waitForIdle()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(41)
+        compose.waitForIdle()
+        val top = rows().first()
+        assertTrue(top, top > "Kit made-up song 30")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        assertEquals(top, rows().first())
+    }
+
+    @Test
+    fun favouritesStillSortedAfterLibrarysWaitShowTheLookingUpGlyph() {
+        // Council round 3 (Grok P3): Favourites' frame showed no glyph while a key's order was worked out, as the other
+        // song pages do after the same wait.
+        val glyph = "app.lyrify.ui.BrandGlyph"
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.mainClock.autoAdvance = false
+        try {
+            val early = composed(glyph) {
+                compose.setContent {
+                    Shell(remember { mutableStateOf(LedgerState()) }) {
+                        SongPageFrame(ui, emptyList(), QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { _, _ -> }, loaded = false) { _, _ -> }
+                    }
+                }
+                compose.mainClock.advanceTimeBy(200)
+            }
+            assertEquals(mapOf(glyph to 0), early)
+            val late = composed(glyph) { compose.mainClock.advanceTimeBy(100) }
+            assertTrue("$late", late.getValue(glyph) > 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun theLookingUpGlyphSweepsOnlyWhileItsPageShows() {
+        // Council round 3 (Opus P3-1): the glyph swept every frame on a page kept but not shown: Library behind another
+        // dock destination, a tab beside the one shown, or Library under the player.
+        val glyph = "app.lyrify.ui.BrandGlyph"
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        var headed by mutableStateOf(false)
+        var current by mutableStateOf(true)
+        var nav: Navigator? = null
+        compose.mainClock.autoAdvance = false
+        try {
+            val hidden = composed(glyph) {
+                compose.setContent {
+                    Shell(remember { mutableStateOf(LedgerState()) }) {
+                        nav = LocalNavigator.current
+                        CompositionLocalProvider(LocalLayerHeaded provides headed, LocalTabCurrent provides current) {
+                            SongListFrame(ui, emptyList(), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, loaded = false) {}
+                        }
+                    }
+                }
+                compose.mainClock.advanceTimeBy(600)
+                // Each change is let through before the clock moves on (writes outside a frame wait for the idle loop).
+                compose.runOnUiThread {
+                    headed = true
+                    current = false
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+                compose.runOnUiThread {
+                    current = true
+                    nav!!.show(FullScreen.Player)
+                }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+            }
+            assertEquals(mapOf(glyph to 0), hidden)
+            val shown = composed(glyph) {
+                compose.runOnUiThread { nav!!.close(FullScreen.Player) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(600)
+            }
+            assertTrue("$shown", shown.getValue(glyph) > 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun builtInRowsKeepTheirTwoLinesWhileTheirCountsAreRead() {
+        // Council round 3 (Opus P3-2): a built-in row drew its name alone in the middle, then moved it up as its count
+        // arrived; with large words the row grew and pushed the rows under it. Most played over 30 days reads the plays
+        // Insights keep, held here, so the row is measured before its count and again after.
+        val activity = compose.activity
+        val held = PlayStats::class.java.getDeclaredField("held").apply { isAccessible = true }.get(StatsGraph.stats(activity)) as Mutex
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(songs)
+        val name = activity.getString(R.string.lib_most_played)
+        fun row() = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
+            .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(listPeriods = it.library.listPeriods + (SongList.MOST_PLAYED to ListPeriod.DAYS_30))) }) }
+        runBlocking { held.lock() }
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) { PlaylistsPage() }
+                }
+            }
+            compose.waitUntil(10_000) { row() != null }
+            // Its height read now: a node's size is read from the row as it is at the time.
+            val unread = row()!!.let { node ->
+                assertEquals(name, node.config[SemanticsProperties.ContentDescription].first())
+                node.size.height
+            }
+            held.unlock()
+            compose.waitUntil(10_000) { row()?.config?.get(SemanticsProperties.ContentDescription)?.first() != name }
+            assertEquals(unread, row()!!.size.height)
+        } finally {
+            if (held.isLocked) held.unlock()
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+    }
+
+    @Test
+    fun aSlideThatLandsOnTheLetterStripStaysTheStripsEvenLeaningSideways() {
+        // Council round 3 (Grok P3): a slide on the strip more sideways than upright turned Library's tab.
+        slideLeaningSidewaysOnTheIndex(lettered = true)
+    }
+
+    @Test
+    fun aSlideThatLandsOnTheListHandleStaysTheHandlesEvenLeaningSideways() {
+        // Grok's review of round 3: the handle, a list's index by date, year, plays or length, still let the tab take it.
+        slideLeaningSidewaysOnTheIndex(lettered = false)
+    }
+
+    /**
+     * Two tab pages, the first a long list with the letter strip ([lettered]) or the handle: a drag of the list wakes it,
+     * then a finger lands on it and slides down and well to the side. The list moves; the tab stays.
+     */
+    private fun slideLeaningSidewaysOnTheIndex(lettered: Boolean) {
+        val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up row $it" } }
+        val state = LazyListState()
+        var tabs: TabPager<String>? = null
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                val pager = rememberTabPager(listOf("one", "two"), 0) {}.also { tabs = it }
+                TabPages(pager, Modifier.fillMaxSize()) { tab ->
+                    val list = if (tab == "one") state else rememberLazyListState()
+                    val index = remember { listIndex(names) { if (lettered) IndexKey.Name(it) else null } }
+                    IndexedList(index, list, PaddingValues()) {
+                        LazyColumn(Modifier.fillMaxSize(), state = list) {
+                            items(names, key = { it }) { name -> Text(name, Modifier.height(64.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.6f, durationMillis = 200) }
+            compose.mainClock.advanceTimeBy(100)
+            val before = state.firstVisibleItemIndex
+            val handle = if (lettered) null else compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.index_handle)).onFirst().getBoundsInRoot()
+            compose.onRoot().performTouchInput {
+                down(handle?.let { Offset(((it.left + it.right) / 2).toPx(), ((it.top + it.bottom) / 2).toPx()) } ?: Offset(right - 20f, centerY))
+                repeat(8) { moveBy(Offset(-30f, 12f)) }
+                up()
+            }
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals(0, tabs!!.pager.currentPage)
+            assertNotEquals(before, state.firstVisibleItemIndex)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun theSortSheetOpensWithEachFiltersCountSoNoChipWidens() {
+        // Council round 3 (Opus P3-4): the filter chips showed before their counts, and each grew as its count arrived
+        // while the sheet slid in.
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(songs)
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().size == 5 }
+            compose.mainClock.autoAdvance = false
+            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            val plain = activity.getString(R.string.lib_filter_plain)
+            run {
+                repeat(500) {
+                    compose.mainClock.advanceTimeByFrame()
+                    if (compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty()) {
+                        // All's count (5 songs) is on its chip from the sheet's first frame.
+                        assertTrue("the counts with the chips", compose.onAllNodesWithText("5").fetchSemanticsNodes().isNotEmpty())
+                        return@run
+                    }
+                    Thread.sleep(10)
+                }
+                fail("the sheet never opened")
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
         }
     }
 
