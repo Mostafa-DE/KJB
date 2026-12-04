@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto"
-import { eq } from "drizzle-orm"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { db } from "@/db"
+import { db, storageKey } from "@/db"
 import { files, invites, messages } from "@/db/schema"
 import { deleteExpiredRows, storeIsFull } from "@/data-access/store"
+import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleAcceptInvite } from "@/routes/api/v1/invites/accept"
 import { handleCreateFile } from "@/routes/api/v1/files/create"
@@ -183,7 +183,7 @@ describe("deleteExpiredRows for song files", () => {
     expect(await db.$count(files)).toBe(1)
   })
 
-  it("keeps counting the other uploads in the bucket guard when the bucket keeps failing on one", async () => {
+  it("keeps counting the other uploads in the bucket guard when the bucket keeps failing on one, and that one too", async () => {
     useFakeBucket()
     const stuck = await uploadedFile()
     const other = await uploadedFile()
@@ -192,9 +192,9 @@ describe("deleteExpiredRows for song files", () => {
     advanceClock(LIMITS.fileLinkMs + LIMITS.cleanupEveryMs)
     const now = new Date()
     await deleteExpiredRows(now)
-    const [counted] = await db.select({ createdAt: files.createdAt }).from(files).where(eq(files.id, other.file))
+    const counted = await db.select({ id: files.id, createdAt: files.createdAt }).from(files)
 
-    expect(counted.createdAt).toEqual(now)
+    expect(counted.map(({ id, createdAt }) => [id, createdAt]).sort()).toEqual([[stuck.file, now], [other.file, now]].sort())
   })
 })
 
@@ -235,5 +235,19 @@ describe("the storage guard", () => {
 
     expect(measured).toHaveBeenCalledTimes(1)
     measured.mockRestore()
+  })
+
+  it("counts no send in the mailbox's window when measuring the store fails", async () => {
+    const mailbox = randomId()
+    enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends, LIMITS.rate.mailboxSends.limit - 1)
+    // Past any measure the tests before kept, so this one asks the database.
+    advanceClock(2 * LIMITS.storeCheckMs)
+    const measure = vi.spyOn(db, "execute").mockRejectedValueOnce(new Error("connection lost"))
+    const failed = await call(handleSendMessage, { mailbox, kind: "card", data: sealed(20) })
+    measure.mockRestore()
+    const retried = await call(handleSendMessage, { mailbox, kind: "card", data: sealed(20) })
+
+    expect(failed).toMatchObject({ status: 500, body: { error: "server_error" } })
+    expect(retried.status).toBe(201)
   })
 })

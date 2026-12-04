@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { ApiError, clientIp, clientIpFrom, enforceRate, errorResponse } from "@/lib/api"
+import { ApiError, clientIp, clientIpFrom, enforceRate, enforceRates, errorResponse } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleAck } from "@/routes/api/v1/messages/ack"
 import { advanceClock, apiRequest, call, randomId, randomIp, sealed } from "@/tests/api"
@@ -142,6 +142,20 @@ describe("the rate counters", () => {
     expect(() => enforceRate(spent, day)).toThrow(ApiError)
     for (let i = 0; i < LIMITS.rateDayKeys; i++) enforceRate(`test-day-fill:${i}:${randomId()}`, day)
     expect(() => enforceRate(cold, day, 2)).not.toThrow()
+  })
+
+  it("count all or none, also when a window ends between their reads of the clock", () => {
+    const key = `test-edge:${randomId()}`
+    const rule = { limit: 1, windowMs: 1_000 }
+    const start = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start)
+    enforceRate(key, rule)
+    clock.mockReturnValueOnce(start + 999).mockReturnValue(start + 1_000)
+    const counted = () => enforceRates([{ key, rule, cost: 1 }])
+
+    expect(counted).not.toThrow()
+    expect(() => enforceRate(key, rule)).toThrow(ApiError)
+    clock.mockRestore()
   })
 })
 

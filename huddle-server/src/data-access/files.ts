@@ -177,7 +177,7 @@ export async function deleteOwnedFile(owner: string, file: string) {
 /**
  * Keeps in the bucket guard each file not done whose upload links ended since the cleanups before but that holds parts
  * already: it counts another hour, then is looked at again. One that holds none counts no more, until `done` signs it
- * new links. A file the bucket fails on is left for the next cleanup, and the others still looked at.
+ * new links. A file the bucket fails on counts on as one that holds parts, and the others are still looked at.
  */
 export async function keepCountingUploads(now: Date) {
   const linksEnded = now.getTime() - LIMITS.fileLinkMs
@@ -193,11 +193,14 @@ export async function keepCountingUploads(now: Date) {
       ),
     )
   for (const { id } of uploading) {
-    const held = await listObjects(`f/${id}/`).catch((error: unknown) => {
-      console.error("huddle: song file upload left for the cleanup:", describeError(error))
-      return []
-    })
-    if (held.length > 0) await db.update(files).set({ createdAt: now }).where(eq(files.id, id))
+    const held = await listObjects(`f/${id}/`).then(
+      (parts) => parts.length > 0,
+      (error: unknown) => {
+        console.error("huddle: song file upload counted, its parts unlisted:", describeError(error))
+        return true
+      },
+    )
+    if (held) await db.update(files).set({ createdAt: now }).where(eq(files.id, id))
   }
 }
 

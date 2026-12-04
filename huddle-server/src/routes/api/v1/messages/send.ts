@@ -42,7 +42,11 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
     ...(kind === "card" || kind === "profile" ? [{ key: `card-bytes:${ip}`, rule: LIMITS.rate.ipCardBytes, cost: size }] : []),
     ...(kind === "play" || kind === "signal" ? [{ key: `play-bytes:${ip}`, rule: LIMITS.rate.ipPlayBytes, cost: size }] : []),
   ])
-  if (await storeIsFull()) {
+  const full = await storeIsFull().catch((error: unknown) => {
+    giveBack()
+    throw error
+  })
+  if (full) {
     giveBack()
     throw new ApiError(503, "storage_full")
   }

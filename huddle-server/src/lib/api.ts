@@ -99,8 +99,8 @@ export function enforceRates(windows: Array<{ key: string; rule: { limit: number
   const now = Date.now()
   for (const { key, rule, cost } of windows) {
     const window = (rule.windowMs >= DAY_MS ? dayWindows : rateWindows).get(key)
-    // The one over throws with its own Retry-After.
-    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)
+    // The one over throws with its own Retry-After; one that ended since `now` counts nothing here.
+    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)()
   }
   const counted = windows.map(({ key, rule, cost }) => enforceRate(key, rule, cost))
   return () => counted.forEach((giveBack) => giveBack())
