@@ -506,9 +506,6 @@ class CrossfadeEngine(
      */
     var campWaits: Boolean = false
 
-    /** The reason of the playing player's last pause, as its last change told it ([SlotEvents.onChanged]). */
-    private var activePausedFor: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
-
     /** A Pause came while [campWaits] held the player (the user's own): true once, then false till another. */
     fun takeWaitPause(): Boolean = waitPaused.also { waitPaused = false }
 
@@ -837,7 +834,8 @@ class CrossfadeEngine(
         activeRan = active.isPlaying
         schedule(
             when {
-                fading && paused != null -> FROZEN_FADE_MS - (now - paused)
+                // A live Camp's start held still fades the song going out away (council c9, Opus P3-1).
+                fading && paused != null && !tailRan -> FROZEN_FADE_MS - (now - paused)
                 fading -> FADE_STEP_MS
                 else -> planned
             },
@@ -1182,22 +1180,29 @@ class CrossfadeEngine(
 
     /** One player's events: the player playing speaks for the engine; the others only move the fades. */
     private inner class SlotEvents(private val slot: FadeSlot) : EngineListener {
+        /** The reason of this player's last pause, as its last change told it. */
+        private var heardPausedFor: Int = slot.pausedFor
+
         override fun onChanged() {
+            // A new pause by the phone (headphones out, another app's music for good), told even while the player is
+            // paused already: only the reason changes. Only a new one: the player keeps its last one's reason through a
+            // Play, and a hold made in one of its callbacks is told after that callback's change (Grok review, fx6).
+            val reason = slot.pausedFor
+            val byPhone = reason != heardPausedFor && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+            heardPausedFor = reason
             // Paused by the phone (headphones out), the player playing or the song going out of a fade, whichever hears
-            // it first: the music is paused, both players, and the fade waits. The player playing tells the listeners.
-            if ((slot === active || slot === tail) && on && sounding && !slot.playWhenReady && !slot.pausedAtEnd) {
+            // it first: the music is paused, both players, and the fade waits. During a call too, both already paused for
+            // it: never on the speaker as the call ends (council c9, Opus P2-1). The player playing tells the listeners.
+            if ((slot === active || slot === tail) && on && wantPlay && (!suppressed || byPhone) && !slot.playWhenReady && !slot.pausedAtEnd) {
                 wantPlay = false
                 applyPlay()
             }
-            // A live Camp's start held, and the phone pauses the player (headphones out, another app's music for good): no
-            // change of play, held paused as it is, so the hold ends as that pause, never playing at the start (council
-            // round 4, Opus P3, fx6 item 4). Only a new pause: the player keeps its last one's reason through a Play, and a
-            // hold made in one of its callbacks is told after that callback's change (Grok review, fx6).
-            if (slot === active) {
-                val reason = slot.pausedFor
-                if (campHolding && reason != activePausedFor && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)) campHolding = false
-                activePausedFor = reason
-            }
+            // Crossfade off, a fade by hand: the song coming in alone asks for focus, so the phone holds or pauses it alone
+            // (a call, another app's music); the song going out ends with it, never playing on through (council c9, Grok P2).
+            if (slot === active && !on && tail != null && (slot.suppression != Player.PLAYBACK_SUPPRESSION_REASON_NONE || byPhone)) finishFade()
+            // A live Camp's start held, and the phone pauses the player: held paused as it is, so the hold ends as that
+            // pause, never playing at the start (council round 4, Opus P3, fx6 item 4).
+            if (slot === active && campHolding && byPhone) campHolding = false
             if (slot === active) tell { it.onChanged() }
             if (slot === active || slot === tail || slot === standby) look()
         }
