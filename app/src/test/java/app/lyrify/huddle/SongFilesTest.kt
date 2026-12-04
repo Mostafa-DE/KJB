@@ -1598,6 +1598,8 @@ class SongFilesTest {
                 val files = receiver.files(scope, windowRecords = 8, io = io, lookMs = 60_000)
                 files.fetch(kept, CampFetch.KEEP)
                 while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) delay(10)
+                // The book's lock: after the write that showed it saved, and the look that write queued.
+                files.putIncoming(files.incoming.value.values.toList())
                 io.scheduler.advanceUntilIdle()
                 val saved = files.incoming.value.getValue(kept.fileId).saved!!
                 assertEquals(SongRef(saved), files.playable(kept.hash))
