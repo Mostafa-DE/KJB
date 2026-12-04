@@ -2281,6 +2281,34 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song part way here says what came after KJB starts again, before its job runs and as it runs (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(90).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+        sender.phone.library += song
+        val sending = sender.files(backgroundScope)
+        assertTrue(sending.send(song.ref, listOf(wren.id), "k".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        assertEquals(FileStep.DONE, sending.upload(file.fileId))
+        server.files.getValue(file.fileId).complete = false
+        server.objects.keys.removeAll { it.startsWith("f/${file.fileId}/") && !it.endsWith("/0000") }
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.files(backgroundScope).apply {
+            putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
+            assertEquals(FileStep.RETRY, receive(file.fileId))
+        }
+
+        // KJB killed, then started again.
+        val again = receiver.files(backgroundScope)
+        again.start()
+        assertEquals("after a start", FileSeal.PART_RECORDS, again.incoming.value.getValue(file.fileId).got)
+        // Its job, in a process whose start has not read the parts yet.
+        val job = receiver.files(backgroundScope)
+        assertEquals(FileStep.RETRY, job.receive(file.fileId))
+        assertEquals("as its job runs", FileSeal.PART_RECORDS, job.incoming.value.getValue(file.fileId).got)
+    }
+
+    @Test
     fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {

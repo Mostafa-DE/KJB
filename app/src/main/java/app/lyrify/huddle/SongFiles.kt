@@ -781,6 +781,8 @@ class SongFiles(
                 asks = book.asks.filter { now - it.at < KEEP_MS },
             )
         } ?: return
+        // What is on disk, said now its parts are read (council): the book, read before them, said 0.
+        lock.withLock { kept?.let(::show) }
         val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
         withContext(Dispatchers.IO) {
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
@@ -1233,7 +1235,11 @@ class SongFiles(
             }
             // Waiting till some of it is here, as for an upload not begun yet (council): then receiving.
             var receiving = arrival.count > 0
-            if (receiving) stage(fileId, FileStage.RECEIVING)
+            if (receiving) {
+                stage(fileId, FileStage.RECEIVING)
+                // Its parts read by this run (council): what is here, said now, as no new record may come.
+                lock.withLock { kept?.let(::show) }
+            }
             val before = arrival.count
             when (val end = pull(entry.file, arrival) { got ->
                 if (!receiving) {
