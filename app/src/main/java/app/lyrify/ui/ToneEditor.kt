@@ -262,15 +262,19 @@ class SaveRunner<R>(private val scope: CoroutineScope) {
     private enum class Gate { OPEN, COMMITTED, CANCELLED }
 }
 
-/** The one tone save that can run at a time, outside any screen's lifetime; cancelling leaves no file. */
+/**
+ * The one tone save that can run at a time, outside any screen's lifetime; cancelling leaves no file, unless the tone
+ * was already whole and being published: then it finishes and says Saved.
+ */
 object ToneSaving {
     private val runner = SaveRunner<SaveResult>(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
 
     val state: StateFlow<SaveState<SaveResult>> = runner.state
 
-    fun start(files: ToneFiles, request: ToneRequest) = runner.start { files.save(request, it) }
+    fun start(files: ToneFiles, request: ToneRequest) = runner.start { files.save(request, this::commit, it) }
 
-    fun cancel() = runner.cancel()
+    /** False when the save was past its point of no return: it goes on, and says Saved. */
+    fun cancel(): Boolean = runner.cancel()
 
     /** The screen showed the result. */
     fun consume() = runner.consume()
@@ -314,9 +318,10 @@ fun ToneEditor(song: LedgerEntry, files: ToneFiles, player: TonePlayer, onSaved:
         }
     }
     val close = {
-        if (saving is SaveState.Saving) ToneSaving.cancel()
-        player.stop()
-        onClose()
+        if (saving !is SaveState.Saving || ToneSaving.cancel()) {
+            player.stop()
+            onClose()
+        }
     }
 
     // While the preview plays, a changed part plays on from its new start: during a drag every 150 ms, and where it is let go.

@@ -79,7 +79,7 @@ class DuplicatesTrashTest {
         scope = this,
         io = StandardTestDispatcher(testScheduler),
         clock = { BASE + testScheduler.currentTime },
-        hasher = ContentHasher(sliceBytes = 4, fullLimit = 64),
+        hasher = ContentHasher(sliceBytes = 4),
     )
 
     /** The phone's trash, as MediaProvider does it: the file renamed to `.trashed-<expiry>-<name>`. */
