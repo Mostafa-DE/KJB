@@ -26,8 +26,8 @@ class ContentHasherTest {
     private val read = mutableMapOf<String, Long>()
     private val opened = mutableListOf<String>()
 
-    /** 4-byte slices, full hashes under 32 bytes: the real 1 MiB and 64 MiB rules, small enough for temp files. */
-    private val hasher = ContentHasher(sliceBytes = 4, fullLimit = 32, open = ::counting)
+    /** 4-byte slices: the real 1 MiB rule, small enough for temp files. */
+    private val hasher = ContentHasher(sliceBytes = 4, open = ::counting)
 
     private fun counting(path: Path): SeekableByteChannel {
         val channel = Files.newByteChannel(path, StandardOpenOption.READ)
@@ -55,10 +55,10 @@ class ContentHasherTest {
         assertTrue(!hasher.needsFull(8))
         assertTrue(hasher.needsFull(9))
         assertTrue(hasher.needsFull(31))
-        assertTrue(!hasher.needsFull(32))
+        assertTrue(hasher.needsFull(32))
         assertTrue(ContentHasher().partialIsWhole(2L * 1024 * 1024))
-        assertTrue(ContentHasher().needsFull(64L * 1024 * 1024 - 1))
-        assertTrue(!ContentHasher().needsFull(64L * 1024 * 1024))
+        assertTrue(ContentHasher().needsFull(2L * 1024 * 1024 + 1))
+        assertTrue(ContentHasher().needsFull(64L * 1024 * 1024))
     }
 
     @Test
@@ -162,7 +162,7 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `equal slices under the full limit take the full hash, which tells a different middle`() = runTest {
+    fun `equal slices take the full hash, which tells a different middle`() = runTest {
         val files = listOf(audio("a.mp3", bytes("HEAD-middle-TAIL")), audio("b.mp3", bytes("HEAD-MIDDLE-TAIL")))
         val keys = identicalKeys(files, hasher)
         assertNotEquals(keys[files[0].id], keys[files[1].id])
@@ -170,7 +170,7 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `equal slices under the full limit with the same middle are identical`() = runTest {
+    fun `equal slices with the same middle are identical`() = runTest {
         val files = listOf(audio("a.mp3", bytes("HEAD-middle-TAIL")), audio("b.mp3", bytes("HEAD-middle-TAIL")))
         val keys = identicalKeys(files, hasher)
         assertNotNull(keys[files[0].id])
@@ -187,13 +187,17 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `from the full limit on, equal slices and size are taken as identical without reading the rest`() = runTest {
+    fun `a big file is never identical by its ends alone, its middle is read too`() = runTest {
         val middle = "m".repeat(30)
         val files = listOf(audio("a.mp3", bytes("HEAD${middle}TAIL")), audio("b.mp3", bytes("HEAD${middle.uppercase()}TAIL")))
         val keys = identicalKeys(files, hasher)
-        assertEquals(keys[files[0].id], keys[files[1].id])
-        assertEquals(8L, read["a.mp3"])
-        assertEquals(8L, read["b.mp3"])
+        assertNotEquals(keys[files[0].id], keys[files[1].id])
+        assertEquals(8L + 38, read["a.mp3"])
+        assertEquals(8L + 38, read["b.mp3"])
+
+        val same = listOf(audio("c.mp3", bytes("HEAD${middle}TAIL")), audio("d.mp3", bytes("HEAD${middle}TAIL")))
+        val sameKeys = identicalKeys(same, hasher)
+        assertEquals(sameKeys[same[0].id], sameKeys[same[1].id])
     }
 
     @Test

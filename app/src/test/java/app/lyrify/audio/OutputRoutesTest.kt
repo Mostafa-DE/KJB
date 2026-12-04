@@ -1,6 +1,7 @@
 package app.lyrify.audio
 
 import android.media.AudioDeviceInfo
+import android.os.Build
 import app.lyrify.R
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -15,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 
 /** Which output plays, which profile key it has, and the profile switching as devices come and go. Made-up device names. */
@@ -22,6 +24,9 @@ import java.io.File
 class OutputRoutesTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
 
     private val speaker = OutputDevice(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, "SM-X000")
     private val earpiece = OutputDevice(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, "SM-X000")
@@ -162,22 +167,47 @@ class OutputRoutesTest {
     private val boxRock = EqProfile(EqSound(enabled = true, BuiltInPreset.ROCK.bandsDb, preampDb = -2f), PresetChoice.BuiltIn(BuiltInPreset.ROCK))
 
     /**
-     * The watch as the service runs it: [devices] connected and [routed] (what the phone says music plays on, Android 13
-     * and later), read at each device event ([events]) or route change ([routes]); its toasts land in [toasts].
+     * The watch as the service runs it on [sdk]: [devices] connected, [routed] (what the phone says music plays on, Android
+     * 13 and later) and [media] (each media playback's device, Android 12), KJB [playing] or not, read at each device event
+     * ([events]) or playback change ([routes]); its toasts land in [toasts].
      */
-    private class Watch(val live: LiveEq, val events: MutableSharedFlow<Unit>, val routes: MutableSharedFlow<Unit>, val toasts: MutableList<OutputKey>) {
+    private class Watch(val sdk: Int, val live: LiveEq, val events: MutableSharedFlow<Unit>, val routes: MutableSharedFlow<OutputCause>, val toasts: MutableList<OutputKey>) {
         var devices: List<OutputDevice> = emptyList()
         var routed: List<OutputDevice> = emptyList()
+        var media: List<OutputDevice> = emptyList()
+        var playing = true
+        val phone = OutputReads({ routed }, { media }, { devices })
     }
 
-    private fun TestScope.watch(stored: EqProfiles, vararg devices: OutputDevice, routed: List<OutputDevice> = emptyList(), store: EqProfilesStore? = null): Watch {
+    private fun TestScope.watch(
+        stored: EqProfiles,
+        vararg devices: OutputDevice,
+        routed: List<OutputDevice> = emptyList(),
+        store: EqProfilesStore? = null,
+        sdk: Int = Build.VERSION_CODES.TIRAMISU,
+        media: List<OutputDevice> = emptyList(),
+        playing: Boolean = true,
+        running: Boolean = true,
+    ): Watch {
         val profiles = (store ?: EqProfilesStore(File(folder.root, "eq-profiles.json"), clock = { 0 })).apply { save(stored) }
-        val watch = Watch(LiveEq(profiles, backgroundScope), MutableSharedFlow(), MutableSharedFlow(), mutableListOf())
+        val watch = Watch(sdk, LiveEq(profiles, backgroundScope), MutableSharedFlow(), MutableSharedFlow(), mutableListOf())
         watch.devices = devices.toList()
         watch.routed = routed
-        backgroundScope.launch { followOutputs(watch.events, watch.routes, { musicOutput(watch.routed) { watch.devices } }, watch.live, watch.toasts::add) }
+        watch.media = media
+        watch.playing = playing
+        if (running) backgroundScope.launch { followOutputs(watch.events, watch.routes, { chooseOutput(sdk, it, watch.playing, following = true, watch.phone) }, watch.live, watch.toasts::add) }
         runCurrent()
         return watch
+    }
+
+    private suspend fun TestScope.change(watch: Watch, cause: OutputCause = OutputCause.PLAYBACK) {
+        watch.routes.emit(cause)
+        runCurrent()
+    }
+
+    /** The equalizer screen opening, as AudioScreens.kt reads it. */
+    private fun screen(watch: Watch) {
+        chooseOutput(watch.sdk, OutputCause.SCREEN, playing = false, following = watch.live.following, watch.phone)?.let(watch.live::switchTo)
     }
 
     private suspend fun TestScope.event(watch: Watch, vararg devices: OutputDevice) {
@@ -262,7 +292,7 @@ class OutputRoutesTest {
 
         // The phone's output switcher moves the song to the speaker; the buds stay connected, so no device event comes.
         watch.routed = listOf(speaker)
-        watch.routes.emit(Unit)
+        watch.routes.emit(OutputCause.PLAYBACK)
         runCurrent()
 
         assertEquals(OutputKey.SPEAKER, watch.live.output.value)
@@ -279,7 +309,7 @@ class OutputRoutesTest {
         watch.devices = listOf(speaker, buds)
         watch.events.emit(Unit)
         advanceTimeBy(200)
-        watch.routes.emit(Unit)
+        watch.routes.emit(OutputCause.PLAYBACK)
         runCurrent()
         assertEquals(OutputKey.SPEAKER, watch.live.output.value)
         watch.routed = listOf(buds)
@@ -301,10 +331,192 @@ class OutputRoutesTest {
     }
 
     @Test
-    fun `below Android 13, or when the phone names no music output, the output is chosen by kind among those connected`() {
+    fun `below Android 12, or when the phone names no music output, the output is chosen by kind among those connected`() {
         assertEquals(bluetooth("Pebble Buds"), musicOutput(emptyList()) { listOf(speaker, wired, buds) })
         assertEquals(bluetooth("Pebble Buds"), musicOutput(listOf(earpiece)) { listOf(speaker, buds) })
         assertEquals(OutputKey.SPEAKER, musicOutput(emptyList()) { emptyList() })
+    }
+
+    @Test
+    fun `on Android 12 the output music plays on wins too, as each playback names its device (Grok P2)`() {
+        // Council c9 round 1 (Grok P2): below 13 the output was ranked among those connected, so buds left connected while
+        // the music moved to the speaker played the buds' profile there. Android 12 names each playback's device, with no
+        // app's own told apart: the media playing is KJB's while it plays.
+        val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
+        assertTrue(routes.contains("audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() }"))
+        assertEquals(OutputKey.SPEAKER, musicOutput(mediaOutputs(listOf(speaker))) { listOf(speaker, buds) })
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, buds))) { listOf(speaker, buds) })
+        // Media playing on two outputs (another app's on its own device): no telling which is KJB's, so the ones connected decide.
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(speaker, buds))) { listOf(speaker, buds) })
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, speaker))) { listOf(speaker, buds) })
+    }
+
+    // Council c9 round 3: the Android 12 output from one table (c9 lane report, "Round 3"), after rounds 1 to 3 each
+    // moved it (r1 Grok P2: follow the music the user moves; r2 Opus P3-1: buds connected while paused take over; r3
+    // Opus P3-1, P3-2, Grok P3: no flip and no toast on a plain Pause, Play or track change).
+
+    /** One row: KJB's state and an event on a phone with [devices] connected, the output the equalizer then uses and the toasts shown. */
+    private class Row(
+        val kjb: String,
+        val event: String,
+        val output: OutputKey,
+        val toasts: Int,
+        val devices: List<OutputDevice>,
+        val media: List<OutputDevice>,
+        val playing: Boolean,
+        val sdk: Int = Build.VERSION_CODES.S,
+        val running: Boolean = true,
+        val act: suspend TestScope.(Watch) -> Unit,
+    )
+
+    private val budsOut = bluetooth("Pebble Buds")
+
+    /** Music moved to the speaker in the phone's output switcher while it played, the buds still connected. */
+    private fun moved(kjb: String, event: String, output: OutputKey, toasts: Int, act: suspend TestScope.(Watch) -> Unit) =
+        Row(kjb, event, output, toasts, listOf(speaker, buds), listOf(speaker), playing = true, act = act)
+
+    private val pause: suspend TestScope.(Watch) -> Unit = { it.playing = false; change(it) }
+
+    private val rows = listOf(
+        Row("playing", "device connected", budsOut, 1, listOf(speaker), listOf(speaker), playing = true) {
+            it.media = listOf(buds)
+            event(it, speaker, buds)
+        },
+        Row("playing", "device removed", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = true) {
+            // The phone pauses KJB (noisy) as the buds go.
+            pause(it)
+            event(it, speaker)
+        },
+        Row("playing", "user moved output", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = true) {
+            it.media = listOf(speaker)
+            change(it)
+        },
+        moved("playing", "Pause", OutputKey.SPEAKER, 0) { pause(it) },
+        moved("playing", "EQ screen opened", OutputKey.SPEAKER, 0) { screen(it) },
+        Row("paused", "device connected", budsOut, 1, listOf(speaker), listOf(speaker), playing = false) {
+            // KJB's paused track still names the speaker.
+            event(it, speaker, buds)
+        },
+        Row("paused", "device removed", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = false) { event(it, speaker) },
+        Row("paused", "user moved output, then Play", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = true) {
+            pause(it)
+            change(it)
+            assertEquals(budsOut, it.live.output.value)
+            it.playing = true
+            change(it, OutputCause.PLAY)
+            it.media = listOf(speaker)
+            change(it)
+        },
+        Row("paused", "Play after buds connected while paused", budsOut, 1, listOf(speaker), listOf(speaker), playing = true) {
+            pause(it)
+            event(it, speaker, buds)
+            it.playing = true
+            // The Play is told before the track starts, and the paused track still names the speaker.
+            change(it, OutputCause.PLAY)
+            it.media = listOf(buds)
+            change(it)
+        },
+        moved("paused", "another app plays or stops", OutputKey.SPEAKER, 0) {
+            pause(it)
+            it.media = listOf(speaker, buds)
+            change(it)
+            it.media = listOf(speaker)
+            change(it)
+        },
+        moved("paused", "EQ screen opened", OutputKey.SPEAKER, 0) {
+            pause(it)
+            screen(it)
+        },
+        Row("paused, no player running", "EQ screen opened", budsOut, 0, listOf(speaker, buds), listOf(speaker), playing = false, running = false) { screen(it) },
+        moved("track change", "gapless or crossfade join", OutputKey.SPEAKER, 0) { change(it) },
+        moved("track change", "next song buffering", OutputKey.SPEAKER, 0) {
+            pause(it)
+            it.playing = true
+            change(it, OutputCause.PLAY)
+            change(it)
+        },
+        Row("track change", "device connected", budsOut, 1, listOf(speaker), listOf(speaker), playing = true) {
+            it.playing = false
+            change(it)
+            it.devices = listOf(speaker, buds)
+            it.events.emit(Unit)
+            advanceTimeBy(200)
+            it.playing = true
+            it.media = listOf(buds)
+            change(it, OutputCause.PLAY)
+            change(it)
+            advanceTimeBy(OUTPUT_SETTLE_MS)
+            runCurrent()
+        },
+        Row("track change", "user moved output", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = true) {
+            pause(it)
+            it.media = listOf(speaker)
+            change(it)
+            it.playing = true
+            change(it, OutputCause.PLAY)
+            change(it)
+        },
+        Row("Camp hold", "device connected", budsOut, 1, listOf(speaker), listOf(speaker), playing = false) { event(it, speaker, buds) },
+        Row("Camp hold", "device removed", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = false) { event(it, speaker) },
+        Row("Camp hold", "user moved output, then the hold ends", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = true) {
+            pause(it)
+            it.media = listOf(speaker)
+            change(it)
+            // The session said playing all along, so no Play is told: only the track's start.
+            it.playing = true
+            change(it)
+        },
+        moved("Camp hold", "hold ends", OutputKey.SPEAKER, 0) {
+            pause(it)
+            it.playing = true
+            change(it)
+        },
+        moved("Camp hold", "Pause", OutputKey.SPEAKER, 0) {
+            pause(it)
+            change(it)
+        },
+        moved("Camp hold", "EQ screen opened", OutputKey.SPEAKER, 0) {
+            pause(it)
+            screen(it)
+        },
+        // Android 13 and later, and below 12: as before, whatever the cause.
+        Row("Android 13, paused", "Play", OutputKey.SPEAKER, 1, listOf(speaker, buds), listOf(buds), playing = false, sdk = Build.VERSION_CODES.TIRAMISU) {
+            it.routed = listOf(speaker)
+            change(it, OutputCause.PLAY)
+        },
+        Row("Android 13", "EQ screen opened", OutputKey.SPEAKER, 0, listOf(speaker, buds), listOf(buds), playing = true, sdk = Build.VERSION_CODES.TIRAMISU) {
+            it.routed = listOf(speaker)
+            screen(it)
+        },
+        Row("Android 11, playing", "Pause", budsOut, 0, listOf(speaker, buds), listOf(speaker), playing = true, sdk = Build.VERSION_CODES.R) { pause(it) },
+        Row("Android 11, paused", "Play", budsOut, 0, listOf(speaker, buds), listOf(speaker), playing = false, sdk = Build.VERSION_CODES.R) {
+            it.playing = true
+            change(it, OutputCause.PLAY)
+        },
+    )
+
+    @Test
+    fun `on Android 12 the output the equalizer uses follows the table for every state and event, one decision for all`() = runTest {
+        val stored = EqProfiles().withProfile(budsOut, budsBass).withProfile(OutputKey.SPEAKER, on)
+        val wrong = rows.mapNotNull { row ->
+            val watch = watch(stored, *row.devices.toTypedArray(), routed = if (row.sdk >= Build.VERSION_CODES.TIRAMISU) row.media else emptyList(), sdk = row.sdk, media = row.media, playing = row.playing, running = row.running)
+            row.act(this, watch)
+            val toasts = watch.toasts.size
+            "${row.kjb} | ${row.event}: ${watch.live.output.value} with $toasts toasts, not ${row.output} with ${row.toasts}"
+                .takeIf { watch.live.output.value != row.output || toasts != row.toasts }
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    @Test
+    fun `every reader of the output goes through the one decision`() {
+        val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
+        assertTrue(routes.contains("return chooseOutput(Build.VERSION.SDK_INT, cause, playing, following, phone)"))
+        assertTrue(routes.contains("{ cause -> readOutput(audio, cause, service.playbackEngine.isPlaying, following = true) }"))
+        assertTrue(routes.contains("routes.tryEmit(OutputCause.PLAYBACK)"))
+        assertTrue(routes.contains("if (isPlaying) routes.tryEmit(OutputCause.PLAY)"))
+        val screens = File("src/main/java/app/lyrify/ui/AudioScreens.kt").readText()
+        assertTrue(screens.contains("LaunchedEffect(live) { readOutput(context.getSystemService(AudioManager::class.java), OutputCause.SCREEN, playing = false, following = live.following)?.let(live::switchTo) }"))
     }
 
     @Test
@@ -358,7 +570,7 @@ class OutputRoutesTest {
         // routing (Android 13 on) or the devices connected; Android Auto's sound goes through its own link, so a car
         // connected (Android Auto, a car's media centre: auto/CarBrowse.kt's access) is the car. Never a device's name.
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
-        assertTrue(service.contains("output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java)).kind,"))
+        assertTrue(service.contains("output = if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, engine.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,"))
         assertTrue(service.contains("playlistId = playlistIdOf(queue.source.kind, queue.source.key),"))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
         assertTrue(car.contains("val inCar: Boolean get() = Access.CAR in connected.values"))

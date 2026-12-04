@@ -272,7 +272,7 @@ fun DownloadsPage(onBack: (() -> Unit)?) {
                 item(key = "access", contentType = "access") {
                     Box(rowMotion(reduced)) {
                         Banner(R.drawable.ic_folder_open, stringResource(R.string.dl_files_access), stringResource(R.string.dl_files_access_action)) {
-                            context.startFirst(listOf(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null))))
+                            context.startFirst(listOf(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null))), toasts)
                         }
                     }
                 }
@@ -419,6 +419,7 @@ internal fun addonFailedText(reason: InstallFailure): Int = when (reason) {
 @Composable
 private fun AddonCard(addon: AddonState?, install: InstallState, onGet: () -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
+    val toasts = LocalToasts.current
     when (install) {
         is InstallState.Downloading -> Banner(
             R.drawable.ic_download,
@@ -427,7 +428,7 @@ private fun AddonCard(addon: AddonState?, install: InstallState, onGet: () -> Un
             onCancel,
         )
         InstallState.NeedsPermission -> Banner(R.drawable.ic_lock, stringResource(R.string.dl_addon_allow), stringResource(R.string.dl_addon_allow_action)) {
-            context.startFirst(listOf(AddonInstalls.installSettings(context)))
+            context.startFirst(listOf(AddonInstalls.installSettings(context)), toasts)
         }
         is InstallState.Installing ->
             Banner(R.drawable.ic_system_update, stringResource(R.string.dl_addon_confirm), if (install.unanswered) stringResource(R.string.dl_try_again) else null, onGet)

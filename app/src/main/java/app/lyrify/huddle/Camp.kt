@@ -1112,6 +1112,9 @@ interface CampFiles {
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
 
+    /** As [playable], its files looked at on the disk now, off the caller's thread: for a decision Camp takes once. */
+    suspend fun playableNow(hash: String): SongRef? = playable(hash)
+
     /** Whether the song of [hash] plays from [fromMs] of its [lengthMs] without waiting (C). */
     fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean
 

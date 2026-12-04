@@ -36,6 +36,7 @@ import app.lyrify.R
 import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.MediaFocus
+import app.lyrify.audio.OutputCause
 import app.lyrify.audio.OutputKind
 import app.lyrify.audio.OutputRoutesPart
 import app.lyrify.audio.QueueFadeRules
@@ -444,7 +445,7 @@ class PlaybackService : MediaLibraryService() {
                 ended = ended, leftAtMs = engine.fadeFromMs,
                 start = PlayStart(
                     by, queue.source.kind, queue.shuffled, song?.let(::songKey),
-                    output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java)).kind,
+                    output = if (browse.inCar) OutputKind.CAR else (readOutput(getSystemService(AudioManager::class.java), OutputCause.PLAYBACK, engine.isPlaying, following = true) ?: LiveEq.of(this@PlaybackService).output.value).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
                     suggested = item.suggested,
                 ),

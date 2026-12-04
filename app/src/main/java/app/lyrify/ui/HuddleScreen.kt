@@ -544,7 +544,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val files = remember(context) { HuddleGraph.files(context) }
     val asks by files.asks.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
-    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val incoming by files.cards.collectAsStateWithLifecycle()
     // A friend's ask asks again whether its song is here once the library can be read (fx16).
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
     val state = rememberHuddleState()

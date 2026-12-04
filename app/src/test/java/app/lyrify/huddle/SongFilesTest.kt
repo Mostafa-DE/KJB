@@ -16,6 +16,7 @@ import app.lyrify.ui.readLrc
 import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -524,6 +525,23 @@ class SongFilesTest {
         assertEquals("both friends on the new file", 2, server.files.getValue(fresh).tokens.size)
         assertEquals(FileStep.DONE, files.upload(fresh))
         assertEquals(setOf(juniper.id, robbet.id), sender.friends.cards.filter { it.second.file?.fileId == fresh }.map { it.first }.toSet())
+    }
+
+    @Test
+    fun `a file that ends during its grants takes out only the cards this send put with it, never an equal one from before (c5)`() = runTest {
+        val bytes = Random(21).nextBytes(300_000)
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val song = sender.song(bytes)
+        val files = sender.files(backgroundScope)
+        // Not uploaded yet: Wren's card waits with it.
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "for you"))
+        val first = server.files.keys.single()
+        server.grantsLeft = 1
+
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id, juniper.id), note = "for you"))
+        // The cards still waiting go first: Wren's from before, never taken out with this send's own.
+        assertEquals(1, sender.friends.cards.count { it.first == wren.id && it.second.file?.fileId == first })
     }
 
     // Expiry
@@ -1268,6 +1286,758 @@ class SongFilesTest {
             val source = files.source(temporary.fileId)!!
             assertEquals(temporary.size, source.size)
             assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().toList())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a saved song whose file was deleted is not here for a Camp, and the Camp's fetch fetches it again (Opus)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (kept, temporary) = campFiles(server, scope, 47, 48)
+            // Another member still to fetch them: the files stay on the server.
+            listOf(kept, temporary).forEach { server.files.getValue(it.fileId).tokens += "t-other" }
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            for ((file, how) in listOf(kept to CampFetch.KEEP, temporary to CampFetch.TEMPORARY)) {
+                // Its ack got no answer, so its row keeps its token for a later one.
+                server.acksLeft = 0
+                files.fetch(file, how)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+                }
+                assertNotNull(files.playable(file.hash))
+                assertTrue(File(files.incoming.value.getValue(file.fileId).saved!!).delete())
+                // Looked for off the caller's thread: not here once that look came back (council).
+                withTimeout(5_000) {
+                    while (files.playable(file.hash) != null) kotlinx.coroutines.delay(10)
+                }
+                server.acksLeft = Int.MAX_VALUE
+                // The host's new card for it, with another token: the old one is given back (Grok review).
+                server.files.getValue(file.fileId).tokens += "t-again-$how"
+                files.fetch(file.copy(token = "t-again-$how"), how)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.let { it.stage == FileStage.SAVED && File(it.saved!!).isFile } != true) kotlinx.coroutines.delay(10)
+                }
+                val entry = files.incoming.value.getValue(file.fileId)
+                assertEquals("$how", how == CampFetch.TEMPORARY, entry.temporary)
+                val ref = if (entry.temporary) SongRef("kjbfile://${file.fileId}") else SongRef(entry.saved!!)
+                withTimeout(5_000) {
+                    while (files.playable(file.hash) != ref) kotlinx.coroutines.delay(10)
+                }
+                assertTrue("$how", file.token in server.files.getValue(file.fileId).acked)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `whether a saved song's file is still there is looked at off playable's caller's thread, its last answer kept till then (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (kept) = campFiles(server, scope, 49)
+            server.files.getValue(kept.fileId).tokens += "t-other"
+            val receiver = Side("receiver", server, listOf(juniper))
+            val io = StandardTestDispatcher()
+            // Each ask looks again here, as no look holds (c5 holds one a few seconds).
+            val files = receiver.files(scope, windowRecords = 8, io = io, lookMs = 0)
+            files.fetch(kept, CampFetch.KEEP)
+            withTimeout(5_000) {
+                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+            }
+            io.scheduler.advanceUntilIdle()
+            val saved = files.incoming.value.getValue(kept.fileId).saved!!
+            assertEquals(SongRef(saved), files.playable(kept.hash))
+            assertTrue(File(saved).delete())
+            // The follower's step on the main thread, and Camp's lock, never wait on the disk: the last answer.
+            assertEquals(SongRef(saved), files.playable(kept.hash))
+            io.scheduler.advanceUntilIdle()
+            assertNull(files.playable(kept.hash))
+            // Its row written again (its token let go, say): still not here, never back to here till a look says so (Grok review).
+            files.putIncoming(files.incoming.value.values.map { it.copy(file = it.file.copy(token = null), at = it.at + 1) })
+            assertNull(files.playable(kept.hash))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song this phone holds as a friend's card left on the server, asked first, failed or without room is fetched for the Camp, the card keeping its row (Opus)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val stages = listOf(FileStage.HELD, FileStage.OTHER_COPY, FileStage.FAILED, FileStage.NO_ROOM)
+            val camp = campFiles(server, scope, 50, 51, 52, 53)
+            camp.forEach { server.files.getValue(it.fileId).tokens += "t-other" }
+            val receiver = Side("receiver", server, listOf(juniper))
+            val files = receiver.files(scope, windowRecords = 8)
+            // The same file a friend's card brought before (the host's send reuses it), on request for the one asked first.
+            // The one left on the server holds another token than the Camp's card: given back, once its download is queued (Grok review).
+            files.putIncoming(stages.zip(camp).map { (stage, file) -> IncomingFile(file.fileId, juniper.id, lantern, file.copy(campId = null, onRequest = stage == FileStage.OTHER_COPY, token = if (stage == FileStage.HELD) "t-friend" else file.token), stage, at = 1_000) })
+            server.files.getValue(camp[0].fileId).tokens += "t-friend"
+            val queuedAtAck = ArrayList<Set<String>>()
+            server.beforeAck = { queuedAtAck += receiver.phone.receives.map { it.first }.toSet() }
+            camp.forEach { files.fetch(it, CampFetch.KEEP) }
+            for ((stage, file) in stages.zip(camp)) {
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
+                }
+                val entry = files.incoming.value.getValue(file.fileId)
+                assertEquals("$stage", juniper.id, entry.friendId)
+                assertEquals("$stage", lantern, entry.song)
+                assertTrue("$stage", File(entry.saved!!).isFile)
+            }
+            assertTrue("t-friend" in server.files.getValue(camp[0].fileId).acked)
+            assertTrue(camp[0].fileId in queuedAtAck.first())
+            // The one asked first: its sender hears this phone needs it, as Get it says.
+            val (to, _, need) = receiver.friends.posts.single()
+            assertEquals(juniper.id, to)
+            assertEquals(Message.CampSignal(need.id, need.at, null, CampSignalType.WANT, song = lantern, fileId = camp[1].fileId), need)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** A Camp song's row in the book before the Camp fetches it (c5 presence design's table): a friend's card, a Camp's, or none. */
+    private enum class Before { NONE, FRIEND_WAITING, FRIEND_SAVED, FRIEND_SAVED_GONE, FRIEND_OTHER_COPY, FRIEND_HELD, FRIEND_FAILED, FRIEND_NO_ROOM, FRIEND_EXPIRED, CAMP_WAITING, CAMP_KEPT, CAMP_GONE, CAMP_TEMPORARY, CAMP_FAILED, PARKED }
+
+    /** The song's row once the Camp is over: as it was, none, or kept in the library as the friend's or as the Camp's. */
+    private enum class After { AS_BEFORE, GONE, FRIENDS, CAMPS }
+
+    @Test
+    fun `every row a Camp may find for its song plays, keeps or gives back the friend's card as the design's table says (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(240_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 60)
+                server.files.getValue(camp.fileId).tokens += "t-other"
+                var case = 0
+                for (row in Before.entries) for (keep in listOf(true, false)) for (ask in listOf(false, true)) {
+                    val name = "$row ${if (keep) "KEEP" else "TEMPORARY"}${if (ask) " ask" else ""}"
+                    val n = case++
+                    var now = 1_000L
+                    val receiver = Side("table-$n", server, listOf(juniper), clock = { now })
+                    val files = receiver.files(scope, windowRecords = 8)
+                    val tokens = listOf("t-camp-$n", "t-card-$n", "t-old-$n", "t-ask-$n")
+                    server.files.getValue(camp.fileId).tokens += tokens
+                    val campCard = camp.copy(token = "t-camp-$n")
+                    val friendFile = camp.copy(campId = null, token = "t-card-$n")
+                    val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }
+                    val temporary = File(receiver.root, "camp/${camp.fileId}.${camp.ext}").apply { parentFile!!.mkdirs() }
+                    // Another version of the song here: the one a card asked first about.
+                    if (row == Before.FRIEND_OTHER_COPY) receiver.phone.library += receiver.song(Random(61).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                    val friend = { stage: FileStage -> IncomingFile(camp.fileId, juniper.id, lantern, friendFile, stage, at = 900) }
+                    val campRow = { stage: FileStage -> IncomingFile(camp.fileId, null, lantern, campCard.copy(token = "t-old-$n"), stage, at = 900, temporary = !keep) }
+                    val before = when (row) {
+                        Before.NONE -> null
+                        Before.FRIEND_WAITING -> friend(FileStage.WAITING)
+                        Before.FRIEND_SAVED, Before.FRIEND_SAVED_GONE -> friend(FileStage.SAVED).copy(file = friendFile.copy(token = null, key = null), saved = saved.path.also { saved.writeText("audio") })
+                        Before.FRIEND_OTHER_COPY -> friend(FileStage.OTHER_COPY)
+                        Before.FRIEND_HELD -> friend(FileStage.HELD)
+                        Before.FRIEND_FAILED -> friend(FileStage.FAILED)
+                        Before.FRIEND_NO_ROOM -> friend(FileStage.NO_ROOM)
+                        Before.FRIEND_EXPIRED -> friend(FileStage.EXPIRED)
+                        Before.CAMP_WAITING -> campRow(FileStage.WAITING)
+                        Before.CAMP_KEPT, Before.CAMP_GONE -> campRow(FileStage.SAVED).copy(file = campCard.copy(token = null, key = null), saved = saved.path.also { saved.writeText("audio") }, temporary = false)
+                        Before.CAMP_TEMPORARY -> campRow(FileStage.SAVED).copy(file = campCard.copy(token = null, key = null), saved = temporary.path.also { temporary.writeText("audio") }, temporary = true)
+                        Before.CAMP_FAILED -> campRow(FileStage.FAILED)
+                        Before.PARKED -> campRow(FileStage.FAILED).copy(card = friend(FileStage.HELD))
+                    }
+                    before?.let { files.putIncoming(listOf(it)) }
+                    // The friend's card as it says it, before the Camp: what it must say again after (a parked one's own card).
+                    val card = before?.card ?: before?.takeIf { it.friendId != null }
+                    // Requirement 1: a file deleted since reads as not here when the Camp asks, however long ago it was looked at.
+                    if (row == Before.FRIEND_SAVED_GONE || row == Before.CAMP_GONE) {
+                        assertEquals(name, SongRef(saved.path), files.playableNow(camp.hash))
+                        assertTrue(saved.delete())
+                    }
+                    val here = when (row) {
+                        Before.FRIEND_SAVED, Before.CAMP_KEPT -> SongRef(saved.path)
+                        Before.CAMP_TEMPORARY -> SongRef("kjbfile://${camp.fileId}")
+                        else -> null
+                    }
+                    assertEquals(name, here, files.playableNow(camp.hash))
+
+                    now = 2_000
+                    files.fetch(campCard, if (keep) CampFetch.KEEP else CampFetch.TEMPORARY)
+                    while (receiver.phone.receives.none { it.first == camp.fileId }) delay(10)
+                    while (files.incoming.value[camp.fileId]?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING)) delay(10)
+
+                    val (after, saves) = when (row) {
+                        Before.NONE, Before.CAMP_WAITING, Before.CAMP_GONE, Before.CAMP_FAILED -> if (keep) After.CAMPS to 1 else After.GONE to 0
+                        Before.FRIEND_WAITING -> After.FRIENDS to 1
+                        Before.FRIEND_SAVED, Before.FRIEND_EXPIRED, Before.CAMP_KEPT -> After.AS_BEFORE to 0
+                        Before.CAMP_TEMPORARY -> After.GONE to 0
+                        Before.FRIEND_OTHER_COPY -> if (ask) After.FRIENDS to 1 else After.AS_BEFORE to 0
+                        Before.FRIEND_SAVED_GONE, Before.FRIEND_HELD, Before.FRIEND_FAILED, Before.FRIEND_NO_ROOM, Before.PARKED -> if (keep || ask) After.FRIENDS to 1 else After.AS_BEFORE to 0
+                    }
+                    // During the Camp: a friend's card a Camp holds says what it said, and no card says a copy that goes is saved.
+                    if (card != null && row != Before.FRIEND_WAITING && (after == After.AS_BEFORE || ask && (!keep || row == Before.FRIEND_OTHER_COPY))) {
+                        withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != card) delay(10) }
+                        assertEquals(name, card, files.cards.value[camp.fileId])
+                    }
+                    // [SongFiles.cards] follows the book a dispatch later.
+                    withTimeoutOrNull(5_000) { while (files.cards.value != files.incoming.value.mapValues { (_, it) -> it.card ?: it }) delay(10) }
+                    assertTrue(name, files.cards.value.values.none { it.friendId != null && it.temporary })
+                    if (row != Before.FRIEND_EXPIRED) assertNotNull(name, files.playable(camp.hash))
+
+                    // Get <name>'s copy during the Camp, answered with the same file.
+                    if (ask) {
+                        now = 3_000
+                        assertTrue(name, files.getCopy(juniper.id, lantern))
+                        now = 4_000
+                        files.received(juniper, Message.Share("m-ask-$n", 4_000, Card(CardKind.SONG, listOf(lantern), file = friendFile.copy(token = "t-ask-$n"))))
+                        while (files.incoming.value[camp.fileId]?.stage in setOf(FileStage.WAITING, FileStage.RECEIVING)) delay(10)
+                    }
+
+                    files.ended()
+                    while (files.incoming.value.values.any { it.temporary || it.card != null }) delay(10)
+                    val end = files.incoming.value[camp.fileId]
+                    when (after) {
+                        After.AS_BEFORE -> assertEquals(name, card ?: before, end)
+                        After.GONE -> assertNull(name, end)
+                        After.FRIENDS, After.CAMPS -> {
+                            assertEquals(name, FileStage.SAVED, end?.stage)
+                            assertEquals(name, if (after == After.FRIENDS) juniper.id else null, end?.friendId)
+                            assertFalse(name, end!!.temporary)
+                            assertTrue(name, File(end.saved!!).isFile)
+                        }
+                    }
+                    assertEquals(name, saves, receiver.phone.saves.size)
+                    // The friend's token is given back once the card no longer needs it, never while it does.
+                    if (card?.file?.token != null) assertEquals(name, after == After.FRIENDS, "t-card-$n" in server.files.getValue(camp.fileId).acked)
+                    if (ask) assertTrue(name, "t-ask-$n" in server.files.getValue(camp.fileId).acked)
+                }
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a friend's card a Camp holds comes back as it was when KJB is stopped mid-Camp and starts again (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 62)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp")
+                val receiver = Side("restart", server, listOf(juniper))
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(held))
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[camp.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != held) delay(10) }
+                assertEquals(held, files.cards.value[camp.fileId])
+                // KJB stopped before the Camp ended: the next start puts the card back, its token still the card's.
+                val again = receiver.files(scope, windowRecords = 8)
+                again.start()
+                assertEquals(held, again.incoming.value[camp.fileId])
+                assertFalse("t-card" in server.files.getValue(camp.fileId).acked)
+                assertEquals(emptyList<String>(), File(receiver.root, "camp").list().orEmpty().toList())
+                assertEquals(emptyList<String>(), receiver.phone.saves)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a saved song's file is looked at once every few seconds however often the follower asks, and at once when Camp decides (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 67)
+                server.files.getValue(kept.fileId).tokens += "t-other"
+                val receiver = Side("receiver", server, listOf(juniper))
+                val io = StandardTestDispatcher()
+                val files = receiver.files(scope, windowRecords = 8, io = io, lookMs = 60_000)
+                files.fetch(kept, CampFetch.KEEP)
+                while (files.incoming.value[kept.fileId]?.stage != FileStage.SAVED) delay(10)
+                io.scheduler.advanceUntilIdle()
+                val saved = files.incoming.value.getValue(kept.fileId).saved!!
+                assertEquals(SongRef(saved), files.playable(kept.hash))
+                assertTrue(File(saved).delete())
+                // The follower's step, every 500 ms: its last look is fresh, so none is queued (Opus P3-3).
+                repeat(20) { assertEquals(SongRef(saved), files.playable(kept.hash)) }
+                io.scheduler.advanceUntilIdle()
+                assertEquals(SongRef(saved), files.playable(kept.hash))
+                // What Camp decides once on looks now, off the caller's thread.
+                val now = async { files.playableNow(kept.hash) }
+                while (!now.isCompleted) {
+                    io.scheduler.advanceUntilIdle()
+                    delay(1)
+                }
+                assertNull(now.await())
+                assertNull(files.playable(kept.hash))
+                // Saved again at that path: seen once its look is old, never looked at again on each book write (Grok review).
+                File(saved).writeText("audio")
+                val other = "F-other".padEnd(22, 'x')
+                files.putIncoming(files.incoming.value.values.toList() + IncomingFile(other, juniper.id, lantern, kept.copy(fileId = other, campId = null), FileStage.EXPIRED, at = 900))
+                io.scheduler.advanceUntilIdle()
+                assertNull(files.playable(kept.hash))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `No thanks tapped as a Camp takes that card's file never stops the Camp's download (c5, Opus P3-2)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 63)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.OTHER_COPY, at = 900)))
+                // The Camp's card comes while No thanks waits on the server.
+                server.beforeAck = {
+                    if (server.calls.none { it.startsWith("ack") }) {
+                        files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                        delay(300)
+                    }
+                }
+                assertTrue(files.decline(camp.fileId))
+                while (files.incoming.value[camp.fileId]?.stage != FileStage.SAVED) delay(10)
+                val entry = files.incoming.value.getValue(camp.fileId)
+                assertTrue(entry.temporary)
+                assertNull("No thanks came first: no card to come back", entry.card)
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                files.ended()
+                while (files.incoming.value[camp.fileId] != null) delay(10)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `No thanks or Download on a friend's card a Camp holds answers that card, and the Camp's copy plays on (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (asked, held) = campFiles(server, scope, 64, 65)
+                listOf(asked, held).forEach { server.files.getValue(it.fileId).tokens += listOf("t-other", "t-card", "t-camp") }
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(
+                    listOf(
+                        IncomingFile(asked.fileId, juniper.id, lantern, asked.copy(campId = null, token = "t-card"), FileStage.OTHER_COPY, at = 900),
+                        IncomingFile(held.fileId, juniper.id, lantern, held.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900),
+                    ),
+                )
+                listOf(asked, held).forEach { files.fetch(it.copy(token = "t-camp"), CampFetch.TEMPORARY) }
+                while (listOf(asked, held).any { files.incoming.value[it.fileId]?.let { row -> row.stage == FileStage.SAVED && row.temporary } != true }) delay(10)
+                withTimeoutOrNull(5_000) { while (files.cards.value[asked.fileId]?.stage != FileStage.OTHER_COPY) delay(10) }
+                assertEquals(FileStage.OTHER_COPY, files.cards.value[asked.fileId]?.stage)
+                assertFalse("t-card" in server.files.getValue(asked.fileId).acked)
+
+                // No thanks: the card goes and gives back its token; the Camp's copy still plays.
+                assertTrue(files.decline(asked.fileId))
+                assertNull(files.incoming.value.getValue(asked.fileId).card)
+                assertTrue("t-card" in server.files.getValue(asked.fileId).acked)
+                assertEquals(SongRef("kjbfile://${asked.fileId}"), files.playable(asked.hash))
+                // Download: the Camp's copy is the card's own, in the library, its token given back.
+                files.download(held.fileId)
+                val kept = files.incoming.value.getValue(held.fileId)
+                assertEquals(juniper.id, kept.friendId)
+                assertFalse(kept.temporary)
+                assertNull(kept.card)
+                assertEquals(listOf(kept.saved), receiver.phone.saves)
+                assertTrue("t-card" in server.files.getValue(held.fileId).acked)
+
+                files.ended()
+                while (files.incoming.value[asked.fileId] != null) delay(10)
+                assertEquals(kept, files.incoming.value[held.fileId])
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `No thanks on a card whose part a Camp plays keeps that part for it till the Camp ends (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 68)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-card"))))
+                // Another version of the song came meanwhile: theirs is asked about, all of it here.
+                receiver.phone.library += receiver.song(Random(69).nextBytes(4_000), at = "Music/HG/Paper Lantern (Live).mp3")
+                assertEquals(FileStep.FAILED, files.receive(camp.fileId))
+                assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(camp.fileId).stage)
+                // A Camp plays it from that part.
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+
+                assertTrue(files.decline(camp.fileId))
+                assertTrue("t-card" in server.files.getValue(camp.fileId).acked)
+                withTimeoutOrNull(5_000) { while (files.cards.value.values.any { it.friendId == juniper.id }) delay(10) }
+                assertNull("the card goes", files.cards.value.values.firstOrNull { it.friendId == juniper.id })
+                assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                assertNotNull(files.source(camp.fileId))
+
+                files.ended()
+                while (files.incoming.value[camp.fileId] != null) delay(10)
+                assertNull(files.playable(camp.hash))
+                assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().filter { it.startsWith(camp.fileId) })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song streamed on a full disk never gives back the token a friend's card still needs (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 66)
+                server.files.getValue(camp.fileId).tokens += "t-same"
+                val receiver = Side("receiver", server, listOf(juniper))
+                receiver.phone.room = false
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-same"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                files.fetch(camp.copy(token = "t-same"), CampFetch.STREAM)
+                while (files.playable(camp.hash) == null) delay(10)
+                val source = files.source(camp.fileId)!!
+                val read = ByteArray(camp.size.toInt())
+                var at = 0
+                while (at < read.size) at += source.read(at.toLong(), read, at, minOf(10_000, read.size - at))
+                files.played(camp.hash)
+                // The stream's close and ack run off the caller's thread: given that time.
+                delay(500)
+                assertFalse("t-same" in server.files.getValue(camp.fileId).acked)
+                assertEquals(held, files.incoming.value[camp.fileId])
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp ending while it downloads a friend's card's file puts that card back as it was, never failed (c5, Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 70)
+                server.files.getValue(camp.fileId).tokens += listOf("t-card", "t-camp")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                // The Camp's download held in its first GET till the Camp is over.
+                server.holdGet = { if (server.gets.isEmpty()) go.await() }
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (server.calls.none { it == "download" }) delay(10)
+                files.ended()
+                while (files.incoming.value[camp.fileId] != held) delay(10)
+                go.complete(Unit)
+                // Its download stops there: the card stays as it was.
+                delay(500)
+                assertEquals(held, files.incoming.value[camp.fileId])
+                assertFalse("t-card" in server.files.getValue(camp.fileId).acked)
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `their file come again for Get a copy, then the Camp ending before the Camp's copy lands, lands it as theirs and gives back every token (c5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 75)
+                server.files.getValue(camp.fileId).tokens += listOf("t-card", "t-camp", "t-ask")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)))
+                server.holdGet = { if (server.gets.isEmpty()) go.await() }
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (server.calls.none { it == "download" }) delay(10)
+                assertTrue(files.getCopy(juniper.id, lantern))
+                files.received(juniper, Message.Share("m-ask", 1_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-ask"))))
+                files.ended()
+                while (files.incoming.value[camp.fileId]?.friendId != juniper.id) delay(10)
+                go.complete(Unit)
+                while (files.incoming.value[camp.fileId]?.stage != FileStage.SAVED) delay(10)
+                val row = files.incoming.value.getValue(camp.fileId)
+                assertFalse(row.temporary)
+                assertNull(row.card)
+                assertNull(row.file.token)
+                assertEquals(listOf(row.saved), receiver.phone.saves)
+                assertTrue(server.files.getValue(camp.fileId).acked.containsAll(listOf("t-card", "t-camp", "t-ask")))
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `KJB stopped as a Camp's copy of a friend's card is saved finds that copy as the card's own at the next start (c5, critique 3)`() = runBlocking {
+        // KJB stopped there: the landing's run ends with it, never reported to the next test.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> })
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 76)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)))
+                receiver.phone.afterSave = { throw IllegalStateException("stopped") }
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.KEEP)
+                while (receiver.phone.saves.isEmpty()) delay(10)
+                delay(200)
+                receiver.phone.afterSave = {}
+
+                val again = receiver.files(scope, windowRecords = 8)
+                again.start()
+                val row = again.incoming.value.getValue(camp.fileId)
+                assertEquals(juniper.id, row.friendId)
+                assertNull(row.card)
+                assertEquals(receiver.phone.saves.single(), row.saved)
+                assertTrue("t-camp" in server.files.getValue(camp.fileId).acked)
+                assertEquals(FileStep.DONE, again.receive(camp.fileId))
+                val saved = again.incoming.value.getValue(camp.fileId)
+                assertEquals(FileStage.SAVED, saved.stage)
+                assertEquals("one copy", 1, receiver.phone.saves.size)
+                assertTrue("t-card" in server.files.getValue(camp.fileId).acked)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `KJB stopped while a Camp downloads a friend's card's file puts the card back, its part gone and the Camp's token given back (c5, Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 77)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                // Some of it here, the rest held back: KJB stops there.
+                server.holdGet = { if (server.gets.size == 1) go.await() }
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.KEEP)
+                while ((files.incoming.value[camp.fileId]?.got ?: 0) == 0) delay(10)
+
+                val again = receiver.files(scope, windowRecords = 8)
+                again.start()
+                assertEquals(held, again.incoming.value[camp.fileId])
+                assertNull(again.playable(camp.hash))
+                assertEquals(emptyList<String>(), receiver.dir.list().orEmpty().filter { it.startsWith(camp.fileId) })
+                assertTrue("t-camp" in server.files.getValue(camp.fileId).acked)
+                assertFalse("t-card" in server.files.getValue(camp.fileId).acked)
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp started as the last one ends gets its song though the last one held a friend's card for it (c5, critique 6)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (song, other) = campFiles(server, scope, 71, 72)
+                server.files.getValue(song.fileId).tokens += listOf("t-card", "t-camp", "t-camp2")
+                server.files.getValue(other.fileId).tokens += "t-b"
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(song.fileId, juniper.id, lantern, song.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                files.fetch(song.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[song.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                // Another song lands as the Camp ends: the end waits for it.
+                val landing = CompletableDeferred<Unit>()
+                server.beforeAck = {
+                    if (!landing.isCompleted) {
+                        landing.complete(Unit)
+                        delay(500)
+                    }
+                }
+                files.fetch(other.copy(token = "t-b"), CampFetch.TEMPORARY)
+                landing.await()
+                files.ended()
+                val next = song.copy(campId = "n".repeat(22), token = "t-camp2")
+                files.fetch(next, CampFetch.TEMPORARY)
+
+                withTimeoutOrNull(10_000) { while (files.incoming.value[song.fileId]?.let { it.stage == FileStage.SAVED && it.file.campId == next.campId } != true) delay(10) }
+                val row = files.incoming.value.getValue(song.fileId)
+                assertEquals(FileStage.SAVED, row.stage)
+                assertEquals(next.campId, row.file.campId)
+                assertEquals(held, row.card)
+                assertNotNull(files.playable(song.hash))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a friend's card whose file ended while a Camp held it comes back expired (c5, critique 7)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                var now = 1_000L
+                val server = FakeFiles { now }
+                val (camp) = campFiles(server, scope, 78)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp")
+                val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[camp.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                now = camp.expiresAt + 1
+                files.ended()
+                while (files.incoming.value[camp.fileId]?.friendId != juniper.id) delay(10)
+                assertEquals(held.copy(stage = FileStage.EXPIRED), files.incoming.value[camp.fileId])
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Save on the Camp's copy of a friend's card keeps it as that card's own, landed or still coming (c5, critique 2)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        val hold = java.util.concurrent.atomic.AtomicBoolean(false)
+        val entered = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (landed, coming) = campFiles(server, scope, 73, 74)
+                listOf(landed, coming).forEach { server.files.getValue(it.fileId).tokens += listOf("t-other", "t-card", "t-camp") }
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(landed, coming).map { IncomingFile(it.fileId, juniper.id, lantern, it.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900) })
+                files.fetch(landed.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[landed.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                assertEquals(KeepAnswer.SAVED, files.keep(landed.fileId))
+                val kept = files.incoming.value.getValue(landed.fileId)
+                assertEquals(juniper.id, kept.friendId)
+                assertNull(kept.card)
+                assertFalse(kept.temporary)
+                assertEquals(listOf(kept.saved), receiver.phone.saves)
+                assertTrue("t-card" in server.files.getValue(landed.fileId).acked)
+
+                // Still coming: Save makes it land kept, as theirs.
+                server.holdGet = {
+                    if (hold.get()) {
+                        entered.complete(Unit)
+                        go.await()
+                    }
+                }
+                hold.set(true)
+                files.fetch(coming.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                entered.await()
+                assertEquals(KeepAnswer.SAVED, files.keep(coming.fileId))
+                go.complete(Unit)
+                while (files.incoming.value[coming.fileId]?.stage != FileStage.SAVED) delay(10)
+                val came = files.incoming.value.getValue(coming.fileId)
+                assertEquals(juniper.id, came.friendId)
+                assertNull(came.card)
+                assertFalse(came.temporary)
+                assertEquals(2, receiver.phone.saves.size)
+                assertTrue(server.files.getValue(coming.fileId).acked.containsAll(listOf("t-card", "t-camp")))
+
+                files.ended()
+                delay(300)
+                assertEquals(kept, files.incoming.value[landed.fileId])
+                assertEquals(came, files.incoming.value[coming.fileId])
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `Get a copy asked before a Camp takes that card's file is answered as a newer ask when their file comes (c5, critique 5)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                var now = 1_000L
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 79)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-card", "t-camp", "t-ask")
+                val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+                val files = receiver.files(scope, windowRecords = 8)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)))
+                now = 1_500
+                assertTrue(files.getCopy(juniper.id, lantern))
+                now = 2_000
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[camp.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                now = 3_000
+                files.received(juniper, Message.Share("m-ask", 3_000, Card(CardKind.SONG, listOf(lantern), file = camp.copy(campId = null, token = "t-ask"))))
+                while (files.incoming.value[camp.fileId]?.temporary != false) delay(10)
+                val row = files.incoming.value.getValue(camp.fileId)
+                assertEquals(FileStage.SAVED, row.stage)
+                assertEquals(juniper.id, row.friendId)
+                assertEquals(listOf(row.saved), receiver.phone.saves)
+                assertTrue("t-ask" in server.files.getValue(camp.fileId).acked)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp's copy granted with the very token of the friend's card it holds never gives that token back, however many runs land it (c5, critique 1)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (camp) = campFiles(server, scope, 80)
+                server.files.getValue(camp.fileId).tokens += listOf("t-other", "t-same")
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope, windowRecords = 8)
+                val held = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-same"), FileStage.HELD, at = 900)
+                files.putIncoming(listOf(held))
+                files.fetch(camp.copy(token = "t-same"), CampFetch.TEMPORARY)
+                while (files.incoming.value[camp.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                assertNull(files.incoming.value.getValue(camp.fileId).file.token)
+                // The queued job's run, after the fetch's own.
+                assertEquals(FileStep.DONE, files.receive(camp.fileId))
+                assertFalse("t-same" in server.files.getValue(camp.fileId).acked)
+                files.ended()
+                while (files.incoming.value[camp.fileId] != held) delay(10)
+                assertFalse("t-same" in server.files.getValue(camp.fileId).acked)
+            }
         } finally {
             scope.cancel()
         }
@@ -3229,6 +3999,63 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song sent from the library to a friend whose ask for it waits gives them a new token, as Send on their ask (Grok review)`() = runTest(timeout = 30.seconds) {
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(kit, robbet, rook))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(89).nextBytes(200_000))
+        sender.phone.library += song
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id)))
+        val fileId = server.files.keys.single()
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        fun last(friend: Friend) = sender.friends.cards.last { it.first == friend.id }.second.file!!
+        val first = listOf(kit, robbet).associate { it.id to last(it).token }
+        // Their Get <name>'s copy waits on the Huddle page; the owner sends the song from the library instead.
+        sender.phone.askFirst = true
+        // Their card names it otherwise (a remaster): the card that answers it names it so, or their phone does not take it (Grok review).
+        // Of two of their asks it matches, the newest is answered; the other waits.
+        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        files.received(kit, Message.CampSignal("w0", 1_000, null, CampSignalType.WANT, song = lantern))
+        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+        // One listed here below 4.2 asked too: its ask says it reads files (Opus).
+        files.received(rook, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertEquals(listOf(kit.id, kit.id, rook.id), files.asks.value.map { it.friendId })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id, robbet.id, rook.id), note = "Here"))
+        assertEquals(remaster, sender.friends.cards.last { it.first == kit.id }.second.songs.single())
+        assertEquals(fileId, last(rook).fileId)
+        assertEquals(fileId, last(kit).fileId)
+        assertFalse(last(kit).token == first.getValue(kit.id))
+        assertTrue(last(kit).token in server.files.getValue(fileId).tokens)
+        assertEquals(first.getValue(robbet.id), last(robbet).token)
+        // Answered, the ask goes; their other one goes with the next send, and a send after keeps that new token (Grok review).
+        assertEquals(listOf(kit.id to lantern), files.asks.value.map { it.friendId to it.song })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Again"))
+        assertEquals(lantern, sender.friends.cards.last { it.first == kit.id }.second.songs.single())
+        assertEquals(emptyList<ResendAsk>(), files.asks.value)
+        val asked = last(kit).token
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Once more"))
+        assertEquals(asked, last(kit).token)
+    }
+
+    @Test
+    fun `a song no KJB plays sent from the library to a friend whose ask waits names the song as their ask does (Grok review)`() = runTest(timeout = 30.seconds) {
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val sender = Side("sender", FakeFiles { 1_000L }, listOf(kit))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(90).nextBytes(100_000), at = "Paper Lantern.wma")
+        sender.phone.library += song
+        sender.phone.askFirst = true
+        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+        assertEquals(listOf(kit.id), files.asks.value.map { it.friendId })
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id)))
+        val card = sender.friends.cards.single().second
+        assertNull(card.file)
+        assertEquals(remaster, card.songs.single())
+    }
+
+    @Test
     fun `a song sent again to 5 or 9 friends is granted to them all on its file, never uploaded again (c5)`() = runTest(timeout = 30.seconds) {
         for (count in listOf(5, 9)) {
             val group = (1..count).map { friend("f-$count-$it", "Friend $it", level = if (it % 2 == 0) Messages.LYRICS_LEVEL else Messages.CAMP_LEVEL) }
@@ -3474,7 +4301,7 @@ class SongFilesTest {
         val dir = File(root, "received")
         val friends = FakeFriends(friends)
 
-        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000) = SongFiles(
+        fun files(scope: CoroutineScope, windowRecords: Int = 64, io: CoroutineDispatcher = Dispatchers.IO, askMs: Long = 60_000, lookMs: Long = 2_000) = SongFiles(
             this.friends,
             server,
             server,
@@ -3491,6 +4318,7 @@ class SongFilesTest {
             windowRecords = windowRecords,
             io = io,
             askMs = askMs,
+            lookMs = lookMs,
         )
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
@@ -3681,6 +4509,9 @@ class SongFilesTest {
         /** Heard before each range's GET, with the GETs so far in [gets]. */
         var beforeGet: () -> Unit = {}
 
+        /** Heard before each range's GET outside the server's lock: one held back while the other calls go on. */
+        var holdGet: suspend () -> Unit = {}
+
         fun expire() {
             synchronized(this) {
                 files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
@@ -3774,6 +4605,7 @@ class SongFilesTest {
         }
 
         override suspend fun get(url: String, from: Long, to: Long): Got? {
+            holdGet()
             synchronized(this) {
                 if (getsLeft-- <= 0) return null
                 beforeGet()

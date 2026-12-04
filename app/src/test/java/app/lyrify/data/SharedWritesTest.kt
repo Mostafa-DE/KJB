@@ -4,6 +4,7 @@ import android.database.Cursor
 import android.provider.MediaStore
 import app.lyrify.BuildConfig
 import app.lyrify.ai.ArrayMix
+import app.lyrify.data.PathLocks
 import app.lyrify.dupes.LibraryRead
 import app.lyrify.dupes.MediaStoreLibrary
 import app.lyrify.lyrics.Created
@@ -14,6 +15,7 @@ import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.MemoryLedger
 import app.lyrify.lyrics.Removal
 import app.lyrify.lyrics.SidecarFile
+import app.lyrify.tags.HeldPaths
 import app.lyrify.tones.FakeEncoder
 import app.lyrify.tones.FakeMedia
 import app.lyrify.tones.MemoryToneList
@@ -320,6 +322,8 @@ class SharedWritesTest {
             clock = { NOW },
             log = {},
             io = Dispatchers.Unconfined,
+            held = HeldPaths(),
+            locks = PathLocks(),
         )
         val request = ToneRequest("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3", "Paper Lantern", ToneWindow(0, 500), 0, 0, ToneKind.RINGTONE)
         val tone = SavedTone(41, "Paper Lantern (KJB)", ToneKind.RINGTONE, request.songPath, 0, 500, fileName = "Paper Lantern (KJB).m4a", size = 48_000)
@@ -347,6 +351,8 @@ class SharedWritesTest {
             clock = { NOW },
             log = {},
             io = Dispatchers.Unconfined,
+            held = HeldPaths(),
+            locks = PathLocks(),
         )
         val fileName = "../Music/KJB test/Paper Lantern (KJB).m4a"
         val tone = SavedTone(41, "Paper Lantern (KJB)", ToneKind.RINGTONE, inTestFolder[0], 0, 500, fileName = fileName, size = 48_000)
@@ -468,6 +474,8 @@ class SharedWritesTest {
             "tones/ToneAudio.kt",
             // A copy of an unreadable tones list, in the app's files.
             "tones/ToneList.kt",
+            // Edit tags: a chosen cover's draft in the cache, so it outlives the process.
+            "ui/EditTagsScreen.kt",
             // KJB's own update: its APK downloaded into the cache, and the check's times in the app's preferences.
             "update/Updates.kt",
         )

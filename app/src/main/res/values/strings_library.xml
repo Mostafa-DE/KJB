@@ -135,6 +135,12 @@
     </plurals>
     <string name="lib_find_in_list">Search in this list</string>
     <string name="lib_playlist_empty">Use Add to on any song.</string>
+    <!-- A playlist whose songs are all hidden or not on the phone; the count is its entries. -->
+    <string name="lib_playlist_none_shown_title">No songs to show</string>
+    <plurals name="lib_playlist_none_shown">
+        <item quantity="one">Its %d song is hidden or not on this phone.</item>
+        <item quantity="other">Its %d songs are hidden or not on this phone.</item>
+    </plurals>
     <string name="lib_gone_title">Not on your phone</string>
     <string name="lib_gone">It was moved, renamed or deleted.</string>
     <string name="lib_skip_sentence">Songs in a skipped folder stay on your phone but leave your library.</string>

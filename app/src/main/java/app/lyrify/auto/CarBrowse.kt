@@ -179,17 +179,22 @@ class CarBrowse(
         return LibraryResult.ofVoid()
     }
 
-    /** A search typed or said in the car: the songs found, kept for [browser]'s app; then it hears how many, and asks for them. */
+    /**
+     * A search typed or said in the car: the songs found, kept for [browser]'s app; then it hears how many, and asks for
+     * them. A search that fails, or a library the phone never let KJB read, tells it so, and that there are none.
+     */
     fun search(browser: MediaSession.ControllerInfo, query: String, params: LibraryParams?): ListenableFuture<LibraryResult<Void>> {
         scope.launch {
             val songs = try {
-                find(query, data(browser).library).also { searches.put(browser.packageName, it) }.songs.size
+                val data = data(browser)
+                if (LibraryGraph.repository(context).state.value == LibraryState.Unreadable) null else find(query, data.library).also { searches.put(browser.packageName, it) }.songs.size
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(LOG_TAG, "car search failed: ${e.javaClass.simpleName}")
-                0
+                null
             }
-            session.notifySearchResultChanged(browser, query, songs, params)
+            if (songs == null) session.sendError(browser, SessionError(SessionError.ERROR_UNKNOWN, context.getString(R.string.auto_search_failed)))
+            session.notifySearchResultChanged(browser, query, songs ?: 0, params)
         }
         return Futures.immediateFuture(LibraryResult.ofVoid(params))
     }

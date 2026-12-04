@@ -320,6 +320,9 @@ class LiveEq(private val store: EqProfilesStore, private val scope: CoroutineSco
     val profiles: StateFlow<EqProfiles?> = _profiles.asStateFlow()
     private val _output = MutableStateFlow(OutputKey.SPEAKER)
     val output: StateFlow<OutputKey> = _output.asStateFlow()
+
+    /** True while OutputRoutesPart's watch follows [output] ([followOutputs]); the equalizer screen then leaves it to the watch. */
+    var following: Boolean = false
     private val _sound = MutableStateFlow(EqSound())
 
     /** What every chain plays now; its value is read once per buffer on the playback threads. */

@@ -1,4 +1,4 @@
-import { isIPv6 } from "node:net"
+import { isIPv4, isIPv6 } from "node:net"
 import { z } from "zod"
 import { LIMITS } from "@/lib/limits"
 
@@ -99,8 +99,8 @@ export function enforceRates(windows: Array<{ key: string; rule: { limit: number
   const now = Date.now()
   for (const { key, rule, cost } of windows) {
     const window = (rule.windowMs >= DAY_MS ? dayWindows : rateWindows).get(key)
-    // The one over throws with its own Retry-After.
-    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)
+    // The one over throws with its own Retry-After; one that ended since `now` counts nothing here.
+    if ((window && window.endsAt > now ? window.used : 0) + cost > rule.limit) enforceRate(key, rule, cost)()
   }
   const counted = windows.map(({ key, rule, cost }) => enforceRate(key, rule, cost))
   return () => counted.forEach((giveBack) => giveBack())
@@ -115,10 +115,18 @@ export function clientIp(request: Request) {
   return clientIpFrom(request.headers.get("x-real-ip") ?? undefined)
 }
 
+let unknownLogged = false
+
 /** `clientIp` from the raw X-Real-IP value, as a socket's upgrade request carries it. */
 export function clientIpFrom(realIp: string | undefined) {
   const ip = realIp?.trim().toLowerCase() || "unknown"
-  if (!isIPv6(ip)) return ip
+  if (isIPv4(ip)) return ip
+  if (!isIPv6(ip)) {
+    // Never from Railway's edge: such calls share one key, so the owner learns of it once (README.md, after a deploy).
+    if (!unknownLogged) console.warn("huddle: a call had no X-Real-IP address; all such calls share one rate key")
+    unknownLogged = true
+    return "unknown"
+  }
 
   // Eight 16-bit groups: a dotted IPv4 tail becomes the last two, and `::` the zeros it stands for.
   const dotted = ip.match(/^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1)

@@ -63,6 +63,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -186,6 +187,19 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         compose.waitUntil(5_000) { rows().size == 2 }
         assertEquals(listOf("Kit made-up song 2", "Kit made-up song 4"), rows())
+    }
+
+    /** Owner-approved words (2026-12-04): a playlist whose songs are all hidden or gone said "No songs yet". */
+    @Test(timeout = 60_000)
+    fun aPlaylistWhoseSongsAreAllHiddenOrGoneSaysSoWithItsCount() {
+        val library = Library.of(songs, Settings())
+        val gone = (1..3).map { SongRef("/storage/emulated/0/Music/KJB test/Gone/Kit gone song $it.mp3") }
+        val playlists = PlaylistsState(playlists = listOf(Playlist("p-gone", "Made-up road trip", gone, createdAt = 1)))
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), playlists, ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { PlaylistPage(ui, library, "p-gone") } }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("No songs to show").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, compose.onAllNodesWithText("Its 3 songs are hidden or not on this phone.").fetchSemanticsNodes().size)
     }
 
     @Test

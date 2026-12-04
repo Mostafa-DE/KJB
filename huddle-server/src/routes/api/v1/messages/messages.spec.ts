@@ -300,9 +300,9 @@ describe("POST /api/v1/messages/send", () => {
     expect(() => enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, Math.ceil(heavyDay))).not.toThrow()
   })
 
-  it("allows 10 MiB of cards and profiles a day from one address, whatever mailboxes they go to", async () => {
+  it("allows 9 MiB of cards and profiles a day from one address, whatever mailboxes they go to", async () => {
     const ip = randomIp()
-    const cardsInBudget = (10 * MIB) / LIMITS.dataBytes.card
+    const cardsInBudget = (9 * MIB) / LIMITS.dataBytes.card
     for (let i = 0; i < cardsInBudget; i++) await send(randomId(), "card", sealed(LIMITS.dataBytes.card), ip)
 
     const card = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(1) }, { ip })
@@ -318,12 +318,12 @@ describe("POST /api/v1/messages/send", () => {
     expect(nextDay.status).toBe(201)
   })
 
-  it("counts no card a full mailbox refused in the address's 10 MiB a day, as the phone tries it again at each sync", async () => {
+  it("counts no card a full mailbox refused in the address's 9 MiB a day, as the phone tries it again at each sync", async () => {
     const ip = randomIp()
     const full = randomId()
     for (let i = 0; i < LIMITS.mailboxBytes / LIMITS.dataBytes.card; i++) await send(full, "card", sealed(LIMITS.dataBytes.card))
     const answers = []
-    for (let i = 0; i <= (10 * MIB) / LIMITS.dataBytes.card; i++) {
+    for (let i = 0; i <= (9 * MIB) / LIMITS.dataBytes.card; i++) {
       answers.push((await call(handleSendMessage, { mailbox: full, kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })).status)
     }
 
@@ -331,6 +331,91 @@ describe("POST /api/v1/messages/send", () => {
 
     expect(answers).toEqual(Array(answers.length).fill(409))
     expect(other.status).toBe(201)
+  })
+
+  it("counts no card a full mailbox refused in the mailbox's sends or the address's data, as the phone tries it again at each sync", async () => {
+    const ip = randomIp()
+    const full = randomId()
+    for (let i = 0; i < LIMITS.mailboxBytes / LIMITS.dataBytes.card; i++) await send(full, "card", sealed(LIMITS.dataBytes.card))
+    // All but one card's and one play's worth of the address's hour and day spent already.
+    const left = LIMITS.dataBytes.card + LIMITS.dataBytes.play
+    enforceRate(`bytes:${ip}`, LIMITS.rate.ipBytes, LIMITS.rate.ipBytes.limit - left)
+    enforceRate(`bytes-day:${ip}`, LIMITS.rate.ipBytesDay, LIMITS.rate.ipBytesDay.limit - left)
+    const answers = []
+    for (let i = 0; i < LIMITS.rate.mailboxSends.limit; i++) {
+      answers.push((await call(handleSendMessage, { mailbox: full, kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })).status)
+    }
+
+    const play = await call(handleSendMessage, { mailbox: full, kind: "play", data: sealed(LIMITS.dataBytes.play) }, { ip })
+    const other = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(LIMITS.dataBytes.card) }, { ip })
+
+    expect(answers).toEqual(Array(answers.length).fill(409))
+    expect(play.status).toBe(201)
+    expect(other.status).toBe(201)
+  })
+
+  it("allows 26 MiB of plays and apart 16 MiB of Camp signals a day from one address, whatever mailboxes they go to, so two addresses cannot fill the store", async () => {
+    const ip = randomIp()
+    // All but one play's and one signal's worth of each day spent already.
+    enforceRate(`play-bytes:${ip}`, LIMITS.rate.ipPlayBytes, LIMITS.rate.ipPlayBytes.limit - LIMITS.dataBytes.play)
+    enforceRate(`signal-bytes:${ip}`, LIMITS.rate.ipSignalBytes, LIMITS.rate.ipSignalBytes.limit - LIMITS.dataBytes.signal)
+    await send(randomId(), "play", sealed(LIMITS.dataBytes.play), ip)
+    await send(randomId(), "signal", sealed(LIMITS.dataBytes.signal), ip)
+
+    const play = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) }, { ip })
+    const signal = await call(handleSendMessage, { mailbox: randomId(), kind: "signal", data: sealed(20) }, { ip })
+    const card = await call(handleSendMessage, { mailbox: randomId(), kind: "card", data: sealed(20) }, { ip })
+    const now = await call(handleSendMessage, { mailbox: randomId(), kind: "now", data: sealed(20) }, { ip })
+    advanceClock(DAY_MS)
+    const nextDay = await call(handleSendMessage, { mailbox: randomId(), kind: "play", data: sealed(20) }, { ip })
+    // Stored as base64url (4/3): cards and profiles 30 days, so 31 days' windows; plays and signals two.
+    const caps = LIMITS.rate
+    const twoAddressesHold = 2 * (31 * caps.ipCardBytes.limit + 2 * caps.ipPlayBytes.limit + 2 * caps.ipSignalBytes.limit) * (4 / 3)
+
+    expect([caps.ipCardBytes.limit, caps.ipPlayBytes.limit, caps.ipSignalBytes.limit]).toEqual([9 * MIB, 26 * MIB, 16 * MIB])
+    expect(play).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(Number(play.headers.get("Retry-After"))).toBeGreaterThan(DAY_MS / 1000 - HOUR_MS / 1000)
+    expect(signal).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+    expect(card.status).toBe(201)
+    expect(now.status).toBe(201)
+    expect(nextDay.status).toBe(201)
+    expect(twoAddressesHold).toBeLessThan(LIMITS.storeMbDefault * MIB)
+  })
+
+  it("counts each card, play and signal at least 1 KiB on its address's day, so one-byte ones cannot fill the database", async () => {
+    const ip = randomIp()
+    enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, LIMITS.rate.ipCardBytes.limit - LIMITS.storedMinBytes)
+    enforceRate(`play-bytes:${ip}`, LIMITS.rate.ipPlayBytes, LIMITS.rate.ipPlayBytes.limit - LIMITS.storedMinBytes)
+    enforceRate(`signal-bytes:${ip}`, LIMITS.rate.ipSignalBytes, LIMITS.rate.ipSignalBytes.limit - LIMITS.storedMinBytes)
+    const answers = []
+    for (const kind of ["card", "play", "signal"] as const) {
+      for (let i = 0; i < 2; i++) answers.push((await call(handleSendMessage, { mailbox: randomId(), kind, data: "aa" }, { ip })).status)
+    }
+
+    expect(LIMITS.storedMinBytes).toBe(KIB)
+    expect(answers).toEqual([201, 429, 201, 429, 201, 429])
+  })
+
+  it("takes a heavy day of plays and an 8-hour Camp's signals from 10 phones on one address, each with 30 % to spare", () => {
+    // 8 hours of music, a song every 2.5 minutes, each play (1 KiB padded, 1,053 bytes sealed) to 9 friends; and an 8-hour
+    // Camp of 160 songs: the host's 5 signals a song to each of 9 members, and each member's 2 a song, a tenth of them an
+    // ADD of several songs (4 KiB, 4,029 sealed). Every one is over the 1 KiB a stored message counts at least.
+    const plays = 10 * 192 * 9 * 1_053
+    const signals = 160 * 9 * 5 * 1_053 + 9 * 160 * 2 * (0.9 * 1_053 + 0.1 * 4_029)
+
+    expect(plays).toBeLessThan(0.7 * LIMITS.rate.ipPlayBytes.limit)
+    expect(signals).toBeLessThan(0.7 * LIMITS.rate.ipSignalBytes.limit)
+  })
+
+  it("keeps 256 MiB for nows and Camp states: more than one address can send them, and a hundred times every friend's", () => {
+    // One address's most: a fixed hour window's edge, stored as base64url (4/3). Every friend: 10 phones, each with 9
+    // friends' mailboxes, each holding one now and one Camp state at most.
+    const oneAddress = 2 * LIMITS.rate.ipBytes.limit * (4 / 3)
+    const everyFriend = 10 * 9 * (LIMITS.dataBytes.now + LIMITS.dataBytes.camp) * (4 / 3)
+
+    expect(LIMITS.briefStoreMb * MIB).toBe(256 * MIB)
+    expect(oneAddress).toBeLessThan(LIMITS.briefStoreMb * MIB)
+    expect(100 * everyFriend).toBeLessThan(LIMITS.briefStoreMb * MIB)
   })
 
   it("allows 64 MiB of data an hour from one address", async () => {

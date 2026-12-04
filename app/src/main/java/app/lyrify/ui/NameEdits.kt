@@ -137,9 +137,9 @@ private fun RenameArtist(library: Library, name: String, onDone: () -> Unit) {
             asking = false
             onDone()
             val label = resources.getString(R.string.edit_label_rename, name, chosen)
-            startWrite(context, toasts, resources, plans, EditKind.ARTIST, label, resources.getString(R.string.edit_renamed)) { result ->
+            startWrite(context, { toasts }, resources, plans, EditKind.ARTIST, label, resources.getString(R.string.edit_renamed)) { result ->
                 // Only once a song has the new name: a failed rename never opens another artist who already had it.
-                if (result.wroteAny() && awaitLibrary(context) { it.artist(chosen) != null }) nav.replaceTop(Page.Artist(name), Page.Artist(chosen))
+                if (result?.wroteAny() == true && awaitLibrary(context) { it.artist(chosen) != null }) nav.replaceTop(Page.Artist(name), Page.Artist(chosen))
             }
         }
     }
@@ -274,9 +274,9 @@ private fun MergeSheet(kind: NameKind, first: String, second: String?, library: 
             asking = false
             onDone()
             val label = resources.getString(R.string.edit_label_merge, a.name, b.name)
-            startWrite(context, toasts, resources, plans, EditKind.MERGE, label, resources.getString(R.string.edit_merged, keepName)) { result ->
+            startWrite(context, { toasts }, resources, plans, EditKind.MERGE, label, resources.getString(R.string.edit_merged, keepName)) { result ->
                 // Merged from an artist's page: the page follows to the name kept, once a song has it.
-                if (kind == NameKind.ARTIST && keepName != a.name && result.wroteAny() && awaitLibrary(context) { it.artist(keepName) != null }) {
+                if (kind == NameKind.ARTIST && keepName != a.name && result?.wroteAny() == true && awaitLibrary(context) { it.artist(keepName) != null }) {
                     nav.replaceTop(Page.Artist(a.name), Page.Artist(keepName))
                 }
             }

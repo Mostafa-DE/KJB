@@ -2,20 +2,32 @@ package app.lyrify.tones
 
 import app.lyrify.ai.ArrayMix
 import app.lyrify.ai.MixSource
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrites
+import app.lyrify.tags.HeldPaths
+import app.lyrify.ui.SaveRunner
+import app.lyrify.ui.SaveState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import java.io.File
 import java.io.FileNotFoundException
 
 class ToneFilesTest {
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
+
     // Names: made-up song titles only
 
     @Test
@@ -82,6 +94,9 @@ class ToneFilesTest {
         val logs: MutableList<String> = mutableListOf(),
         openSong: ((File) -> MixSource)? = null,
     ) {
+        /** The songs KJB holds open, as the tag writer sees them, and the tag writer's own lock. */
+        val held = HeldPaths()
+        val locks = PathLocks()
         val files = ToneFiles(
             media = media,
             writes = SharedWrites.ANYWHERE,
@@ -91,6 +106,8 @@ class ToneFilesTest {
             clock = { 5_000 },
             log = { logs += it },
             io = Dispatchers.Unconfined,
+            held = held,
+            locks = locks,
         )
     }
 
@@ -196,6 +213,103 @@ class ToneFilesTest {
         assertEquals("close", s.encoder.calls.last())
         assertTrue(s.list.current.tones.isEmpty())
         assertTrue(s.source.closed)
+    }
+
+    // Cancel at the last instant: the point of no return
+
+    @Test
+    fun `the save asks to keep its tone once, written whole and not yet published`() = runBlocking {
+        val s = Setup()
+        val seen = mutableListOf<List<String>>()
+        val result = s.files.save(request, commit = { seen += s.media.calls.toList(); true }) {}
+
+        assertTrue(result is SaveResult.Saved)
+        assertEquals(listOf(listOf("insert", "row 41", "write 41")), seen)
+        assertTrue(s.encoder.calls.contains("finish"))
+    }
+
+    @Test
+    fun `a save told Cancel came first removes its half-made tone and lists nothing`() = runBlocking {
+        val s = Setup()
+        val job = launch(Dispatchers.Unconfined) { s.files.save(request, commit = { false }) {} }
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(listOf("insert", "row 41", "write 41", "row 41", "delete 41"), s.media.calls)
+        assertTrue(s.media.updated.isEmpty())
+        assertTrue(s.list.current.tones.isEmpty())
+    }
+
+    @Test
+    fun `Cancel pressed as the tone is published keeps it listed, and the editor says Saved`() = runBlocking {
+        val s = Setup()
+        val saver = SaveRunner<SaveResult>(CoroutineScope(Dispatchers.Unconfined))
+        val go = CompletableDeferred<Unit>()
+        var cancelled: Boolean? = null
+        s.media.beforeEdit = { cancelled = saver.cancel() }
+        saver.start { progress ->
+            go.await()
+            s.files.save(request, this::commit, progress)
+        }
+        go.complete(Unit)
+
+        assertEquals(false, cancelled)
+        val saved = (saver.state.value as SaveState.Finished).result as SaveResult.Saved
+        assertEquals(listOf(41L), s.list.current.tones.keys.toList())
+        assertEquals(41L, saved.tone.id)
+        assertFalse(s.media.calls.contains("delete 41"))
+    }
+
+    // A song the tag writer may be changing
+
+    @Test
+    fun `while a tone is made from its song the tag writer finds the song in use, and it is let go after`() = runBlocking {
+        val s = Setup()
+        val heldWhileEncoding = mutableListOf<Boolean>()
+        s.encoder.onEncode = { heldWhileEncoding += song in s.held }
+        assertTrue(s.files.save(request) {} is SaveResult.Saved)
+
+        assertTrue(heldWhileEncoding.isNotEmpty())
+        assertTrue(heldWhileEncoding.all { it })
+        assertFalse(song in s.held)
+    }
+
+    @Test
+    fun `a lyrics lookup on the song does not hold a tone save back`() = runBlocking {
+        val s = Setup()
+        val lookup = CompletableDeferred<Unit>()
+        val looking = launch(Dispatchers.Unconfined) { s.locks.exclusive(song) { lookup.await() } }
+        val result = withTimeout(10_000) { s.files.save(request) {} }
+
+        assertTrue(result is SaveResult.Saved)
+        assertTrue(looking.isActive)
+        lookup.complete(Unit)
+        looking.join()
+    }
+
+    @Test
+    fun `a tone save waits for a tag write under way on its song before it reads it`() = runBlocking {
+        val s = Setup()
+        assertTrue(s.locks.tryHold(song))
+        val job = launch(Dispatchers.Unconfined) { s.files.save(request) {} }
+
+        assertEquals(emptyList<File>(), s.opened)
+        assertEquals(emptyList<String>(), s.media.calls)
+        s.locks.release(song)
+        job.join()
+        assertEquals(listOf(File(song)), s.opened)
+        assertEquals(listOf(41L), s.list.current.tones.keys.toList())
+        assertFalse(song in s.held)
+    }
+
+    @Test
+    fun `a song whose tag write was never settled makes no tone, and is not left held`() = runBlocking {
+        val s = Setup()
+        s.locks.pin(song)
+        assertEquals(SaveResult.Failed(SaveFailure.SONG_UNREADABLE), s.files.save(request) {})
+        assertEquals(emptyList<File>(), s.opened)
+        assertEquals(emptyList<String>(), s.media.calls)
+        assertFalse(song in s.held)
     }
 
     @Test

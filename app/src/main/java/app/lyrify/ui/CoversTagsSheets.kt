@@ -87,6 +87,7 @@ internal fun ReviewSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val toasts = LocalToasts.current
     val album = waiting.album
     val candidates = waiting.candidates
     // The best candidate is picked when the sheet opens; after that only the user picks (ReviewChoice).
@@ -131,7 +132,7 @@ internal fun ReviewSheet(
         if (!access) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.tags_no_access), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                LyrifyButton(stringResource(R.string.tags_turn_on), onClick = { context.startFirst(notificationAccessIntents(context)) }, kind = ButtonKind.SECONDARY, compact = true)
+                LyrifyButton(stringResource(R.string.tags_turn_on), onClick = { context.startFirst(notificationAccessIntents(context), toasts) }, kind = ButtonKind.SECONDARY, compact = true)
             }
         }
         if (candidates.isEmpty()) {

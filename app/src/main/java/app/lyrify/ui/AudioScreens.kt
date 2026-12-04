@@ -129,6 +129,7 @@ import app.lyrify.audio.EqProfile
 import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqSound
 import app.lyrify.audio.LiveEq
+import app.lyrify.audio.OutputCause
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.audio.PresetChoice
@@ -157,8 +158,8 @@ fun EqualizerView() {
     val live = remember(context) { LiveEq.of(context.applicationContext) }
     val profiles by live.profiles.collectAsStateWithLifecycle()
     val output by live.output.collectAsStateWithLifecycle()
-    // The output playing now, also when the player is not running to follow it.
-    LaunchedEffect(live) { live.switchTo(readOutput(context.getSystemService(AudioManager::class.java))) }
+    // The output playing now when the player is not running to follow it (nothing of KJB's plays then).
+    LaunchedEffect(live) { readOutput(context.getSystemService(AudioManager::class.java), OutputCause.SCREEN, playing = false, following = live.following)?.let(live::switchTo) }
     EqualizerScreen(
         state = profiles?.let { eqScreenState(it, output) },
         onAction = { action -> live.change { all, at -> all.after(at, action) } },
