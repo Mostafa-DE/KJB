@@ -1437,7 +1437,8 @@ class SongFilesTest {
                     val before = when (row) {
                         Before.NONE -> null
                         Before.FRIEND_WAITING -> friend(FileStage.WAITING)
-                        Before.FRIEND_SAVED, Before.FRIEND_SAVED_GONE -> friend(FileStage.SAVED).copy(file = friendFile.copy(token = null, key = null), saved = saved.path.also { saved.writeText("audio") })
+                        // A saved one whose ack never went keeps its token: the Camp's, too, in the same-token cases (Grok r11).
+                        Before.FRIEND_SAVED, Before.FRIEND_SAVED_GONE -> friend(FileStage.SAVED).copy(file = friendFile.copy(token = friendFile.token.takeIf { same && row == Before.FRIEND_SAVED_GONE }, key = null), saved = saved.path.also { saved.writeText("audio") })
                         Before.FRIEND_OTHER_COPY -> friend(FileStage.OTHER_COPY)
                         Before.FRIEND_HELD -> friend(FileStage.HELD)
                         Before.FRIEND_FAILED -> friend(FileStage.FAILED)
@@ -2139,6 +2140,51 @@ class SongFilesTest {
                 assertEquals(CampSignalType.RESEND, (asked.third as Message.CampSignal).type)
             }
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a second Camp end while the first waits never puts a card back over the next Camp's copy (c5 r11, Grok review)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val gos = ArrayList<CompletableDeferred<Unit>>()
+        try {
+            withTimeout(60_000) {
+                repeat(10) { round ->
+                    val go = CompletableDeferred<Unit>().also { gos += it }
+                    val server = FakeFiles { 1_000L }
+                    val (song, other) = campFiles(server, scope, 90 + 2 * round, 91 + 2 * round)
+                    server.files.getValue(song.fileId).tokens += listOf("t-card", "t-camp", "t-camp2")
+                    server.files.getValue(other.fileId).tokens += "t-b"
+                    val receiver = Side("receiver-$round", server, listOf(juniper))
+                    val files = receiver.files(scope, windowRecords = 8)
+                    val held = IncomingFile(song.fileId, juniper.id, lantern, song.copy(campId = null, token = "t-card"), FileStage.HELD, at = 900)
+                    files.putIncoming(listOf(held))
+                    files.fetch(song.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                    while (files.incoming.value[song.fileId]?.let { it.stage == FileStage.SAVED && it.temporary } != true) delay(10)
+                    val landing = CompletableDeferred<Unit>()
+                    server.beforeAck = {
+                        landing.complete(Unit)
+                        go.await()
+                    }
+                    files.fetch(other.copy(token = "t-b"), CampFetch.TEMPORARY)
+                    landing.await()
+                    // This phone left, then the Camp's end came too.
+                    files.ended()
+                    files.ended()
+                    val next = song.copy(campId = "n".repeat(22), token = "t-camp2")
+                    files.fetch(next, CampFetch.TEMPORARY)
+                    go.complete(Unit)
+                    withTimeoutOrNull(5_000) { while (files.incoming.value[song.fileId]?.let { it.stage == FileStage.SAVED && it.file.campId == next.campId } != true) delay(10) }
+                    // Both ends done by now: the next Camp's copy stays, its card held.
+                    delay(200)
+                    val row = files.incoming.value[song.fileId]
+                    assertEquals("round $round", next.campId, row?.file?.campId)
+                    assertEquals("round $round", held, row?.card)
+                }
+            }
+        } finally {
+            gos.forEach { it.complete(Unit) }
             scope.cancel()
         }
     }

@@ -1435,8 +1435,8 @@ class SongFiles(
                 return FileStep.FAILED
             }
             // The token stays till its ack went: the next run sends it again. A temporary copy never gives back the token of the
-            // friend's card it holds (c5): that card needs it once the Camp is over.
-            val acked = now.file.token?.takeUnless { temporary && it == now.card?.takeIf { card -> card.stage != FileStage.SAVED }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
+            // friend's card it holds while that card needs it (c5): not saved, or its saved file gone (Grok r11).
+            val acked = now.file.token?.takeUnless { temporary && it == now.card?.takeIf { card -> card.stage != FileStage.SAVED || !stat(card).there }?.file?.token }?.let { server.ackFile(entry.fileId, it) } ?: true
             // Not written: the book stays as the disk has it, under way with its token, and the part stays for the next run (fx17);
             // a temporary copy goes back to it (Grok review), as theirs kept for the Camp does.
             // The lyrics go to the pipeline with the song saved; a temporary copy keeps them for Save. Kept, it is the friend's card's
@@ -1917,8 +1917,11 @@ class SongFiles(
         // Not here for the next Camp from now on, though the change below waits for a landing (c5 r11).
         val gone = _incoming.value.values.filter { it.temporary || it.card != null && it.card.stage !in UNDER_WAY }.map { it.fileId }
         going += gone
-        // After any landing or Save under way (Grok review): none is left half done in the folder.
+        // After any landing or Save under way (Grok review), and after the last end (Grok r11): none is left half done in the
+        // folder, nor a card put back over a newer Camp's copy.
+        val last = ending
         ending = scope.launch {
+            last?.join()
             try {
                 landing.withLock {
                     val before = book().incoming
