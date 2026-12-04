@@ -3,6 +3,7 @@ package app.lyrify.player
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -681,8 +682,9 @@ class CampTurns(
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
  * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
- * player, or while it waits at a song's end for the timeline: paused, the player lets its own wake lock go, and a phone
- * asleep would start late (fx3 item 7, Opus P3-4; council round 4, Fable P3-7, fx6 item 4).
+ * player, while it waits at a song's end for the timeline, or while it hosts and its player does not play: paused, the
+ * player lets its own wake lock go, and a phone asleep would start late, or a host miss its members (fx3 item 7, Opus
+ * P3-4; council round 4, Fable P3-7, fx6 item 4; 14.9, 16.3).
  */
 internal class CampHands(
     private val engine: CrossfadeEngine,
@@ -727,8 +729,8 @@ internal class CampHands(
         holding = engine.campHolding,
     )
 
-    /** A turn's [moves] done ([CampMoves], in its order): the player's playWhenReady after them. */
-    fun apply(moves: CampMoves): Boolean {
+    /** A turn's [moves] done ([CampMoves], in its order), this phone [hosting] or not: the player's playWhenReady after them. */
+    fun apply(moves: CampMoves, hosting: Boolean): Boolean {
         val holding = engine.campHolding
         // A start's first sound is no more to be timed once the player moves again.
         if (moves.hold == true || moves.make != null || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
@@ -824,8 +826,9 @@ internal class CampHands(
         camp.filling(step?.filling == true)
         step?.done?.let(camp.files::played)
         following(moves.following)
-        // Awake too while it waits at a song's end for the timeline (council round 4, Fable P3-7, fx6 item 4).
-        awake(engine.campHolding || engine.campWaits)
+        // Awake too while it waits at a song's end for the timeline (council round 4, Fable P3-7, fx6 item 4), and while it
+        // hosts and its player does not play (14.9, 16.3): each turn renews it.
+        awake(engine.campHolding || engine.campWaits || hosting && !engine.isPlaying)
         return engine.playWhenReady
     }
 
@@ -904,8 +907,20 @@ class CampPart : ServicePart, CampPlayer {
         val settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
         val output = LiveEq.of(service).output
         lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 }
-        // Awake while a start holds the player (fx3 item 7): one lock, its time renewed each turn, let go once it plays.
+        // Awake while a start holds the player (fx3 item 7), Wi-Fi too (16.3): one wake lock, its time renewed each turn, let
+        // go once it plays. A Wi-Fi lock that cannot be taken is left out; the wake lock still holds.
         val holdAwake = service.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:camp-start").apply { setReferenceCounted(false) }
+        @Suppress("DEPRECATION")
+        var wifi = runCatching { service.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KJB:camp")?.apply { setReferenceCounted(false) } }.getOrNull()
+        val awake: (Boolean) -> Unit = { on ->
+            if (on) {
+                holdAwake.acquire(HOLD_AWAKE_MS)
+                runCatching { wifi?.acquire() }.onFailure { wifi = null }
+            } else {
+                if (holdAwake.isHeld) holdAwake.release()
+                wifi?.takeIf { it.isHeld }?.release()
+            }
+        }
         val hostMoved = { if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.ownQueue }) scope.launch { camp.changed() } }
         // The player moved by itself or as asked (a song started, it played or stopped, it ended): the follower steps at once.
         val stirred = MutableStateFlow(0L)
@@ -994,7 +1009,7 @@ class CampPart : ServicePart, CampPlayer {
                     _following.value = false
                     return@collectLatest
                 }
-                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, { held -> if (held) holdAwake.acquire(HOLD_AWAKE_MS) else if (holdAwake.isHeld) holdAwake.release() }, { _speed.value = it }) { _following.value = it }
+                val hands = CampHands(engine, core, side, follower, this@launch, { campCrossfadeMs(settings.value.audio.crossfadeSeconds) }, make, awake, { _speed.value = it }) { _following.value = it }
                 val turns = CampTurns(follower, camp.files, ::fillerFor, engine.playWhenReady) { _waiting.value = it }.also { this@CampPart.turns = it }
                 // A move of the host's own player to the Camp's music while its Camp plays (ss1): it waits for its start
                 // ([HostMove]), the music fading out meanwhile, never a sound of it before then. Not the Camp's own jump back,
@@ -1021,7 +1036,7 @@ class CampPart : ServicePart, CampPlayer {
                         // after it, never that much old (council round 4).
                         val startMs = turns.hostMove?.let { camp.startOf(it.number) }
                         val moves = turns.turn(view, camp.serverNow(), lateMs(), hands.now(), startMs)
-                        turns.applied(hands.apply(moves))
+                        turns.applied(hands.apply(moves, view.phase == CampPhase.HOSTING))
                         // The next turn, or at once when the Camp's state changes (a host's state, a member's own control),
                         // a Camp song is found here, or the player moved.
                         withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }

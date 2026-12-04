@@ -20,9 +20,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionCommands
@@ -176,6 +178,9 @@ class PlaybackService : MediaLibraryService() {
     /** The notification posted once more after a burst of updates, so the phone's media card catches up ([NotificationRepost]). */
     private val repost = NotificationRepost(scope) { triggerNotificationUpdate() }
 
+    /** The session's notifications, kept in the foreground while a Camp is live ([CampNotifications]). */
+    private lateinit var notifications: CampNotifications
+
     override fun onCreate() {
         super.onCreate()
         core = PlayerGraph.core(this)
@@ -219,9 +224,11 @@ class PlaybackService : MediaLibraryService() {
             .build()
         session = built
         browse = CarBrowse(this, built, core, settings, scope, ::playing, search = SearchGraph.songs(this))
-        setMediaNotificationProvider(
+        notifications = CampNotifications(
             DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.player_channel).build().apply { setSmallIcon(R.drawable.ic_stat_kjb) },
-        )
+            CampPart.live::value,
+        ) { main.post { triggerNotificationUpdate() } }
+        setMediaNotificationProvider(notifications)
 
         // The queue model, the library and the settings, applied to the engine; the session reads them again. A song
         // starting, Next or Previous only moves the place, where the player is already: nothing to apply or read again.
@@ -295,7 +302,7 @@ class PlaybackService : MediaLibraryService() {
     /** Each update Media3 makes to the media notification; once they stop, [repost] posts it once more. */
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void> {
         repost.posted()
-        return super.onUpdateNotificationAsync(session, startInForegroundRequired)
+        return super.onUpdateNotificationAsync(session, notifications.foreground(startInForegroundRequired))
     }
 
     override fun onDestroy() {
@@ -675,6 +682,34 @@ class NotificationRepost(
                 } finally {
                     posting = false
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The session's notifications, [provider]'s, while a Camp is [live] (design 16.2, 14.9): Media3 posts a cover read late by
+ * itself and judges the foreground anew there, so a host paused past Media3's timeout would leave the foreground. That late
+ * post is dropped and the notification [update]d once per cover instead, the cover cached by then, through
+ * onUpdateNotificationAsync, which stays in the [foreground] while the Camp is live. Outside a Camp it passes through.
+ * Main thread.
+ */
+@OptIn(UnstableApi::class)
+class CampNotifications(private val provider: MediaNotification.Provider, private val live: () -> Boolean, private val update: () -> Unit) : MediaNotification.Provider by provider {
+    /** The cover last updated for: a cover still not cached never updates again and again. */
+    private var updatedFor: Any? = null
+
+    /** Whether a notification update keeps the service in the foreground: as Media3 asks, or while a Camp is live. */
+    fun foreground(required: Boolean): Boolean = required || live()
+
+    override fun createNotification(session: MediaSession, mediaButtonPreferences: ImmutableList<CommandButton>, actionFactory: MediaNotification.ActionFactory, onNotificationChangedCallback: MediaNotification.Provider.Callback): MediaNotification {
+        val cover = session.player.mediaMetadata.let { it.artworkUri ?: it.artworkData?.contentHashCode() }
+        return provider.createNotification(session, mediaButtonPreferences, actionFactory) { notification ->
+            if (!live()) {
+                onNotificationChangedCallback.onNotificationChanged(notification)
+            } else if (cover != updatedFor) {
+                updatedFor = cover
+                update()
             }
         }
     }

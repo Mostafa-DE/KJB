@@ -1,5 +1,17 @@
 package app.lyrify.player
 
+import android.app.Notification
+import android.app.PendingIntent
+import android.net.Uri
+import android.os.Bundle
+import androidx.core.graphics.drawable.IconCompat
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaNotification
+import androidx.media3.session.MediaSession
+import androidx.test.core.app.ApplicationProvider
+import com.google.common.collect.ImmutableList
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -462,7 +474,7 @@ class CampPartTest {
             // Its start, as the host's turn lets it go (campHostStep's start: measured as a start, the hold let go).
             follower.started()
             inRelease = true
-            hands.apply(CampMoves(hold = false))
+            hands.apply(CampMoves(hold = false), hosting = false)
             inRelease = false
             assertEquals("Media3 told it playing inside the release itself", listOf(true), told)
             assertEquals("its place had not moved then", at, real.engine.positionMs)
@@ -764,7 +776,7 @@ class CampPartTest {
         /** One turn now, at "My speaker is late" [lateMs]; the next turn's wake (ms). */
         fun turn(view: CampView, lateMs: Long = 0): Long {
             val moves = turns.turn(view, SERVER + clock(), lateMs, hands.now(), turns.hostMove?.let { startOf(it.number) })
-            turns.applied(hands.apply(moves))
+            turns.applied(hands.apply(moves, view.phase == CampPhase.HOSTING))
             test.runCurrent()
             return moves.wakeMs
         }
@@ -1589,6 +1601,84 @@ class CampPartTest {
         loop.follow(host, 1_000)
         assertFalse(loop.engine.campHolding)
         assertEquals("let sleep once it plays", false, loop.awake.lastOrNull())
+    }
+
+    @Test
+    fun `a host stays awake while its Camp is live and its player does not play, each turn, and may sleep once it plays (14_9, 16_3, tl2b)`() = runTest {
+        val loop = Loop(this)
+        val host = loop.hosting()
+        assertEquals(false, loop.awake.lastOrNull())
+        loop.engine.setPlayWhenReady(false)
+        loop.awake.clear()
+        loop.follow(host, 120_000)
+        assertFalse(loop.engine.isPlaying)
+        // A turn at least every CampFollower.STEP_MS, each renewing the lock, well inside its HOLD_AWAKE_MS.
+        assertTrue("${loop.awake.size}", loop.awake.size >= 120_000 / CampFollower.STEP_MS && loop.awake.all { it })
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(host, 1_000)
+        assertEquals("let sleep once it plays", false, loop.awake.lastOrNull())
+        loop.engine.setPlayWhenReady(false)
+        loop.follow(loop.view(away = StepOut.PAUSED), 1_000)
+        assertEquals("a member stepped out, paused: no lock", false, loop.awake.lastOrNull())
+    }
+
+    @Test
+    fun `while a Camp is live a cover read late is posted again through Media3's update hook once per cover, which keeps the service in the foreground (16_2, 14_9, tl2b)`() {
+        var cover = Uri.parse("content://app.lyrify/covers/1")
+        val player = object : SimpleBasePlayer(Looper.getMainLooper()) {
+            override fun getState(): State = State.Builder()
+                .setAvailableCommands(Player.Commands.Builder().addAllCommands().build())
+                .setPlaylist(listOf(MediaItemData.Builder("juniper").setMediaMetadata(MediaMetadata.Builder().setArtworkUri(cover).build()).build()))
+                .build()
+
+            fun covered(uri: Uri) {
+                cover = uri
+                invalidateState()
+            }
+        }
+        val session = MediaSession.Builder(ApplicationProvider.getApplicationContext(), player).setId("tl2b").build()
+        val late = mutableListOf<MediaNotification.Provider.Callback>()
+        val inner = object : MediaNotification.Provider {
+            override fun createNotification(session: MediaSession, mediaButtonPreferences: ImmutableList<CommandButton>, actionFactory: MediaNotification.ActionFactory, onNotificationChangedCallback: MediaNotification.Provider.Callback) =
+                MediaNotification(1, Notification()).also { late += onNotificationChangedCallback }
+
+            override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle) = false
+
+            override fun getNotificationChannelInfo() = MediaNotification.Provider.NotificationChannelInfo("kjb", "KJB")
+        }
+        val actions = object : MediaNotification.ActionFactory {
+            override fun createMediaAction(mediaSession: MediaSession, icon: IconCompat, title: CharSequence, command: Int) = error("not used")
+
+            override fun createCustomAction(mediaSession: MediaSession, icon: IconCompat, title: CharSequence, customAction: String, extras: Bundle) = error("not used")
+
+            override fun createCustomActionFromCustomCommandButton(mediaSession: MediaSession, customCommandButton: CommandButton) = error("not used")
+
+            override fun createMediaActionPendingIntent(mediaSession: MediaSession, command: Int): PendingIntent = error("not used")
+        }
+        var live = true
+        var updates = 0
+        val posted = mutableListOf<MediaNotification>()
+        val notifications = CampNotifications(inner, { live }) { updates++ }
+        fun coverRead() {
+            notifications.createNotification(session, ImmutableList.of(), actions) { posted += it }
+            late.last().onNotificationChanged(MediaNotification(1, Notification()))
+        }
+        coverRead()
+        assertEquals(1, updates)
+        coverRead()
+        assertEquals("once per cover", 1, updates)
+        player.covered(Uri.parse("content://app.lyrify/covers/2"))
+        shadowOf(Looper.getMainLooper()).idle()
+        coverRead()
+        assertEquals(2, updates)
+        assertTrue("never posted by itself", posted.isEmpty())
+        assertTrue(notifications.foreground(false))
+        live = false
+        coverRead()
+        assertEquals("outside a Camp, as Media3 posts it", 1, posted.size)
+        assertFalse(notifications.foreground(false))
+        assertTrue(notifications.foreground(true))
+        session.release()
     }
 
     @Test

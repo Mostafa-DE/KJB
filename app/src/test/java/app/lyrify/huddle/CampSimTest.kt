@@ -477,7 +477,7 @@ class CampSimTest {
                                 val startMs = turns.hostMove?.let { camp.startOf(it.number) }
                                 val moves = turns.turn(view, camp.serverNow(), lateMs, hands.now(), startMs)
                                 steps += now to moves
-                                turns.applied(hands.apply(moves))
+                                turns.applied(hands.apply(moves, view.phase == CampPhase.HOSTING))
                                 withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
                             }
                         } finally {
