@@ -3251,22 +3251,28 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a send that hears its file ended partway gives the friend granted a moment before one card, the new file's (Opus)`() = runTest(timeout = 30.seconds) {
-        val server = FakeFiles { 1_000L }
-        val sender = Side("sender", server, listOf(wren, juniper, robbet))
-        val files = sender.files(backgroundScope)
-        val song = sender.song(Random(88).nextBytes(200_000))
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id)))
-        val old = server.files.keys.single()
-        // Juniper granted, then the file ended before Robbet's grant.
-        server.grantsLeft = 1
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robbet.id), note = "For you"))
-        val new = server.files.keys.single { it != old }
-        assertEquals(FileStep.DONE, files.upload(new))
-        for (friend in listOf(juniper, robbet)) {
-            val cards = sender.friends.cards.filter { it.first == friend.id }.map { it.second }
-            assertEquals(friend.id, listOf(new to "For you"), cards.map { it.file!!.fileId to it.note })
+    fun `a send that hears its file ended partway gives the friend granted a moment before one card, the new file's (Opus, Grok review)`() = runTest(timeout = 30.seconds) {
+        // Its card waits for the upload, or would go at once as the file is up.
+        for (uploaded in listOf(false, true)) {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender-$uploaded", server, listOf(wren, juniper, robbet))
+            val files = sender.files(backgroundScope)
+            val song = sender.song(Random(88).nextBytes(200_000))
+            assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id)))
+            val old = server.files.keys.single()
+            if (uploaded) assertEquals(FileStep.DONE, files.upload(old))
+            // Juniper granted, then the file ended before Robbet's grant.
+            server.grantsLeft = 1
+            assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robbet.id), note = "For you"))
+            val new = server.files.keys.single { it != old }
+            assertEquals(FileStep.DONE, files.upload(new))
+            for (friend in listOf(juniper, robbet)) {
+                val cards = sender.friends.cards.filter { it.first == friend.id }.map { it.second }
+                assertEquals("${friend.id} uploaded $uploaded", listOf(new to "For you"), cards.map { it.file!!.fileId to it.note })
+            }
         }
+        // In the app a job that failed for good is an end too, so a download queued after it still runs (Grok review).
+        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("override suspend fun doWork()").substringBefore("override suspend fun getForegroundInfo").contains("FileStep.DONE, FileStep.FAILED -> Result.success()"))
     }
 
     @Test

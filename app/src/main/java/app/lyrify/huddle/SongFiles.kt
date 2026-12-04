@@ -881,6 +881,8 @@ class SongFiles(
      */
     private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>, asked: Boolean): List<Friend> {
         val left = ArrayList<Friend>()
+        // The cards that go now, once every grant is in: a file that ends meanwhile gives them a new one instead (Grok review).
+        val now = ArrayList<Triple<Friend, WaitingCard, SentFile>>()
         for (friend in takers) {
             // Their own token: a phone sets the same file again aside, and a new one takes another of its 9 places (c5). Asked for
             // by a phone on 4.4 once their card went, its token maybe acknowledged, a new one (council): that phone takes it and
@@ -891,15 +893,9 @@ class SongFiles(
                     val card = cards.first { it.friendId == friend.id }
                     // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council); a friend still asked's
                     // too, as their first (council).
-                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
+                    val kept = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
-                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null || friend.id in it.asked }?.let { file ->
-                        // One that could not go: a Camp's waits with the upload (c5), its friend no longer waited for, as [send]'s
-                        // (Grok review); once it is uploaded, or not kept for it either, a new file for them (Grok review).
-                        if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
-                            if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card, asked = it.asked - friend.id) else it }) } ?: left.add(friend)
-                        }
-                    }
+                    if (kept == null) left += friend else kept.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null || friend.id in it.asked }?.let { now += Triple(friend, card, it) }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
@@ -909,6 +905,13 @@ class SongFiles(
                     return takers
                 }
                 FileGrant.FULL, FileGrant.NO_ANSWER -> left += friend
+            }
+        }
+        for ((friend, card, file) in now) {
+            // One that could not go: a Camp's waits with the upload (c5), its friend no longer waited for, as [send]'s (Grok
+            // review); once it is uploaded, or not kept for it either, a new file for them (Grok review).
+            if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
+                if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card, asked = it.asked - friend.id) else it }) } ?: left.add(friend)
             }
         }
         return left
@@ -1959,9 +1962,9 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
             files.receive(fileId) { got, records -> if (shown) foreground(sending, got * PERCENT / records.coerceAtLeast(1)) }
         }
         return when (step) {
-            FileStep.DONE -> Result.success()
+            // Failed for good is an end too: a download queued after this job still runs (Grok review).
+            FileStep.DONE, FileStep.FAILED -> Result.success()
             FileStep.RETRY -> Result.retry()
-            FileStep.FAILED -> Result.failure()
         }
     }
 
