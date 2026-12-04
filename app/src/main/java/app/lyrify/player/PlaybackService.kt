@@ -429,7 +429,7 @@ class PlaybackService : MediaLibraryService() {
                 ended = ended, leftAtMs = engine.fadeFromMs,
                 start = PlayStart(
                     by, queue.source.kind, queue.shuffled, song?.let(::songKey),
-                    output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java)).kind,
+                    output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java), engine.isPlaying).kind,
                     playlistId = playlistIdOf(queue.source.kind, queue.source.key),
                     suggested = item.suggested,
                 ),

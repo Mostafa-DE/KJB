@@ -317,12 +317,25 @@ class OutputRoutesTest {
         // the music moved to the speaker played the buds' profile there. Android 12 names each playback's device, with no
         // app's own told apart: the media playing is KJB's while it plays.
         val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
-        assertTrue(routes.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })"))
+        assertTrue(routes.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && playing -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })"))
         assertEquals(OutputKey.SPEAKER, musicOutput(mediaOutputs(listOf(speaker))) { listOf(speaker, buds) })
         assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, buds))) { listOf(speaker, buds) })
         // Media playing on two outputs (another app's on its own device): no telling which is KJB's, so the ones connected decide.
         assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(speaker, buds))) { listOf(speaker, buds) })
         assertEquals(bluetooth("Pebble Buds"), musicOutput(mediaOutputs(listOf(buds, speaker))) { listOf(speaker, buds) })
+    }
+
+    @Test
+    fun `on Android 12 a paused KJB is not read off the playbacks, so buds connected while paused get their own profile (Opus P3-1)`() {
+        // Council c9 round 2 (Opus P3-1): Android 12 lists paused players too, and KJB's paused one still names the speaker,
+        // so buds connected while paused kept the speaker's profile and the Equalizer screen edited it until play started.
+        // Only while KJB plays does its playback name the output; paused, the ones connected decide.
+        val routes = File("src/main/java/app/lyrify/audio/OutputRoutes.kt").readText()
+        assertTrue(routes.contains("fun readOutput(audio: AudioManager, playing: Boolean): OutputKey {"))
+        assertTrue(routes.contains("{ readOutput(audio, session.player.isPlaying) }"))
+        val screens = File("src/main/java/app/lyrify/ui/AudioScreens.kt").readText()
+        assertTrue(screens.contains("live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), PlayerGraph.connection(context).ui.value?.playing == true))"))
+        assertEquals(bluetooth("Pebble Buds"), musicOutput(emptyList()) { listOf(speaker, buds) })
     }
 
     @Test
@@ -376,7 +389,7 @@ class OutputRoutesTest {
         // routing (Android 13 on) or the devices connected; Android Auto's sound goes through its own link, so a car
         // connected (Android Auto, a car's media centre: auto/CarBrowse.kt's access) is the car. Never a device's name.
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
-        assertTrue(service.contains("output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java)).kind,"))
+        assertTrue(service.contains("output = if (browse.inCar) OutputKind.CAR else readOutput(getSystemService(AudioManager::class.java), engine.isPlaying).kind,"))
         assertTrue(service.contains("playlistId = playlistIdOf(queue.source.kind, queue.source.key),"))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
         assertTrue(car.contains("val inCar: Boolean get() = Access.CAR in connected.values"))

@@ -158,7 +158,7 @@ fun EqualizerView() {
     val profiles by live.profiles.collectAsStateWithLifecycle()
     val output by live.output.collectAsStateWithLifecycle()
     // The output playing now, also when the player is not running to follow it.
-    LaunchedEffect(live) { live.switchTo(readOutput(context.getSystemService(AudioManager::class.java))) }
+    LaunchedEffect(live) { live.switchTo(readOutput(context.getSystemService(AudioManager::class.java), PlayerGraph.connection(context).ui.value?.playing == true)) }
     EqualizerScreen(
         state = profiles?.let { eqScreenState(it, output) },
         onAction = { action -> live.change { all, at -> all.after(at, action) } },
