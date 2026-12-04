@@ -1,5 +1,6 @@
 package app.lyrify.addon
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -195,7 +196,14 @@ internal sealed interface InstallTarget {
  * phone's own installer's; [InstallReceiver] holds the one of the process.
  */
 internal class InstallSessions {
-    private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>)
+    private class Pending(val target: InstallTarget, val outcome: CompletableDeferred<InstallOutcome>) {
+        /** Android's dialog for it, once asked for; [lost] while it may not be on screen. */
+        @Volatile
+        var dialog: InstallVerdict.Confirm? = null
+
+        @Volatile
+        var lost = false
+    }
 
     private val pending = ConcurrentHashMap<Int, Pending>()
 
@@ -221,6 +229,19 @@ internal class InstallSessions {
         }
         return confirmFrom(report.verdict(pending::containsKey, expected), isSystemInstaller)
     }
+
+    /** Android asked the user about [confirm]'s session; [shown]: its dialog was started, KJB being in front. */
+    fun asked(confirm: InstallVerdict.Confirm, shown: Boolean) {
+        pending[confirm.session]?.let { it.dialog = confirm; it.lost = !shown }
+    }
+
+    /** KJB left the front: a dialog asked for may be gone with it (Home on it), so it is started again on return ([lost]). */
+    fun left() {
+        pending.values.forEach { if (it.dialog != null) it.lost = true }
+    }
+
+    /** The dialogs to start again now that KJB is back in front, each once. */
+    fun lost(): List<InstallVerdict.Confirm> = pending.values.mapNotNull { waiting -> waiting.dialog?.takeIf { waiting.lost }?.also { waiting.lost = false } }
 
     /** Ends [session] with [outcome]: what it installed, or null when no install waited on it (any more). */
     fun end(session: Int, outcome: InstallOutcome): InstallTarget? =
@@ -382,8 +403,8 @@ class AddonInstaller(
 
     companion object {
         /**
-         * How long Android's install dialog may wait for the user before the install is abandoned as failed (Cancel
-         * ends it sooner): a dialog Android never showed (KJB was not in front) must not hold the page for good.
+         * How long Android's install dialog may wait for the user before the install is abandoned as failed: a dialog
+         * that never comes back (KJB not opened again) must not hold the page for good.
          */
         const val CONFIRM_TIMEOUT_MS: Long = 10 * 60_000
     }
@@ -650,17 +671,11 @@ class InstallReceiver : BroadcastReceiver() {
         when (val verdict = sessions.verdict(report, context.packageName) { systemInstaller(context, it) }) {
             InstallVerdict.Ignore -> Log.w(LOG_TAG, "install: a report for no session of KJB's, ignored")
             is InstallVerdict.Confirm -> {
-                // Rebuilt from what was checked, nothing else. KJB is in front (the user just tapped Install, Update or
-                // Get), so Android lets it show the dialog; when it cannot, the install ends here instead of waiting for it.
-                val dialog = Intent(InstallReport.CONFIRM_INSTALL).setPackage(verdict.installer)
-                    .putExtra(PackageInstaller.EXTRA_SESSION_ID, verdict.session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                try {
-                    context.startActivity(dialog)
-                } catch (e: ActivityNotFoundException) {
-                    end(verdict.session, e)
-                } catch (e: SecurityException) {
-                    end(verdict.session, e)
-                }
+                // Only in front does Android show it (KJB left during the copy: a call, a notification); else on return.
+                val front = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState).importance <=
+                    ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                sessions.asked(verdict, shown = front)
+                if (front) confirm(context, verdict)
             }
             is InstallVerdict.End -> {
                 val target = sessions.end(report.session, verdict.outcome) ?: return
@@ -685,16 +700,38 @@ class InstallReceiver : BroadcastReceiver() {
         return found?.activityInfo?.packageName == packageName
     }
 
-    private fun end(session: Int, e: Exception) {
-        val target = sessions.end(session, InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE))
-        Log.w(LOG_TAG, "${target?.label ?: "install"}: the install dialog did not open (${e.javaClass.simpleName})")
-    }
-
     companion object {
         const val EXTRA_SESSION: String = "app.lyrify.addon.session"
 
         /** The installs of this process waiting for the installer's word. */
         private val sessions = InstallSessions()
+
+        /** KJB left the front, the screen on: Android's dialogs asked for are started again on return ([back]). */
+        fun left() = sessions.left()
+
+        /**
+         * KJB is back in front: each dialog it left or that Android could not show starts again, so an install that
+         * offers no Cancel any more never waits on a dialog that is not there.
+         */
+        fun back(context: Context) = sessions.lost().forEach { confirm(context, it) }
+
+        /** Android's dialog, rebuilt from what was checked, nothing else; when it cannot start, the install ends here. */
+        private fun confirm(context: Context, verdict: InstallVerdict.Confirm) {
+            val dialog = Intent(InstallReport.CONFIRM_INSTALL).setPackage(verdict.installer)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, verdict.session).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(dialog)
+            } catch (e: ActivityNotFoundException) {
+                end(verdict.session, e)
+            } catch (e: SecurityException) {
+                end(verdict.session, e)
+            }
+        }
+
+        private fun end(session: Int, e: Exception) {
+            val target = sessions.end(session, InstallOutcome.Failed(PackageInstaller.STATUS_FAILURE))
+            Log.w(LOG_TAG, "${target?.label ?: "install"}: the install dialog did not open (${e.javaClass.simpleName})")
+        }
 
         internal fun expect(session: Int, target: InstallTarget): CompletableDeferred<InstallOutcome> = sessions.expect(session, target)
 

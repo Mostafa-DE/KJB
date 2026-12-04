@@ -1,7 +1,15 @@
 package app.lyrify.addon
 
+import android.app.ActivityManager
+import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
+import android.os.Process
 import android.os.storage.StorageManager
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.models.Download
@@ -16,12 +24,14 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -142,6 +152,48 @@ class InstallReceiverTest {
             } finally {
                 install.cancelAndJoin()
             }
+        }
+    }
+
+    @Test
+    fun `Android's dialog asked for while KJB is not in front starts once KJB is back, and one KJB left starts again`() {
+        // Opus's council round 3: with no Cancel once committed, a dialog that is not on screen held the sheet 10 minutes.
+        val phoneInstaller = "com.android.packageinstaller"
+        val dialog = ComponentName(phoneInstaller, "$phoneInstaller.InstallStart")
+        val packages = shadowOf(context.packageManager)
+        packages.installPackage(PackageInfo().apply {
+            packageName = phoneInstaller
+            applicationInfo = ApplicationInfo().apply { packageName = phoneInstaller; flags = ApplicationInfo.FLAG_SYSTEM }
+        })
+        packages.addActivityIfNotPresent(dialog)
+        packages.addIntentFilterForActivity(dialog, IntentFilter(InstallReport.CONFIRM_INSTALL).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        val activities = shadowOf(context.getSystemService(ActivityManager::class.java))
+        fun inFront(front: Boolean) = activities.setProcesses(listOf(ActivityManager.RunningAppProcessInfo(context.packageName, Process.myPid(), null).apply {
+            importance = if (front) ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND else ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        }))
+        val started = shadowOf(context as Application)
+        val session = session(ADDON)
+        InstallReceiver.expect(session, InstallTarget.Addon(KjbAddons.AI))
+        try {
+            inFront(false)
+            InstallReceiver().onReceive(context, Intent()
+                .putExtra(InstallReceiver.EXTRA_SESSION, session)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, session)
+                .putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION)
+                .putExtra(Intent.EXTRA_INTENT, Intent(InstallReport.CONFIRM_INSTALL).setPackage(phoneInstaller).putExtra(PackageInstaller.EXTRA_SESSION_ID, session)))
+            assertNull("Android would not show it", started.nextStartedActivity)
+
+            inFront(true)
+            InstallReceiver.back(context)
+            assertEquals(session, started.nextStartedActivity?.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1))
+            InstallReceiver.back(context)
+            assertNull("once", started.nextStartedActivity)
+
+            InstallReceiver.left()
+            InstallReceiver.back(context)
+            assertEquals(phoneInstaller, started.nextStartedActivity?.`package`)
+        } finally {
+            InstallReceiver.forget(session)
         }
     }
 

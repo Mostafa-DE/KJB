@@ -777,6 +777,35 @@ class AddonInstallTest {
         assertEquals(InstallOutcome.Installed, kjb.await())
     }
 
+    @Test
+    fun `a dialog asked for while KJB was not in front is started once KJB is back, and only once`() {
+        // Opus's council round 3: with no Cancel once committed, a dialog Android dropped held the sheet for 10 minutes.
+        sessions.expect(1, update)
+        val dialog = InstallVerdict.Confirm("com.android.packageinstaller", 1)
+        sessions.asked(dialog, shown = false)
+
+        assertEquals(listOf(dialog), sessions.lost())
+        assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
+    }
+
+    @Test
+    fun `KJB leaving the front while Android asks starts each dialog again on return, not one shown since or ended`() {
+        sessions.expect(1, update)
+        sessions.expect(2, ai)
+        sessions.expect(3, dl)
+        val update = InstallVerdict.Confirm("com.android.packageinstaller", 1)
+        val ai = InstallVerdict.Confirm("com.android.packageinstaller", 2)
+        sessions.asked(update, shown = true)
+        sessions.asked(ai, shown = true)
+        assertEquals("shown while KJB was in front", emptyList<InstallVerdict.Confirm>(), sessions.lost())
+
+        sessions.left()
+        sessions.end(2, InstallOutcome.Aborted)
+
+        assertEquals("the one still copying has no dialog yet", listOf(update), sessions.lost())
+        assertEquals(emptyList<InstallVerdict.Confirm>(), sessions.lost())
+    }
+
     private companion object {
         const val KJB = "app.lyrify"
         const val ADDON = "app.lyrify.ai"
