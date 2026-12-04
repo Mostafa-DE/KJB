@@ -1976,6 +1976,92 @@ class CampTest {
         assertEquals("its own music as it is", emptyList<List<SongRef>>(), away["wren"].player.nexts)
     }
 
+    /** Wren founding a Camp with Kit from a queue of [count] songs a minute long, its own files, the first 20 after the first read with it; [before] its start. */
+    private suspend fun TestScope.minutes(count: Int, before: (Phone) -> Unit = {}): Net {
+        val songs = List(count) { CardSong("Song $it", "Rook Ellery", null, 60_000) }
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = CampNow(songs[0], "h-0", 0, true, (1 until count).take(Messages.CAMP_NEXT_MAX).map { CampSong(songs[it], "h-$it") }, queue = songs.zip(minuteRefs(count)))
+        host.player.songs = minuteRefs(count).withIndex().associate { (at, ref) -> ref.path to CampSong(songs[at], "h-$at") }
+        before(host)
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        runCurrent()
+        return net
+    }
+
+    private fun minuteRefs(count: Int) = List(count) { SongRef("/storage/emulated/0/Music/Song $it.mp3") }
+
+    @Test
+    fun `a founding host's Camp of 30 songs with no tap and no length change plays on past its first 23, each song read before its time (tl2b council 1 P1)`() = runTest {
+        val net = minutes(30)
+        val host = net["wren"]
+        wait(26 * 60_000L + 30_000)
+        assertEquals("h-26", campPlace(host.view.state!!, host.camp.serverNow()!!)?.hash)
+        assertTrue("no song unread", host.camp.timeline!!.entries.none { it.hash == null })
+    }
+
+    @Test
+    fun `a founding host's Camp with Autoplay gets its songs again each time fewer than three are left, with no tap (tl2b council 1 P1)`() = runTest {
+        val first = CardSong("Tin Roof", "Rook Ellery", null, 60_000)
+        val second = CardSong("Copper Moon", "Rook Ellery", null, 60_000)
+        val net = minutes(3) {
+            it.player.autoplays = listOf(first to tinRoof)
+            it.player.songs += mapOf(tinRoof.path to CampSong(first, "h-tin"), copperMoon.path to CampSong(second, "h-copper"))
+        }
+        val host = net["wren"]
+        wait(2_000)
+        host.player.autoplays = listOf(second to copperMoon)
+        wait(80_000)
+        assertEquals(2, host.player.autoplayed.size)
+        assertEquals(listOf("h-2", "h-tin", "h-copper"), net.states("kit").last().next.map { it.hash })
+    }
+
+    @Test
+    fun `a founding host that ends or hands over its Camp two songs in plays on with the songs after the live one only, and with nothing once the Camp ran out (tl2b council 1 P1)`() = runTest {
+        val ended = minutes(5)
+        wait(150_000)
+        ended["wren"].camp.end()
+        runCurrent()
+        assertEquals(listOf(minuteRefs(5).drop(3)), ended["wren"].player.nexts)
+        val handed = minutes(5)
+        wait(150_000)
+        assertTrue(handed["wren"].camp.leave(handTo = "f-kit"))
+        runCurrent()
+        assertEquals(listOf(minuteRefs(5).drop(3)), handed["wren"].player.nexts)
+        val ranOut = minutes(5)
+        wait(330_000)
+        ranOut["wren"].camp.end()
+        runCurrent()
+        assertEquals("at the last one, stopped", emptyList<List<SongRef>>(), ranOut["wren"].player.nexts)
+    }
+
+    @Test
+    fun `a founding host paused away that ends its Camp is on the Camp's songs from the one it paused on, not from the live one (tl2b council 1 P2)`() = runTest {
+        val net = minutes(6)
+        val host = net["wren"]
+        wait(70_000)
+        assertTrue(host.camp.stepOut(StepOut.PAUSED))
+        wait(120_000)
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(minuteRefs(6).drop(2)), host.player.nexts)
+    }
+
+    @Test
+    fun `a founding host that ends its Camp plays on with the songs it added, its own files, none dropped (tl2b council 1 P3)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"), reedSong.path to CampSong(lantern, "h-reed"))
+        assertTrue(host.camp.add(listOf(tinRoof, copperMoon, reedSong)))
+        runCurrent()
+        assertEquals(tinRoof, host.view.copies["h-tin"])
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(listOf(tinRoof, copperMoon, reedSong, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+    }
+
     @Test
     fun `a founding host's Camp with fewer than three songs to come gets Autoplay's songs at its end, read and sent like any other (tl2b 5_6)`() = runTest {
         val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
@@ -5600,7 +5686,7 @@ class CampTest {
      * Kit, handed Wren's Camp with Auk listening, its Timeline given Tin Roof, Copper Moon and Reed not hashed yet, after the
      * ferry, Tin Roof moved right after the lantern with [next], each read in [readMs] (section 4, tl2b).
      */
-    private suspend fun TestScope.unread(readMs: Long = 300, next: Boolean = false): Net {
+    private suspend fun TestScope.unread(readMs: Long = 300, next: Boolean = false, attached: Boolean = true): Net {
         val net = camped(v43 = setOf("kit", "auk"))
         net["wren"].camp.leave(handTo = "f-kit")
         wait(1_000)
@@ -5612,6 +5698,7 @@ class CampTest {
         val now = kit.camp.serverNow()!!
         val added = line.apply(Timeline.Command.Add(songs.map { (_, song) -> Timeline.Entry(0, song.song) }, next = false), now, 0)
         val moved = if (next) added.apply(Timeline.Command.Move(line.nextId, added.entries.first { it.hash == "h-bell" }.id), now, 0) else added
+        if (!attached) kit.camp.attach(null)
         kit.camp.putLine(moved, songs.indices.associate { line.nextId + it to songs[it].first })
         return net
     }
@@ -5648,6 +5735,7 @@ class CampTest {
         kit.player.songFails += mapOf(tinRoof.path to 1, copperMoon.path to 2)
         wait(3_000)
         assertEquals(listOf(tinRoof.path, tinRoof.path, copperMoon.path, copperMoon.path, reedSong.path), kit.player.songReads.map { it.second })
+        assertEquals("once more a moment later", 300 + Camp.HASH_RETRY_MS, kit.player.songReads[1].first - kit.player.songReads[0].first)
         assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-reed"), kit.view.state!!.next.map { it.hash })
         assertTrue(kit.camp.timeline!!.entries.none { it.hash == null })
         val stuck = unread()["kit"]
@@ -5656,6 +5744,17 @@ class CampTest {
         assertEquals(listOf(tinRoof.path, copperMoon.path, reedSong.path), stuck.player.songReads.map { it.second })
         assertEquals("dropped at HASH_STUCK_MS", Camp.HASH_STUCK_MS, stuck.player.songReads[2].first - stuck.player.songReads[1].first)
         assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-reed"), stuck.view.state!!.next.map { it.hash })
+    }
+
+    @Test
+    fun `a Timeline host with no player when a song needs its read reads it once its player is back, with no tap (tl2b council 1 P3)`() = runTest {
+        val net = unread(attached = false)
+        val kit = net["kit"]
+        wait(2_000)
+        assertTrue(kit.player.songReads.isEmpty())
+        kit.camp.attach(kit.player)
+        wait(Camp.HEARTBEAT_MS + 3_000)
+        assertEquals(listOf(tinRoof.path, copperMoon.path, reedSong.path), kit.player.songReads.map { it.second })
     }
 
     @Test

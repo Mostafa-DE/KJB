@@ -1732,12 +1732,12 @@ class Camp(
 
     /**
      * The Camp's songs after the one it names now, which its host plays on with once it ends or hands the Camp over (5.2):
-     * none while away on its own music, whose audio stays as it is. Under [lock].
+     * none while away on its own music, whose audio stays as it is; after the song it paused on while away paused. Under [lock].
      */
     private fun playsOn(): List<SongRef> {
         val v = _view.value
-        val line = line?.takeIf { v.phase == CampPhase.HOSTING && v.away != StepOut.OWN } ?: return emptyList()
-        val at = (line.pending ?: line.current)?.entryId
+        val line = line?.takeIf { v.phase == CampPhase.HOSTING && v.away != StepOut.OWN }?.let { line -> serverNow()?.let(line::rebased) ?: line } ?: return emptyList()
+        val at = awayFrom?.c?.takeIf { c -> v.away == StepOut.PAUSED && line.entries.any { it.id == c } } ?: (line.pending ?: line.current)?.entryId
         return line.entries.dropWhile { it.id != at }.drop(1).filterNot { it.gone }.mapNotNull { refs[it.id] ?: it.hash?.let(v.copies::get) }
     }
 
@@ -1779,7 +1779,7 @@ class Camp(
             if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.STEPPED_OUT, away = if (it.away == StepOut.OWN) StepOut.OWN else why) }
             if (v.away != null) return true
-            if (hosting) awayFrom = v.state
+            if (hosting) awayFrom = v.state?.let { state -> line?.let { line -> serverNow()?.let { line.at(it, state).wire(null) } } ?: state }
             v.campId!! to if (hosting) joined.map { it.friendId } else listOf(v.hostId!!)
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.STEP_OUT) } }
@@ -1875,9 +1875,12 @@ class Camp(
                 return true
             }
             val self = link.huddle().self
-            val found = adding.mapNotNull { player.campSong(it)?.copy(by = self) }
-            if (found.isNotEmpty()) insert(found)
-            return found.isNotEmpty()
+            val found = adding.mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self) to ref } }
+            if (found.isEmpty()) return false
+            // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
+            _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+            insert(found.map { it.first })
+            return true
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
@@ -3013,7 +3016,8 @@ class Camp(
                 lastSent = nowMs()
                 gen = generation
                 if (sent != null) {
-                    line = written
+                    // Stored moved on to now, so its readers (the hasher, the feeder, End) see the live place with no tap.
+                    line = written.rebased(serverNow)
                     hashesBy = null
                     hashing?.cancel()
                     answers = sent.k
@@ -3259,11 +3263,11 @@ class Camp(
         // A Timeline host's songs not hashed yet, one read at a time, the one it needs most first: a read no longer needed
         // first is let go (section 4, 14.2). One that fails is read once more; one still not read by HASH_STUCK_MS is dropped.
         reading = scope.launch {
-            lines.map { it?.unread?.id }.distinctUntilChanged().collectLatest { id ->
+            lines.map { it?.unread?.id to (player != null) }.distinctUntilChanged().collectLatest { (id, _) ->
                 val player = player ?: return@collectLatest
                 id ?: return@collectLatest
                 val song = lock.withLock { refs[id] }
-                val hash = song?.let { withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(it) ?: player.campSong(it) } }?.hash
+                val hash = song?.let { withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(it) ?: run { delay(HASH_RETRY_MS); player.campSong(it) } } }?.hash
                 withContext(NonCancellable) {
                     if (hash != null && song != null) _view.update { if (hash in it.copies) it else it.copy(copies = it.copies + (hash to song), lookedUp = it.lookedUp + hash) }
                     fold { _, _ -> if (hash != null) Timeline.Command.Hashed(id, hash) else Timeline.Command.Unreadable(id) }
@@ -3416,6 +3420,9 @@ class Camp(
 
         /** A song's read that runs this long is stuck (design 4, 17.3): a member under a Timeline host gives a tap up this long and [GUESS_MS] after it got there. */
         const val HASH_STUCK_MS: Long = 10_000
+
+        /** A Timeline host reads a song whose read failed once more this long after, a moment's hiccup let pass (section 4). */
+        const val HASH_RETRY_MS: Long = 500
 
         /** A new host's seq goes on this far past the highest it took on a deliberate hand-over (5.2, 13.6), so a member a later old host's state reached takes its first. */
         internal const val SEQ_HANDOVER_GAP: Long = 100
