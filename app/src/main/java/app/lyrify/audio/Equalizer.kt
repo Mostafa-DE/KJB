@@ -117,7 +117,9 @@ internal class EqualizerProcessor(settings: () -> AudioPipelineSettings) : Float
     private var running = false
     private var fresh = true
 
-    override fun start(stream: StreamMetadata) {
+    override fun start(stream: StreamMetadata, sameFormat: Boolean) {
+        // The filters ring on across a gapless join: zeroed, each boost would drop out there and build up again.
+        if (sameFormat) return
         val size = channels * FILTERS * 2
         if (state.size != size) state = DoubleArray(size) else state.fill(0.0)
         val rate = sampleRate.toDouble()
@@ -270,7 +272,7 @@ internal class BalanceProcessor(settings: () -> AudioPipelineSettings) : FloatSt
     private var sides = IntArray(0)
     private var fresh = true
 
-    override fun start(stream: StreamMetadata) {
+    override fun start(stream: StreamMetadata, sameFormat: Boolean) {
         mix.setRate(sampleRate)
         left.setRate(sampleRate)
         right.setRate(sampleRate)
@@ -352,7 +354,8 @@ internal class LimiterProcessor(settings: () -> AudioPipelineSettings, private v
     private var release = 1f
     private var fresh = true
 
-    override fun start(stream: StreamMetadata) {
+    override fun start(stream: StreamMetadata, sameFormat: Boolean) {
+        if (sameFormat) return
         preamp.setRate(sampleRate)
         release = 1f - exp(-1f / (RELEASE_SECONDS * sampleRate))
         gain = 1f

@@ -91,12 +91,13 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
         return AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, if (int16Out) C.ENCODING_PCM_16BIT else C.ENCODING_PCM_FLOAT)
     }
 
-    /** A new stream, a seek or a new format: the stage forgets what it played. */
+    /** A new stream, a seek or a new format. */
     override fun onFlush(streamMetadata: StreamMetadata) {
+        val sameFormat = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
         if (frame.size != channels) frame = FloatArray(channels)
-        start(streamMetadata)
+        start(streamMetadata, sameFormat)
     }
 
     override fun onReset() {
@@ -119,8 +120,11 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
         output.flip()
     }
 
-    /** After every flush, before the stream's first buffer. */
-    protected abstract fun start(stream: StreamMetadata)
+    /**
+     * After every flush, before the stream's first buffer; [sameFormat] when the stream before had this format (a gapless
+     * join, a seek), so a stage that rings on may go on from where it was instead of clicking.
+     */
+    protected abstract fun start(stream: StreamMetadata, sameFormat: Boolean)
 
     /** Once per buffer, with the settings of the moment. */
     protected abstract fun begin(settings: AudioPipelineSettings)

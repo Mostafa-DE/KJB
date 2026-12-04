@@ -5,6 +5,7 @@ package app.lyrify.audio
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.util.UnstableApi
 import app.lyrify.settings.Levelling
 import org.junit.Assert.assertArrayEquals
@@ -119,6 +120,22 @@ class EqualizerTest {
             val settled = roughness(out, out.size - 4_800 until out.size - 2)
             val gliding = roughness(out, change - 10 until change + 9_600)
             assertTrue("$hz Hz: $gliding while gliding, $settled settled", gliding <= settled * 1.5)
+        }
+    }
+
+    @Test
+    fun `a gapless join in the same format goes on with the bands and the limiter where they were, so the wave has no step there (Opus P2-2)`() {
+        // The sink flushes the chain at each song's first buffer, gapless joins included: the bands started again from
+        // silence and the limiter from no reduction, a click at each join while a band or the pre-amp boosts.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val join = 24 * 1_024 * 2
+        val next = StreamMetadata.Builder().setPeriodUid("next song").build()
+        for ((stage, loud) in listOf("the bands" to eq(band(0, 6f)), "the limiter" to eq(preampDb = 12f))) {
+            val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            // Each run configures and flushes the chain in the same format, as the sink does at the next song.
+            val joined = Signals.run(chain, sine.copyOfRange(0, join)) + Signals.run(chain, sine.copyOfRange(join, sine.size), stream = next)
+            assertEquals("$stage: the largest difference from the wave played with no join", 0f, whole.indices.maxOf { abs(whole[it] - joined[it]) }, 0f)
         }
     }
 
