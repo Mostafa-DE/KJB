@@ -114,19 +114,33 @@ private val OUTPUT_PRIORITY: List<OutputKind> =
     listOf(OutputKind.BLUETOOTH, OutputKind.WIRED, OutputKind.USB, OutputKind.CAR, OutputKind.OTHER, OutputKind.SPEAKER)
 
 /**
- * The output music plays on: on Android 13 and later the phone says ([routed], getAudioDevicesForAttributes), and the
- * first of those that plays music is the answer, in the phone's order. Below 13, or when it names none, the output is
- * chosen by kind among every output connected ([connected], read only then).
+ * The output music plays on: the phone says ([routed]), and the first of those that plays music is the answer, in the
+ * phone's order. Below 12, or when it names none, the output is chosen by kind among every output connected
+ * ([connected], read only then).
  */
 fun musicOutput(routed: List<OutputDevice>, connected: () -> List<OutputDevice>): OutputKey =
     routed.firstNotNullOfOrNull(::outputKey) ?: currentOutput(connected())
 
-/** [musicOutput] as the phone reports it now. */
+/**
+ * [musicOutput] as the phone reports it now: on Android 13 and later where it routes music (getAudioDevicesForAttributes);
+ * on 12 where the media playing plays ([mediaOutputs]).
+ */
 fun readOutput(audio: AudioManager): OutputKey {
     val music = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
-    val routed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) audio.getAudioDevicesForAttributes(music) else emptyList()
-    return musicOutput(routed.map { it.toOutputDevice() }) { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } }
+    val routed = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> audio.getAudioDevicesForAttributes(music).map { it.toOutputDevice() }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> mediaOutputs(audio.activePlaybackConfigurations.filter { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA }.mapNotNull { it.audioDeviceInfo?.toOutputDevice() })
+        else -> emptyList()
+    }
+    return musicOutput(routed) { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.toOutputDevice() } }
 }
+
+/**
+ * On Android 12, the outputs the media playing now plays on ([playing], each playback's device): the phone does not say
+ * whose each one is, so they count only while all are one output (media routing is the phone's, the same for every app);
+ * on two outputs, none, and the ones connected decide.
+ */
+fun mediaOutputs(playing: List<OutputDevice>): List<OutputDevice> = playing.takeIf { it.mapNotNull(::outputKey).distinct().size <= 1 }.orEmpty()
 
 /** The output's name, for "Now: …" and the toast: a Bluetooth device's own, else its kind's ([text] reads a string). */
 fun outputLabel(output: OutputKey, text: (Int) -> String): String = output.name ?: text(
