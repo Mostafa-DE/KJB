@@ -81,7 +81,11 @@ export function attachSockets(server: EventEmitter) {
 
 /** Closes every socket with 1001, so the phones reconnect to the server that replaces this one (a deploy). */
 export function closeSockets() {
-  for (const socket of sockets.clients) socket.close(1001, "going away")
+  for (const socket of sockets.clients) {
+    socket.close(1001, "going away")
+    // A phone gone off the network never answers the close, and ws would wait 30 s for it.
+    setTimeout(() => socket.terminate(), LIMITS.socketCloseWaitMs).unref()
+  }
 }
 
 sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {

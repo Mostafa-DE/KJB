@@ -3,6 +3,7 @@ package app.lyrify.ui
 import android.content.Context
 import android.content.res.Resources
 import android.text.format.DateUtils
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.lyrify.LOG_TAG
 import app.lyrify.R
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -55,6 +58,7 @@ import app.lyrify.tags.report
 import app.lyrify.tags.undoEdit
 import app.lyrify.tags.writeWords
 import app.lyrify.tags.writeEdit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,9 +78,14 @@ fun TagHistoryPage() {
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val access = rememberNotificationAccess()
-    var version by remember { mutableIntStateOf(0) }
-    var undoing by remember { mutableStateOf<Long?>(null) }
-    val rows by produceState<List<HistoryRow>?>(null, version) { value = withContext(Dispatchers.IO) { historyRows(TagsGraph.undo(context).memory()) } }
+    // The count the list on screen was read at: Undo stays off until one read from an Undo's end on is in.
+    var readFrom by remember { mutableIntStateOf(-1) }
+    // Read again after each write and Undo.
+    val rows by produceState<List<HistoryRow>?>(null, finished) {
+        val from = finished
+        value = withContext(Dispatchers.IO) { historyRows(TagsGraph.undo(context).memory()) }
+        readFrom = from
+    }
     PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.edit_history), under, backdrop) { nav.back() } }) { padding ->
         FadeThrough(rows, Modifier.fillMaxSize(), kind = { it == null }) { read ->
             val shown = read ?: return@FadeThrough
@@ -90,13 +99,16 @@ fun TagHistoryPage() {
                 }
                 items(shown, key = { it.id }, contentType = { "edit" }) { row ->
                     Box(rowMotion(reduced)) {
-                        HistoryLine(row, enabled = access && undoing == null) {
+                        HistoryLine(row, enabled = access && undoing == null && readFrom >= undoneAt) {
                             undoing = row.id
                             val app = context.applicationContext
                             edits.launch {
-                                val result = undoEdit(app, row.id)
-                                undoing = null
-                                version++
+                                val result = try {
+                                    undoEdit(app, row.id)
+                                } finally {
+                                    undoneAt = ++finished
+                                    undoing = null
+                                }
                                 toasts.show(undoneToast(resources, result))
                             }
                         }
@@ -153,7 +165,16 @@ private val EditKind.icon: Int
 // Writing
 
 /** Tag edits run here: a write runs to its end, and says how it went, even when the screen that started it closes. */
-private val edits = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
+internal val edits = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
+
+/** How many writes and Undos [edits] has finished: History reads its list again at each. */
+private var finished by mutableIntStateOf(0)
+
+/** The History entry an Undo runs for now, from any History page: every Undo stays off meanwhile, across a turn too. */
+private var undoing by mutableStateOf<Long?>(null)
+
+/** The count History's last Undo ended at ([finished]). */
+private var undoneAt by mutableIntStateOf(0)
 
 /** Shows [toast] from [edits], so it stays up after the screen that asked for it closes. */
 internal fun ToastState.later(toast: Toast) {
@@ -162,30 +183,50 @@ internal fun ToastState.later(toast: Toast) {
 
 /**
  * Writes [plans] as one History entry of [kind] shown as [label] ([writeEdit]: favourites follow); once done, says how
- * it went ([saved] when every song took it), with Undo, while [after] moves the screen on, given what was written.
+ * it went ([saved] when every song took it), with Undo, on the [toasts] shown then, while [after] moves the screen on,
+ * given what was written: null when the write failed unexpectedly, and nothing new was.
  */
 internal fun startWrite(
     context: Context,
-    toasts: ToastState,
+    toasts: () -> ToastState,
     resources: Resources,
     plans: List<SongPlan>,
     kind: EditKind,
     label: String,
     saved: String,
-    after: suspend (BatchResult) -> Unit = {},
+    after: suspend (BatchResult?) -> Unit = {},
 ) {
     val app = context.applicationContext
     edits.launch {
-        val result = writeEdit(app, plans, kind, label)
+        val result = try {
+            writeEdit(app, plans, kind, label)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(LOG_TAG, "tag write failed: ${e.javaClass.simpleName}")
+            null
+        }
+        finished++
         edits.launch {
             val entry = (result as? BatchResult.Done)?.entryId
-            val toast = writtenToast(resources, result, saved, plans.count { it.job != null })
-            if (toasts.show(toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
-                toasts.show(undoneToast(resources, undoEdit(app, entry)))
+            val toast = result?.let { writtenToast(resources, it, saved, plans.count { plan -> plan.job != null }) }
+                ?: Toast(resources.getString(R.string.edit_save_failed), R.drawable.ic_error, Tone.ERROR)
+            if (showOnScreen(toasts, toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
+                showOnScreen(toasts, undoneToast(resources, undoEdit(app, entry).also { finished++ }))
             }
         }
         after(result)
     }
+}
+
+/**
+ * Shows [toast] on [toasts]' state; when a turn of the phone ends that state first, on the new activity's
+ * ([newestToasts]) once it is made, within [TURN_WAIT_MS]. True when its action was tapped.
+ */
+private suspend fun showOnScreen(toasts: () -> ToastState, toast: Toast): Boolean {
+    val state = toasts()
+    if (state.show(toast)) return true
+    if (!state.ended) return false
+    return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestToasts }.first { it?.ended == false } }?.show(toast) == true
 }
 
 /** What a write says. */
@@ -244,3 +285,4 @@ internal fun Navigator.replaceTop(old: Page, new: Page) {
 }
 
 private const val LIBRARY_WAIT_MS = 5_000L
+private const val TURN_WAIT_MS = 5_000L

@@ -60,6 +60,8 @@
     <string name="setup_intro">Synced lyrics for your music</string>
     <string name="setup_notifications_title">See what\'s playing</string>
     <string name="setup_notifications_action">Open notification access</string>
+    <!-- No Settings screen opened for a permission. -->
+    <string name="access_no_settings">Open Settings &gt; Apps &gt; KJB on your phone to turn this on.</string>
     <string name="setup_files_title">Save lyrics files</string>
     <string name="setup_files_detail">KJB needs to see the music on your phone to build your library. It also saves lyrics files next to your songs. KJB changes a song file only when you confirm, and only its tags and cover, never the music. You can undo every change.</string>
     <string name="setup_allow">Allow</string>

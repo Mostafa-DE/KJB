@@ -739,7 +739,7 @@ fun rememberLockSwitch(on: Boolean, onChange: ((Settings) -> Settings) -> Unit):
             onConfirm = {
                 asking = false
                 waiting = true
-                context.startFirst(listOf(Intent(ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()), Intent(ACTION_MANAGE_OVERLAY_PERMISSION)))
+                context.startFirst(listOf(Intent(ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()), Intent(ACTION_MANAGE_OVERLAY_PERMISSION)), toasts)
             },
             onDismiss = { asking = false },
             text = stringResource(R.string.lock_permission_text),

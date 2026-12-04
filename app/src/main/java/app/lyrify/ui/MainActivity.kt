@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
             LyrifyTheme(display = chosen) {
                 // The app's one message queue: the shell shows it above the dock, a sheet or full screen above its buttons.
                 val a11y = LocalAccessibilityManager.current
-                CompositionLocalProvider(LocalToasts provides remember { ToastState(a11y) }) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(a11y)) {
                     App(
                         ledger,
                         destination.collectAsStateWithLifecycle().value,
@@ -274,9 +274,9 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         OnboardingScreen(
             access = access,
             setupDone = settings.nav.setupDone,
-            onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context)) },
-            onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context)) },
-            onOpenAppInfo = { context.startFirst(appInfoIntents(context)) },
+            onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context), toasts) },
+            onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context), toasts) },
+            onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
             onFinish = { declinesTour ->
                 if (declinesTour) tour.decline()
                 setup = false
@@ -411,12 +411,12 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                             askFor(false)
                         },
                         onDelete = { Lyrify.deleteModels(context) },
-                        onOpenAppInfo = { context.startFirst(appInfoIntents(context)) },
+                        onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
                         readLog = { withContext(Dispatchers.IO) { AiLyrics.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
-                        onOpenNotificationSettings = { context.startFirst(notificationSettingsIntents(context)) },
+                        onOpenNotificationSettings = { context.startFirst(notificationSettingsIntents(context), toasts) },
                         onGetAddon = { AddonInstalls.installer(context).start() },
                         onCancelInstall = { AddonInstalls.installer(context).cancel() },
-                        onOpenInstallSettings = { context.startFirst(listOf(AddonInstalls.installSettings(context))) },
+                        onOpenInstallSettings = { context.startFirst(listOf(AddonInstalls.installSettings(context)), toasts) },
                         onOpenAddonInfo = { context.startFirst(listOf(AddonInstalls.addonInfo())) },
                         onAllowLocked = requestAiExemption,
                         onLockedHintSeen = { exemptions.update { it.hintSeen(KjbAddons.AI) } },
@@ -425,9 +425,9 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                 grants = Grants(
                     access = access,
                     unrestricted = unrestricted,
-                    onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context)) },
-                    onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context)) },
-                    onOpenAppInfo = { context.startFirst(appInfoIntents(context)) },
+                    onOpenNotificationAccess = { context.startFirst(notificationAccessIntents(context), toasts) },
+                    onOpenAllFilesAccess = { context.startFirst(allFilesAccessIntents(context), toasts) },
+                    onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
                 ),
                 versionName = BuildConfig.VERSION_NAME,
                 checkActions = remember(context) {
@@ -477,7 +477,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
         },
         onOpenAppInfo = {
             asks = asks.drop(1)
-            context.startFirst(appInfoIntents(context))
+            context.startFirst(appInfoIntents(context), toasts)
         },
         onAllowAddon = {
             asks = asks.drop(1)

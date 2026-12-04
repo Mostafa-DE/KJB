@@ -34,7 +34,7 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
           : { counter: "sends", rule: LIMITS.rate.mailboxSends }
   // Cards and profiles stay 30 days unless read, plays a day and signals 12 hours, so the store's room each takes from
   // one address has a day's cap of its own, whatever mailboxes they go to, each message at least a row's worth. Nows
-  // and Camp states replace their own and go in 10 minutes: never refused for the store, and not measured in it.
+  // and Camp states replace their own and go in 10 minutes: never refused for the store, only past their own ceiling.
   // Counted in all windows or none, and a send that stores nothing gives them all back: a phone tries a card a full
   // mailbox refused again at each sync.
   const kept =
@@ -51,12 +51,10 @@ export async function checkedSend({ mailbox, kind, data, wake }: z.output<typeof
     { key: `bytes-day:${ip}`, rule: LIMITS.rate.ipBytesDay, cost: size },
     ...(kept ? [{ key: `${kept.counter}:${ip}`, rule: kept.rule, cost: Math.max(size, LIMITS.storedMinBytes) }] : []),
   ])
-  const full =
-    kept !== undefined &&
-    (await storeIsFull().catch((error: unknown) => {
-      giveBack()
-      throw error
-    }))
+  const full = await storeIsFull(kind).catch((error: unknown) => {
+    giveBack()
+    throw error
+  })
   if (full) {
     giveBack()
     throw new ApiError(503, "storage_full")
