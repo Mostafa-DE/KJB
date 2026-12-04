@@ -335,7 +335,8 @@ class SongFilesTest {
         receiver.phone.wifiOnly = true
 
         files.resume()
-        assertEquals(listOf(fileId to true), receiver.phone.receives)
+        // Changed on purpose (council): all here, it is only saved, so it never waits for Wi-Fi.
+        assertEquals(listOf(fileId to false), receiver.phone.receives)
         // Saved: nothing left to queue.
         receiver.phone.saveFails = false
         assertEquals(FileStep.DONE, files.receive(fileId))
@@ -2153,6 +2154,27 @@ class SongFilesTest {
         assertEquals(FileStep.DONE, files.receive(fileId))
         assertEquals(1, receiver.phone.saves.size)
         assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
+    fun `Get it on a song all here saves it on any network with Wi-Fi only on, as KJB comes to the front or the switch moves (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(91).nextBytes(300_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.library += receiver.song(Random(92).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+        assertEquals(FileStep.FAILED, files.receive(fileId))
+        assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(fileId).stage)
+        receiver.phone.wifiOnly = true
+
+        files.download(fileId)
+        assertEquals("nothing to fetch, so no wait for Wi-Fi", fileId to false, receiver.phone.receives.last())
+        files.resume()
+        assertEquals(fileId to false, receiver.phone.receives.last())
+        files.wifiOnlyChanged(true)
+        assertEquals(fileId to false, receiver.phone.receives.last())
+        assertEquals(FileStep.DONE, files.receive(fileId))
     }
 
     @Test

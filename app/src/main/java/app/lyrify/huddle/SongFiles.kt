@@ -792,7 +792,8 @@ class SongFiles(
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
         // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
-        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly) } }
+        // One all here already is only saved, on any network (council).
+        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) } }
     }
 
     /**
@@ -1472,13 +1473,14 @@ class SongFiles(
     suspend fun download(fileId: String) {
         // One at a time with No thanks ([decline], c5): the one tapped first is the answer.
         pulling.getOrPut(fileId) { Mutex() }.withLock {
-            val asked = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY && it.file.onRequest }
+            val other = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }
             change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && (it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY)) it.copy(stage = FileStage.WAITING, yes = it.yes || it.stage == FileStage.OTHER_COPY) else it }) }
             if (book().incoming.any { it.fileId == fileId && it.stage == FileStage.WAITING }) {
-                // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17).
-                withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly()) }
+                // Off the main thread, which Download calls this on: WorkManager's look-up waits for its database (fx17). One all
+                // here already (rule B) is only saved, on any network (council).
+                withContext(Dispatchers.IO) { phone.receiveLater(fileId, phone.wifiOnly() && other?.let { arrival(it).complete } != true) }
                 // Get it to a card on request (u6): its sender hears this phone needs it.
-                asked?.friendId?.let { tell(it, asked.song, fileId, have = false) }
+                other?.takeIf { it.file.onRequest }?.friendId?.let { tell(it, other.song, fileId, have = false) }
             }
         }
     }
@@ -1525,7 +1527,7 @@ class SongFiles(
     /** Settings' Wi-Fi only switched to [on]: the downloads still to come wait for it, or not, from now on. */
     suspend fun wifiOnlyChanged(on: Boolean) {
         val waiting = book().incoming.filter { it.stage in UNDER_WAY && it.friendId != null }
-        withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on) } }
+        withContext(Dispatchers.IO) { waiting.forEach { phone.receiveLater(it.fileId, on && !arrival(it).complete) } }
     }
 
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
