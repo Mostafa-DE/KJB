@@ -278,6 +278,23 @@ class CampTest {
     private val fillerSong = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
 
     @Test
+    fun `a named song playing past its end keeps the follower awake for a stuck read and a start's longest lead at most, then lets it sleep till a new state (14_6, tl2a)`() {
+        val copies = mapOf("h-lantern" to lanternCopy)
+        // The host lost and the Camp run out by time: its last song named, playing, past its end.
+        val ranOut = state(positionMs = 0, next = emptyList())
+        val end = SERVER + lantern.durationMs
+        fun step(state: Message.CampState, serverNow: Long) = CampFollower { 0 }.step(state, serverNow, 0, at(lanternCopy.path, lantern.durationMs, playing = false, durationMs = lantern.durationMs, ended = true), copies::get) { _, _ -> null }
+        assertEquals(CampStep(playing = false, wakeMs = CampFollower.PAST_END_WAKE_MS - 1_000), step(ranOut, end + 1_000))
+        assertEquals(Camp.HASH_STUCK_MS + 1_500, CampFollower.PAST_END_WAKE_MS)
+        assertEquals("past the bound: no wake", CampStep(playing = false), step(ranOut, end + CampFollower.PAST_END_WAKE_MS))
+        assertEquals(CampStep(playing = false), step(ranOut, end + 60_000))
+        // A boundary wait the host sent later, pinned at the song's end: the bound runs from that.
+        assertEquals(CampStep(playing = false, wakeMs = CampFollower.PAST_END_WAKE_MS - 500), step(ranOut.copy(serverMs = end + 60_000, positionMs = lantern.durationMs), end + 60_500))
+        assertEquals("paused, nothing to wake for", CampStep(playing = false), step(state(positionMs = lantern.durationMs, playing = false, next = emptyList()), end))
+        assertEquals("no song named", CampStep(playing = false), step(state(song = null), end))
+    }
+
+    @Test
     fun `a member puts the Camp's song on at the aim plus the seek lead, with the next one queued, then corrects drift`() {
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }

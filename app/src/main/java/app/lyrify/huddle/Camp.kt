@@ -425,7 +425,11 @@ class CampFollower(private val ticks: () -> Long) {
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
         onSong = null
-        val place = campPlace(state, serverNow) ?: return CampStep(playing = false)
+        val place = campPlace(state, serverNow) ?: run {
+            // A named song playing past its end (a boundary wait, 13.4): awake for the start its host stamps, so long at most (14.6).
+            val past = state.song?.takeIf { state.playing }?.let { song -> state.positionMs + (serverNow - (state.startMs ?: state.serverMs)).coerceAtLeast(0) - song.durationMs - state.next.sumOf { it.song.durationMs } }
+            return CampStep(playing = false, wakeMs = past?.let { PAST_END_WAKE_MS - it }?.takeIf { it > 0 })
+        }
         // A slip read before the timeline paused is no read of the music playing after it.
         if (!state.playing) slipAt = null
         // A call over: the player plays on from where the call held it.
@@ -789,6 +793,9 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         internal const val BOUNDARY_MS: Long = 1_500
+
+        /** A named song playing past its end keeps the phone awake this long past it at most: a stuck read, then a start's longest lead (14.6). */
+        internal const val PAST_END_WAKE_MS: Long = Camp.HASH_STUCK_MS + STALL_MS
 
         /**
          * In step this near its song's end, the player runs on into the Camp's next song ([CampStep.runsOn]). ExoPlayer reads
