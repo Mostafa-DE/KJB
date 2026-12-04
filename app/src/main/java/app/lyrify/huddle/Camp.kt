@@ -2513,8 +2513,8 @@ class Camp(
                 // One made on this host's own queue, which named no entries, by its song on the base its Timeline was rebuilt from ([rebuiltFrom]).
                 picked(hash, nth) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: rebuiltFrom?.next?.entry(hash, nth) ?: 0, allowed = campControls(_view.value.state, friend.self)) }
             }
-            // A member's player named its song's length (14.8); a host on its own queue keeps its own.
-            CampSignalType.HERE -> signal.length?.let { length -> fold { _, _ -> length } }
+            // A member's player named its song's length (14.8), only while it listens (section 7); a host on its own queue keeps its own.
+            CampSignalType.HERE -> signal.length?.takeIf { member!!.state == CampMemberState.LISTENING }?.let { length -> fold { _, _ -> length.copy(member = true) } }
             CampSignalType.REMOVE -> fold { line, _ -> Timeline.Command.Remove(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: return@fold null, signal.face, campControls(_view.value.state, friend.self)) }
             else -> Unit
         }

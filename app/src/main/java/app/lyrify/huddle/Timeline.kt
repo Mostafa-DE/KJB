@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.audio.READS_AHEAD_MS
+import kotlin.math.abs
 import kotlin.random.Random
 
 /**
@@ -40,7 +41,8 @@ data class Timeline(
     /**
      * One song of the Camp: its [id] for the Camp's life (never reused), its [card] (its length included), its audio's
      * [hash] once read (null till then), who added it ([by]) and whether it is their [favourite], [fed] by Autoplay,
-     * [playNext] while a Play next song still waits its turn, and [gone] while a removed song still plays as the current.
+     * [playNext] while a Play next song still waits its turn, [gone] while a removed song still plays as the current, and
+     * [measured] once a phone's player named its length (section 7).
      */
     data class Entry(
         val id: Long,
@@ -51,6 +53,7 @@ data class Timeline(
         val fed: Boolean = false,
         val playNext: Boolean = false,
         val gone: Boolean = false,
+        val measured: Boolean = false,
     )
 
     /** One beginning of an entry (17.1, 18.1): its [entryId] and its start number [n]. */
@@ -159,7 +162,8 @@ data class Timeline(
 
         data object End : Command
 
-        data class Length(val id: Long, val ms: Long) : Command
+        /** [id]'s length named by the host's player, or by a [member]'s (section 7, tl2b 1b). */
+        data class Length(val id: Long, val ms: Long, val member: Boolean = false) : Command
 
         data class Hashed(val id: Long, val hash: String) : Command
 
@@ -195,7 +199,7 @@ data class Timeline(
             is Command.Shuffle -> now.shuffled(command.seed)
             Command.Unshuffle -> now.restored()
             Command.End -> now.copy(mode = Mode.ENDED, pending = null, held = null)
-            is Command.Length -> now.lengthened(command.id, command.ms, serverNow)
+            is Command.Length -> now.lengthened(command.id, command.ms, command.member, serverNow)
             is Command.Hashed -> now.hashed(command.id, command.hash)
             is Command.Unreadable -> now.unreadable(command.id, serverNow, stamp)
         }
@@ -465,15 +469,21 @@ data class Timeline(
     /**
      * A length for [id] (section 7, 14.8), kept on its card. For the song playing with no start stamped: at or below its live
      * place it ends now ([settled] starts the song after it); a later one only before its last BOUNDARY_MS, so the place
-     * never jumps back.
+     * never jumps back. A [member]'s only while the room plays (tl2b 1b): the first named for the song playing or the start
+     * waiting, never after the host's; one more than EARLY_END_MS short of the song's length only as its player's end at the
+     * live place, so no member shortens a song ahead or cuts it back.
      */
-    private fun lengthened(id: Long, ms: Long, serverNow: Long): Timeline {
+    private fun lengthened(id: Long, ms: Long, member: Boolean, serverNow: Long): Timeline {
         // The song sounding counts though removed: it plays till the room moves on from it (section 3).
         val entry = entry(id)?.takeIf { ms > 0 } ?: return this
-        val relengthed = copy(entries = entries.map { if (it.id == id) it.copy(card = it.card.copy(durationMs = ms)) else it })
-        val place = current?.takeIf { it.entryId == id && pending == null && mode == Mode.PLAYING } ?: return relengthed
-        val liveMs = msOf(place, serverNow)
+        val place = current?.takeIf { it.entryId == id && pending == null && mode == Mode.PLAYING }
+        val liveMs = place?.let { msOf(it, serverNow) }
         val lengthMs = entry.card.durationMs
+        val ends = lengthMs > 0 && ms < lengthMs - Camp.EARLY_END_MS
+        val taken = !member || mode == Mode.PLAYING && if (ends) liveMs != null && abs(ms - liveMs) <= CampFollower.BOUNDARY_MS else !entry.measured && (id == current?.entryId || id == pending?.entryId)
+        if (!taken) return this
+        val relengthed = copy(entries = entries.map { if (it.id == id) it.copy(card = it.card.copy(durationMs = ms), measured = true) else it })
+        if (place == null || liveMs == null) return relengthed
         return when {
             ms <= liveMs -> relengthed.copy(current = place.copy(positionMs = ms, atMs = serverNow))
             lengthMs <= 0 || liveMs < lengthMs - CampFollower.BOUNDARY_MS -> relengthed

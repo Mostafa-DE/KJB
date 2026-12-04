@@ -6436,6 +6436,29 @@ class CampTest {
     }
 
     @Test
+    fun `a Timeline host takes no member's length that ends its song ahead of the live place or names a later song, and none from a member stepped out (section 7, tl2b 1b)`() = runTest {
+        val net = camped(v43 = setOf("kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        val auk = kit.state.friends.first { it.id == "f-auk" }
+        val shown = net.states("auk").last()
+        fun live() = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
+        suspend fun told(id: Long, ms: Long, n: Int) = kit.camp.received(auk, Message.CampSignal("dl-$n", 0, camp(net), CampSignalType.HERE, length = Timeline.Command.Length(id, ms)))
+        told(shown.c!!, live().positionMs + 10_000, 1)
+        told(shown.next.first().id!!, 1_000, 2)
+        wait(1_000)
+        assertEquals(lantern.durationMs, kit.view.state!!.song!!.durationMs)
+        assertEquals(bell.durationMs, kit.view.state!!.next.first().song.durationMs)
+        assertTrue(net["auk"].camp.stepOut(StepOut.PAUSED))
+        wait(1_000)
+        told(shown.c!!, live().positionMs, 3)
+        wait(1_000)
+        assertEquals("h-lantern", live().hash)
+        assertEquals(lantern.durationMs, kit.view.state!!.song!!.durationMs)
+    }
+
+    @Test
     fun `an Ask to join Camp taken over after its host went quiet asks the new host, and an Invite only one invites no one new (cf2)`() = runTest {
         val net = camped(listOf("kit", "auk"), settings = CampSettings(join = CampJoin.FREE))
         net["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))

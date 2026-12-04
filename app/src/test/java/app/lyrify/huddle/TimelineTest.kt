@@ -601,6 +601,35 @@ class TimelineTest {
         assertEquals(Place(2, 2, 0, 7_450, from = Start(1, 1)), ended.does(Command.Hashed(2, "h-2"), 7_000).pending)
     }
 
+    private fun Timeline.told(id: Long, ms: Long, serverNow: Long) = does(Command.Length(id, ms, member = true), serverNow)
+
+    @Test
+    fun `a member's length goes in only for the song playing or the start waiting, the first member's only, and the host's replaces it and holds (section 7, tl2b 1b)`() {
+        val later = camp().told(3, 30_000, 5_000)
+        assertEquals(SONG_MS, later.entries[2].card.durationMs)
+        assertEquals(0, later.rev)
+        val first = camp().told(1, 30_000, 5_000)
+        assertEquals(30_000, first.entries.first().card.durationMs)
+        assertEquals("a second member's", 30_000, first.told(1, 35_000, 5_100).entries.first().card.durationMs)
+        assertEquals("the host's", 25_000, first.does(Command.Length(1, 25_000), 5_200).entries.first().card.durationMs)
+        assertEquals("a member's after the host's", 25_000, camp().does(Command.Length(1, 25_000), 5_000).told(1, 30_000, 5_100).entries.first().card.durationMs)
+        assertEquals("the start waiting", 30_000, camp().tap(CampAction.NEXT, 5_000).told(2, 30_000, 5_100).entries[1].card.durationMs)
+        assertEquals("run out", SONG_MS, ranOut.told(5, 30_000, 10 * SONG_MS).entries.last().card.durationMs)
+    }
+
+    @Test
+    fun `a member's end more than EARLY_END_MS before the song's length goes in only at the live place, so no member shortens a song ahead or cuts it back (14_8, tl2b 1b)`() {
+        // Alder live at 6 s: the member's player ended it 100 ms ago, a VBR file with no header.
+        assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().told(1, 5_900, 5_000).pending)
+        for (ms in listOf(12_000L, 1_000L)) {
+            val refused = camp().told(1, ms, 5_000)
+            assertEquals("$ms", SONG_MS, refused.entries.first().card.durationMs)
+            assertNull("$ms", refused.pending)
+        }
+        assertEquals("an end after a length a member named", Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().told(1, 30_000, 1_000).told(1, 5_900, 5_000).pending)
+        assertEquals("the host's ends it anywhere", Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().does(Command.Length(1, 1_000), 5_000).pending)
+    }
+
     // The held-move slot and lazy hashes (section 4, 13.1, 14.3, 18.9)
 
     @Test
