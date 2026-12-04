@@ -20,22 +20,21 @@ import java.util.concurrent.TimeUnit
 /**
  * Content hashes of audio files, read-only. A song in a format the tag engine knows is hashed by its audio payload
  * alone ([PayloadHash]), so two copies with other tags hash the same: [partial] covers the payload's first [sliceBytes],
- * [full] all of it. Any other file by its bytes: the first and last [sliceBytes] ([partial]), or every byte ([full]) for
- * a file under [fullLimit]. A file is only ever opened for reading.
+ * [full] all of it. Any other file by its bytes: the first and last [sliceBytes] ([partial]), or every byte ([full]),
+ * whatever its size: equal ends never make two files identical. A file is only ever opened for reading.
  */
 class ContentHasher(
     private val sliceBytes: Int = SLICE_BYTES,
-    private val fullLimit: Long = FULL_LIMIT,
     private val open: (Path) -> SeekableByteChannel = { Files.newByteChannel(it, StandardOpenOption.READ) },
 ) {
-    /** A first look at a file: its [key], and [final] when a full hash would add nothing (it read everything) or is not taken. */
+    /** A first look at a file: its [key], and [final] when a full hash would add nothing (it read everything). */
     data class Slice(val key: String, val final: Boolean)
 
     /** The two slices hold every byte of a file of [size]: its partial hash is its full one. */
     fun partialIsWhole(size: Long): Boolean = size <= 2L * sliceBytes
 
-    /** Equal partial hashes of two files of [size] still leave their middles unknown, and the file is small enough to read whole. */
-    fun needsFull(size: Long): Boolean = !partialIsWhole(size) && size < fullLimit
+    /** Equal partial hashes of two files of [size] still leave their middles unknown. */
+    fun needsFull(size: Long): Boolean = !partialIsWhole(size)
 
     /** The start of [file]'s audio, or else its first and last slices (all of it, when that is no more); null when it cannot be read. */
     suspend fun partial(file: AudioFile): Slice? {
@@ -87,7 +86,6 @@ class ContentHasher(
 
     companion object {
         const val SLICE_BYTES: Int = 1024 * 1024
-        const val FULL_LIMIT: Long = 64L * 1024 * 1024
         private const val BUFFER_BYTES: Int = 64 * 1024
         private const val AUDIO = "audio:"
         private const val BYTES = "bytes:"

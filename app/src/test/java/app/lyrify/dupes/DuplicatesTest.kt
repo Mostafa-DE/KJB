@@ -83,7 +83,7 @@ class DuplicatesTest {
         scope = this,
         io = StandardTestDispatcher(testScheduler),
         clock = { BASE + testScheduler.currentTime },
-        hasher = ContentHasher(sliceBytes = 4, fullLimit = 32, open = ::open),
+        hasher = ContentHasher(sliceBytes = 4, open = ::open),
         ownWrite = kjbTagWrites { history },
         log = { logs += it },
     )
@@ -388,6 +388,61 @@ class DuplicatesTest {
         assertEquals(Trashed.Moved(1), engine.systemAnswered(approved = true))
         assertEquals(listOf(keep.path), cleaned)
         assertTrue(File(copy.path).isFile)
+    }
+
+    @Test
+    fun `a copy left unchecked that went since the scan is not a kept copy, so the last one is never moved`() = runTest {
+        val keep = song(1, "same bytes")
+        val copy = song(2, "same bytes", folderName = "b")
+        val third = song(3, "same bytes", folderName = "c")
+        library(keep, copy, third)
+        val engine = engine()
+        val group = scanned(engine).groups.single()
+        assertEquals(TrashAsk.ASKED, engine.askTrash(group, setOf(1L)))
+        // While KJB's dialog is up, another app deletes copy 2 and moves copy 3: no unchecked copy is left as listed.
+        rows = { ids -> listOf(keep, third.copy(path = third.path + ".moved")).filter { it.id in ids }.associateBy { it.id } }
+
+        assertEquals(Confirmation.Changed, engine.confirmShown())
+        assertEquals(TrashStep.None, engine.state.value.trash)
+        assertEquals(setOf(group.key), engine.state.value.stale)
+        assertTrue(DuplicatesStore(storeFile).load().pendingTrash.isEmpty())
+        assertTrue(cleaned.isEmpty())
+
+        // One unchecked copy still as listed is enough.
+        scanned(engine)
+        assertEquals(TrashAsk.ASKED, engine.askTrash(group, setOf(1L)))
+        rows = { ids -> listOf(keep, third).filter { it.id in ids }.associateBy { it.id } }
+        assertEquals(Confirmation.Ask(listOf(1L)), engine.confirmShown())
+    }
+
+    @Test
+    fun `files that could not be remembered open no phone dialog, so none is trashed unknown to KJB, even after a kill`() = runTest {
+        library(song(1, "same bytes"), song(2, "same bytes", folderName = "b"))
+        val engine = engine()
+        trashReady(engine)
+        // The store's file cannot be written now (its new copy's name is taken by a folder).
+        val blocked = File(storeFile.path + ".tmp").apply { mkdirs() }
+
+        assertEquals(Confirmation.Unavailable, engine.confirmShown())
+        assertEquals(TrashStep.None, engine.state.value.trash)
+        assertTrue(engine.state.value.memory.pendingTrash.isEmpty())
+        assertTrue(DuplicatesStore(storeFile).load().pendingTrash.isEmpty())
+
+        // Once it can be written again, the same Move asks.
+        blocked.delete()
+        assertEquals(TrashAsk.ASKED, engine.askTrash(engine.state.value.results!!.groups.single(), setOf(2L)))
+        assertEquals(Confirmation.Ask(listOf(2L)), engine.confirmShown())
+        assertEquals(listOf(2L), DuplicatesStore(storeFile).load().pendingTrash.map { it.id })
+    }
+
+    @Test
+    fun `a song sheet's Move has no copies to keep and asks as before`() = runTest {
+        val song = song(1, "only copy")
+        library(song)
+        val engine = engine()
+        engine.refreshTrashed()
+        assertTrue(engine.trash.ask(listOf(song)))
+        assertEquals(Confirmation.Ask(listOf(1L)), engine.trash.confirm(listOf(song)))
     }
 
     @Test

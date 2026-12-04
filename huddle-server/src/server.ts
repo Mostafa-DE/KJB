@@ -1,6 +1,7 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry"
 import type { Server } from "srvx"
 import { deleteExpiredRows } from "@/data-access/store"
+import { db } from "@/db"
 import { clientIp, describeError, enforceRate, errorResponse, json } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { attachSockets, closeSockets } from "@/lib/sockets"
@@ -59,11 +60,15 @@ export default {
     },
   }),
   // srvx runs its plugins before it makes its node:http server, so the sockets attach a moment later. srvx closes the
-  // server on SIGTERM (a deploy) and SIGINT; the sockets close then too, or they would hold it open.
+  // server on SIGTERM (a deploy) and SIGINT; the sockets close then too, or they would hold it open. Once it has closed,
+  // the database pool goes too: its idle connections would keep the process up 10 s more.
   plugins: [
     (server: Server) =>
       queueMicrotask(() => {
-        if (server.node?.server) attachSockets(server.node.server)
+        if (server.node?.server) {
+          attachSockets(server.node.server)
+          server.node.server.once("close", () => void db.$client.end())
+        }
         for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, closeSockets)
       }),
   ],

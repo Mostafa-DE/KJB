@@ -12,8 +12,11 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.ai.MixDecoder
 import app.lyrify.ai.MixSource
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrite
 import app.lyrify.data.SharedWrites
+import app.lyrify.tags.HeldPaths
+import app.lyrify.tags.TagsGraph
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -236,6 +239,8 @@ enum class SaveFailure {
  * pending MediaStore row, encodes into it, publishes it and lists it; a failure or a cancellation on the way deletes
  * the half-made row (a pending row MediaStore would also expire by itself). Deleting removes only the tone's own row.
  * Saving, renaming and deleting ask [writes] first (a debug build refuses them all: tones live outside its test folder).
+ * While a save reads the song, the song is [held], so the tag writer leaves it be, and a tag write already under way
+ * ([locks]) ends first.
  * Blocking work runs on [io]. Logs name failures only, never a title or path.
  */
 class ToneFiles(
@@ -247,19 +252,36 @@ class ToneFiles(
     private val clock: () -> Long,
     private val log: (String) -> Unit,
     private val io: CoroutineContext = Dispatchers.IO,
+    private val held: HeldPaths,
+    private val locks: PathLocks,
 ) {
-    /** Saves [request]; [onProgress] hears the share done. Cancellable: a cancelled save leaves no file. */
-    suspend fun save(request: ToneRequest, onProgress: (Float) -> Unit): SaveResult = withContext(io) {
+    /**
+     * Saves [request]; [onProgress] hears the share done. Cancellable, and a cancelled save leaves no file, until the tone
+     * is written whole: then [commit] says whether it may be published. False (Cancel came first) removes it; true, and it
+     * is published and listed, as the runner no longer cancels it ([app.lyrify.ui.SaveRunner]), so the screen says Saved.
+     */
+    suspend fun save(request: ToneRequest, commit: () -> Boolean = { true }, onProgress: (Float) -> Unit): SaveResult = withContext(io) {
         val entry = ToneEntry.of(request.songTitle, request.kind)
         if (!allows(SharedWrite.TONE_SAVE, request.kind, entry.displayName)) return@withContext SaveResult.Failed(SaveFailure.NOT_SAVED)
-        val source = try {
-            openSong(File(request.songPath))
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            log("tone: song not opened: ${e.javaClass.simpleName}")
-            return@withContext SaveResult.Failed(SaveFailure.SONG_UNREADABLE)
+        held.hold(request.songPath)
+        try {
+            locks.hold(request.songPath)
+            locks.release(request.songPath)
+            if (locks.pinned(request.songPath)) {
+                log("tone not saved: the song waits for its tag write to be settled")
+                return@withContext SaveResult.Failed(SaveFailure.SONG_UNREADABLE)
+            }
+            val source = try {
+                openSong(File(request.songPath))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                log("tone: song not opened: ${e.javaClass.simpleName}")
+                return@withContext SaveResult.Failed(SaveFailure.SONG_UNREADABLE)
+            }
+            source.use { saved(it, request, commit, onProgress) }
+        } finally {
+            held.release(request.songPath)
         }
-        source.use { saved(it, request, onProgress) }
     }
 
     /** Deletes [tone]'s file (never the song: only a row that is still this tone, [isSavedTone]) and its row in the list. */
@@ -356,7 +378,7 @@ class ToneFiles(
         null
     }
 
-    private suspend fun saved(source: MixSource, request: ToneRequest, onProgress: (Float) -> Unit): SaveResult {
+    private suspend fun saved(source: MixSource, request: ToneRequest, commit: () -> Boolean, onProgress: (Float) -> Unit): SaveResult {
         val entry = ToneEntry.of(request.songTitle, request.kind)
         val id = try {
             media.insert(entry.insertValues())
@@ -369,7 +391,9 @@ class ToneFiles(
         try {
             val fade = FadeEnvelope.of(request.window, request.fadeInMs, request.fadeOutMs)
             media.write(id) { fd -> newEncoder(fd).use { ToneAudio.render(source, request.window, fade, it, onProgress) } }
-            media.update(id, ToneEntry.PUBLISH)
+            // The point of no return: from here the tone is published and listed even if Cancel comes now.
+            if (!commit()) throw CancellationException("cancelled before the tone was published")
+            withContext(NonCancellable) { media.update(id, ToneEntry.PUBLISH) }
         } catch (e: Throwable) {
             withContext(NonCancellable) { discard(id, pending) }
             when (e) {
@@ -385,24 +409,27 @@ class ToneFiles(
                 else -> throw e
             }
         }
-        // As MediaStore lists the published file: the name it may have made unique, the size, the scanner's title.
-        val row = readRow(id)
-        val tone = SavedTone(
-            id = id,
-            name = row?.title?.takeIf { it.isNotBlank() } ?: entry.title,
-            kind = request.kind,
-            songPath = request.songPath,
-            startMs = request.window.startMs,
-            lengthMs = request.window.lengthMs,
-            fadeInMs = request.fadeInMs,
-            fadeOutMs = request.fadeOutMs,
-            createdAt = clock(),
-            fileName = row?.displayName ?: entry.displayName,
-            size = row?.size ?: 0,
-        )
-        // The file is saved either way; a list that failed to write only misses it until it is saved again.
-        if (!list.put(tone)) log("tone saved but not listed")
-        return SaveResult.Saved(tone)
+        // Published: listed even if Cancel comes now.
+        return withContext(NonCancellable) {
+            // As MediaStore lists the published file: the name it may have made unique, the size, the scanner's title.
+            val row = readRow(id)
+            val tone = SavedTone(
+                id = id,
+                name = row?.title?.takeIf { it.isNotBlank() } ?: entry.title,
+                kind = request.kind,
+                songPath = request.songPath,
+                startMs = request.window.startMs,
+                lengthMs = request.window.lengthMs,
+                fadeInMs = request.fadeInMs,
+                fadeOutMs = request.fadeOutMs,
+                createdAt = clock(),
+                fileName = row?.displayName ?: entry.displayName,
+                size = row?.size ?: 0,
+            )
+            // The file is saved either way; a list that failed to write only misses it until it is saved again.
+            if (!list.put(tone)) log("tone saved but not listed")
+            SaveResult.Saved(tone)
+        }
     }
 
     private fun discard(id: Long, pending: MediaRow?) {
@@ -428,6 +455,8 @@ class ToneFiles(
             list = ToneListStore.of(context),
             clock = System::currentTimeMillis,
             log = { Log.w(LOG_TAG, it) },
+            held = TagsGraph.held,
+            locks = Lyrify.locks,
         )
     }
 }
