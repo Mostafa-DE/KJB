@@ -539,7 +539,8 @@ private class AndroidUpdatePort(private val context: Context) : UpdatePort {
     }
 
     override suspend fun deleteDownloads() = withContext(Dispatchers.IO) {
-        if (!File(context.noBackupFilesDir, SelfInstallPort.FOLDER).deleteRecursively()) Log.w(LOG_TAG, "update: a downloaded update could not be deleted")
+        val updates = File(context.noBackupFilesDir, SelfInstallPort.FOLDER)
+        if (!updates.deleteRecursively()) Log.w(LOG_TAG, "update: a downloaded update could not be deleted")
     }
 
     private companion object {
