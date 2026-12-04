@@ -876,9 +876,15 @@ class SongFiles(
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
-                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done) it.waiting else it.waiting + card) else it }) }
+                    // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council).
+                    val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
-                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done }?.let { friends.send(friend.id, cardOf(it, card), card.lyrics) }
+                    if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null }?.let { file ->
+                        // A Camp's that could not go waits with the upload (c5); not kept for it either, a new file for them.
+                        if (!friends.send(friend.id, cardOf(file, card), card.lyrics) && !file.done) {
+                            change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card) else it }) } ?: left.add(friend)
+                        }
+                    }
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {

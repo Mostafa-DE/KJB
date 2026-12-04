@@ -475,6 +475,22 @@ class SongFilesTest {
         assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
     }
 
+    @Test
+    fun `a second Camp member granted the file while it still uploads gets its card at once, as the first did (council)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper))
+        val song = sender.song(Random(97).nextBytes(500_000))
+        sender.phone.library += song
+        val files = sender.files(backgroundScope)
+        assertTrue(files.send(song.ref, listOf(wren.id), "c".repeat(22)))
+        assertTrue(files.send(song.ref, listOf(juniper.id), "c".repeat(22)))
+        assertEquals(1, server.files.size)
+        assertEquals("both streaming while the host uploads", listOf(wren.id, juniper.id), sender.friends.cards.map { it.first })
+        // The upload sends neither again.
+        assertEquals(FileStep.DONE, files.upload(server.files.keys.single()))
+        assertEquals(listOf(wren.id, juniper.id), sender.friends.cards.map { it.first })
+    }
+
 
     @Test
     fun `a file that ends on the server during its grants goes anew to every friend asked`() = runTest {
