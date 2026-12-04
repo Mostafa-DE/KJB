@@ -554,6 +554,7 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
+ * [had]: its file's audio was here already, as [HaveChip].
  */
 @Composable
 internal fun Postcard(
@@ -573,6 +574,7 @@ internal fun Postcard(
     lengthMs: Long = 0,
     file: Pair<FileStage, String>? = null,
     id: String? = null,
+    had: Boolean = false,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -637,7 +639,7 @@ internal fun Postcard(
                         Text(stringResource(R.string.huddle_not_delivered), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.error, maxLines = 1)
                     }
                 } else {
-                    HaveChip(have, Modifier.padding(top = 2.dp), some, file)
+                    HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)
                 }
             }
             val playLabel = stringResource(R.string.huddle_play_card, title)
@@ -686,6 +688,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
+        had = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.had == true,
     )
 }
 

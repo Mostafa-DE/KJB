@@ -755,7 +755,9 @@ class HuddleScreenTest {
         // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
         val parts = File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
         assertTrue(parts.substringAfter("internal fun KeptPostcard(").contains("file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },"))
-        assertTrue(parts.substringAfter("internal fun Postcard(").substringBefore("internal fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file)"))
+        // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
+        assertTrue(parts.substringAfter("internal fun Postcard(").substringBefore("internal fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
+        assertTrue(parts.substringAfter("internal fun KeptPostcard(").contains("had = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.had == true,"))
         val plays = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText().substringAfter("private fun PlaysPage(")
         assertTrue(plays.contains("if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)"))
         assertTrue(plays.contains("Match.Missing -> stringResource(R.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
