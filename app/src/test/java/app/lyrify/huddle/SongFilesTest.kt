@@ -3119,6 +3119,8 @@ class SongFilesTest {
             }
             assertEquals("same token $same", FileStep.DONE, files.receive(fileId))
             assertTrue(regranted)
+            // Its job is queued after the ack's, never dropped as that one ends (Opus).
+            assertEquals("same token $same", listOf(fileId), receiver.phone.follows)
             if (wifiOnly) {
                 // Changed on purpose (council): the ack's job, on any network, fetches nothing; the one asked for on Wi-Fi only does.
                 val waiting = files.incoming.value.getValue(fileId)
@@ -3133,9 +3135,9 @@ class SongFilesTest {
             assertFalse(entry.had)
             assertTrue(File(entry.saved!!).isFile)
         }
-        // In the app that Wi-Fi only job is queued after the ack's job while it runs, never dropped, and only once; never a
-        // Wi-Fi only job's follower on any network (council, Grok review).
-        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").let { it.contains("wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE") && it.contains("!it.state.isFinished && it.constraints.requiredNetworkType == network") })
+        // In the app that job is queued after the ack's job while it runs, on either network, never dropped, and only once;
+        // never a Wi-Fi only job's follower on any network (council, Grok review, Opus).
+        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun receive(context: Context").substringBefore("fun send(").let { it.contains("follow || wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE") && it.contains("!it.state.isFinished && it.constraints.requiredNetworkType == network && !(follow && it.state == WorkInfo.State.RUNNING)") })
     }
 
     @Test
@@ -3195,24 +3197,76 @@ class SongFilesTest {
     }
 
     @Test
-    fun `the same song sent again to a friend whose card went grants a new token, and to one whose card still waits the same (council)`() = runTest(timeout = 30.seconds) {
+    fun `the same song sent again keeps each friend's token, a new one only for a friend on 4_4 who asked for it once their card went (council, c5)`() = runTest(timeout = 30.seconds) {
+        val lark = friend("f-lark", "Lark", level = Messages.LYRICS_LEVEL)
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
         val server = FakeFiles { 1_000L }
-        val sender = Side("sender", server, listOf(wren))
+        val sender = Side("sender", server, listOf(lark, kit))
         val files = sender.files(backgroundScope)
         val song = sender.song(Random(86).nextBytes(200_000))
-        // Their card still waits for the upload: their phone has no token yet, so it stays theirs.
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id)))
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Again"))
+        sender.phone.library += song
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(lark.id, kit.id)))
         val fileId = server.files.keys.single()
         assertEquals(FileStep.DONE, files.upload(fileId))
-        val (first, second) = sender.friends.cards.map { it.second.file!!.token }
-        assertEquals(first, second)
-        // Their card went, and their phone may have acknowledged its token: a new one, which it has not.
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id), note = "Once more"))
-        val third = sender.friends.cards.last().second.file!!
-        assertEquals(fileId, third.fileId)
-        assertFalse(third.token == first)
-        assertTrue(third.token in server.files.getValue(fileId).tokens)
+        fun last(friend: Friend) = sender.friends.cards.last { it.first == friend.id }.second.file!!
+        val first = listOf(lark, kit).associate { it.id to last(it).token }
+        val tokens = server.files.getValue(fileId).tokens.toSet()
+        // Sent again once their cards went: their phones set it aside, so their own tokens, no new place on the server (c5).
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(lark.id, kit.id), note = "Once more"))
+        assertEquals(first, listOf(lark, kit).associate { it.id to last(it).token })
+        // Asked for by a phone on 4.3, which never gives back a token it does not use: its own too.
+        files.received(lark, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        assertEquals(3, sender.friends.cards.count { it.first == lark.id })
+        assertEquals(first.getValue(lark.id), last(lark).token)
+        assertEquals(tokens, server.files.getValue(fileId).tokens)
+        // Asked for by a phone on 4.4, its token maybe acknowledged: a new one, which no other ack ends (council).
+        files.received(kit, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
+        val asked = last(kit)
+        assertEquals(fileId, asked.fileId)
+        assertFalse(asked.token == first.getValue(kit.id))
+        assertTrue(asked.token in server.files.getValue(fileId).tokens)
+        assertEquals(1, server.calls.count { it == "create" })
+    }
+
+    @Test
+    fun `a song sent again to 5 or 9 friends is granted to them all on its file, never uploaded again (c5)`() = runTest(timeout = 30.seconds) {
+        for (count in listOf(5, 9)) {
+            val group = (1..count).map { friend("f-$count-$it", "Friend $it", level = if (it % 2 == 0) Messages.LYRICS_LEVEL else Messages.CAMP_LEVEL) }
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender-$count", server, group)
+            val files = sender.files(backgroundScope)
+            val song = sender.song(Random(count).nextBytes(200_000))
+            assertEquals(SendAnswer.SENT, files.send(song, group.map { it.id }))
+            val fileId = server.files.keys.single()
+            assertEquals(FileStep.DONE, files.upload(fileId))
+            assertEquals(SendAnswer.SENT, files.send(song, group.map { it.id }, note = "Again"))
+            assertEquals("$count friends", 1, server.calls.count { it == "create" })
+            assertEquals("$count friends", count, server.files.getValue(fileId).tokens.size)
+            for (friend in group) {
+                val cards = sender.friends.cards.filter { it.first == friend.id }.map { it.second.file!! }
+                assertEquals("${friend.id} ${friend.level}", 2, cards.size)
+                assertEquals("${friend.id} ${friend.level}", 1, cards.map { it.fileId to it.token }.distinct().size)
+            }
+        }
+    }
+
+    @Test
+    fun `a send that hears its file ended partway gives the friend granted a moment before one card, the new file's (Opus)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren, juniper, robbet))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(88).nextBytes(200_000))
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(wren.id)))
+        val old = server.files.keys.single()
+        // Juniper granted, then the file ended before Robbet's grant.
+        server.grantsLeft = 1
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(juniper.id, robbet.id), note = "For you"))
+        val new = server.files.keys.single { it != old }
+        assertEquals(FileStep.DONE, files.upload(new))
+        for (friend in listOf(juniper, robbet)) {
+            val cards = sender.friends.cards.filter { it.first == friend.id }.map { it.second }
+            assertEquals(friend.id, listOf(new to "For you"), cards.map { it.file!!.fileId to it.note })
+        }
     }
 
     @Test
@@ -3498,6 +3552,9 @@ class SongFilesTest {
         val uploads = ArrayList<String>()
         val receives = ArrayList<Pair<String, Boolean>>()
 
+        /** Each job queued after the one running for its file ([FilePhone.receiveLater]'s follow). */
+        val follows = ArrayList<String>()
+
         /** This phone's `.lrc` for each song sent ([lyricsOf]), and the songs whose was asked for. */
         var ownLyrics: CardLyrics? = null
         val lyricsAsked = ArrayList<String>()
@@ -3545,8 +3602,9 @@ class SongFilesTest {
 
         override fun canSave(): Boolean = access
 
-        override fun receiveLater(fileId: String, wifiOnly: Boolean) {
+        override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) {
             receives += fileId to wifiOnly
+            if (follow) follows += fileId
             queuedOn += Thread.currentThread()
         }
 
@@ -3643,6 +3701,8 @@ class SongFilesTest {
                 calls += "grant"
                 if (grantsLeft-- <= 0) expireOne(file)
                 val stored = files[file]?.takeIf { it.owner == owner } ?: return FileGrant.GONE
+                // 9 at most, acknowledged ones too (huddle-server limits.ts); a token it has is a retry.
+                if (recipient.token !in stored.tokens && stored.tokens.size >= 9) return FileGrant.FULL
                 stored.tokens += recipient.token
                 return FileGrant.GRANTED
             }
