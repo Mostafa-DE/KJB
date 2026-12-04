@@ -1837,7 +1837,6 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
     val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
-    val clock = rememberClockState(ui.playing)
     Column(
         Modifier
             .fillMaxSize()
@@ -1861,10 +1860,13 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val shown = lyrics) {
-                is PanelLyrics.Synced -> SyncedLyrics(shown.lines, { ui.positionAt(clock.value) }, enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
-                    val tap = lineTap(line, ui.playing)
-                    onSeek(tap.seekMs)
-                    if (tap.play) onPlay()
+                // Each song's own lines, follow and place: never the old song's laid against the next one's clock.
+                is PanelLyrics.Synced -> key(path) {
+                    SyncedLyrics(shown.lines, ui::positionAt, ui.playing, enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
+                        val tap = lineTap(line, ui.playing)
+                        onSeek(tap.seekMs)
+                        if (tap.play) onPlay()
+                    }
                 }
                 is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, quote, enabled)
                 PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)

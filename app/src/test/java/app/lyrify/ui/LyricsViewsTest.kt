@@ -159,8 +159,8 @@ class LyricsViewsTest {
         assertEquals(-10, followDelta(itemTop = 700, itemSize = 100, viewport = 2000, anchor = 0.38f))
         assertEquals(0, followDelta(itemTop = 710, itemSize = 100, viewport = 2000, anchor = 0.38f))
         assertEquals(290, followDelta(itemTop = 1000, itemSize = 100, viewport = 2000, anchor = 0.38f))
-        // Off screen: the row's top lands below the top padding by the anchor, less half a row.
-        assertEquals(48 - 710, followOffset(padTop = 48, rowSize = 100, viewport = 2000, anchor = 0.38f))
+        // Off screen: the row's top lands below the top padding at the anchor.
+        assertEquals(48 - 760, followOffset(padTop = 48, viewport = 2000, anchor = 0.38f))
     }
 
     // Review M2: lines sharing a time, a seek or a finger during the pause, a line scrolled to from off screen
@@ -234,42 +234,46 @@ class LyricsViewsTest {
     }
 
     @Test
-    fun `a line scrolled to from off screen is corrected by its own height once it is laid out`() = kotlinx.coroutines.runBlocking {
-        // 2000 px list, 48 px top padding, anchored at 38%: a 300 px line must end with its top at 610 px.
-        val list = FakeLines(firstVisibleHeight = 60)
+    fun `a line scrolled to from off screen lands on screen at once, its top at the anchor, then moves by its own height`() = kotlinx.coroutines.runBlocking {
+        // 2000 px list, 48 px top padding, anchored at 38%: the jump puts the 300 px line's top at 760 px, at once; it must
+        // end with its top at 610 px, by one smooth move. No other line's height is taken for its own (Grok P2: a wrapped
+        // line taller than the list, laid out first, put a short line playing above the list, and the follow stopped there).
+        val list = FakeLines()
         followLine(list, at = 30, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("jump 30 ${followOffset(48, 60, 2_000, 0.38f)}", "by ${list.laidTop - 610}"), list.calls)
+        assertEquals(listOf("jump 30 ${followOffset(48, 2_000, 0.38f)} at once", "by ${760 - 610} smooth"), list.calls)
         // Already laid out: one smooth move by what is left.
-        val near = FakeLines(firstVisibleHeight = 60, visible = mapOf(5 to (700 to 100)))
+        val near = FakeLines(visible = mapOf(5 to (700 to 100)))
         followLine(near, at = 5, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("by -10"), near.calls)
+        assertEquals(listOf("by -10 smooth"), near.calls)
     }
+
 
     @Test
     fun `before the first line, after a song starts again too, the lines go back to their start`() = kotlinx.coroutines.runBlocking {
         // Repeat one: the song is back before its first line while the list still shows its last ones.
-        val list = FakeLines(firstVisibleHeight = 60, visible = mapOf(40 to (700 to 100)))
+        val list = FakeLines(visible = mapOf(40 to (700 to 100)))
         followLine(list, at = -1, padTop = 48, viewport = 2_000, anchor = 0.38f, smooth = true)
-        assertEquals(listOf("jump 0 0"), list.calls)
+        assertEquals(listOf("jump 0 0 smooth"), list.calls)
     }
 
-    /** The list as followLine sees it: line 30 is not laid out until a jump lands it 40 px off, 300 px tall. */
-    private class FakeLines(private val firstVisibleHeight: Int, visible: Map<Int, Pair<Int, Int>> = emptyMap()) : LineList {
+    /**
+     * The list as followLine sees it, 2000 px tall under a 48 px top padding: a line not laid out is, 300 px tall, once a
+     * jump lands any of it in the list (its top [padTop] less the jump's offset).
+     */
+    private class FakeLines(visible: Map<Int, Pair<Int, Int>> = emptyMap()) : LineList {
         val calls = mutableListOf<String>()
         private val laid = visible.toMutableMap()
-        val laidTop = 650
 
         override fun laidOut(index: Int): Pair<Int, Int>? = laid[index]
 
-        override fun firstHeight(): Int = firstVisibleHeight
-
         override suspend fun jumpTo(index: Int, offset: Int, smooth: Boolean) {
-            calls += "jump $index $offset"
-            laid[index] = laidTop to 300
+            calls += "jump $index $offset ${if (smooth) "smooth" else "at once"}"
+            val top = 48 - offset
+            if (top in -299 until 2_000) laid[index] = top to 300
         }
 
         override suspend fun moveBy(px: Int, smooth: Boolean) {
-            calls += "by $px"
+            calls += "by $px ${if (smooth) "smooth" else "at once"}"
         }
     }
 
