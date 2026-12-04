@@ -1228,10 +1228,10 @@ class SongFiles(
                     if (arrival.count > before && now.stalledAt != 0L) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = 0) else it }) }
                 }
                 // A kept Camp song's upload stalled (c5): tried again till none of it came for a while, however many runs tried
-                // meanwhile, then it ends (council, Grok review).
+                // meanwhile, then it ends (council, Grok review). A friend's, whose card comes before its upload (u6), till it expires.
                 Pulled.STALLED -> {
                     val since = if (arrival.count > before || now.stalledAt == 0L) clock() else now.stalledAt
-                    if (clock() - since < STALL_END_MS) {
+                    if (now.file.campId == null || clock() - since < STALL_END_MS) {
                         if (since != now.stalledAt) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = since) else it }) }
                         FileStep.RETRY
                     } else {
@@ -1846,7 +1846,7 @@ class SongFiles(
         /** A kept song waits this long for parts not uploaded yet, none coming (c5): then its job tries again later. */
         private const val STALLED_MS: Long = 2 * 60_000
 
-        /** A kept song whose upload brought none of it for this long ends, however many runs tried (council, Grok review). */
+        /** A kept Camp song whose upload brought none of it for this long ends, however many runs tried (council, Grok review). */
         private const val STALL_END_MS: Long = 30 * 60_000
 
         /** How long a song file's entry stays after it ended: Ask again still finds the song. */

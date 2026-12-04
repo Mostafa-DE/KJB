@@ -2186,6 +2186,31 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a friend's song on request whose upload starts after 40 minutes still arrives, as only a Camp's stall ends it (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val sender = Side("sender", server, listOf(kit))
+        val sending = sender.files(backgroundScope, askMs = 0)
+        assertEquals(SendAnswer.SENT, sending.send(sender.song(Random(98).nextBytes(200_000)), listOf(kit.id)))
+        val card = sender.friends.cards.single().second
+        val fileId = card.file!!.fileId
+        var now = 1_000L
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+
+        // The sender's phone off a while: its upload not begun, the card here already.
+        repeat(3) { assertEquals(FileStep.RETRY, files.receive(fileId)) }
+        now += 20 * 60_000
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        now += 21 * 60_000
+        assertEquals("forty minutes on, still waited for", FileStep.RETRY, files.receive(fileId))
+        assertEquals(FileStep.DONE, sending.upload(fileId))
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
     fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
