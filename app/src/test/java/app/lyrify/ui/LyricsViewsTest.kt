@@ -240,6 +240,15 @@ class LyricsViewsTest {
     }
 
     @Test
+    fun `a seek under a finger that went on to select words is spent by the wait after the selection, never by the next lift`() {
+        // Grok, u5fix round 2: the seek's mark outlived the selection, so the next touch's lift followed at once.
+        val after = LyricsFollow().down(now = 0).jump().touched(now = 1_000)
+        val next = after.down(now = 10_000).up(now = 11_000)
+        assertFalse(next.follows(now = 11_001))
+        assertTrue(next.follows(now = 14_500))
+    }
+
+    @Test
     fun `a line off screen is glided to as the lines follow again after a scroll, jumped to after a seek, and lands on screen either way`() = kotlinx.coroutines.runBlocking {
         // 2000 px list, 48 px top padding, anchored at 38%: the row's top lands at 760 px, where it is on screen whatever
         // its height; it must end with its top at 610 px, by one smooth move. No other line's height is taken for its own

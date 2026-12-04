@@ -185,10 +185,12 @@ data class SyncEdit(
         return copy(lines = at(index) { it.copy(timeMs = (time + deltaMs).coerceAtLeast(0)) }, stamps = stamps + Stamp(index, time), changed = true)
     }
 
-    /** Line [index] reads [text]: one line, without control characters. Undo takes it back. */
+    /** Line [index] reads [text]: one line, without control characters. Undo takes it back; the same words change nothing. */
     fun fix(index: Int, text: String): SyncEdit {
         val line = lines.getOrNull(index) ?: return this
-        return copy(lines = at(index) { it.copy(text = text.replace(UNPRINTABLE, "").trim()) }, stamps = stamps + Stamp(index, line.timeMs, line.text), changed = true)
+        val fixed = text.replace(UNPRINTABLE, "").trim()
+        if (fixed == line.text) return this
+        return copy(lines = at(index) { it.copy(text = fixed) }, stamps = stamps + Stamp(index, line.timeMs, line.text), changed = true)
     }
 
     /** Stamp goes on from line [index]. */

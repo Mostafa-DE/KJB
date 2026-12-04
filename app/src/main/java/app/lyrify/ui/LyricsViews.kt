@@ -695,8 +695,8 @@ const val LEAVE_ALONE_MS = 3_500L
  */
 @Immutable
 data class LyricsFollow(val touchedAt: Long = NEVER, val held: Boolean = false, val jumped: Boolean = false) {
-    /** The list was touched and let go at [now]. */
-    fun touched(now: Long): LyricsFollow = copy(touchedAt = now, held = false)
+    /** The list was touched and let go at [now]: a seek meanwhile is spent by the wait. */
+    fun touched(now: Long): LyricsFollow = copy(touchedAt = now, held = false, jumped = false)
 
     fun tapped(): LyricsFollow = LyricsFollow()
 

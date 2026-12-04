@@ -180,6 +180,8 @@ class SyncEditorTest {
         assertEquals(stamped.lines, back.lines)
         assertEquals(1, back.cursor)
         assertEquals(listOf(1_000L, 4_000L, 8_000L, null), back.undo().lines.map { it.timeMs })
+        // Words left as they were: no change, no Undo step (Grok, u5fix round 2).
+        assertEquals(stamped, stamped.fix(1, " ${plain[1]} "))
     }
 
     // Preview
