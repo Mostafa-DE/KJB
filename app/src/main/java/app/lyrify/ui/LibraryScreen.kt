@@ -449,6 +449,9 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         val counts by produceState<Map<LyricsFilter, Int>?>(null, library) {
             snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
         }
+        // Opened once counted, a few milliseconds: no chip widens as its count comes while the sheet slides in (council
+        // round 3).
+        val counted = counts ?: return
         SortSheet(
             title = stringResource(R.string.lib_sort_filter),
             options = SortSongs.entries.map { it to stringResource(it.words) },
@@ -464,7 +467,7 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
                         selected = settings.songFilter == filter,
                         onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
                         role = Role.RadioButton,
-                        count = counts?.get(filter),
+                        count = counted[filter],
                     ) {
                         Text(stringResource(filter.words), maxLines = 1)
                     }

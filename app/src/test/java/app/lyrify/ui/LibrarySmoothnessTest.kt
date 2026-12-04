@@ -725,8 +725,9 @@ class LibrarySmoothnessTest {
         useLibrary(songs.map { it.copy(addedAt = now) })
         val activity = compose.activity
         val names = listOf(R.string.lib_most_played, R.string.lib_recently_played, R.string.lib_recently_added, R.string.lib_not_played).map { activity.getString(it) }
+        // Each row's heights from its first frame until counted: one, whether a frame shows it before its count or not
+        // (the counts can be read before the rows show).
         val heights = names.associateWith { mutableSetOf<Int>() }
-        var uncounted = 0
         compose.mainClock.autoAdvance = false
         try {
             compose.setContent {
@@ -741,16 +742,12 @@ class LibrarySmoothnessTest {
                 val counted = names.map { name ->
                     val row = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
                         .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }
-                    row?.let {
-                        heights.getValue(name) += it.size.height
-                        if (it.config[SemanticsProperties.ContentDescription].first() == name) uncounted++
-                    }
+                    row?.let { heights.getValue(name) += it.size.height }
                     row != null && row.config[SemanticsProperties.ContentDescription].first() != name
                 }
                 if (counted.all { it }) break
                 Thread.sleep(10)
             }
-            assertTrue("no row was seen before its count", uncounted > 0)
             names.forEach { name -> assertEquals(name, 1, heights.getValue(name).size) }
         } finally {
             compose.mainClock.autoAdvance = true
@@ -794,6 +791,38 @@ class LibrarySmoothnessTest {
             assertNotEquals(before, state.firstVisibleItemIndex)
         } finally {
             compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun theSortSheetOpensWithEachFiltersCountSoNoChipWidens() {
+        // Council round 3 (Opus P3-4): the filter chips showed before their counts, and each grew as its count arrived
+        // while the sheet slid in.
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        useLibrary(songs)
+        try {
+            runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
+            compose.waitUntil(10_000) { rows().size == 5 }
+            compose.mainClock.autoAdvance = false
+            compose.onAllNodesWithContentDescription(activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            val plain = activity.getString(R.string.lib_filter_plain)
+            run {
+                repeat(500) {
+                    compose.mainClock.advanceTimeByFrame()
+                    if (compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty()) {
+                        // All's count (5 songs) is on its chip from the sheet's first frame.
+                        assertTrue("the counts with the chips", compose.onAllNodesWithText("5").fetchSemanticsNodes().isNotEmpty())
+                        return@run
+                    }
+                    Thread.sleep(10)
+                }
+                fail("the sheet never opened")
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
         }
     }
 
