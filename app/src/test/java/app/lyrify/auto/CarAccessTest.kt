@@ -613,4 +613,14 @@ class CarAccessTest {
         assertNull(searches.of("auto")["road"])
         assertEquals(Searches.KEPT, searches.of("auto").size + searches.of("centre").size)
     }
+
+    @Test
+    fun `a search that fails tells the car it couldn't search, not that nothing was found`() {
+        // Council c9 (owner wording 2026-12-04, item 6): a failed search read as zero songs. The car still hears 0, so it
+        // stops waiting, and gets the error to show.
+        val strings = File("src/main/res/values/strings_auto.xml").readText()
+        assertTrue(strings.contains("""<string name="auto_search_failed">Couldn\'t search your library</string>"""))
+        val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
+        assertTrue(car.contains("session.sendError(browser, SessionError(SessionError.ERROR_UNKNOWN, context.getString(R.string.auto_search_failed)))"))
+    }
 }

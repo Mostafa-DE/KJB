@@ -2,8 +2,10 @@ package app.lyrify.cut
 
 import app.lyrify.ai.ArrayMix
 import app.lyrify.ai.MixSource
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrites
 import app.lyrify.tags.FRONT_COVER
+import app.lyrify.tags.HeldPaths
 import app.lyrify.tags.Id3Version
 import app.lyrify.tags.SongTags
 import app.lyrify.tags.TagFile
@@ -21,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 import java.io.FileDescriptor
 import java.io.FileNotFoundException
@@ -40,6 +44,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributeView
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -51,6 +58,9 @@ import kotlin.math.sin
 class CutFilesTest {
     @get:Rule
     val folder = TemporaryFolder()
+
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(60)
 
     private val rate = ToneAudio.RATE
 
@@ -142,6 +152,13 @@ class CutFilesTest {
 
         /** Hears each new file a save makes in a folder (its part file, then its name), just before it is made. */
         var onCreate: (File) -> Unit = {}
+
+        /** Hears each new file a save made in a folder, just after it is made. */
+        var afterCreate: (File) -> Unit = {}
+
+        /** The songs KJB holds open, as the tag writer sees them, and the tag writer's own lock. */
+        val held = HeldPaths()
+        val locks = PathLocks()
         val files = CutFiles(
             writes = writes,
             work = work,
@@ -157,7 +174,12 @@ class CutFilesTest {
                 onCreate(file)
                 if (file.parentFile in refusesFiles) throw AccessDeniedException(file.path)
                 Files.createFile(file.toPath())
+                afterCreate(file)
             },
+            held = held,
+            locks = locks,
+            // Each setup is one run of the app.
+            saves = Mutex(),
         )
 
         fun request(range: CutRange = CutRange(1_000, 2_000), fadeIn: Fade = Fade(), fadeOut: Fade = Fade()) = CutRequest(
@@ -339,6 +361,107 @@ class CutFilesTest {
         assertEquals(emptyList<String>(), s.others((result as CutResult.Saved).file))
     }
 
+    /**
+     * A save the app's death stops just after it made the file [at] picks (its part file, or the empty file under the
+     * cut's name): its thread stops there until [resume] (never, for a kill). The next run of the app is a new [Setup].
+     */
+    private fun stoppedAt(s: Setup, resume: CountDownLatch = CountDownLatch(1), at: (File) -> Boolean): Thread {
+        val made = CountDownLatch(1)
+        s.afterCreate = { file ->
+            if (at(file)) {
+                made.countDown()
+                resume.await()
+            }
+        }
+        val saving = thread(isDaemon = true) { runBlocking { s.files.save(s.request()) {} } }
+        assertTrue(made.await(10, TimeUnit.SECONDS))
+        return saving
+    }
+
+    /** The files in the music folders but the song: what the user would see, KJB's own folder aside. */
+    private fun Setup.inMusic(): List<String> = others().filterNot { it.startsWith("app/") }
+
+    @Test
+    fun `a save killed as its cut took its name leaves no empty song, once the cutter opens again`() {
+        val dead = Setup()
+        stoppedAt(dead) { !CutNames.isPart(it.name) }
+        val name = File(dead.album, "Paper Lanterns (cut).m4a")
+        assertEquals(0L, name.length())
+        assertEquals(2, dead.inMusic().size)
+
+        val restarted = Setup()
+        restarted.files.sweep(restarted.song.path)
+        assertEquals(emptyList<String>(), restarted.inMusic())
+    }
+
+    @Test
+    fun `the next save after such a kill takes the name it left`() = runBlocking {
+        stoppedAt(Setup()) { !CutNames.isPart(it.name) }
+
+        val restarted = Setup()
+        val result = restarted.files.save(restarted.request()) {}
+        val cut = File(restarted.album, "Paper Lanterns (cut).m4a")
+        assertEquals(CutResult.Saved(cut, tagged = true), result)
+        assertEquals(rate * 4L + TAGS.size, cut.length())
+        assertEquals(emptyList<String>(), restarted.others(cut))
+    }
+
+    @Test
+    fun `a part file a save killed today left goes once the cutter opens, even for a song in another folder`() {
+        val dead = Setup()
+        stoppedAt(dead) { CutNames.isPart(it.name) }
+        assertEquals(listOf(".Paper Lanterns (cut).m4a.part"), dead.album.list()?.filter { CutNames.isPart(it) })
+
+        val restarted = Setup()
+        val elsewhere = File(restarted.music, "Night Ferry/Night Ferry.mp3").apply { parentFile?.mkdirs(); writeText("another song") }
+        restarted.files.sweep(elsewhere.path)
+        assertEquals(listOf("Music/Night Ferry/Night Ferry.mp3"), restarted.inMusic())
+    }
+
+    @Test
+    fun `a save killed as it was about to make a file never leaves another's file under that name to be swept`() {
+        for (making in listOf<(File) -> Boolean>({ CutNames.isPart(it.name) }, { !CutNames.isPart(it.name) })) {
+            val dead = Setup()
+            val stray = File(dead.album, ".Paper Lanterns (cut).m4a.part").apply { writeText("not ours") }
+            val empty = File(dead.album, "Paper Lanterns (cut).m4a").apply { createNewFile() }
+            val parked = CountDownLatch(1)
+            dead.onCreate = { file ->
+                if (making(file)) {
+                    parked.countDown()
+                    CountDownLatch(1).await()
+                }
+            }
+            thread(isDaemon = true) { runBlocking { dead.files.save(dead.request()) {} } }
+            assertTrue(parked.await(10, TimeUnit.SECONDS))
+
+            val restarted = Setup()
+            restarted.files.sweep(restarted.song.path)
+            assertEquals("not ours", stray.readText())
+            assertTrue(empty.isFile)
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test
+    fun `the cutter opened while a save takes its name leaves that save be, and it is saved whole`() {
+        for (stopAt in listOf<(File) -> Boolean>({ CutNames.isPart(it.name) }, { !CutNames.isPart(it.name) })) {
+            val s = Setup()
+            val resume = CountDownLatch(1)
+            val saving = stoppedAt(s, resume, stopAt)
+            val made = s.inMusic()
+            s.files.sweep(s.song.path)
+            assertEquals(made, s.inMusic())
+            resume.countDown()
+            saving.join(10_000)
+
+            val cut = File(s.album, "Paper Lanterns (cut).m4a")
+            assertEquals(rate * 4L + TAGS.size, cut.length())
+            assertEquals(listOf(cut), s.scanned)
+            assertEquals(emptyList<String>(), s.others(cut))
+            folder.root.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+
     @Test
     fun `opening the cutter sweeps them too`() {
         val s = Setup()
@@ -455,6 +578,8 @@ class CutFilesTest {
             scan = {},
             log = {},
             io = Dispatchers.Unconfined,
+            held = HeldPaths(),
+            locks = PathLocks(),
         )
         val inTest = "/storage/emulated/0/Music/KJB test/Albums/Paper Lanterns.mp3"
         val outside = "/storage/emulated/0/Music/Harbour Glass/Paper Lanterns.mp3"
@@ -462,6 +587,62 @@ class CutFilesTest {
         assertEquals(CutFolder.InMusic(testMusic), files(testMusic).folder(outside))
         assertEquals(CutFolder.Nowhere, files(File("/storage/emulated/0/Music")).folder(outside))
         runBlocking { assertEquals(CutResult.Failed(CutFailure.NOWHERE), files(File("/storage/emulated/0/Music")).save(Setup().request().copy(songPath = outside)) {}) }
+    }
+
+    // A song the tag writer may be changing
+
+    @Test
+    fun `while a cut reads its song the tag writer finds it in use, and lets it go after`() = runBlocking {
+        val s = Setup()
+        val heldWhileEncoding = mutableListOf<Boolean>()
+        s.onEncode = { heldWhileEncoding += s.song.path in s.held }
+        val result = s.files.save(s.request()) {}
+
+        assertTrue(result is CutResult.Saved)
+        assertTrue(heldWhileEncoding.isNotEmpty())
+        assertTrue(heldWhileEncoding.all { it })
+        assertFalse(s.song.path in s.held)
+        assertTrue(s.locks.tryHold(s.song.path))
+    }
+
+    @Test
+    fun `a cut waits for a tag write under way on its song before it reads it`() = runBlocking {
+        val s = Setup()
+        assertTrue(s.locks.tryHold(s.song.path))
+        val job = launch(Dispatchers.Unconfined) { s.files.save(s.request()) {} }
+
+        assertEquals(emptyList<File>(), s.opened)
+        assertEquals(emptyList<String>(), s.tags.calls)
+        assertTrue(s.song.path in s.held)
+        s.locks.release(s.song.path)
+        job.join()
+        assertEquals(listOf(s.song), s.opened)
+        assertEquals(listOf(File(s.album, "Paper Lanterns (cut).m4a")), s.scanned)
+        assertFalse(s.song.path in s.held)
+    }
+
+    @Test
+    fun `a song whose tag write was never settled is not cut, and is not left held`() = runBlocking {
+        val s = Setup()
+        s.locks.pin(s.song.path)
+        assertEquals(CutResult.Failed(CutFailure.SONG_UNREADABLE), s.files.save(s.request()) {})
+        assertEquals(emptyList<File>(), s.opened)
+        assertEquals(emptyList<String>(), s.others())
+        assertFalse(s.song.path in s.held)
+    }
+
+    @Test
+    fun `a cut cancelled while it waits for a tag write leaves nothing and lets the song go`() = runBlocking {
+        val s = Setup()
+        assertTrue(s.locks.tryHold(s.song.path))
+        val job = launch(Dispatchers.Unconfined) { s.files.save(s.request()) {} }
+        job.cancel()
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertFalse(s.song.path in s.held)
+        assertEquals(emptyList<File>(), s.opened)
+        assertEquals(emptyList<String>(), s.others())
     }
 
     // Nothing left behind

@@ -5,8 +5,10 @@ import app.lyrify.R
 import app.lyrify.ai.ArrayMix
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
+import app.lyrify.data.PathLocks
 import app.lyrify.data.SharedWrites
 import app.lyrify.lyrics.LrcLine
+import app.lyrify.tags.HeldPaths
 import app.lyrify.tones.DefaultOutcome
 import app.lyrify.tones.FakeEncoder
 import app.lyrify.tones.FakeMedia
@@ -279,6 +281,8 @@ class TonesUiTest {
         clock = { 5_000 },
         log = {},
         io = Dispatchers.Unconfined,
+        held = HeldPaths(),
+        locks = PathLocks(),
     )
 
     @Test
