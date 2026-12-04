@@ -1220,9 +1220,18 @@ class SongFiles(
                 stage(fileId, FileStage.NO_ROOM)
                 return@withLock FileStep.FAILED
             }
-            stage(fileId, FileStage.RECEIVING)
+            // Waiting till some of it is here, as for an upload not begun yet (council): then receiving.
+            var receiving = arrival.count > 0
+            if (receiving) stage(fileId, FileStage.RECEIVING)
             val before = arrival.count
-            when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all } }) {
+            when (val end = pull(entry.file, arrival) { got ->
+                if (!receiving) {
+                    receiving = true
+                    stage(fileId, FileStage.RECEIVING)
+                }
+                progress(got, arrival.records)
+                _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all }
+            }) {
                 Pulled.DONE -> finish(entry, arrival)
                 Pulled.RETRY -> FileStep.RETRY.also {
                     if (arrival.count > before && now.stalledAt != 0L) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = 0) else it }) }
@@ -1361,7 +1370,7 @@ class SongFiles(
     /**
      * Fetches [file]'s records [arrival] lacks, the ones the player waits for first: by Range, a run of a part's records in
      * one GET, each opened on arrival. A part not uploaded yet is asked again every [MISSING_PART_MS] while the upload is
-     * not done; an expired link brings new ones. [got] hears how many records are here after each run.
+     * not done, by the links it has; an expired link brings new ones. [got] hears how many records are here after each run.
      */
     private suspend fun pull(file: SongFile, arrival: Arrival, got: suspend (Int) -> Unit): Pulled {
         // All here already (a save that did not go before): nothing to ask, even once the server let it go.
@@ -1419,9 +1428,12 @@ class SongFiles(
                             log("song file: a part is missing from a finished upload")
                             return Pulled.BROKEN
                         }
-                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.STALLED.also { arrival.keepMap() }
                         delay(MISSING_PART_MS)
                         stalled += MISSING_PART_MS
+                        if (arrival.keep && stalled >= STALLED_MS) return Pulled.STALLED.also { arrival.keepMap() }
+                        // The links it has bring each part once up (an hour long): files/download, 600 an hour a network, asked
+                        // again only after a while with none (council).
+                        if (stalled % STALLED_MS != 0L) continue
                     } else {
                         log("song file: a part's download answered ${answer.status}")
                         if (++refused > REFUSALS) return Pulled.RETRY

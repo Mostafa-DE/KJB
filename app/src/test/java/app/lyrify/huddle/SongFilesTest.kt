@@ -2112,7 +2112,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a kept Camp song whose upload stalls stops asking after a while, so its job backs off and its notification ends`() = runTest {
+    fun `a kept Camp song whose upload stalls stops asking after a while, so its job backs off and its notification ends`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
         val song = sender.song(Random(56).nextBytes(200_000))
@@ -2128,7 +2128,7 @@ class SongFilesTest {
         server.getsLeft = 1_000
         assertEquals(FileStep.RETRY, files.receive(file.fileId))
         assertTrue("it stopped by itself, not at the server's last answer", server.gets.size < 1_000)
-        assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(file.fileId).stage)
+        assertEquals("none of it here yet", FileStage.WAITING, files.incoming.value.getValue(file.fileId).stage)
     }
 
     @Test
@@ -2211,6 +2211,46 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a friend's song whose upload has not begun says waiting, and asks for its links once a run, as the server takes 600 an hour (council)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
+        val sender = Side("sender", server, listOf(kit))
+        val sending = sender.files(backgroundScope, askMs = 0)
+        assertEquals(SendAnswer.SENT, sending.send(sender.song(Random(99).nextBytes(200_000)), listOf(kit.id)))
+        val card = sender.friends.cards.single().second
+        val fileId = card.file!!.fileId
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+
+        server.calls.clear()
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        assertEquals("its 2 min run: one files/download", 1, server.calls.count { it == "download" })
+        assertTrue("its parts asked for all along", server.gets.size > 10)
+        assertEquals("none of it here: waiting, never 0%", FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+
+        // Up while it is asked for, after five asks: the links it has bring it, and it says receiving once some of it came.
+        assertEquals(FileStep.DONE, sending.upload(fileId))
+        val stored = server.files.getValue(fileId)
+        val parts = server.objects.filterKeys { it.startsWith("f/$fileId/") }
+        stored.complete = false
+        server.objects.keys.removeAll(parts.keys)
+        server.calls.clear()
+        server.gets.clear()
+        server.beforeGet = {
+            if (server.gets.size == 5) {
+                server.objects += parts
+                stored.complete = true
+            }
+        }
+        val stages = ArrayList<FileStage>()
+        assertEquals(FileStep.DONE, files.receive(fileId) { _, _ -> stages += files.incoming.value.getValue(fileId).stage })
+        assertEquals(1, server.calls.count { it == "download" })
+        assertEquals(FileStage.RECEIVING, stages.first())
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
     fun `a kept Camp song whose run stopped goes on as the Camp reads it, not at its job's backoff (council)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -2221,7 +2261,8 @@ class SongFilesTest {
                 val files = receiver.files(scope, windowRecords = 8)
                 server.getsLeft = 0
                 files.fetch(file, CampFetch.KEEP)
-                while (files.incoming.value[file.fileId]?.stage != FileStage.RECEIVING) delay(10)
+                // Its run began (none of it here: still waiting, council).
+                while (synchronized(server) { "download" !in server.calls }) delay(10)
                 delay(300)
                 server.getsLeft = Int.MAX_VALUE
 
@@ -2288,19 +2329,20 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a download's links asked again are checked as the first ones, never read past their end`() = runTest {
+    fun `a download's links asked again are checked as the first ones, never read past their end`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
         val song = sender.song(Random(61).nextBytes(200_000))
         sender.phone.library += song
         assertTrue(sender.files(backgroundScope).send(song.ref, listOf(wren.id), "k".repeat(22)))
-        // Not uploaded yet, so the links are asked again; the second answer is one link short.
+        // Not uploaded yet, so the links are asked again, at its next run (council); the second answer is one link short.
         val file = sender.friends.cards.single().second.file!!
         val receiver = Side("receiver", server, listOf(juniper))
         val files = receiver.files(backgroundScope)
         files.putIncoming(listOf(IncomingFile(file.fileId, null, lantern, file, at = 1_000)))
         server.wholeLinks = 1
 
+        assertEquals(FileStep.RETRY, files.receive(file.fileId))
         assertEquals(FileStep.FAILED, runCatching { files.receive(file.fileId) }.getOrNull())
         assertEquals(FileStage.FAILED, files.incoming.value.getValue(file.fileId).stage)
     }
@@ -3126,6 +3168,9 @@ class SongFilesTest {
         var beforeAck: suspend () -> Unit = {}
         var beforeDelete: suspend () -> Unit = {}
 
+        /** Heard before each range's GET, with the GETs so far in [gets]. */
+        var beforeGet: () -> Unit = {}
+
         fun expire() {
             synchronized(this) {
                 files.keys.toList().forEach { file -> objects.keys.removeAll { it.startsWith("f/$file/") } }
@@ -3218,6 +3263,7 @@ class SongFilesTest {
         override suspend fun get(url: String, from: Long, to: Long): Got? {
             synchronized(this) {
                 if (getsLeft-- <= 0) return null
+                beforeGet()
                 val name = name(url)
                 gets += Get(name.takeLast(4).toInt(), from, to)
                 val part = tamper(name, objects[name] ?: return Got(404, ByteArray(0)))
