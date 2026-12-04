@@ -162,11 +162,12 @@ internal fun ToastState.later(toast: Toast) {
 
 /**
  * Writes [plans] as one History entry of [kind] shown as [label] ([writeEdit]: favourites follow); once done, says how
- * it went ([saved] when every song took it), with Undo, while [after] moves the screen on, given what was written.
+ * it went ([saved] when every song took it), with Undo, on the [toasts] shown then, while [after] moves the screen on,
+ * given what was written.
  */
 internal fun startWrite(
     context: Context,
-    toasts: ToastState,
+    toasts: () -> ToastState,
     resources: Resources,
     plans: List<SongPlan>,
     kind: EditKind,
@@ -180,8 +181,8 @@ internal fun startWrite(
         edits.launch {
             val entry = (result as? BatchResult.Done)?.entryId
             val toast = writtenToast(resources, result, saved, plans.count { it.job != null })
-            if (toasts.show(toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
-                toasts.show(undoneToast(resources, undoEdit(app, entry)))
+            if (toasts().show(toast.copy(action = entry?.let { resources.getString(R.string.lib_undo) })) && entry != null) {
+                toasts().show(undoneToast(resources, undoEdit(app, entry)))
             }
         }
         after(result)
