@@ -633,6 +633,19 @@ class TimelineTest {
     // The held-move slot and lazy hashes (section 4, 13.1, 14.3, 18.9)
 
     @Test
+    fun `the hasher reads the held move's target first, else the first song not hashed from the one the room names on, at most CAMP_NEXT_MAX + 2 after it (section 4, tl2b)`() {
+        assertNull(camp().unread)
+        assertEquals(3L, camp(cold = setOf(3, 5)).unread?.id)
+        assertEquals("the held target", 5L, camp(cold = setOf(3, 5)).pick(5, 5_000).unread?.id)
+        assertEquals("the boundary wait", 2L, camp(cold = setOf(2)).rebased(19_500).unread?.id)
+        assertNull("ended", camp(cold = setOf(3)).does(Command.End, 1_000).unread)
+        val many = (1L..30L).map { Entry(it, FERN, "h-$it") }
+        fun far(cold: Long) = Timeline.started(ROOK, many.map { if (it.id == cold) it.copy(hash = null) else it }, playing = 0, positionMs = 0, serverNow = 0).unread?.id
+        assertEquals(Messages.CAMP_NEXT_MAX + 3L, far(Messages.CAMP_NEXT_MAX + 3L))
+        assertNull(far(Messages.CAMP_NEXT_MAX + 4L))
+    }
+
+    @Test
     fun `a move to a song not read yet is held off the wire while the song playing plays on, and starts from 0 once read`() {
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000)
         assertEquals(Place(2, 2, 0, 5_000), held.held)

@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
@@ -1240,9 +1243,17 @@ class Camp(
     /**
      * The Timeline this phone writes while it hosts off its own queue (tl2a, 18.27 item 2: handed over, taken over, or its own
      * queue left), its one writer: every send is [Timeline.at]. Its sends of the last [Timeline.LOG_MS], for the start a
-     * member's ask to skip saw ([asked], by its seq). Null on its own queue or as a member.
+     * member's ask to skip saw ([asked], by its seq). Null on its own queue or as a member. Its hasher reads each song as it
+     * changes ([lines]), from the song's file ([refs], by entry id; section 4).
      */
     private var line: Timeline? = null
+        set(value) {
+            field = value
+            lines.value = value
+        }
+    private val lines = MutableStateFlow<Timeline?>(null)
+    private val refs = HashMap<Long, SongRef>()
+    private var reading: Job? = null
     private val lineSent = ArrayDeque<Message.CampState>()
 
     /**
@@ -1443,6 +1454,12 @@ class Camp(
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
         _view.value = view
+    }
+
+    /** This host's Timeline set to [line], its songs' files [refs] for its hasher: for tests. */
+    internal suspend fun putLine(line: Timeline, refs: Map<Long, SongRef>) = lock.withLock {
+        this.refs += refs
+        this.line = line
     }
 
     /** [reaction] floats on a Camp screen open now, as one heard does: for tests. */
@@ -2205,6 +2222,7 @@ class Camp(
                 pausedAll = false
                 awayFrom = null
                 line = null
+                refs.clear()
                 lineSent.clear()
                 _view.update { it.copy(knocks = emptyList(), asking = null) }
                 log("camp: its host plays on, listening")
@@ -2611,6 +2629,8 @@ class Camp(
                 hashing?.cancel()
                 hashing = scope.launch {
                     delay(within - COALESCE_MS)
+                    // Cleared though no send follows (no clock), so the next hash starts a batch of its own (F8).
+                    lock.withLock { hashesBy = null }
                     changed()
                 }
             }
@@ -3238,6 +3258,17 @@ class Camp(
                 tick()
             }
         }
+        // A Timeline host's songs not hashed yet, one read at a time, the one it needs most first: a read no longer needed
+        // first is let go (section 4, 14.2). One that fails is read once more; one still not read by HASH_STUCK_MS is dropped.
+        reading = scope.launch {
+            lines.map { it?.unread?.id }.distinctUntilChanged().collectLatest { id ->
+                val player = player ?: return@collectLatest
+                id ?: return@collectLatest
+                val song = lock.withLock { refs[id] }
+                val hash = song?.let { withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(it) ?: player.campSong(it) } }?.hash
+                withContext(NonCancellable) { fold { _, _ -> if (hash != null) Timeline.Command.Hashed(id, hash) else Timeline.Command.Unreadable(id) } }
+            }
+        }
     }
 
     /**
@@ -3302,9 +3333,12 @@ class Camp(
         hashing?.cancel()
         hashing = null
         hashesBy = null
+        reading?.cancel()
+        reading = null
         resends.values.forEach { it.cancel() }
         resends.clear()
         line = null
+        refs.clear()
         lineSent.clear()
     }
 

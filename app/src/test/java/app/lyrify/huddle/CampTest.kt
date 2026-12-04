@@ -1720,7 +1720,18 @@ class CampTest {
             return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
         }
 
-        override suspend fun campSong(song: SongRef): CampSong? = songs[song.path]
+        /** How long each song's read takes, by path; the reads that fail before one does, by path; each read as it began (when, path). */
+        var songMs = mapOf<String, Long>()
+        val songFails = mutableMapOf<String, Int>()
+        val songReads = mutableListOf<Pair<Long, String>>()
+
+        override suspend fun campSong(song: SongRef): CampSong? {
+            songReads += clock() to song.path
+            songMs[song.path]?.let { delay(it) }
+            val fails = songFails[song.path] ?: 0
+            if (fails > 0) songFails[song.path] = fails - 1
+            return songs[song.path].takeIf { fails == 0 }
+        }
 
         override fun control(action: CampAction, positionMs: Long?) {
             controls += action to positionMs
@@ -5722,8 +5733,11 @@ class CampTest {
         assertEquals("after it: ${states.drop(first).map { Triple(it.seq, it.hash, it.rev) }}", listOf("h-bell"), states.drop(first).map { it.hash }.distinct())
     }
 
+    /** The Timeline this host writes, as it keeps it. */
+    private val Camp.timeline: Timeline? get() = Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(this) as Timeline?
+
     /** The taps this host's Timeline logged (17.3), as it keeps them. */
-    private val Camp.taps: List<Timeline.Record> get() = (Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(this) as Timeline?)?.taps.orEmpty()
+    private val Camp.taps: List<Timeline.Record> get() = timeline?.taps.orEmpty()
 
     /** Wren founds a Camp for Kit and Auk, who control, and steps out paused: its next change moves it onto the Timeline. */
     private suspend fun TestScope.away(): Net {
@@ -6433,6 +6447,86 @@ class CampTest {
         val state = net.states("auk").last()
         assertEquals("h-lantern", state.hash)
         assertEquals(lantern.durationMs, state.song!!.durationMs)
+    }
+
+    private val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+    private val copperMoon = SongRef("/storage/emulated/0/Music/Copper Moon.mp3")
+    private val reedSong = SongRef("/storage/emulated/0/Music/Reed.mp3")
+
+    /**
+     * Kit, handed Wren's Camp with Auk listening, its Timeline given Tin Roof, Copper Moon and Reed not hashed yet, after the
+     * ferry, Tin Roof moved right after the lantern with [next], each read in [readMs] (section 4, tl2b).
+     */
+    private suspend fun TestScope.unread(readMs: Long = 300, next: Boolean = false): Net {
+        val net = camped(v43 = setOf("kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val kit = net["kit"]
+        val songs = listOf(tinRoof to CampSong(ferry, "h-tin"), copperMoon to CampSong(bell, "h-copper"), reedSong to CampSong(lantern, "h-reed"))
+        kit.player.songs = songs.associate { (ref, song) -> ref.path to song }
+        kit.player.songMs = songs.associate { (ref, _) -> ref.path to readMs }
+        val line = kit.camp.timeline!!
+        val now = kit.camp.serverNow()!!
+        val added = line.apply(Timeline.Command.Add(songs.map { (_, song) -> Timeline.Entry(0, song.song) }, next = false), now, 0)
+        val moved = if (next) added.apply(Timeline.Command.Move(line.nextId, added.entries.first { it.hash == "h-bell" }.id), now, 0) else added
+        kit.camp.putLine(moved, songs.indices.associate { line.nextId + it to songs[it].first })
+        return net
+    }
+
+    @Test
+    fun `a Timeline host reads its songs not hashed yet one at a time from the song playing on, and the hashes past the first next song go together within HASH_BATCH_MS (section 4, 14_4, step 8, tl2b)`() = runTest {
+        val net = unread()
+        val kit = net["kit"]
+        val offset = kit.camp.serverNow()!! - currentTime
+        wait(3_000)
+        assertEquals(listOf(tinRoof.path, copperMoon.path, reedSong.path), kit.player.songReads.map { it.second })
+        assertEquals("one at a time", listOf(300L, 300L), kit.player.songReads.zipWithNext { a, b -> b.first - a.first })
+        val first = net.states("auk").first { state -> state.next.any { it.hash == "h-tin" } }
+        assertEquals("in one send", listOf("h-bell", "h-ferry", "h-tin", "h-copper", "h-reed"), first.next.map { it.hash })
+        val tinRead = kit.player.songReads.first().first + 300 + offset
+        assertTrue("within HASH_BATCH_MS: ${first.serverMs - tinRead}", first.serverMs - tinRead in Camp.COALESCE_MS..Timeline.HASH_BATCH_MS + Camp.COALESCE_MS)
+    }
+
+    @Test
+    fun `a Timeline host's song not hashed yet right after the one playing goes to its members at once once read (14_4, tl2b)`() = runTest {
+        val net = unread(next = true)
+        val kit = net["kit"]
+        val offset = kit.camp.serverNow()!! - currentTime
+        wait(800)
+        val first = net.states("auk").first { it.next.firstOrNull()?.hash == "h-tin" }
+        val tinRead = kit.player.songReads.first().first + 300 + offset
+        assertTrue("at once: ${first.serverMs - tinRead}", first.serverMs - tinRead in 0..Camp.COALESCE_MS + 100)
+    }
+
+    @Test
+    fun `a Timeline host tries a song whose read failed once more, drops one that fails again or stays stuck past HASH_STUCK_MS, and reads on (section 4, tl2b)`() = runTest {
+        val net = unread()
+        val kit = net["kit"]
+        kit.player.songFails += mapOf(tinRoof.path to 1, copperMoon.path to 2)
+        wait(3_000)
+        assertEquals(listOf(tinRoof.path, tinRoof.path, copperMoon.path, copperMoon.path, reedSong.path), kit.player.songReads.map { it.second })
+        assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-reed"), kit.view.state!!.next.map { it.hash })
+        assertTrue(kit.camp.timeline!!.entries.none { it.hash == null })
+        val stuck = unread()["kit"]
+        stuck.player.songMs += copperMoon.path to Camp.HASH_STUCK_MS + 5_000
+        wait(Camp.HASH_STUCK_MS + 2_000)
+        assertEquals(listOf(tinRoof.path, copperMoon.path, reedSong.path), stuck.player.songReads.map { it.second })
+        assertEquals("dropped at HASH_STUCK_MS", Camp.HASH_STUCK_MS, stuck.player.songReads[2].first - stuck.player.songReads[1].first)
+        assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-reed"), stuck.view.state!!.next.map { it.hash })
+    }
+
+    @Test
+    fun `a move held for a song not hashed yet has its read at once, the read under way let go (14_2, tl2b)`() = runTest {
+        val net = unread(readMs = 3_000)
+        val kit = net["kit"]
+        wait(500)
+        val line = kit.camp.timeline!!
+        val reed = line.entries.first { it.card == lantern && it.hash == null }.id
+        kit.camp.putLine(line.apply(Timeline.Command.Pick(Timeline.Tapped("s-kit", 1), null, reed), kit.camp.serverNow()!!, 0), emptyMap())
+        wait(4_000)
+        assertEquals(listOf(tinRoof.path, reedSong.path), kit.player.songReads.map { it.second })
+        assertEquals("at once", 500L, kit.player.songReads[1].first - kit.player.songReads[0].first)
+        assertEquals("h-reed", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
     }
 
     @Test

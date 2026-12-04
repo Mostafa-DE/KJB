@@ -288,6 +288,12 @@ data class Timeline(
     /** The place this timeline names (17.3): the held target, else the pending start, else the current place. Read it rebased. */
     val named: Place? get() = held ?: pending ?: current
 
+    /**
+     * The song the host's hasher reads next (section 4): the first not hashed from the one the room names on (the held move's
+     * target, a start waiting, or the song playing), at most CAMP_NEXT_MAX + 2 after it; null for none or once ENDED.
+     */
+    val unread: Entry? get() = if (mode == Mode.ENDED) null else entries.drop(cursor().coerceAtLeast(0)).filterNot { it.gone }.take(Messages.CAMP_NEXT_MAX + 3).firstOrNull { it.hash == null }
+
     /** Where the [named] place is at [serverNow]: running only for the current place while playing. */
     fun namedMs(serverNow: Long): Long = named?.let { msOf(it, serverNow) } ?: 0
 
