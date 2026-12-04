@@ -1641,6 +1641,8 @@ class SongFiles(
      */
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer = landing.withLock {
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.temporary } ?: return KeepAnswer.NOT_SAVED
+        // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
+        if (phone.songs() == null) return KeepAnswer.NOT_SAVED
         val copy = alreadyHere(entry.song, entry.file)
         if (copy != null && copy.path == null && !other) return KeepAnswer.OTHER_COPY
         val here = entry.stage == FileStage.SAVED

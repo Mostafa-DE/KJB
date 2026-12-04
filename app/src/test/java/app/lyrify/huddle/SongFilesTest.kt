@@ -2297,6 +2297,33 @@ class SongFilesTest {
     }
 
     @Test
+    fun `Save on a Camp song while the library cannot be read saves nothing yet, and asks once it can be (council)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, 98)
+                val receiver = Side("receiver", server, listOf(juniper))
+                receiver.phone.library += receiver.song(Random(99).nextBytes(290_000), at = "Music/Rips/Paper Lantern.mp3")
+                val files = receiver.files(scope, windowRecords = 8)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                server.getsLeft = 0
+                files.fetch(file, CampFetch.TEMPORARY)
+                while (files.incoming.value[file.fileId] == null) delay(10)
+                delay(300)
+
+                receiver.phone.unreadable = true
+                assertEquals(KeepAnswer.NOT_SAVED, files.keep(file.fileId))
+                assertTrue("still the temporary copy", files.incoming.value.getValue(file.fileId).temporary)
+                receiver.phone.unreadable = false
+                assertEquals(KeepAnswer.OTHER_COPY, files.keep(file.fileId))
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp Save whose last book write fails once the song is kept still says saved (Grok review)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
