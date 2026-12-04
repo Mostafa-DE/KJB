@@ -781,6 +781,8 @@ class SongFiles(
                 asks = book.asks.filter { now - it.at < KEEP_MS },
             )
         } ?: return
+        // What is on disk, said now its parts are read (council): the book, read before them, said 0.
+        lock.withLock { kept?.let(::show) }
         val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
         withContext(Dispatchers.IO) {
             dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
@@ -829,8 +831,9 @@ class SongFiles(
         val lyrics = if (takers.any { it.level >= Messages.LYRICS_LEVEL }) phone.lyricsOf(path, song.durationMs) else null
         val cards = takers.map { WaitingCard(it.id, card.note, campId, song, if (it.level >= Messages.LYRICS_LEVEL) lyrics else null) }
         return sending.getOrPut(hash) { Mutex() }.withLock {
-            // Sent before and still there for a while: granted to these friends too.
-            val left = book().sent.firstOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards) } ?: takers
+            // Sent before and still there for a while: granted to these friends too, the newest first (one that ended keeps a
+            // card for its upload, Grok review).
+            val left = book().sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards) } ?: takers
             if (left.isEmpty()) return SendAnswer.SENT
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -876,7 +879,8 @@ class SongFiles(
     private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>): List<Friend> {
         val left = ArrayList<Friend>()
         for (friend in takers) {
-            val token = sent.tokens[friend.id] ?: newId()
+            // Their card went, its token maybe acknowledged by their phone (council): a new one. One still waiting keeps its own.
+            val token = sent.tokens[friend.id]?.takeIf { sent.waiting.any { card -> card.friendId == friend.id } } ?: newId()
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
                     val card = cards.first { it.friendId == friend.id }
@@ -894,7 +898,8 @@ class SongFiles(
                 }
                 // Ended on the server: a new file for all of them, the ones granted a moment ago too.
                 FileGrant.GONE -> {
-                    drop(sent.fileId)
+                    // The cards still waiting go first, their notes too, as [upload]'s (council).
+                    if (cards(sent.fileId) != FileStep.RETRY) drop(sent.fileId)
                     return takers
                 }
                 FileGrant.FULL, FileGrant.NO_ANSWER -> left += friend
@@ -946,9 +951,10 @@ class SongFiles(
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
                     FileDone.Gone -> {
                         log("song file: upload ended by the server")
-                        if (cards(fileId) == FileStep.RETRY) return FileStep.RETRY
-                        drop(fileId)
-                        return FileStep.FAILED
+                        // Under the send lock, as a send's Gone: its waiting cards handed on once (Grok review).
+                        return sending.getOrPut(sent.hash) { Mutex() }.withLock {
+                            if (cards(fileId) == FileStep.RETRY) FileStep.RETRY else FileStep.FAILED.also { drop(fileId) }
+                        }
                     }
                     FileDone.NoAnswer -> return FileStep.RETRY
                 }
@@ -1070,13 +1076,15 @@ class SongFiles(
                 val copy = if (stage == FileStage.WAITING) alreadyHere(song, file) else null
                 var added = false
                 var next = stage
+                var held: IncomingFile? = null
                 change { book ->
-                    val before = book.incoming.firstOrNull { it.fileId == file.fileId }
+                    val before = book.incoming.firstOrNull { it.fileId == file.fileId }.also { held = it }
                     // The friend's copy asked for ([getCopy]) came: from now on the card follows its file. Their phone grants
                     // the same file again for a newer ask: that ask is answered too, and a copy that failed, found no room or
-                    // was left on the server is fetched again.
+                    // was left on the server is fetched again; a saved one whose file is gone (deleted, or a had copy moved, council)
+                    // too, or kept as had where the same audio now is.
                     if (before != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > before.at }) return@change book
-                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.had && copy?.path == null)
+                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.stage == FileStage.SAVED && copy?.path != before.saved && before.saved?.let { File(it).isFile } != true)
                     val wanted = book.wants.any { it.friendId == friend.id && it.song == song }
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
                     if (!added) return@change book.copy(wants = wants)
@@ -1092,6 +1100,10 @@ class SongFiles(
                     }
                     book.copy(incoming = book.incoming.filterNot { it.fileId == file.fileId } + IncomingFile(file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted), wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).
+                // A token no longer used goes, so the server can let the file go: a card sent again with another one and not
+                // taken (council), or the one a row taken again held (Grok review).
+                val unused = if (added) held?.file?.token else file.token.takeIf { held != null }
+                if (unused != null && held?.file?.token != file.token) server.ackFile(file.fileId, unused)
                 // A card on request (u6): have it or need it, told at once; another version waits for Get it or No thanks.
                 if (added && file.onRequest && next in setOf(FileStage.SAVED, FileStage.WAITING, FileStage.HELD)) tell(friend.id, song, file.fileId, have = next == FileStage.SAVED)
                 if (added && next == FileStage.WAITING) phone.receiveLater(file.fileId, phone.wifiOnly())
@@ -1209,10 +1221,12 @@ class SongFiles(
             FileStage.SAVED -> {
                 // Its ack did not go before: again, so the server lets the file go (till it expires).
                 val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() } ?: return FileStep.DONE
-                if (!server.ackFile(fileId, token)) return FileStep.RETRY
-                // Asked for again meanwhile (a had copy gone, Grok review): its new token kept, and fetched by this job, which goes on.
-                val now = change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
-                return if (now?.incoming?.firstOrNull { it.fileId == fileId }?.stage in UNDER_WAY) receive(fileId, progress) else FileStep.DONE
+                val acked = server.ackFile(fileId, token)
+                if (acked) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId && it.stage == FileStage.SAVED && it.file.token == token) it.copy(file = it.file.copy(token = null)) else it }) }
+                // Asked for again meanwhile (Grok review, council): its grant's token kept, the same one too. This job, on any network
+                // for the ack, fetches it only with Wi-Fi only off; else the job that asked does, on Wi-Fi.
+                if (book().incoming.firstOrNull { it.fileId == fileId }?.stage !in UNDER_WAY) return if (acked) FileStep.DONE else FileStep.RETRY
+                return if (phone.wifiOnly()) FileStep.DONE else receive(fileId, progress)
             }
             // Not to be had, or left on the server till Download ([download]).
             FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY -> return FileStep.FAILED
@@ -1233,7 +1247,11 @@ class SongFiles(
             }
             // Waiting till some of it is here, as for an upload not begun yet (council): then receiving.
             var receiving = arrival.count > 0
-            if (receiving) stage(fileId, FileStage.RECEIVING)
+            if (receiving) {
+                stage(fileId, FileStage.RECEIVING)
+                // Its parts read by this run (council): what is here, said now, as no new record may come.
+                lock.withLock { kept?.let(::show) }
+            }
             val before = arrival.count
             when (val end = pull(entry.file, arrival) { got ->
                 if (!receiving) {
@@ -1957,13 +1975,21 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         /**
          * [fileId]'s download as a job on [wifiOnly]'s network: one waiting takes the new network, one running goes on as it
-         * is (it takes it at its next run).
+         * is (it takes it at its next run); one on Wi-Fi only while a have it's ack runs on any network follows it, once
+         * (council, Grok review).
          */
         fun receive(context: Context, fileId: String, wifiOnly: Boolean) {
             val work = WorkManager.getInstance(context)
             val name = "song-file-$fileId"
-            val running = work.getWorkInfosForUniqueWork(name).get().any { it.state == WorkInfo.State.RUNNING }
-            work.enqueueUniqueWork(name, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request(fileId, send = false, if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED))
+            val network = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val jobs = work.getWorkInfosForUniqueWork(name).get()
+            val policy = when {
+                jobs.none { it.state == WorkInfo.State.RUNNING } -> ExistingWorkPolicy.REPLACE
+                jobs.any { !it.state.isFinished && it.constraints.requiredNetworkType == network } -> ExistingWorkPolicy.KEEP
+                wifiOnly -> ExistingWorkPolicy.APPEND_OR_REPLACE
+                else -> ExistingWorkPolicy.KEEP
+            }
+            work.enqueueUniqueWork(name, policy, request(fileId, send = false, network))
         }
 
         /** [fileId]'s upload as a job, on any network. */
