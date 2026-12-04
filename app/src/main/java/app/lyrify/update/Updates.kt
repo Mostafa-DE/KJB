@@ -24,6 +24,7 @@ import app.lyrify.addon.archiveSigning
 import app.lyrify.addon.copyVerified
 import app.lyrify.addon.fullDisk
 import app.lyrify.addon.noRoomFor
+import app.lyrify.addon.roomFor
 import app.lyrify.addon.signed
 import app.lyrify.addon.signedByPin
 import app.lyrify.addon.signers
@@ -561,7 +562,9 @@ internal class SelfInstallPort(private val context: Context, private val apk: Re
             root.listFiles()?.filter { it != folder }?.forEach { it.deleteRecursively() }
             File(context.cacheDir, FOLDER).deleteRecursively()
         }
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, log = { Log.d(LOG_TAG, "update: $it") }).downloadAll(progress)
+        // The install's measure of room, so a download it would find no room for never starts.
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it) }, log = { Log.d(LOG_TAG, "update: $it") })
+            .downloadAll(progress)
     }
 
     override fun verified(): Boolean {

@@ -113,6 +113,18 @@ class InstallReceiverTest {
     }
 
     @Test
+    @Config(shadows = [InstallerRoom::class])
+    fun `an APK download that the install would find no room for fails before it starts, by the installer's measure`() = runBlocking {
+        // Opus's council round 3: plain free space let the APK download and the install then say there was no room.
+        InstallerRoom.allocatable = APK.size * 2L - 1
+        for ((apk, port) in ports()) {
+            ShadowStatFs.registerStats(apk.parentFile!!, 1_000_000, 1_000_000, 1_000_000)
+
+            assertEquals(apk.path, Download.Interrupted("not enough free space: ${APK.size * 2L} bytes needed", noRoom = true), port.download { _, _ -> })
+        }
+    }
+
+    @Test
     @Config(shadows = [ApkClearedOnWrite::class])
     fun `the APK is open before the install session takes its room, so Android clearing space then cannot take it from the copy`() = runBlocking {
         // Opus's council round 3: the session's room can come from deleting the APK that is still to be copied.

@@ -308,14 +308,17 @@ fun verifiedAddon(file: File, addon: KjbAddon, archive: (File) -> ApkSigning?): 
 }
 
 /**
- * [bytes] do not fit on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes:
- * free space less the phone's low-storage reserve, plus cache it may clear), nor in free space alone: the cache Android
- * would clear can be the downloaded APK itself. False when Android cannot tell: it decides.
+ * Room on [folder]'s volume by the measure Android's installer uses for a session (getAllocatableBytes: free space less
+ * the phone's low-storage reserve, plus cache it may clear), and no more than free space itself, which KJB's own writes
+ * (the APK's download) need. Long.MAX_VALUE when Android cannot tell: it decides.
  */
-internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = runCatching {
+internal fun roomFor(context: Context, folder: File): Long = runCatching {
     val storage = context.getSystemService(StorageManager::class.java)
-    storage.getAllocatableBytes(storage.getUuidForPath(folder)) < bytes || StatFs(folder.path).availableBytes < bytes
-}.getOrDefault(false)
+    minOf(storage.getAllocatableBytes(storage.getUuidForPath(folder)), StatFs(folder.path).availableBytes)
+}.getOrDefault(Long.MAX_VALUE)
+
+/** [bytes] do not fit on [folder]'s volume ([roomFor]). False when Android cannot tell: it decides. */
+internal fun noRoomFor(context: Context, folder: File, bytes: Long): Boolean = roomFor(context, folder) < bytes
 
 /** A full disk, by what Android's write says (ENOSPC), as the Downloads add-on reads it (dl-addon DlRuns.noRoom). */
 internal fun fullDisk(e: Throwable): Boolean =
@@ -539,7 +542,9 @@ internal class AndroidInstallPort(private val context: Context, private val addo
             folder.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
             File(context.cacheDir, addon.folder).deleteRecursively()
         }
-        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, log = { Log.d(LOG_TAG, "${addon.label}: $it") }).downloadAll(progress)
+        // The install's measure of room, so a download it would find no room for never starts.
+        return ModelDownloader(store, USER_AGENT, hosts = GitHubReleases, freeBytes = { roomFor(context, it) }, log = { Log.d(LOG_TAG, "${addon.label}: $it") })
+            .downloadAll(progress)
     }
 
     override fun verified(): Boolean = verifiedAddon(apk, addon, context.packageManager::archiveSigning)
