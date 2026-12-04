@@ -85,7 +85,7 @@ class SortedListsDeviceTest {
         assertTrue(shows(lantern) && shows(bell))
     }
 
-    private fun ui(playlists: PlaylistsState) = LibraryUi(LibraryState.Ready(library), byTitle, playlists, queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+    private fun ui(playlists: PlaylistsState) = LibraryUi(LibraryState.Ready(library), byTitle, playlists, ledgerState = mutableStateOf(LedgerState()))
 
     /** Whether [song]'s row is there, as TalkBack reads it with its length in words. */
     private fun shows(song: Song): Boolean = compose.onAllNodesWithContentDescription("${song.title}, Kit Calloway, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty()

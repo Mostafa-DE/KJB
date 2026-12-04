@@ -252,8 +252,12 @@ class LibraryListsTest {
         // sort kept and sorts nothing, and leaves the list as it was unless its songs changed (area council u4).
         listOf(
             "snapshotFlow { Kept(if (settings.songFilter != LyricsFilter.ALL) ui.ledger else null) }.collectLatest { kept ->",
-            "val all = inOrder.value?.takeIf { it.first == order }?.second ?: sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known)",
-            "if (songs == before?.first && sameDay) return@withContext all to before",
+            // Sorted once, before any write is read, kept by what the order reads only (council round 2, Opus P2-A).
+            "val all = inOrder.value?.takeIf { (by, _) -> by[0] === library && by[1] == sorting && by[2] === known }?.second",
+            "?: withContext(Dispatchers.Default) { sortSongs(library.songs, settings.songSort, settings, settings.songReversed, known) }",
+            // A list left as it was only when nothing but the ledger changed (council round 2, Opus P3-A).
+            "val onlyLedger = sortedFor.value?.let { it[0] === library && it[2] === settings && it[3] === known && it[4] === today } == true",
+            "if (onlyLedger && songs == before?.first) return@withContext before",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
         // Only the open sort sheet reads it, for its counts.
         assertFalse(songsTab.substringBefore("if (sorting) {").contains("val ledger = ui.ledger"))
@@ -277,7 +281,8 @@ class LibraryListsTest {
             "val today = rememberToday()",
             "val now = remember(library, today) { System.currentTimeMillis() }",
             "val inputs = listOf(library, ledger, settings, known, today)",
-            "val sameDay = sortedFor.value?.last() === today",
+            // Changed on purpose (council round 2): the day is one of what only a ledger write leaves as it was.
+            "it[4] === today } == true",
         ).forEach { assertTrue(it, songsTab.contains(it)) }
     }
 
@@ -290,6 +295,18 @@ class LibraryListsTest {
             "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
             "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
         ).forEach { assertTrue(it, sheet.contains(it)) }
+    }
+
+    @Test
+    fun `a queue edit makes no new LibraryUi, so playing a song draws no tab again`() {
+        // Council round 2 (Opus P3-B): LibraryUi held the queues, so the tap that starts a song (a new queue) made a new
+        // one and drew every kept tab's rows again. The two that list queues read them themselves.
+        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
+        assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
+        assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
+        listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
     }
 
     @Test

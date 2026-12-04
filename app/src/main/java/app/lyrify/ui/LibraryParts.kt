@@ -31,10 +31,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -103,7 +103,6 @@ import app.lyrify.library.Song
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueSource
-import app.lyrify.player.QueueTarget
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.launch
 import java.io.Serializable
@@ -111,12 +110,12 @@ import java.io.Serializable
 // What every Library page is built from: the state it reads, the list header, rows and tiles, and the song-list frame.
 
 /**
- * What every Library page reads: the library, the settings, playlists and Favourites, the queues, and the ledger's lyrics
+ * What every Library page reads: the library, the settings, playlists and Favourites, and the ledger's lyrics
  * ([ledgerState], the shell's [LocalLedger]: a ledger write makes no new one, so no page that lists songs is drawn again
- * for it, area council u4).
+ * for it, area council u4). Not the queues: the tap that plays a song makes a new one, and would draw every tab again.
  */
 @Stable
-class LibraryUi(val state: LibraryState, val settings: Settings, val playlists: PlaylistsState, val queues: List<QueueTarget>, private val ledgerState: State<LedgerState>) {
+class LibraryUi(val state: LibraryState, val settings: Settings, val playlists: PlaylistsState, private val ledgerState: State<LedgerState>) {
     /** Null while the songs are read, or cannot be. */
     val library: Library? get() = (state as? LibraryState.Ready)?.library
 
@@ -140,10 +139,9 @@ fun rememberLibraryUi(): LibraryUi? {
     val state by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
     val settings by remember(context) { Lyrify.settings(context).settings }.collectAsStateWithLifecycle(null)
     val playlists by remember(context) { LibraryGraph.playlists(context).state }.collectAsStateWithLifecycle(PlaylistsState())
-    val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
     val ledger = LocalLedger.current
     val read = settings ?: return null
-    return remember(state, read, playlists, queues, ledger) { LibraryUi(state, read, playlists, queues, ledger) }
+    return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
 }
 
 /** Changes the settings in the background; a change that could not be stored says so. */
@@ -877,9 +875,8 @@ fun AlbumCard(title: String, sub: String?, cover: Song?, modifier: Modifier = Mo
             .testTag(ALBUM_CARD_TAG)
             .padding(bottom = 8.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            SongCover(cover?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = maxWidth, shape = RoundedCornerShape(20.dp))
-        }
+        // Square across the card, without measuring its width in a subcomposition per card (council round 2).
+        SongCover(cover?.let { SongArt(it.path, it.ref.mediaStoreId) }, Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(20.dp))
         Text(title, style = CardTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).clearAndSetSemantics {})
         if (sub != null) Text(sub, style = CardLine, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
     }

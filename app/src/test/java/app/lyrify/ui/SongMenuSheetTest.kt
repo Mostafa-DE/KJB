@@ -55,7 +55,7 @@ class SongMenuSheetTest {
 
     private val lantern = made("01 Paper Lantern", "Paper Lantern")
     private val bell = made("02 Tide Bell", "Tide Bell")
-    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+    private val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
 
     private fun text(id: Int) = compose.activity.getString(id)
 
@@ -141,7 +141,7 @@ class SongMenuSheetTest {
         val ledger = mutableStateOf(withStatus(LyricsStatus.SYNCED))
         val sheets = SongSheets(OpenSheet.Lyrics(bell.ref))
         compose.setContent {
-            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, queues = emptyList(), ledgerState = ledger)) }
+            Shell { SongSheetsHost(sheets, LibraryUi(ui.state, ui.settings, ui.playlists, ledgerState = ledger)) }
         }
         LyricsStatus.entries.forEach { each ->
             compose.runOnIdle { ledger.value = withStatus(each) }

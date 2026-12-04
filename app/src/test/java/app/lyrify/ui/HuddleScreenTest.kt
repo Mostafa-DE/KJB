@@ -417,7 +417,7 @@ class HuddleScreenTest {
         // (LibraryHead); an invite alone is no friend. LibrarySmoothnessTest draws the row with a friend.
         val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(2, Regex(Regex.escape("if (tab == head.opensOn && head.friends) item(key = \"huddle\"")).findAll(everywhere).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap, friends.isNotEmpty(), state, inbox)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().contains("LibraryHead(opensOn, recap, state.value?.friends.orEmpty().isNotEmpty(), state, inbox)"))
         // Each tab's list has it at its top, right under the month's recap card when that shows (in1's first row).
         val lines = (File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText() + File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()).lines()
         LibraryTab.entries.forEach { tab ->
@@ -662,7 +662,7 @@ class HuddleScreenTest {
         val menu = sheets.substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
         assertTrue(menu.contains("Page.HuddleThread(friend.id)"))
         // Outside the shell (HuddleHost) no page opens, so neither row shows there.
-        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, ledger, onPlayer, onPage = null)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().contains("HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null)"))
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(")
         val sent = page.substringAfter("item(key = \"sent\"").substringBefore("item(key = \"postcards\"")
         assertTrue(sent.contains("nav.open(Page.HuddleCards)"))

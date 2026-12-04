@@ -117,7 +117,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aLongSongPageKeepsEveryItemFullWidthAndItsStripSitsAtTheScreensEdge() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {
@@ -289,7 +289,7 @@ class IndexStripLayoutTest {
     @Test
     fun theStripNeverShowsAtRestOrWhileTheAppMovesTheListAndTheMoreUnderItTakesTaps() {
         // The owner's r8: near the top of Songs the strip sat over the rows' "⋯", and a tap meant for one moved the list.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         // Opened with the rows at the top, as a page coming back to its place is.
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
@@ -351,7 +351,7 @@ class IndexStripLayoutTest {
 
     @Test
     fun aFingerOnTheListShowsTheStripItHidesASecondAfterTheListStopsAndTheMoreThenTakesTaps() {
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState(firstVisibleItemIndex = 2)
         lateinit var sheets: SongSheets
         backEdges(32.dp)
@@ -446,7 +446,7 @@ class IndexStripLayoutTest {
     @Test
     fun theStripStaysHiddenWhileAnyOfTheHeaderShowsEvenWhileTheListMoves() {
         // The owner's r3: near the top of Songs, with the tiles and the header on screen, the strip faded in over them.
-        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), queues = emptyList(), ledgerState = mutableStateOf(LedgerState()))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         val state = LazyListState()
         backEdges(32.dp)
         compose.setContent {

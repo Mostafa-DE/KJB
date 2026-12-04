@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -668,12 +669,13 @@ private fun <T : Any> jsonSaver(serializer: KSerializer<T>): Saver<T?, String> =
 
 /**
  * The [sheet] asked for (a friend's song or "⋯", the ticket, Listen privately, a song for a friend, Rename, Remove);
- * [onSheet] moves to another or closes (null). A friend gone meanwhile closes theirs. [ledger] feeds the song picker;
+ * [onSheet] moves to another or closes (null). A friend gone meanwhile closes theirs. [ledger] feeds the song picker,
+ * read only while it shows, so a ledger write draws no friends row or page again (council round 2);
  * [onPlayer] shows the player; [onPage] opens the history's pages from a friend's song and "⋯" (null outside the shell,
  * HuddleHost, where no page opens: those rows do not show, nor Start a Camp with them).
  */
 @Composable
-internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
+internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: () -> Unit, onPage: ((Page) -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -711,12 +713,12 @@ internal fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: LedgerState, onPlayer
             val read = (library as? LibraryState.Ready)?.library
             val picked = sheet.song
             when {
-                picked == null -> SongPickerScreen(ledger, onDismiss = close) { entry -> onSheet(sheet.copy(song = entry.path)) }
+                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { entry -> onSheet(sheet.copy(song = entry.path)) }
                 // Picked while the library is read: Send to waits for it.
                 read == null -> Unit
                 // Gone from the library meanwhile: pick again.
                 else -> read.song(picked)?.let { SendToFriendSheet(listOf(it), CardKind.SONG, null, to = sheet.friend, onDismiss = close) }
-                    ?: SongPickerScreen(ledger, onDismiss = close) { entry -> onSheet(sheet.copy(song = entry.path)) }
+                    ?: SongPickerScreen(ledger.value, onDismiss = close) { entry -> onSheet(sheet.copy(song = entry.path)) }
             }
         }
         is HuddleSheet.Rename -> {
