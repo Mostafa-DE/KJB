@@ -60,10 +60,13 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!server) return
-  // Wait for the graceful stop, so the server never sees the test database go away under it.
+  // Wait for the graceful stop, so the server never sees the test database go away under it. Nothing may hold the
+  // process after it: on Railway a server still up after SIGTERM is killed mid-shutdown.
   const exited = new Promise((resolve) => server.once("exit", resolve))
+  const stopping = Date.now()
   server.kill()
-  await exited
+  expect(await exited).toBe(0)
+  expect(Date.now() - stopping).toBeLessThan(5_000)
 })
 
 describe("the built server", () => {
