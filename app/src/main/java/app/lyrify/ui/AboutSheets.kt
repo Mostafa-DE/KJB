@@ -69,6 +69,7 @@ fun UpdateHost() {
 @Composable
 internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, onTryLater: () -> Unit) {
     val context = LocalContext.current
+    val toasts = LocalToasts.current
     val release = checked.release
     val apk = release?.apk
     val installer = apk?.let { remember(context, release.version, it) { Updates.installer(context, release.version, it) } }
@@ -80,7 +81,7 @@ internal fun UpdateSheet(checked: UpdateState.Checked, onDismiss: () -> Unit, on
         checked.addons.forEach { AddonInstalls.installer(context, it.addon).resume() }
         onPauseOrDispose { }
     }
-    val openInstallSettings = { context.startFirst(listOf(AddonInstalls.installSettings(context))) }
+    val openInstallSettings = { context.startFirst(listOf(AddonInstalls.installSettings(context)), toasts) }
     LyrifySheet(
         onDismiss = onDismiss,
         dismissible = installer == null,

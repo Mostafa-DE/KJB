@@ -195,6 +195,19 @@ describe("POST /api/v1/invites/accept", () => {
     expect(over).toMatchObject({ status: 429, body: { error: "rate_limited" } })
   })
 
+  it("gives back what a retried accept took, as its answer is kept already", async () => {
+    const ip = randomIp()
+    enforceRate(`card-bytes:${ip}`, LIMITS.rate.ipCardBytes, LIMITS.rate.ipCardBytes.limit - 2 * LIMITS.storedMinBytes)
+    const first = await createdInvite()
+    const second = await createdInvite()
+
+    const kept = await call(handleAcceptInvite, { invite: first.invite, data: "aa" }, { ip })
+    const retried = await call(handleAcceptInvite, { invite: first.invite, data: "aa" }, { ip })
+    const next = await call(handleAcceptInvite, { invite: second.invite, data: "aa" }, { ip })
+
+    expect([kept.status, retried.status, next.status]).toEqual([200, 200, 200])
+  })
+
   it("refuses an invite that waited more than 7 days", async () => {
     const ids = await createdInvite()
 

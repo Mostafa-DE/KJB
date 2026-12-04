@@ -83,20 +83,20 @@ fun isUnrestricted(context: Context): Boolean =
 fun hasNotificationAccess(context: Context): Boolean =
     context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
 
-/** KJB's own switch in notification access, else the list of all listeners. */
+/** KJB's own switch in notification access, else the list of all listeners, else App info (a phone with neither). */
 fun notificationAccessIntents(context: Context): List<Intent> = listOf(
     Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
         Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
         ComponentName(context, NowPlayingListener::class.java).flattenToString(),
     ),
     Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
-)
+) + appInfoIntents(context)
 
-/** KJB's own All files access switch, else the list of apps with that access. */
+/** KJB's own All files access switch, else the list of apps with that access, else App info (a phone with neither). */
 fun allFilesAccessIntents(context: Context): List<Intent> = listOf(
     Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri(context)),
     Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-)
+) + appInfoIntents(context)
 
 /** App info: the ⋮ menu there has "Allow restricted settings"; Battery has "Never sleeping apps" on Samsung. */
 fun appInfoIntents(context: Context): List<Intent> = listOf(
@@ -105,8 +105,11 @@ fun appInfoIntents(context: Context): List<Intent> = listOf(
 
 private fun packageUri(context: Context): Uri = Uri.fromParts("package", context.packageName, null)
 
-/** Opens the first of [intents] that this device can handle: Settings screens differ between builds. */
-fun Context.startFirst(intents: List<Intent>) {
+/**
+ * Opens the first of [intents] that this device can handle: Settings screens differ between builds. When none opens,
+ * [toasts] (given for a KJB permission) says where to turn it on by hand.
+ */
+fun Context.startFirst(intents: List<Intent>, toasts: ToastState? = null) {
     for (intent in intents) {
         try {
             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -115,6 +118,7 @@ fun Context.startFirst(intents: List<Intent>) {
             Log.d(LOG_TAG, "no screen for ${intent.action}: ${e.javaClass.simpleName}")
         }
     }
+    toasts?.later(Toast(getString(R.string.access_no_settings), R.drawable.ic_settings, Tone.ERROR))
 }
 
 // Asked in context: what the AI needs once it is switched on

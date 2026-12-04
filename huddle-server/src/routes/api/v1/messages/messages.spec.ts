@@ -407,6 +407,17 @@ describe("POST /api/v1/messages/send", () => {
     expect(signals).toBeLessThan(0.7 * LIMITS.rate.ipSignalBytes.limit)
   })
 
+  it("keeps 256 MiB for nows and Camp states: more than one address can send them, and a hundred times every friend's", () => {
+    // One address's most: a fixed hour window's edge, stored as base64url (4/3). Every friend: 10 phones, each with 9
+    // friends' mailboxes, each holding one now and one Camp state at most.
+    const oneAddress = 2 * LIMITS.rate.ipBytes.limit * (4 / 3)
+    const everyFriend = 10 * 9 * (LIMITS.dataBytes.now + LIMITS.dataBytes.camp) * (4 / 3)
+
+    expect(LIMITS.briefStoreMb * MIB).toBe(256 * MIB)
+    expect(oneAddress).toBeLessThan(LIMITS.briefStoreMb * MIB)
+    expect(100 * everyFriend).toBeLessThan(LIMITS.briefStoreMb * MIB)
+  })
+
   it("allows 64 MiB of data an hour from one address", async () => {
     const ip = randomIp()
     // All but two cards' worth of the hour spent already, as some 5,000 earlier nows with covers would have.
