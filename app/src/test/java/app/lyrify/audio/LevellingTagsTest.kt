@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorInput
@@ -351,6 +352,24 @@ class LevellingTagsTest {
         assertTrue(play(SongLevels(ReplayGainTags(trackGainDb = 6f, trackPeak = 0.25f), albumInOrder = false)) > 1f)
         assertTrue(play(SongLevels(ReplayGainTags(trackGainDb = -6f, trackPeak = 0.25f), albumInOrder = false)) <= 1f)
         assertEquals(1f, play(SongLevels.NONE), 0f)
+    }
+
+    @Test
+    fun `at a gapless join the levelling gain glides to the next song's, so the wave has no step there, and a new stream starts at its own (Opus P3-3)`() {
+        // Council c9 round 3 (Opus P3-3): the bands and the limiter go on across a join, but levelling snapped to the next
+        // song's gain on its first frame, a step in a wave that does not pass through zero there.
+        val quiet = SongLevels(ReplayGainTags(trackGainDb = -6f, trackPeak = 0.25f), albumInOrder = false)
+        val loud = SongLevels(ReplayGainTags(trackGainDb = 0f, trackPeak = 0.25f), albumInOrder = false)
+        val next = StreamMetadata.Builder().setPeriodUid("next song").build()
+        val stage = listOf(ReplayGainProcessor({ AudioPipelineSettings(Levelling.SONG) }, { if (it.periodUid == "next song") loud else quiet }))
+        val level = FloatArray(Signals.RATE / 10 * 2) { 0.5f }
+        val before = Signals.run(stage, level, stream = StreamMetadata.Builder().setPeriodUid("first song").build())
+        val after = Signals.run(stage, level, stream = next)
+        assertEquals(0.5f * amp(-6f), before.last(), 1e-4f)
+        assertEquals("the first frame of the next song", before.last(), after.first(), 0.01f)
+        assertEquals("the next song's own level 0.1 s in", 0.5f, after.last(), 1e-4f)
+        // A stream that is not a join (a seek, the first song) starts at its own gain at once.
+        assertEquals(0.5f, Signals.run(listOf(ReplayGainProcessor({ AudioPipelineSettings(Levelling.SONG) }, { loud })), level, stream = next).first(), 1e-6f)
     }
 
     private companion object {

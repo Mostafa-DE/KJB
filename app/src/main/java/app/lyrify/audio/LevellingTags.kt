@@ -186,7 +186,8 @@ internal class ReplayGainProcessor(
     override fun start(stream: StreamMetadata, joined: Boolean) {
         levels = songLevels(stream)
         gain.setRate(sampleRate)
-        fresh = true
+        // At a gapless join the gain glides to the next song's, as the bands and the limiter go on: no step mid-wave.
+        if (!joined) fresh = true
     }
 
     override fun begin(settings: AudioPipelineSettings) {
