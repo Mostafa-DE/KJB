@@ -1244,6 +1244,12 @@ class Camp(
      */
     private var line: Timeline? = null
     private val lineSent = ArrayDeque<Message.CampState>()
+
+    /**
+     * The founding host's own last state its Timeline was rebuilt from ([rebuild]), with the ids given, while [lineSent] keeps
+     * it: rev 0, as no send of a Timeline has. A tap made on its own queue, which named no entries, is taken from there.
+     */
+    private val rebuiltFrom: Message.CampState? get() = lineSent.firstOrNull()?.takeIf { it.rev == 0L }
     private var asked: Timeline.Start? = null
 
     /**
@@ -1780,9 +1786,9 @@ class Camp(
             _view.update { it.copy(asking = null) }
             (v.asking.song?.hash == v.state?.let { state -> serverNow()?.let { campPlace(state, it)?.hash } }) to asked
         }
-        // Asked on its own queue, which named no entries: its song still plays, from the start the base its Timeline was just
-        // rebuilt from shows now ([rebuild]).
-        if (skip && (still || !_view.value.ownQueue)) apply(CampAction.NEXT, null) { line, now -> (from ?: lineSent.lastOrNull()?.takeIf { still }?.face(now))?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
+        // Asked on its own queue, which named no entries: its song still plays, from the start the base its Timeline was
+        // rebuilt from shows now ([rebuiltFrom]).
+        if (skip && (still || !_view.value.ownQueue)) apply(CampAction.NEXT, null) { line, now -> (from ?: rebuiltFrom?.takeIf { still }?.face(now))?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
     }
 
     /**
@@ -1872,7 +1878,7 @@ class Camp(
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
         // The song's entry for a Timeline host (tl2a); its hash and copy for a host on its own queue.
         val entry = v.state?.next?.entry(hash, nth)
-        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> (entry ?: lineSent.lastOrNull()?.next?.entry(hash, nth))?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
+        val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> (entry ?: rebuiltFrom?.next?.entry(hash, nth))?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
         // None went: a tap again goes at once.
         if (!done) lock.withLock { pickedAt = last }
         return done
@@ -1893,8 +1899,8 @@ class Camp(
         val place = serverNow?.let { now -> shown?.let { campPlace(it, now) } }
         val face = serverNow?.let { shown?.face(it) }
         val p = positionMs.takeIf { action == CampAction.SEEK } ?: place?.positionMs ?: shown?.let { (listOfNotNull(it.song) + it.next.map(CampSong::song)).lastOrNull()?.durationMs }
-        // Its own queue named no entries: from the base its Timeline was just rebuilt from ([rebuild]), as a member's tap is.
-        if (hosting) return apply(action, positionMs) { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Tap(by, a, action, shown?.seq ?: 0, face ?: lineSent.firstOrNull { it.seq == shown?.seq }?.face(now), p ?: 0) } }
+        // Its own queue named no entries: from the base its Timeline was rebuilt from ([rebuiltFrom]).
+        if (hosting) return apply(action, positionMs) { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Tap(by, a, action, shown?.seq ?: 0, face ?: rebuiltFrom?.face(now), p ?: 0) } }
         // A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does not know: none to show.
         ask(v, { now ->
             when (action) {
@@ -2504,8 +2510,8 @@ class Camp(
             CampSignalType.PICK -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
                 val hash = signal.hash ?: return
                 val nth = signal.nth ?: return
-                // One made on this host's own queue, which named no entries, by its song on the base its Timeline was rebuilt from ([rebuild]).
-                picked(hash, nth) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: lineSent.lastOrNull()?.next?.entry(hash, nth) ?: 0, allowed = campControls(_view.value.state, friend.self)) }
+                // One made on this host's own queue, which named no entries, by its song on the base its Timeline was rebuilt from ([rebuiltFrom]).
+                picked(hash, nth) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: rebuiltFrom?.next?.entry(hash, nth) ?: 0, allowed = campControls(_view.value.state, friend.self)) }
             }
             // A member's player named its song's length (14.8); a host on its own queue keeps its own.
             CampSignalType.HERE -> signal.length?.let { length -> fold { _, _ -> length } }

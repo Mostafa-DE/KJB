@@ -5770,6 +5770,37 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host's Skip for an ask made on its own queue, its song restarted on the Timeline since, is stale (18_16, tl2a council 1 Grok)`() = runTest {
+        val net = away()
+        assertTrue(net["auk"].camp.askSkip())
+        wait(500)
+        net["kit"].camp.control(CampAction.PREVIOUS)
+        wait(2_000)
+        val restarted = net.states("kit").last()
+        assertNotNull(restarted.rev)
+        net["wren"].camp.answerSkip(true)
+        wait(2_000)
+        assertEquals("h-lantern", net.states("kit").last().hash)
+        assertEquals(restarted.cn, net.states("kit").last().cn)
+        assertEquals(Timeline.Outcome.STALE, net["wren"].camp.taps.last().outcome)
+    }
+
+    @Test
+    fun `a member's pick made on a founding host's own queue that comes after its Timeline changed names the song it saw, not a later copy (tl2a council 1 Grok)`() = runTest {
+        val net = away()
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(2_000)
+        net["wren"].player.songs = mapOf(bellCopy.path to CampSong(bell, "h-bell"))
+        assertTrue(net["wren"].camp.add(listOf(bellCopy)))
+        wait(2_000)
+        assertEquals(listOf("h-bell", "h-ferry"), net.states("kit").last().next.map { it.hash })
+        // Kit's pick of the Brass Bell its state showed next, which named no entries, on its way meanwhile.
+        net["wren"].camp.received(friendOf("kit"), Message.CampSignal("m-pick", 1, net["wren"].view.campId, CampSignalType.PICK, hash = "h-bell", nth = 0, t = Long.MAX_VALUE / 2))
+        wait(2_000)
+        assertEquals("the later copy stays next", listOf("h-bell", "h-ferry"), net.states("kit").last().next.map { it.hash })
+    }
+
+    @Test
     fun `after a founding host stops leading a member's fast double Next starts once, two songs on, and two members' Nexts in one coalescing skip one (tl2a council 1)`() = runTest {
         val net = away()
         net["auk"].camp.control(CampAction.NEXT)
