@@ -569,8 +569,8 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
     is CopyState.File -> when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
-        // The same audio here already (u6): nothing was saved.
-        FileStage.SAVED -> stringResource(if (copy.file.had) R.string.huddle_file_had else R.string.huddle_file_saved)
+        // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
+        FileStage.SAVED -> stringResource(if (copy.file.had) R.string.huddle_found else R.string.huddle_file_saved)
         FileStage.OTHER_COPY -> stringResource(R.string.huddle_file_other_copy)
         FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
