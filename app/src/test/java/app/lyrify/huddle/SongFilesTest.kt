@@ -1284,6 +1284,8 @@ class SongFilesTest {
             val receiver = Side("receiver", server, listOf(juniper))
             val files = receiver.files(scope, windowRecords = 8)
             for ((file, how) in listOf(kept to CampFetch.KEEP, temporary to CampFetch.TEMPORARY)) {
+                // Its ack got no answer, so its row keeps its token for a later one.
+                server.acksLeft = 0
                 files.fetch(file, how)
                 withTimeout(5_000) {
                     while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) kotlinx.coroutines.delay(10)
@@ -1291,13 +1293,17 @@ class SongFilesTest {
                 assertNotNull(files.playable(file.hash))
                 assertTrue(File(files.incoming.value.getValue(file.fileId).saved!!).delete())
                 assertNull("$how: deleted, not here", files.playable(file.hash))
-                files.fetch(file, how)
+                server.acksLeft = Int.MAX_VALUE
+                // The host's new card for it, with another token: the old one is given back (Grok review).
+                server.files.getValue(file.fileId).tokens += "t-again-$how"
+                files.fetch(file.copy(token = "t-again-$how"), how)
                 withTimeout(5_000) {
                     while (files.incoming.value[file.fileId]?.let { it.stage == FileStage.SAVED && File(it.saved!!).isFile } != true) kotlinx.coroutines.delay(10)
                 }
                 val entry = files.incoming.value.getValue(file.fileId)
                 assertEquals("$how", how == CampFetch.TEMPORARY, entry.temporary)
                 assertEquals("$how", if (entry.temporary) SongRef("kjbfile://${file.fileId}") else SongRef(entry.saved!!), files.playable(file.hash))
+                assertTrue("$how", file.token in server.files.getValue(file.fileId).acked)
             }
         } finally {
             scope.cancel()
@@ -3281,6 +3287,11 @@ class SongFilesTest {
         assertFalse(last(kit).token == first.getValue(kit.id))
         assertTrue(last(kit).token in server.files.getValue(fileId).tokens)
         assertEquals(first.getValue(robbet.id), last(robbet).token)
+        // Answered, the ask goes: a send after keeps that new token (Grok review).
+        assertEquals(emptyList<ResendAsk>(), files.asks.value)
+        val asked = last(kit).token
+        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id), note = "Again"))
+        assertEquals(asked, last(kit).token)
     }
 
     @Test
