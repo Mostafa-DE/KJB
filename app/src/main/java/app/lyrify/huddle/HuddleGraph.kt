@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.scale
@@ -31,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -130,6 +132,9 @@ class SharedPlays(private val share: (path: String, at: Long) -> Unit, private v
 /** Huddle's objects, built by hand, one of each per process. */
 object HuddleGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + logFailures)
+
+    /** Whether the phone's network is Wi-Fi or another unmetered one, as Huddle's network callback hears it. */
+    val unmetered = MutableStateFlow(false)
     private var huddle: Huddle? = null
     @Volatile
     private var camp: Camp? = null
@@ -158,6 +163,14 @@ object HuddleGraph {
                 override fun onAvailable(network: Network) {
                     socket.networkChanged()
                     camp?.networkChanged()
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    unmetered.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                }
+
+                override fun onLost(network: Network) {
+                    unmetered.value = false
                 }
             },
         )

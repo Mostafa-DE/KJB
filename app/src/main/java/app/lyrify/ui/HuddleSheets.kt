@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -284,7 +285,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     val files = remember(context) { HuddleGraph.files(context) }
     val incoming by files.incoming.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
-    val wifiOnly = rememberSettings().huddle.wifiOnly
+    // Its file waits for Wi-Fi only off Wi-Fi (council).
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     // Answers to "Is this the song?", by the song's place in the card.
     var said by rememberSaveable(id) { mutableStateOf(emptyMap<Int, Boolean>()) }
     val state = rememberHuddleState() ?: return
@@ -778,7 +780,8 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val files = remember(context) { HuddleGraph.files(context) }
-    val wifiOnly = rememberSettings().huddle.wifiOnly
+    // Its file waits for Wi-Fi only off Wi-Fi (council).
+    val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     val name = friend.shownName
     when (offer) {
         PeekOffer.Waiting -> {
