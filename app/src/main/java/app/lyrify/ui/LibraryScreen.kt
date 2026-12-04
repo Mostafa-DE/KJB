@@ -854,7 +854,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                                 DateUtils.formatDateTime(context, weekly.made.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY),
                             ).joinToString(" · ")
                             is WeeklyMix.Waiting -> stringResource(R.string.suggest_weekly_first, weekdayText(weekly.next))
-                            null -> null
+                            null -> ""
                         },
                         rowMotion(reduced),
                         lead = { Tile(R.drawable.ic_calendar_month, brand.suggestionContainer, brand.suggestion) },
@@ -865,7 +865,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                 NavRow(
                     stringResource(R.string.suggest_on_repeat),
                     when {
-                        repeat == null -> null
+                        repeat == null -> ""
                         repeat.ready -> listOf(pluralStringResource(R.plurals.lib_songs, repeat.songs.size, repeat.songs.size), stringResource(R.string.suggest_last_30_days)).joinToString(" · ")
                         repeat.played -> pluralStringResource(R.plurals.suggest_so_far, repeat.songs.size, repeat.songs.size)
                         else -> stringResource(R.string.suggest_on_repeat_none_title)
@@ -892,11 +892,14 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
 /** The Queues row's count: every queue, the one playing too; null when there is none, so the row never reads 0. */
 internal fun queuesCount(queues: List<QueueTarget>): Int? = queues.size.takeIf { it > 0 }
 
-/** A Built for you row: its tile, its name and how many songs it holds. */
+/**
+ * A Built for you row: its tile, its name and how many songs it holds; an empty line until counted, so its name never
+ * moves when the count comes (council round 3).
+ */
 @Composable
 private fun BuiltInRow(list: BuiltInList, count: Int?) {
     val nav = LocalNavigator.current
-    NavRow(stringResource(list.words), count?.let { pluralStringResource(R.plurals.lib_songs, it, it) }, lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
+    NavRow(stringResource(list.words), count?.let { pluralStringResource(R.plurals.lib_songs, it, it) }.orEmpty(), lead = { BuiltInTile(list) }) { nav.open(Page.BuiltIn(list)) }
 }
 
 /** A Built for you list's tile: the heart on the brand's container for Favourites, an icon for the others; [corner] as [Tile]'s. */

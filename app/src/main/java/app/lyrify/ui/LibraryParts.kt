@@ -755,7 +755,8 @@ fun LyricsIcon(modifier: Modifier = Modifier) {
 /**
  * A row that opens something (a folder, an artist, a playlist, a queue): its tile, title, line and a chevron. One
  * TalkBack stop. With [favourite] a second tap soon after the one that opened it makes that a favourite
- * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs].
+ * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs]. An empty
+ * [sub] keeps the line's room and says nothing (a count still read).
  */
 @Composable
 fun NavRow(
@@ -770,7 +771,7 @@ fun NavRow(
     trailing: (@Composable () -> Unit)? = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
     onClick: () -> Unit,
 ) {
-    val words = description ?: listOfNotNull(title, sub, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
+    val words = description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),

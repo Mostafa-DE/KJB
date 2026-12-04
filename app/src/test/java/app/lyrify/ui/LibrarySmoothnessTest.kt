@@ -718,6 +718,46 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun builtInRowsKeepTheirTwoLinesWhileTheirCountsAreRead() {
+        // Council round 3 (Opus P3-2): a built-in row drew its name alone in the middle, then moved it up as its count
+        // arrived; with large words the row grew and pushed the rows under it.
+        val now = System.currentTimeMillis()
+        useLibrary(songs.map { it.copy(addedAt = now) })
+        val activity = compose.activity
+        val names = listOf(R.string.lib_most_played, R.string.lib_recently_played, R.string.lib_recently_added, R.string.lib_not_played).map { activity.getString(it) }
+        val heights = names.associateWith { mutableSetOf<Int>() }
+        var uncounted = 0
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) { PlaylistsPage() }
+                }
+            }
+            val until = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < until) {
+                compose.mainClock.advanceTimeByFrame()
+                val counted = names.map { name ->
+                    val row = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
+                        .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }
+                    row?.let {
+                        heights.getValue(name) += it.size.height
+                        if (it.config[SemanticsProperties.ContentDescription].first() == name) uncounted++
+                    }
+                    row != null && row.config[SemanticsProperties.ContentDescription].first() != name
+                }
+                if (counted.all { it }) break
+                Thread.sleep(10)
+            }
+            assertTrue("no row was seen before its count", uncounted > 0)
+            names.forEach { name -> assertEquals(name, 1, heights.getValue(name).size) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun aSlideThatLandsOnTheLetterStripStaysTheStripsEvenLeaningSideways() {
         // Council round 3 (Grok P3): a slide on the strip more sideways than upright turned Library's tab.
         val names = ('A'..'Z').flatMap { letter -> (1..12).map { "$letter made-up row $it" } }
