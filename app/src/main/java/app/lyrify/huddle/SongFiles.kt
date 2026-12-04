@@ -280,9 +280,9 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
  * the app's own folder instead of the kjb folder, and goes on leave, end or the next start. The synced [lyrics] that came
  * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
  * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
- * runs whose save did not go, All files access given (c5), or a kept Camp song's whose upload stalled with none of it
- * coming (council). [yes]: another version of the song here, theirs was wanted all
- * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version.
+ * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
+ * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version. [stalledAt]: since
+ * when a kept Camp song's upload brought none of it (council, Grok review).
  */
 @Serializable
 data class IncomingFile(
@@ -299,6 +299,7 @@ data class IncomingFile(
     val had: Boolean = false,
     val tries: Int = 0,
     val yes: Boolean = false,
+    val stalledAt: Long = 0,
 )
 
 /**
@@ -880,9 +881,10 @@ class SongFiles(
                     val now = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
                     if (now == null) left += friend else now.sent.first { it.fileId == sent.fileId }.takeIf { it.done || card.campId != null }?.let { file ->
-                        // A Camp's that could not go waits with the upload (c5); not kept for it either, a new file for them.
-                        if (!friends.send(friend.id, cardOf(file, card), card.lyrics) && !file.done) {
-                            change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card) else it }) } ?: left.add(friend)
+                        // One that could not go: a Camp's waits with the upload (c5); once it is uploaded, or not kept for it
+                        // either, a new file for them (Grok review).
+                        if (!friends.send(friend.id, cardOf(file, card), card.lyrics)) {
+                            if (file.done) left.add(friend) else change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(waiting = it.waiting + card) else it }) } ?: left.add(friend)
                         }
                     }
                 }
@@ -1222,17 +1224,23 @@ class SongFiles(
             val before = arrival.count
             when (val end = pull(entry.file, arrival) { got -> progress(got, arrival.records); _incoming.update { all -> all[fileId]?.let { all + (fileId to it.copy(got = got)) } ?: all } }) {
                 Pulled.DONE -> finish(entry, arrival)
-                Pulled.RETRY -> FileStep.RETRY
-                // A kept Camp song's upload stalled (c5): tried again for so many runs with none of it coming, then it ends (council).
-                Pulled.STALLED -> if (arrival.count > before || now.tries + 1 < SAVE_TRIES) {
-                    if (arrival.count == before) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(tries = it.tries + 1) else it }) }
-                    FileStep.RETRY
-                } else {
-                    log("song file: its upload stalled, given up")
-                    arrival.failed = true
-                    arrivals.remove(fileId)?.delete()
-                    stage(fileId, FileStage.FAILED)
-                    FileStep.FAILED
+                Pulled.RETRY -> FileStep.RETRY.also {
+                    if (arrival.count > before && now.stalledAt != 0L) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = 0) else it }) }
+                }
+                // A kept Camp song's upload stalled (c5): tried again till none of it came for a while, however many runs tried
+                // meanwhile, then it ends (council, Grok review).
+                Pulled.STALLED -> {
+                    val since = if (arrival.count > before || now.stalledAt == 0L) clock() else now.stalledAt
+                    if (clock() - since < STALL_END_MS) {
+                        if (since != now.stalledAt) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(stalledAt = since) else it }) }
+                        FileStep.RETRY
+                    } else {
+                        log("song file: its upload stalled, given up")
+                        arrival.failed = true
+                        arrivals.remove(fileId)?.delete()
+                        stage(fileId, FileStage.FAILED)
+                        FileStep.FAILED
+                    }
                 }
                 Pulled.GONE, Pulled.BROKEN -> {
                     arrival.failed = true
@@ -1299,20 +1307,25 @@ class SongFiles(
                     }
                 }
             } else {
+                // A Camp's with the same audio here (council P1): it may still read theirs at kjbfile://, so theirs stays as its
+                // temporary copy, read there ([source]) till the Camp ends, never this phone's file at their offsets; tried
+                // again while it cannot be kept so (Grok review).
+                if (had != null && now.file.campId != null) {
+                    val beside = withContext(Dispatchers.IO) {
+                        try {
+                            Files.move(part.toPath(), File(temporaryDir.apply { mkdirs() }, part.name).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                            true
+                        } catch (e: IOException) {
+                            log("song file: theirs not kept for the Camp (${e.javaClass.simpleName})")
+                            false
+                        }
+                    }
+                    if (!beside) return FileStep.RETRY
+                }
                 // The same audio landed meanwhile (a friend's copy of it saved first, u6): nothing saved, as [received] does.
                 // A friend's lyrics before the book says the song is here: the Camp then plays it, and the queue's lookup
                 // must not write LRCLIB's first (Grok review).
-                had?.also {
-                    // A Camp's (council P1): it may still read theirs at kjbfile://, so theirs stays as its temporary copy, read
-                    // there ([source]) till the Camp ends, never this phone's file at their offsets.
-                    if (now.file.campId != null) withContext(Dispatchers.IO) {
-                        try {
-                            Files.move(part.toPath(), File(temporaryDir.apply { mkdirs() }, part.name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        } catch (e: IOException) {
-                            log("song file: theirs not kept for the Camp (${e.javaClass.simpleName})")
-                        }
-                    }
-                } ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
+                had ?: (kept ?: phone.save(part, entry.song, entry.file.ext, at = now.saved, chosen = { path -> change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == entry.fileId) it.copy(saved = path) else it }) } != null }))
                     ?.also { if (now.lyrics != null) phone.lyrics(it, now.song, now.lyrics) }
             } ?: run {
                 // Tried again while All files access is not given; else only so often (c5): then failed, or no room on a full disk.
@@ -1538,9 +1551,10 @@ class SongFiles(
         val entry = book().incoming.firstOrNull { it.fileId == fileId && it.stage == FileStage.OTHER_COPY } ?: return@withLock true
         val token = entry.file.token?.takeIf { entry.file.expiresAt > clock() }
         if (token != null && !server.ackFile(fileId, token)) return@withLock false
-        // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it.
-        if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
         change { book -> book.copy(incoming = book.incoming.filterNot { it.fileId == fileId && it.stage == FileStage.OTHER_COPY }) } ?: return@withLock false
+        // No thanks to a card on request (u6): its sender hears this phone has the song, so it never goes up for it; once
+        // written down, never while still asked (Grok review).
+        if (entry.file.onRequest) entry.friendId?.let { tell(it, entry.song, fileId, have = true) }
         // Its part goes now, never left till the next start (council).
         arrival(entry).delete()
         arrivals.remove(fileId)
@@ -1673,7 +1687,7 @@ class SongFiles(
         if (here && copy?.path == null) {
             // Their lyrics, else the usual lookup, once it is written down kept (council): none beside a copy that went.
             saved?.let { scope.launch { phone.lyrics(it, entry.song, entry.lyrics) } }
-            withContext(Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
+            withContext(NonCancellable + Dispatchers.IO) { entry.saved?.let { temporary -> listOfNotNull(temporary, LrcFormat.sidecarPath(temporary)).forEach { File(it).delete() } } }
         }
         if (copy?.path != null) KeepAnswer.HAD else KeepAnswer.SAVED
     }
@@ -1711,8 +1725,9 @@ class SongFiles(
         }
         val entry = _incoming.value[fileId] ?: return null
         return when (entry.stage) {
-            // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file.
-            FileStage.SAVED -> (File(temporaryDir, "$fileId.${entry.file.ext}").takeIf { it.isFile } ?: entry.saved?.let(::File))?.let { Arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file,
+            // also once the Camp is over (Grok review).
+            FileStage.SAVED -> (File(temporaryDir, "$fileId.${entry.file.ext}").takeIf { it.isFile } ?: entry.saved?.takeUnless { entry.had }?.let(::File))?.let { Arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId) } }
             else -> null
         }
@@ -1830,6 +1845,9 @@ class SongFiles(
 
         /** A kept song waits this long for parts not uploaded yet, none coming (c5): then its job tries again later. */
         private const val STALLED_MS: Long = 2 * 60_000
+
+        /** A kept song whose upload brought none of it for this long ends, however many runs tried (council, Grok review). */
+        private const val STALL_END_MS: Long = 30 * 60_000
 
         /** How long a song file's entry stays after it ended: Ask again still finds the song. */
         const val KEEP_MS: Long = 30L * 24 * 60 * 60_000
