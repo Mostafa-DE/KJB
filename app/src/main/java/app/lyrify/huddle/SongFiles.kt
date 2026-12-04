@@ -927,6 +927,8 @@ class SongFiles(
         sending.getOrPut(sent.hash) { Mutex() }.withLock {
             if (book().sent.firstOrNull { it.fileId == fileId }?.tokens?.isEmpty() == true) {
                 if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
+                // A card that could not go before still goes, its note too (Grok review).
+                if (cards(fileId) == FileStep.RETRY) return FileStep.RETRY
                 drop(fileId)
                 return FileStep.DONE
             }
@@ -944,6 +946,7 @@ class SongFiles(
                     is FileDone.Missing -> urls = done.parts.zip(done.urls).toMap()
                     FileDone.Gone -> {
                         log("song file: upload ended by the server")
+                        if (cards(fileId) == FileStep.RETRY) return FileStep.RETRY
                         drop(fileId)
                         return FileStep.FAILED
                     }
@@ -978,7 +981,8 @@ class SongFiles(
             // under the same nonces, which GCM must never do. It goes.
             if (CHANGED in answers) {
                 log("song file: the song changed during its upload, not sent")
-                server.deleteFile(owner, fileId)
+                // Kept till the server let it go (council): a later run deletes it again.
+                if (!server.deleteFile(owner, fileId)) return FileStep.RETRY
                 drop(fileId)
                 return FileStep.FAILED
             }
@@ -1072,7 +1076,7 @@ class SongFiles(
                     // the same file again for a newer ask: that ask is answered too, and a copy that failed, found no room or
                     // was left on the server is fetched again.
                     if (before != null && book.wants.none { it.friendId == friend.id && it.song == song && it.at > before.at }) return@change book
-                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY)
+                    added = before == null || before.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.HELD, FileStage.OTHER_COPY) || (before.had && copy?.path == null)
                     val wanted = book.wants.any { it.friendId == friend.id && it.song == song }
                     val wants = book.wants.filterNot { it.friendId == friend.id && it.song == song }
                     if (!added) return@change book.copy(wants = wants)

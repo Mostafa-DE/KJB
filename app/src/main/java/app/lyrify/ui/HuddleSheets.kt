@@ -816,8 +816,8 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                // Its audio here already (u6): Play, once the library lists that copy; the chip says the rest.
-                FileStage.SAVED -> stringResource(if (file.had) R.string.huddle_play else R.string.huddle_file_saved) to null
+                // Its audio here once (u6), that copy gone since: their copy, asked for anew (council).
+                FileStage.SAVED -> if (file.had) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }

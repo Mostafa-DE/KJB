@@ -117,7 +117,8 @@ class ReceivedCardTest {
         assertEquals(2, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_found))).fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_file_had))).fetchSemanticsNodes().size)
-        compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+        // Its copy gone (the library no longer lists it): Get Wren's copy, never a Play that does nothing (council).
+        compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
     }
 
     @Test
