@@ -1594,8 +1594,8 @@ class Camp(
             lastSent = nowMs()
             refs += now.queue.mapIndexed { at, (_, ref) -> at + 1L to ref }
             this.line = line
-            // The file it plays is the Camp's song here (5.5).
-            val copies = now.queue.getOrNull(now.at)?.let { (_, ref) -> mapOf(now.hash to ref) }.orEmpty()
+            // The files it queued are the Camp's songs here, the matcher only for songs with none (5.5).
+            val copies = songs.mapNotNull { entry -> entry.hash?.let { it to now.queue[(entry.id - 1).toInt()].second } }.toMap() + listOfNotNull(now.queue.getOrNull(now.at)?.let { now.hash to it.second })
             _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, line.at(serverNow, base).wire(null), invites = it.invites, weak = clock.weak, invitedFriends = invited + opened, copies = copies, lookedUp = copies.keys) }
             goLive()
         }
@@ -2836,7 +2836,7 @@ class Camp(
         val state = v.state ?: return
         val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
         if (!lock.withLock { sentFiles.add("$friendId/$hash") }) return
-        val copy = player?.copy(song.song, hash)?.same ?: return
+        val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return
         files.send(copy, listOf(friendId), v.campId ?: return)
     }
 
@@ -2852,7 +2852,7 @@ class Camp(
         if (v.phase !in MEMBER && !(v.phase == CampPhase.HOSTING && !v.ownQueue)) return
         val wanted = listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }, state.next.firstOrNull())
         for (song in wanted) {
-            if (!lock.withLock { looked.add(song.hash) }) continue
+            if (song.hash in _view.value.copies || !lock.withLock { looked.add(song.hash) }) continue
             val copy = player.copy(song.song, song.hash)
             // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
             if (copy == null) {
@@ -3278,7 +3278,10 @@ class Camp(
                 id ?: return@collectLatest
                 val song = lock.withLock { refs[id] }
                 val hash = song?.let { withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(it) ?: player.campSong(it) } }?.hash
-                withContext(NonCancellable) { fold { _, _ -> if (hash != null) Timeline.Command.Hashed(id, hash) else Timeline.Command.Unreadable(id) } }
+                withContext(NonCancellable) {
+                    if (hash != null && song != null) _view.update { if (hash in it.copies) it else it.copy(copies = it.copies + (hash to song), lookedUp = it.lookedUp + hash) }
+                    fold { _, _ -> if (hash != null) Timeline.Command.Hashed(id, hash) else Timeline.Command.Unreadable(id) }
+                }
             }
         }
         // Fewer than FEED_AT songs to come: Autoplay's songs after the Camp's, as after a queue's end (5.6, Autoplay only).

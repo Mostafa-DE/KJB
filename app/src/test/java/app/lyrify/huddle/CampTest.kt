@@ -1938,6 +1938,26 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host plays and sends the file it queued of a song it has two encodes of, the matcher only for songs with no file of their own (tl2b 5_5)`() = runTest {
+        val bellQueued = SongRef("/storage/emulated/0/Music/Brass Bell.flac")
+        val ferryCopy = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
+        val tinRoof = SongRef("/storage/emulated/0/Music/Tin Roof.mp3")
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing.copy(queue = listOf(lantern to lanternCopy, bell to bellQueued, ferry to ferryCopy, tin to tinRoof))
+        host.player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to ferryCopy, "h-tin" to SongRef("/storage/emulated/0/Music/Tin Roof (demo).mp3"))
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(3_000)
+        assertEquals("the bell it queued", bellQueued, host.view.copies["h-bell"])
+        assertEquals("the tin it queued, once read", tinRoof, host.view.copies["h-tin"])
+        assertEquals("Kit lacks the lantern and the bell: the files queued go", listOf(lanternCopy, bellQueued), net["wren"].files.sent.map { it.first })
+    }
+
+    @Test
     fun `a founding host that ends its Camp plays on with the Camp's songs after the one playing, unless it is away on its own music (tl2b 5_2)`() = runTest {
         val net = camped(listOf("kit"))
         val host = net["wren"]
