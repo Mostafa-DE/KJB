@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { db } from "@/db"
+import { db, storageKey } from "@/db"
 import { files, invites, messages } from "@/db/schema"
 import { deleteExpiredRows, storeIsFull } from "@/data-access/store"
+import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleAcceptInvite } from "@/routes/api/v1/invites/accept"
 import { handleCreateFile } from "@/routes/api/v1/files/create"
@@ -134,9 +135,9 @@ describe("deleteExpiredRows for song files", () => {
 
     advanceClock(3 * DAY_MS + HOUR_MS)
     bucket.garbledList = true
-    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+    const failed = await deleteExpiredRows(new Date())
 
-    expect(failed).toBeInstanceOf(Error)
+    expect(failed.files).toBe(0)
     expect(await db.$count(files)).toBe(1)
     expect(bucket.objects.size).toBe(1)
   })
@@ -147,15 +148,53 @@ describe("deleteExpiredRows for song files", () => {
 
     advanceClock(3 * DAY_MS + HOUR_MS)
     bucket.down = true
-    const failed = await deleteExpiredRows(new Date()).catch((error: unknown) => error)
+    const failed = await deleteExpiredRows(new Date())
     const rowsWhileDown = await db.$count(files)
     bucket.down = false
     const later = await deleteExpiredRows(new Date())
 
-    expect(failed).toBeInstanceOf(Error)
+    expect(failed.files).toBe(0)
     expect(rowsWhileDown).toBe(1)
     expect(later.files).toBe(1)
     expect(bucket.objects.size).toBe(0)
+  })
+
+  /** Makes the bucket fail every call about `file`'s parts, as an object it keeps refusing. */
+  function failCallsFor(file: string) {
+    const bucketFetch = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: Request | string | URL, init?: RequestInit) =>
+      decodeURIComponent(input instanceof Request ? input.url : String(input)).includes(`f/${file}/`)
+        ? new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 })
+        : bucketFetch(input, init),
+    )
+  }
+
+  it("deletes the other ended files when the bucket keeps failing on one", async () => {
+    const bucket = useFakeBucket()
+    const stuck = await uploadedFile()
+    await uploadedFile()
+    failCallsFor(stuck.file)
+
+    advanceClock(3 * DAY_MS + HOUR_MS)
+    const deleted = await deleteExpiredRows(new Date())
+
+    expect(deleted.files).toBe(1)
+    expect([...bucket.objects.keys()]).toEqual([`f/${stuck.file}/0000`])
+    expect(await db.$count(files)).toBe(1)
+  })
+
+  it("keeps counting the other uploads in the bucket guard when the bucket keeps failing on one, and that one too", async () => {
+    useFakeBucket()
+    const stuck = await uploadedFile()
+    const other = await uploadedFile()
+    failCallsFor(stuck.file)
+
+    advanceClock(LIMITS.fileLinkMs + LIMITS.cleanupEveryMs)
+    const now = new Date()
+    await deleteExpiredRows(now)
+    const counted = await db.select({ id: files.id, createdAt: files.createdAt }).from(files)
+
+    expect(counted.map(({ id, createdAt }) => [id, createdAt]).sort()).toEqual([[stuck.file, now], [other.file, now]].sort())
   })
 })
 
@@ -196,5 +235,19 @@ describe("the storage guard", () => {
 
     expect(measured).toHaveBeenCalledTimes(1)
     measured.mockRestore()
+  })
+
+  it("counts no send in the mailbox's window when measuring the store fails", async () => {
+    const mailbox = randomId()
+    enforceRate(`sends:${storageKey(mailbox)}`, LIMITS.rate.mailboxSends, LIMITS.rate.mailboxSends.limit - 1)
+    // Past any measure the tests before kept, so this one asks the database.
+    advanceClock(2 * LIMITS.storeCheckMs)
+    const measure = vi.spyOn(db, "execute").mockRejectedValueOnce(new Error("connection lost"))
+    const failed = await call(handleSendMessage, { mailbox, kind: "card", data: sealed(20) })
+    measure.mockRestore()
+    const retried = await call(handleSendMessage, { mailbox, kind: "card", data: sealed(20) })
+
+    expect(failed).toMatchObject({ status: 500, body: { error: "server_error" } })
+    expect(retried.status).toBe(201)
   })
 })

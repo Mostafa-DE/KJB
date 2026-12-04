@@ -185,7 +185,8 @@ album or playlist lists before sealing.
 `201 {"id": "1734", "sentAt": 1763820000000, "expiresAt": 1766412000000}`. Keep `id` and `mailbox` for "Undo".
 Errors: `400`, `409 mailbox_full`, `413 too_large`, `429` (240 sends per hour into one mailbox, and counted apart
 1,200 nows, 1,200 Camp states and 600 signals; 64 MiB of data per hour and 640 MiB per day per IP, and of that
-10 MiB of cards and profiles per day per IP), `503 storage_full`. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
+10 MiB of cards and profiles and 32 MiB of plays and signals per day per IP), `503 storage_full`. A send refused
+with `409` or `503` counts in none of these. Each send wakes the reads held on that mailbox (see `wait` below) and the sockets watching it.
 
 `wake` (optional) wakes the friend's phone through Firebase, once the message is stored: see "Wake-ups".
 
@@ -577,6 +578,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
 | Cards and profiles sent, per IP, counted apart too | 10 MiB per day |
+| Plays and signals sent, per IP, counted apart too | 32 MiB per day |
 | Sends into one mailbox | 240 per hour, and counted apart 1,200 nows, 1,200 Camp states and 600 signals per hour |
 | Sockets (`/ws`) | See "Socket limits" |
 | Wake-ups (`wake`) | 120 per hour per token, 600 per hour per IP; past either, `wake: "failed"` and the message is still sent |
@@ -587,7 +589,8 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done; before that for the hour its newest upload links work, and on while parts of it are in the bucket |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
-"Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network.
+"Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network. A missing value, or one
+that is no IP address, counts as one shared address.
 Expired rows are never returned, and a cleanup deletes them, with ended song files, when the server starts and then
 every 10 minutes.
 

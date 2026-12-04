@@ -5,6 +5,7 @@ package app.lyrify.audio
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.util.UnstableApi
 import app.lyrify.settings.Levelling
 import org.junit.Assert.assertArrayEquals
@@ -120,6 +121,37 @@ class EqualizerTest {
             val gliding = roughness(out, change - 10 until change + 9_600)
             assertTrue("$hz Hz: $gliding while gliding, $settled settled", gliding <= settled * 1.5)
         }
+    }
+
+    @Test
+    fun `a gapless join in the same format goes on with the bands and the limiter where they were, so the wave has no step there (Opus P2-2)`() {
+        // The sink flushes the chain at each song's first buffer, gapless joins included: the bands started again from
+        // silence and the limiter from no reduction, a click at each join while a band or the pre-amp boosts.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val join = 24 * 1_024 * 2
+        val next = StreamMetadata.Builder().setPeriodUid("next song").build()
+        for ((stage, loud) in listOf("the bands" to eq(band(0, 6f)), "the limiter" to eq(preampDb = 12f))) {
+            val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            // Each run configures and flushes the chain in the same format, as the sink does at the next song.
+            val joined = Signals.run(chain, sine.copyOfRange(0, join)) + Signals.run(chain, sine.copyOfRange(join, sine.size), stream = next)
+            assertEquals("$stage: the largest difference from the wave played with no join", 0f, whole.indices.maxOf { abs(whole[it] - joined[it]) }, 0f)
+        }
+    }
+
+    @Test
+    fun `a seek inside the song starts the bands and the limiter again, as a new stream, never with the reduction from before it (Grok review, c9fix)`() {
+        // Kept across a seek, the limiter's reduction for a loud passage turned the music after the seek down for its release.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val seek = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val after = sine.copyOfRange(seek, sine.size)
+        val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = song)
+        val chain = audioChain({ loud }, { SongLevels.NONE })
+        Signals.run(chain, sine.copyOfRange(0, seek), stream = song)
+        val sought = Signals.run(chain, after, stream = song)
+        assertEquals("the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - sought[it]) }, 0f)
     }
 
     @Test

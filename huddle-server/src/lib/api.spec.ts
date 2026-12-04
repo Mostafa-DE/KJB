@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { ApiError, clientIp, clientIpFrom, enforceRate, errorResponse } from "@/lib/api"
+import { ApiError, clientIp, clientIpFrom, enforceRate, enforceRates, errorResponse } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleAck } from "@/routes/api/v1/messages/ack"
 import { advanceClock, apiRequest, call, randomId, randomIp, sealed } from "@/tests/api"
@@ -143,6 +143,20 @@ describe("the rate counters", () => {
     for (let i = 0; i < LIMITS.rateDayKeys; i++) enforceRate(`test-day-fill:${i}:${randomId()}`, day)
     expect(() => enforceRate(cold, day, 2)).not.toThrow()
   })
+
+  it("count all or none, also when a window ends between their reads of the clock", () => {
+    const key = `test-edge:${randomId()}`
+    const rule = { limit: 1, windowMs: 1_000 }
+    const start = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start)
+    enforceRate(key, rule)
+    clock.mockReturnValueOnce(start + 999).mockReturnValue(start + 1_000)
+    const counted = () => enforceRates([{ key, rule, cost: 1 }])
+
+    expect(counted).not.toThrow()
+    expect(() => enforceRate(key, rule)).toThrow(ApiError)
+    clock.mockRestore()
+  })
 })
 
 describe("the address a limit counts", () => {
@@ -171,6 +185,12 @@ describe("the address a limit counts", () => {
     expect(clientIpFrom("2001:db8:1:2::1")).toBe(addressOf("2001:db8:1:2::9"))
     expect(clientIpFrom(" 10.1.2.3 ")).toBe("10.1.2.3")
     expect(clientIpFrom(undefined)).toBe("unknown")
+  })
+
+  it("is unknown for a value that is no address, so a forged one never makes a key of its own", () => {
+    expect(addressOf("not-an-address")).toBe("unknown")
+    expect(addressOf("10.1.2.3, 10.9.9.9")).toBe("unknown")
+    expect(clientIpFrom("x".repeat(4_000))).toBe("unknown")
   })
 
   it("is the same /64 or IPv4 address in upper-case hex and in the IPv4-mapped form written out in full", () => {
