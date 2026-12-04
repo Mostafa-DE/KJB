@@ -285,7 +285,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     val scope = rememberCoroutineScope()
     val huddle = rememberHuddle()
     val files = remember(context) { HuddleGraph.files(context) }
-    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val incoming by files.cards.collectAsStateWithLifecycle()
     val wants by files.wants.collectAsStateWithLifecycle()
     // Its file waits for Wi-Fi only off Wi-Fi (council).
     val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
@@ -860,7 +860,7 @@ internal fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?
     val now by rememberNow(PEEK_TICK_MS)
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
-    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val incoming by files.cards.collectAsStateWithLifecycle()
     val camp = rememberCamp()
     val campView = rememberCampView()
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope

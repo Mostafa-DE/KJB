@@ -294,7 +294,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val files = remember(context) { HuddleGraph.files(context) }
     val wants by files.wants.collectAsStateWithLifecycle()
-    val incoming by files.incoming.collectAsStateWithLifecycle()
+    val incoming by files.cards.collectAsStateWithLifecycle()
     val wifiOnly = rememberSettings().huddle.wifiOnly && !HuddleGraph.unmetered.collectAsState().value
     // "Is this the song?" for a loose match: the play and the song it may be; not kept across a turn of the phone.
     var asking by remember { mutableStateOf<Pair<FriendPlay, Song>?>(null) }
