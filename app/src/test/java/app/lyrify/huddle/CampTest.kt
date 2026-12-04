@@ -5307,13 +5307,13 @@ class CampTest {
         runCurrent()
         assertEquals("h-bell", kit.view.state!!.hash)
         advanceTimeBy(1_500)
-        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.HELD)))
+        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(net.lastTap("kit").t!!, Timeline.Outcome.HELD)))
         advanceTimeBy(Camp.HASH_STUCK_MS)
         runCurrent()
         val place = campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!
         assertEquals("the guess holds", "h-bell", place.hash)
         assertEquals("standing at its start, as a held move stands silent", 0L, place.positionMs)
-        val applied = net.timelined(3, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.APPLIED)).copy(song = bell, hash = "h-bell", positionMs = 0, c = 2, cn = 2)
+        val applied = net.timelined(3, Timeline.Answer(net.lastTap("kit").t!!, Timeline.Outcome.APPLIED)).copy(song = bell, hash = "h-bell", positionMs = 0, c = 2, cn = 2)
         kit.camp.received(friendOf("wren"), applied)
         assertEquals(applied, kit.view.state)
         assertNull(kit.view.real)
@@ -5328,7 +5328,7 @@ class CampTest {
             kit.camp.received(friendOf("wren"), net.timelined(1))
             kit.camp.control(CampAction.NEXT)
             runCurrent()
-            val answer = net.timelined(2, Timeline.Answer(Long.MAX_VALUE, outcome))
+            val answer = net.timelined(2, Timeline.Answer(net.lastTap("kit").t!!, outcome))
             kit.camp.received(friendOf("wren"), answer)
             assertEquals("$outcome", answer, kit.view.state)
             assertNull(kit.view.real)
@@ -5382,7 +5382,7 @@ class CampTest {
         kit.camp.received(friendOf("wren"), net.timelined(1))
         kit.camp.control(CampAction.NEXT)
         runCurrent()
-        val ended = net.timelined(2, Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.HELD)).copy(ended = true)
+        val ended = net.timelined(2, Timeline.Answer(net.lastTap("kit").t!!, Timeline.Outcome.HELD)).copy(ended = true)
         kit.camp.received(friendOf("wren"), ended)
         advanceTimeBy(Camp.HASH_STUCK_MS + Camp.GUESS_MS)
         runCurrent()
@@ -5512,7 +5512,7 @@ class CampTest {
         assertTrue(net["wren"].camp.leave("f-kit"))
         wait(2_000)
         val first = net.from("kit", "auk").first()
-        assertTrue("${first.seq}", first.seq > before.seq + Camp.SEQ_HANDOVER_GAP)
+        assertEquals("its gap past the last state Kit held", net.from("wren", "kit").last().seq + Camp.SEQ_HANDOVER_GAP + 1, first.seq)
         assertEquals(listOf(1L, 1L), listOf(first.c, first.cn))
         assertEquals(listOf(2L, 3L), first.next.map { it.id })
         assertNotNull(first.rev)
@@ -5526,7 +5526,7 @@ class CampTest {
         assertTrue(net["kit"].camp.leave("f-auk"))
         wait(2_000)
         val again = net.from("auk", "rook").first()
-        assertTrue(again.seq > answered.seq + Camp.SEQ_HANDOVER_GAP)
+        assertEquals(net.from("kit", "auk").last().seq + Camp.SEQ_HANDOVER_GAP + 1, again.seq)
         assertEquals(2L, again.c)
         assertEquals(listOf(3L), again.next.map { it.id })
     }
@@ -5677,6 +5677,22 @@ class CampTest {
         wait(1_000)
         assertEquals(CampPhase.LISTENING, net["auk"].view.phase)
         assertEquals("f-kit", net["auk"].view.hostId)
+    }
+
+    @Test
+    fun `a host's send that read its own queue as it moved onto the Timeline sends no own-queue state after the Timeline's (tl2a Grok 1)`() = runTest {
+        val net = camped(listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
+        val wren = net["wren"]
+        wren.player.hashMs = 1_000
+        wren.camp.changed()
+        wait(400)
+        assertTrue(wren.camp.stepOut(StepOut.PAUSED))
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(3_000)
+        val states = net.states("kit")
+        val first = states.indexOfFirst { it.rev != null }
+        assertTrue("on the Timeline: ${states.map { it.seq to it.hash }}", first >= 0)
+        assertEquals("after it: ${states.drop(first).map { Triple(it.seq, it.hash, it.rev) }}", listOf("h-bell"), states.drop(first).map { it.hash }.distinct())
     }
 
     // Who is in the Camp (cm1)
@@ -6194,6 +6210,22 @@ class CampTest {
         val place = campPlace(net.states("auk").last(), auk.camp.serverNow()!!)!!
         assertEquals("h-bell", place.hash)
         assertTrue("from its start: ${place.positionMs}", place.positionMs < 1_500)
+    }
+
+    @Test
+    fun `a member's length whose HERE got no answer goes in its next one (tl2a Grok 2)`() = runTest {
+        val net = camped(v43 = setOf("kit", "auk"))
+        net["wren"].camp.leave(handTo = "f-kit")
+        wait(1_000)
+        val auk = net["auk"]
+        auk.link.online = false
+        auk.camp.decoded("h-lantern", 205_000)
+        wait(1_500)
+        auk.link.online = true
+        wait(1_500)
+        val lanternId = net.states("auk").last().c!!
+        assertEquals(listOf(Timeline.Command.Length(lanternId, 205_000)), net.signals(CampSignalType.HERE, to = "kit").mapNotNull { (it.message as Message.CampSignal).length })
+        assertEquals(205_000L, net.states("auk").last().song!!.durationMs)
     }
 
     @Test

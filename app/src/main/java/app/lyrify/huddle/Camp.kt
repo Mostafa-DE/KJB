@@ -2874,6 +2874,12 @@ class Camp(
                 val v = _view.value
                 // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
+                // Moved onto its Timeline while its player was read: the next send goes from the Timeline (tl2a Grok review). The
+                // End goes all the same, the last state.
+                if (own && !ended && !(v.ownQueue && v.away == null)) {
+                    again = true
+                    return
+                }
                 val serverNow = serverNow() ?: return
                 val base = v.state ?: return
                 // A read of a move of the host's own that another move overtook, that started, or whose song left the queue
@@ -3154,7 +3160,11 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        listOfNotNull(here, rejoin, joinAgain).forEach { signal -> link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) } }
+        listOfNotNull(here, rejoin, joinAgain).forEach { signal ->
+            val answer = link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) }
+            // A length that may never have reached the server goes in the next HERE.
+            if (signal.length != null && answer == PostAnswer.NO_ANSWER) lock.withLock { if (toldLength == signal.length) toldLength = null }
+        }
         // The End sends the last state; a heartbeat, or the members' list gone out of date (no change of the host's, so a
         // player waiting for its song's data sends the timeline), lists the members as they are now.
         if ((beat || members) && !empty) sendState()
