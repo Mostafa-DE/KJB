@@ -2374,6 +2374,8 @@ class SongFilesTest {
                 files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
                 files.fetch(file, CampFetch.KEEP)
                 while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
+                // Its landing over: the download's part let go, its record map last (Media3 opens again on a part let go meanwhile).
+                while (File(receiver.dir, "${file.fileId}.${file.ext}.got").exists()) delay(10)
                 assertTrue("nothing saved", receiver.phone.saves.isEmpty())
                 assertEquals(own.path, files.incoming.value.getValue(file.fileId).saved)
 
