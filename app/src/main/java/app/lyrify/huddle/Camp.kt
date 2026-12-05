@@ -1275,6 +1275,7 @@ class Camp(
     private val refs = HashMap<Long, SongRef>()
     private var reading: Job? = null
     private var feeding: Job? = null
+    private var picking: Job? = null
     private val lineSent = ArrayDeque<Message.CampState>()
 
     private var asked: Timeline.Start? = null
@@ -1899,11 +1900,14 @@ class Camp(
         if (_view.value.phase != CampPhase.HOSTING) return false
         val picked = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val ref = picked.firstOrNull() ?: return false
-        val song = player.campSong(ref)?.copy(by = link.huddle().self) ?: return false
+        val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = link.huddle().self) ?: return false
         _view.update { view -> view.copy(copies = mapOf(song.hash to ref) + view.copies, lookedUp = view.lookedUp + song.hash) }
-        if (!fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }) return false
-        // It plays at once; the songs after it follow as they are read.
-        scope.launch { add(picked.drop(1)) }
+        fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }
+        // A full Camp takes no new song (18.13): it plays here instead.
+        if (lock.withLock { line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } } != song.hash) return false
+        // It plays at once; the songs after it follow as they are read, unless another pick or the Camp's end comes first.
+        picking?.cancel()
+        picking = scope.launch { add(picked.drop(1)) }
         return true
     }
 
@@ -3410,6 +3414,8 @@ class Camp(
         reading = null
         feeding?.cancel()
         feeding = null
+        picking?.cancel()
+        picking = null
         resends.values.forEach { it.cancel() }
         resends.clear()
         line = null

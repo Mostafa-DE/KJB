@@ -2032,6 +2032,37 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host's car pick its Camp cannot take is not taken, the Camp full or its first song's read stuck past HASH_STUCK_MS (tl2b council 2 Grok review)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val full = minutes(Timeline.CAMP_QUEUE_MAX)["wren"]
+        full.player.songs += tinRoof.path to CampSong(tin, "h-tin")
+        assertFalse(full.camp.playNow(listOf(tinRoof)))
+        val stuck = camped(listOf("kit"))["wren"]
+        stuck.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        stuck.player.songMs = mapOf(tinRoof.path to Camp.HASH_STUCK_MS + 5_000)
+        val at = currentTime
+        assertFalse(stuck.camp.playNow(listOf(tinRoof)))
+        assertEquals(Camp.HASH_STUCK_MS, currentTime - at)
+    }
+
+    @Test
+    fun `a founding host's next car pick lets go of the songs still to follow the one before (tl2b council 2 Grok review)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+        host.player.songMs = mapOf(copperMoon.path to 5_000)
+        assertTrue(host.camp.playNow(listOf(tinRoof, copperMoon)))
+        wait(1_000)
+        assertTrue(host.camp.playNow(listOf(reedSong)))
+        wait(8_000)
+        assertEquals("h-reed", net.states("kit").last().hash)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-copper" })
+    }
+
+    @Test
     fun `a host playing a podcast with music after it starts its Camp at that music, on its own and its podcast untouched (tl2b council 1 Grok P2 D)`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         val host = net["wren"]
