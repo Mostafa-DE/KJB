@@ -607,7 +607,7 @@ fun huddleWord(maxWidth: Int, title: Int, buttons: Int, huddle: Int): Boolean = 
 /** The name a dock destination's header shows after the logo: the dock's own word for it. */
 fun headerPage(tab: DockTab): Int = tab.label
 
-/** The header's logo: the launcher's black tile with the Note arm K, as default cover A. */
+/** The header's logo: the launcher's black tile with Note pocket, as default cover A. */
 val HEADER_LOGO = 30.dp
 
 /** The KJB logo at [HEADER_LOGO], its corners rounded as the launcher's; in dark theme a hairline keeps it off the page. Decorative. */

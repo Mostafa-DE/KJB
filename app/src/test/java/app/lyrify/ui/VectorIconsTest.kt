@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.ui.graphics.toArgb
 import app.lyrify.R
 import app.lyrify.settings.DockTab
 import org.junit.Assert.assertEquals
@@ -16,8 +17,8 @@ import kotlin.math.min
 /**
  * Every `res/drawable/ic_*.xml` vector (the debug build's too) draws something that shows. A path in another coordinate
  * system than its viewport (24 units in a 960 viewport, or Material Symbols' y from -960 to 0
- * left untranslated) builds fine and draws a speck or nothing at all. The launcher icon, the in-app mark and the
- * notification icon are the Note arm K (the Blade K with an eighth note for its arm), exactly as its source SVGs draw it.
+ * left untranslated) builds fine and draws a speck or nothing at all. The launcher icon, the in-app mark, the default
+ * cover and the notification icon are Note pocket (a coral sleeve with a black eighth note, its record sliding out).
  */
 class VectorIconsTest {
     /** Unit tests run in the module's folder. */
@@ -77,42 +78,50 @@ class VectorIconsTest {
         assertEquals(emptyList<String>(), problems)
     }
 
-    // The Note arm K
+    // Note pocket
 
     /** [file]'s shapes as drawn: each path's data, with the translation of the groups around it. */
     private fun shapes(file: File): List<Pair<String, Pair<Float, Float>>> = paths(parse(file)).map { (path, offset) -> path.attr("pathData").orEmpty() to offset }
 
     /**
      * Whether every point of each of [shapes] (the ends of its lines, and of its curves with their control points, which
-     * hold the curve) lies within the adaptive icon's 66 dp safe circle (108-unit canvas), [margin] inside it (half a
-     * stroke's width). For paths of absolute commands, as the icon's are.
+     * hold the curve) lies within the adaptive icon's 66 dp safe circle (108-unit canvas). For paths of absolute
+     * commands, as the icon's are.
      */
-    private fun inSafeCircle(shapes: List<Pair<String, Pair<Float, Float>>>, margin: Float = 0f): Boolean = shapes.all { (data, offset) ->
-        points(data).isNotEmpty() && points(data).all { (x, y) -> hypot(x + offset.first - 54f, y + offset.second - 54f) <= 33f - margin }
+    private fun inSafeCircle(shapes: List<Pair<String, Pair<Float, Float>>>): Boolean = shapes.all { (data, offset) ->
+        points(data).isNotEmpty() && points(data).all { (x, y) -> hypot(x + offset.first - 54f, y + offset.second - 54f) <= 33f }
     }
 
     /** The absolute points of a path made only of absolute commands ("M1,2L3,4C5,6 7,8 9,10Z"). */
     private fun points(data: String): List<Pair<Float, Float>> =
         Regex("""(-?[\d.]+),(-?[\d.]+)""").findAll(data).map { it.groupValues[1].toFloat() to it.groupValues[2].toFloat() }.toList()
 
-    private fun colors(file: File): List<String> = paths(parse(file)).flatMap { gradientColors(it.first) }
+    private fun fills(file: File): List<String?> = paths(parse(file)).map { it.first.attr("fillColor") }
+
+    private fun data(file: File): List<String> = shapes(file).map { it.first }
+
+    /** A themed icon or notification icon: [count] paths in [color], flat, with the note's and grooves' holes cut evenOdd. */
+    private fun assertOneColour(file: File, color: String, count: Int = 1) {
+        val all = paths(parse(file)).map { it.first }
+        assertEquals(file.path, count, all.size)
+        assertTrue(file.path, all.all { it.attr("fillColor") == color && it.attr("fillType") == "evenOdd" && gradient(it) == null })
+    }
 
     @Test
-    fun `the launcher icon is the Note arm K inside the 66 dp safe circle, its themed icon the same shapes in one colour`() {
-        val foreground = shapes(File(drawables, "ic_launcher_foreground.xml"))
-        assertEquals(NOTE_ARM, foreground.map { it.first })
-        assertEquals(List(NOTE_ARM.size) { 0f to 0f }, foreground.map { it.second })
-        assertTrue(inSafeCircle(foreground))
-        // A steel stem and leg, then the coral note: head, stem and flag, each a gradient.
-        assertEquals(listOf("#FFFBFAFF", "#FFAEA8C6") + List(3) { listOf("#FFFFB49E", "#FFFF5B3C") }.flatten(), colors(File(drawables, "ic_launcher_foreground.xml")))
-        // True black, its edge lifting toward the mask so the tile keeps a faint rim on a black home screen.
-        val background = paths(parse(File(drawables, "ic_launcher_background.xml"))).map { it.first }
-        assertEquals("radial", gradient(background.single())?.attr("type"))
-        assertEquals(listOf("#FF0A0A0B", "#FF0A0A0B", "#FF161618", "#FF232326"), colors(File(drawables, "ic_launcher_background.xml")))
+    fun `the launcher icon is Note pocket inside the 66 dp safe circle on warm black, its themed icon one colour`() {
+        val foreground = File(drawables, "ic_launcher_foreground.xml")
+        assertEquals(NOTE_POCKET, fills(foreground))
+        assertTrue(shapes(foreground).all { it.second == 0f to 0f })
+        assertTrue(inSafeCircle(shapes(foreground)))
+        // The note on the sleeve is the last shape, drawn in the ground's black.
+        assertTrue(data(foreground).last().startsWith(EIGHTH_NOTE))
+        assertEquals(listOf("#FF17130F"), fills(File(drawables, "ic_launcher_background.xml")))
+        // The in-app tiles take the same ground.
+        assertEquals("#FF17130F", "#%08X".format(BrandBlack.toArgb()))
 
-        val monochrome = parse(File(drawables, "ic_launcher_monochrome.xml"))
-        assertEquals(NOTE_ARM, paths(monochrome).map { it.first.attr("pathData") })
-        assertTrue(paths(monochrome).all { (path, _) -> path.attr("fillColor") == "#FF000000" && gradient(path) == null })
+        val monochrome = File(drawables, "ic_launcher_monochrome.xml")
+        assertOneColour(monochrome, "#FF000000")
+        assertTrue(inSafeCircle(shapes(monochrome)))
         listOf("ic_launcher.xml", "ic_launcher_round.xml").forEach { name ->
             val layers = File("src/main/res/mipmap-anydpi", name).readText()
             listOf("background", "foreground", "monochrome").forEach { layer ->
@@ -122,17 +131,28 @@ class VectorIconsTest {
     }
 
     @Test
-    fun `the in-app mark is the launcher's Note arm K, cut to its own box`() {
-        val mark = shapes(File(drawables, "ic_brand_k.xml"))
-        assertEquals(NOTE_ARM, mark.map { it.first })
-        assertEquals(colors(File(drawables, "ic_launcher_foreground.xml")), colors(File(drawables, "ic_brand_k.xml")))
+    fun `the in-app mark is the launcher's Note pocket, cut to its own box, and default cover A is the launcher icon`() {
+        val foreground = File(drawables, "ic_launcher_foreground.xml")
+        val mark = File(drawables, "ic_brand_k.xml")
+        assertEquals(data(foreground), data(mark))
+        assertEquals(fills(foreground), fills(mark))
+        val viewport = viewport(parse(mark))!!
+        val drawn = shapes(mark).map { (path, offset) -> bounds(path)!!.shifted(offset) }.reduce(Box::plus)
+        assertEquals(0f, drawn.left, 0.01f)
+        assertEquals(0f, drawn.top, 0.01f)
+        assertEquals(viewport.width, drawn.right, 0.01f)
+        assertEquals(viewport.height, drawn.bottom, 0.01f)
+
+        val cover = File(drawables, "kjb_default_cover.xml")
+        assertEquals(data(File(drawables, "ic_launcher_background.xml")) + data(foreground), data(cover))
+        assertEquals(fills(File(drawables, "ic_launcher_background.xml")) + fills(foreground), fills(cover))
     }
 
     @Test
-    fun `wherever the app shows its logo it draws the Note arm K on black, never the karaoke line on ink`() {
+    fun `wherever the app shows its logo it draws Note pocket on black, never the karaoke line on ink`() {
         val ui = File("src/main/java/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().associate { it.name to it.readText() }
         val components = ui.getValue("Components.kt")
-        // The bare K draws the in-app mark; the brand mark puts it on a black tile.
+        // The bare mark draws the in-app mark; the brand mark puts it on a black tile.
         assertTrue(Regex("""fun BrandK\([^\n]*\n[^\n]*R\.drawable\.ic_brand_k""").containsMatchIn(components))
         assertTrue(Regex("""fun BrandMark\([\s\S]*?background\(BrandBlack\)[\s\S]*?BrandK\(""").containsMatchIn(components))
         // Companion Now's top bar, onboarding, About, empty states and the AI ring's centre.
@@ -145,11 +165,12 @@ class VectorIconsTest {
     }
 
     @Test
-    fun `every notification shows the Note arm K small icon, one colour on a 24 unit canvas`() {
-        val small = parse(File(drawables, "ic_stat_kjb.xml"))
-        assertEquals("24", small.attr("viewportWidth"))
-        assertEquals(NOTE_ARM_SMALL, paths(small).map { it.first.attr("pathData") })
-        assertTrue(paths(small).all { (path, _) -> path.attr("fillColor") == "#FFFFFFFF" && gradient(path) == null })
+    fun `every notification shows the Note pocket small icon, one colour on a 24 unit canvas`() {
+        val small = File(drawables, "ic_stat_kjb.xml")
+        assertEquals("24", parse(small).attr("viewportWidth"))
+        assertOneColour(small, "#FFFFFFFF")
+        // The add-ons' notices show the same icon.
+        ADDONS.forEach { addon -> assertEquals(addon, data(small), data(File("../$addon/src/main/res/drawable/ic_stat_kjb.xml"))) }
 
         val calls = listOf("src/main/java", "src/debug/java").flatMap { root ->
             File(root).walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { SMALL_ICON.findAll(it.readText()).map { call -> call.groupValues[1] } }.toList()
@@ -162,20 +183,45 @@ class VectorIconsTest {
     }
 
     @Test
-    fun `the debug build's launcher icon is told apart from the release one by a DEV tab, on the same black`() {
+    fun `the debug build's launcher icon is told apart from the release one by a DEV tab, on the same ground`() {
         assertFalse(File(debugDrawables, "ic_launcher_background.xml").exists())
-        // The release K, then a steel tab in the K's open side with DEV cut through it, readable at 48 px.
-        val foreground = paths(parse(File(debugDrawables, "ic_launcher_foreground.xml"))).map { it.first }
-        assertEquals(NOTE_ARM + DEV_TAB, foreground.map { it.attr("pathData") })
-        assertEquals(colors(File(drawables, "ic_launcher_foreground.xml")), colors(File(debugDrawables, "ic_launcher_foreground.xml")))
-        assertEquals("#FFE9E6F5", foreground.last().attr("fillColor"))
-        assertEquals("evenOdd", foreground.last().attr("fillType"))
-        assertTrue(inSafeCircle(shapes(File(debugDrawables, "ic_launcher_foreground.xml"))))
-        // The themed icon keeps the tab: the same shapes in one colour.
-        val monochrome = paths(parse(File(debugDrawables, "ic_launcher_monochrome.xml"))).map { it.first }
-        assertEquals(NOTE_ARM + DEV_TAB, monochrome.map { it.attr("pathData") })
-        assertTrue(monochrome.all { it.attr("fillColor") == "#FF000000" && gradient(it) == null })
-        assertEquals("evenOdd", monochrome.last().attr("fillType"))
+        // The release Note pocket, then a cream tab tucked under the record with DEV in dark letters, readable at 48 px.
+        val release = File(drawables, "ic_launcher_foreground.xml")
+        val debug = File(debugDrawables, "ic_launcher_foreground.xml")
+        assertEquals(data(release), data(debug).dropLast(2))
+        assertEquals(fills(release) + listOf("#FF17130F", "#FFE4E1DC"), fills(debug))
+        assertTrue(data(debug).last().contains("Z") && data(debug).last().count { it == 'M' } >= 4)
+        assertTrue(inSafeCircle(shapes(debug)))
+        // The themed icon keeps the tab, its letters cut out.
+        val monochrome = File(debugDrawables, "ic_launcher_monochrome.xml")
+        assertOneColour(monochrome, "#FF000000")
+        assertTrue(inSafeCircle(shapes(monochrome)))
+    }
+
+    @Test
+    fun `each add-on's launcher icon is Note pocket with its own symbol on the sleeve, on the app's ground`() {
+        val release = File(drawables, "ic_launcher_foreground.xml")
+        ADDONS.forEach { addon ->
+            val res = File("../$addon/src/main/res")
+            assertEquals(addon, File(drawables, "ic_launcher_background.xml").readText(), File(res, "drawable/ic_launcher_background.xml").readText())
+            val foreground = File(res, "drawable/ic_launcher_foreground.xml")
+            // The same sleeve and record, only the symbol (the last shape, in the ground's black) differs.
+            assertEquals(addon, data(release).dropLast(1), data(foreground).dropLast(1))
+            assertEquals(addon, fills(release), fills(foreground))
+            assertFalse(addon, data(foreground).last().startsWith(EIGHTH_NOTE))
+            assertTrue(addon, inSafeCircle(shapes(foreground)))
+            val monochrome = File(res, "drawable/ic_launcher_monochrome.xml")
+            assertOneColour(monochrome, "#FF000000")
+            assertTrue(addon, inSafeCircle(shapes(monochrome)))
+            listOf("ic_launcher.xml", "ic_launcher_round.xml").forEach { name ->
+                val layers = File(res, "mipmap-anydpi/$name").readText()
+                listOf("background", "foreground", "monochrome").forEach { layer ->
+                    assertTrue("$addon $name $layer", "<$layer android:drawable=\"@drawable/ic_launcher_$layer\" />" in layers)
+                }
+            }
+        }
+        // Each add-on's symbol is its own.
+        assertEquals(ADDONS.size, ADDONS.map { data(File("../$it/src/main/res/drawable/ic_launcher_foreground.xml")).last() }.toSet().size)
     }
 
     @Test
@@ -270,11 +316,6 @@ class VectorIconsTest {
         (0 until path.childNodes.length).map { path.childNodes.item(it) }.filterIsInstance<Element>()
             .firstOrNull { it.localName == "attr" && it.getAttribute("name") == "android:fillColor" }
             ?.getElementsByTagName("gradient")?.item(0) as? Element
-
-    /** The colours of [path]'s gradient fill, in order; empty without one. */
-    private fun gradientColors(path: Element): List<String> = gradient(path)?.let { gradient ->
-        (0 until gradient.childNodes.length).map { gradient.childNodes.item(it) }.filterIsInstance<Element>().mapNotNull { it.attr("color") }
-    }.orEmpty()
 
     private fun viewport(vector: Element): Box? {
         val width = vector.attr("viewportWidth")?.toFloatOrNull() ?: return null
@@ -402,26 +443,20 @@ class VectorIconsTest {
         const val ANDROID = "http://schemas.android.com/apk/res/android"
 
         /**
-         * The Note arm K on the 108-unit canvas (blade-k-note-foreground.svg): the stem and leg in steel, then the arm as a
-         * coral eighth note, its head in the K's joint, its stem the arm, its flag a blade.
+         * Note pocket's colours on the 108-unit canvas, back to front: the record (rim, face, sheen, grooves, label, its
+         * gold half and the spindle hole), then the coral sleeve (its back, front, shaded edge, lit and shaded faces) and
+         * the eighth note on it in the ground's black.
          */
-        val NOTE_ARM = listOf(
-            "M30.61,33.37L33.78,29.32L40.75,35.04L40.75,74.63L37.57,78.68L30.61,72.96ZM42.86,63.39L51.02,57.28L60.16,72.51L66.33,78.68L52.04,78.68Z",
-            "M54.93,47.42C56,49.82 54.24,52.94 50.99,54.38C47.74,55.83 44.24,55.05 43.17,52.65C42.1,50.25 43.87,47.13 47.12,45.68C50.36,44.24 53.86,45.01 54.93,47.42Z",
-            "M49.39,50.29L65.53,29.32L70.87,29.32L52.74,52.87Z",
-            "M65.53,29.32L70.87,29.32L76.86,31.61L77.39,44.3L64.42,37.69Z",
+        val NOTE_POCKET = listOf(
+            "#FFA8967E", "#FF292725", "#FF48423B", "#FFA69A87", "#FFF7883A", "#FFFFB547", "#FF17130F",
+            "#FFBC452A", "#FFF26B3A", "#FFDC542F", "#FFFF9157", "#FFE66032", "#FF17130F",
         )
 
-        /** The debug build's DEV tab: a steel plate with chamfered corners and the letters D, E and V cut through it. */
-        const val DEV_TAB = "M60,47L84,47L86,49L86,61L84,63L60,63L58,61L58,49ZM60.45,50.25L64.05,50.25C65.95,50.25 66.95,51.85 66.95,55C66.95,58.15 65.95,59.75 64.05,59.75L60.45,59.75ZM62.65,52.25L63.75,52.25C64.45,52.25 64.75,53.15 64.75,55C64.75,56.85 64.45,57.75 63.75,57.75L62.65,57.75ZM68.75,50.25L74.95,50.25L74.95,52.25L70.95,52.25L70.95,54.05L74.35,54.05L74.35,55.95L70.95,55.95L70.95,57.75L74.95,57.75L74.95,59.75L68.75,59.75ZM77.05,50.25L79.35,50.25L80.3,56.55L81.25,50.25L83.55,50.25L81.45,59.75L79.15,59.75Z"
+        /** Where the eighth note on the sleeve starts: the tip of its flag. */
+        const val EIGHTH_NOTE = "M42.654,50.869L49.984,51.293"
 
-        /** The Note arm K on the 24-unit canvas (blade-k-note-small.svg). */
-        val NOTE_ARM_SMALL = listOf(
-            "M4.26,5.16L5.31,3.82L7.62,5.72L7.62,18.84L6.57,20.18L4.26,18.28ZM8.67,15.55L11.37,13.53L14.14,18.14L16.19,20.18L11.45,20.18Z",
-            "M12.67,9.82C13.03,10.61 12.44,11.65 11.37,12.13C10.29,12.61 9.13,12.35 8.77,11.55C8.42,10.76 9.01,9.72 10.08,9.24C11.16,8.76 12.32,9.02 12.67,9.82Z",
-            "M10.85,10.78L15.85,3.82L17.58,3.82L11.99,11.6Z",
-            "M15.85,3.82L17.58,3.82L19.57,4.58L19.74,8.79L15.58,6.59Z",
-        )
+        /** The add-ons, from the app module's folder. */
+        val ADDONS = listOf("ai-addon", "dl-addon")
 
         val SMALL_ICON = Regex("""setSmallIcon\(([^)]*)\)""")
 

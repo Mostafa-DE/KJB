@@ -198,9 +198,9 @@ fun BrandGlyph(modifier: Modifier = Modifier, width: Dp = 18.dp, sweeping: Boole
 fun glyphSweeps(sweeping: Boolean, animationsOn: Boolean): Boolean = sweeping && animationsOn
 
 /**
- * The app's logo: the Note arm K (the Blade K whose arm is an eighth note) on its black tile, as on the launcher icon,
- * in both themes ([shape]: the launcher's rounded square unless given). In dark theme a hairline keeps it off the dark
- * background. Decorative.
+ * The app's logo: Note pocket (a coral sleeve with an eighth note, its record sliding out) on its black tile, as on the
+ * launcher icon, in both themes ([shape]: the launcher's rounded square unless given). In dark theme a hairline keeps it
+ * off the dark background. Decorative.
  */
 @Composable
 fun BrandMark(modifier: Modifier = Modifier, size: Dp = 36.dp, shape: Shape = RoundedCornerShape(size * 10 / 36)) {
@@ -210,7 +210,7 @@ fun BrandMark(modifier: Modifier = Modifier, size: Dp = 36.dp, shape: Shape = Ro
     }
 }
 
-/** The Note arm K alone, [height] tall, in its steel and coral: for a black ground. Decorative. */
+/** Note pocket alone, [height] tall, in its coral and vinyl: for a black ground. Decorative. */
 @Composable
 fun BrandK(height: Dp, modifier: Modifier = Modifier) {
     Image(painterResource(R.drawable.ic_brand_k), contentDescription = null, modifier = modifier.size(height * BRAND_K_WIDTH / BRAND_K_HEIGHT, height))
@@ -1057,10 +1057,10 @@ fun SongCover(
 private const val GLYPH_WIDTH = 48f
 private const val GLYPH_HEIGHT = 38f
 
-/** The mark's box (ic_brand_k), and its height on a [BrandMark] tile: a little smaller than on the launcher. */
-private const val BRAND_K_WIDTH = 48f
-private const val BRAND_K_HEIGHT = 50f
-private const val BRAND_K_SHARE = 0.56f
+/** The mark's box (ic_brand_k), and its height on a [BrandMark] tile: a little larger than on the launcher. */
+private const val BRAND_K_WIDTH = 56.61f
+private const val BRAND_K_HEIGHT = 46.17f
+private const val BRAND_K_SHARE = 0.5f
 
 /** The cards of [LyrifyCard], [GroupedRows]; sheets and dialogs. */
 private val CardShape = RoundedCornerShape(24.dp)
