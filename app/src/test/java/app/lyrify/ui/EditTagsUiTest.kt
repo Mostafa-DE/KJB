@@ -37,6 +37,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1259,6 +1261,53 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.edit_undone))
     }
 
+    /** H1: History opened from a clean editor, its Undo tapped, the phone turned while it runs. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `H1 History's Undo over a parked editor says how it went after a turn, and Back comes back to the editor`() {
+        val lamp = written("Lamp Oil", 100)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, porch))
+        val undo = undoInHistory()
+        compose.runOnUiThread { navNow.back() }
+        waitFor { navNow.state.pages.isEmpty() }
+        val view = FullScreen.EditTags(listOf(lamp.ref))
+        compose.runOnUiThread { navNow.show(view) }
+        waitForFields()
+        toHistory()
+        waitFor { compose.onAllNodes(hasContentDescription(undo) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+
+        synchronized(TagsGraph) {
+            compose.onNodeWithContentDescription(undo).performClick()
+            compose.waitForIdle()
+            turn()
+        }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+        compose.runOnUiThread { navNow.back() }
+        waitForFields()
+
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
+    }
+
+    /** H4: the Saved message's Undo tapped, the phone turned while it runs. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `H4 the Saved message's Undo says how it went on the new screen when the phone turns while it runs`() {
+        val lamp = written("Lamp Oil", 101)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, porch))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        change()
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+
+        synchronized(TagsGraph) {
+            compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+            waitFor { true }
+            turn()
+        }
+
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+    }
+
     /** Council u7 r3 (both): an Undo that failed unexpectedly said nothing at all. */
     @Test(timeout = TIMEOUT_MS)
     fun `History's Undo that fails unexpectedly says it couldn't undo`() {
@@ -1324,8 +1373,10 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.edit_undone))
 
         compose.onNodeWithContentDescription(second).assertIsNotEnabled()
+        // The second Undo's own message: it has ended. One left running would keep the Undo count of every later test.
+        compose.runOnUiThread { toastsNow.current!!.dismiss() }
         gates[1].complete(Unit)
-        waitFor { true }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
     }
 
     /** Saves "Lamp Oil (Live)" in the open editor and opens History: the Undo button's name for that edit. */
@@ -1337,7 +1388,8 @@ class EditTagsUiTest {
         waitFor { navNow.state.views.isEmpty() }
         compose.runOnUiThread { navNow.open(Page.TagHistory) }
         val undo = compose.activity.getString(R.string.edit_undo_named, compose.activity.getString(R.string.edit_label_song, "Lamp Oil (Live)"))
-        waitFor { compose.onAllNodesWithContentDescription(undo).fetchSemanticsNodes().isNotEmpty() }
+        // On, not only there: a tap on it while off does nothing.
+        waitFor { compose.onAllNodes(hasContentDescription(undo) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         return undo
     }
 
