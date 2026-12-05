@@ -256,14 +256,15 @@ sealed interface AddTarget {
  * The Add to sheet's places, the queues first: the queue playing, by name, with Play next and Add to end (without one
  * they make a queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
  * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp], its id), the
- * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3).
+ * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3), nor that queue
+ * among the others (u3 fix 2).
  */
 fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null): List<AddTarget> {
     val collator = Collator.getInstance()
     val playing = queues.firstOrNull { it.playing }
     // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
     return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext, AddTarget.AddToQueue(playing).takeUnless { camp != null && playing?.camp == camp }) +
-        queues.filterNot { it.playing }.map(AddTarget::Queue) +
+        queues.filterNot { it.playing || camp != null && it.camp == camp }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
         AddTarget.NewPlaylist

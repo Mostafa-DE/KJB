@@ -261,64 +261,8 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             )
         }
         CampSheet.Queue -> {
-            val read = settings ?: return
-            val matcher = rememberCardMatcher()
-            // Read at every draw, not only with no clock, so the rows follow the clock between sends.
-            val now = rememberNow().value
-            val line by camp.lines.collectAsStateWithLifecycle()
-            // A host's Camp queue (tl3): every song to come from the one its Timeline names (a move's song through its wait),
-            // each row with its handle, a tap that plays it now and Take out, in the order a drag shows; its rows by entry id.
-            // A member's: the Camp's timeline now, the song playing first.
-            fun hostQueue(of: List<Pair<Timeline.Entry, SongRef?>>) = Queue(view.campId.orEmpty(), QueueSource(SourceKind.CAMP, view.campId.orEmpty(), view.hostName.orEmpty()), of.map { (entry, ref) -> QueueItem(entry.id, ref ?: SongRef("")) })
-            val songs = camp.queue(line, camp.serverNow() ?: now)
-            val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
-            val reorder = remember { Reorder() }
-            SettleReorder(queue?.items, reorder)
-            val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
-            val entries = songs.associateBy { it.first.id }
-            val rows = if (queue != null) {
-                reorder.shown(queue).mapIndexedNotNull { at, item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = at == 0, ref?.let { ui?.library?.song(it.path) }, item) } }
-            } else {
-                timeline.mapIndexed { at, next -> campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song) }
-            }
-            // A song moved [from] to [to] of the host's Camp queue [of]: before the song it lands above, last at the end.
-            fun move(of: Queue, from: Int, to: Int) {
-                lifecycle.launch { camp.move(of.items[from].uid, of.items.getOrNull(if (to < from) to else to + 1)?.uid) }
-            }
-            // Who controls it beside the host, unless everyone does: the members it lets ("you" on their own phone, cm1).
-            val also = campFaces(view, huddle).filter { it.controls }.map { if (it.you) stringResource(R.string.camp_you_in_list) else it.name }
-            CampQueueSheet(
-                rows = rows,
-                text = when {
-                    view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
-                    also.isNotEmpty() -> stringResource(R.string.camp_queue_with, ListFormatter.getInstance().format(listOf(if (view.phase == CampPhase.HOSTING) stringResource(R.string.camp_you) else host) + also))
-                    view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
-                    else -> stringResource(R.string.camp_queue_host, host)
-                },
-                end = stringResource(R.string.camp_ran_out_text).takeIf { camp.ranOutAt(line, camp.serverNow() ?: now) },
-                onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
-                    {
-                        close()
-                        nav.select(DockTab.LIBRARY)
-                    }
-                } else {
-                    null
-                },
-                onPlay = when {
-                    queue != null -> { at: Int -> rows[at].item?.let { item -> lifecycle.launch { camp.pick(item.uid) } } }
-                    // A tap on the timeline's song (pk1): how many of it come after it, as the same song may come twice.
-                    campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.drop(at + 1).count { it.hash == song.hash }) } } }
-                    else -> null
-                },
-                onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid, now = item.uid == rows.firstOrNull()?.item?.uid) } } },
-                // TalkBack's Move up and Move down, in the Camp queue as it is now, under its first song.
-                onMove = queue?.let { { item, by -> hostQueue(camp.queue()).let { of -> of.items.indexOfFirst { it.uid == item.uid }.takeIf { it > 0 }?.let { from -> move(of, from, (from + by).coerceIn(1, of.items.lastIndex)) } } } },
-                reorder = reorder.takeIf { queue != null },
-                handle = { item, title, row ->
-                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { of -> 1..of.items.lastIndex }, now = { hostQueue(camp.queue()) }, move = ::move, row = row) }
-                },
-                onDismiss = close,
-            )
+            settings ?: return
+            CampQueue(onClose = close)
         }
         CampSheet.Next -> {
             val title = view.state?.let { state -> state.rebased(camp.serverNow() ?: state.serverMs).song?.title }.orEmpty()
@@ -401,6 +345,82 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * The Camp queue ([CampQueueSheet]) in its sheet, or where the host's copy of it would show ([window] false: the Queue
+ * sheet, the copy's page; u3 fix 2), so the host sees and edits the Camp's own queue there. [onClose] goes as Add a song
+ * opens the Library.
+ */
+@Composable
+internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val camp = rememberCamp()
+    val view = rememberCampView()
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    val ui by connection.ui.collectAsStateWithLifecycle()
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val nav = LocalNavigator.current
+    val host = view.hostName.orEmpty()
+    val matcher = rememberCardMatcher()
+    // Read at every draw, not only with no clock, so the rows follow the clock between sends.
+    val now = rememberNow().value
+    val line by camp.lines.collectAsStateWithLifecycle()
+    // A host's Camp queue (tl3): every song to come from the one its Timeline names (a move's song through its wait),
+    // each row with its handle, a tap that plays it now and Take out, in the order a drag shows; its rows by entry id.
+    // A member's: the Camp's timeline now, the song playing first.
+    fun hostQueue(of: List<Pair<Timeline.Entry, SongRef?>>) = Queue(view.campId.orEmpty(), QueueSource(SourceKind.CAMP, view.campId.orEmpty(), view.hostName.orEmpty()), of.map { (entry, ref) -> QueueItem(entry.id, ref ?: SongRef("")) })
+    val songs = camp.queue(line, camp.serverNow() ?: now)
+    val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
+    val reorder = remember { Reorder() }
+    SettleReorder(queue?.items, reorder)
+    val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
+    val entries = songs.associateBy { it.first.id }
+    val rows = if (queue != null) {
+        reorder.shown(queue).mapIndexedNotNull { at, item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = at == 0, ref?.let { ui?.library?.song(it.path) }, item) } }
+    } else {
+        timeline.mapIndexed { at, next -> campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song) }
+    }
+    // A song moved [from] to [to] of the host's Camp queue [of]: before the song it lands above, last at the end.
+    fun move(of: Queue, from: Int, to: Int) {
+        lifecycle.launch { camp.move(of.items[from].uid, of.items.getOrNull(if (to < from) to else to + 1)?.uid) }
+    }
+    // Who controls it beside the host, unless everyone does: the members it lets ("you" on their own phone, cm1).
+    val also = campFaces(view, huddle).filter { it.controls }.map { if (it.you) stringResource(R.string.camp_you_in_list) else it.name }
+    CampQueueSheet(
+        rows = rows,
+        text = when {
+            view.state?.control == CampControl.EVERYONE -> stringResource(R.string.camp_queue_all)
+            also.isNotEmpty() -> stringResource(R.string.camp_queue_with, ListFormatter.getInstance().format(listOf(if (view.phase == CampPhase.HOSTING) stringResource(R.string.camp_you) else host) + also))
+            view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
+            else -> stringResource(R.string.camp_queue_host, host)
+        },
+        end = stringResource(R.string.camp_ran_out_text).takeIf { camp.ranOutAt(line, camp.serverNow() ?: now) },
+        onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
+            {
+                onClose()
+                nav.select(DockTab.LIBRARY)
+            }
+        } else {
+            null
+        },
+        onPlay = when {
+            queue != null -> { at: Int -> rows[at].item?.let { item -> lifecycle.launch { camp.pick(item.uid) } } }
+            // A tap on the timeline's song (pk1): how many of it come after it, as the same song may come twice.
+            campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.drop(at + 1).count { it.hash == song.hash }) } } }
+            else -> null
+        },
+        onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid, now = item.uid == rows.firstOrNull()?.item?.uid) } } },
+        // TalkBack's Move up and Move down, in the Camp queue as it is now, under its first song.
+        onMove = queue?.let { { item, by -> hostQueue(camp.queue()).let { of -> of.items.indexOfFirst { it.uid == item.uid }.takeIf { it > 0 }?.let { from -> move(of, from, (from + by).coerceIn(1, of.items.lastIndex)) } } } },
+        reorder = reorder.takeIf { queue != null },
+        handle = { item, title, row ->
+            queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { of -> 1..of.items.lastIndex }, now = { hostQueue(camp.queue()) }, move = ::move, row = row) }
+        },
+        onDismiss = onClose,
+        window = window,
+    )
 }
 
 /**
@@ -643,7 +663,7 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
  * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3). A lazy list: a
- * host's Camp queue lists every song to come (tl3).
+ * host's Camp queue lists every song to come (tl3). With no [window], it shows in place ([LyrifySheet]).
  */
 @Composable
 internal fun CampQueueSheet(
@@ -657,6 +677,7 @@ internal fun CampQueueSheet(
     reorder: Reorder?,
     handle: @Composable (item: QueueItem, title: String, row: () -> Float) -> Unit,
     onDismiss: () -> Unit,
+    window: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val resources = LocalResources.current
@@ -667,6 +688,7 @@ internal fun CampQueueSheet(
         spacing = 4.dp,
         padding = 12.dp,
         list = list,
+        window = window,
         footer = if (onAdd != null) {
             { LyrifyButton(stringResource(R.string.camp_add_song), onClick = onAdd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_playlist_add) }
         } else {

@@ -132,6 +132,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
+import app.lyrify.player.campCopy
 import app.lyrify.player.campIntents
 import app.lyrify.player.queueLabel
 import app.lyrify.player.queueLabels
@@ -675,6 +676,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: 
  * right under the pinned buttons ([queuePageOpening], [queuePageLift]); among the first two songs, or with none, at its
  * top. Once the head has scrolled away the top bar names the queue ([queueHeadFold]). Delete sits in the top bar beside
  * Add to; it goes back to where the page was opened from, and its toast's Undo brings the queue back and opens it again.
+ * The host's copy of its Camp queue shows as the Camp queue ([CampQueue], u3 fix 2) under Play or Pause, or Rejoin.
  */
 @Composable
 private fun OneQueuePage(id: String) {
@@ -693,6 +695,8 @@ private fun OneQueuePage(id: String) {
     // Deleted here: the page keeps drawing it while it leaves.
     var leaving by remember { mutableStateOf<Queue?>(null) }
     val queue = book.queue(id) ?: leaving
+    val camp = rememberCamp()
+    val view = rememberCampView()
     val names = rememberNames()
     val reorder = remember { Reorder() }
     SettleReorder(queue?.items, reorder)
@@ -742,6 +746,26 @@ private fun OneQueuePage(id: String) {
             return@PageFrame
         }
         val playing = id == book.currentId
+        if (campCopy(view, queue)) {
+            Column(Modifier.padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
+                // Away on its own music the copy waits in Recent: Rejoin takes the host back to the Camp, as the Camp's bar does.
+                Box(Modifier.padding(horizontal = ScreenPadding, vertical = 10.dp)) {
+                    val on = playing && ui?.playing == true
+                    HeaderButton(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill, stringResource(if (!playing) R.string.camp_rejoin else if (on) R.string.player_pause else R.string.player_play), enabled = true, primary = true, label = true) {
+                        if (playing) {
+                            connection.playPause()
+                        } else {
+                            lifecycle.launch {
+                                camp.rejoin()
+                                toasts.show(Toast(resources.getString(R.string.camp_back), R.drawable.ic_local_fire_department))
+                            }
+                        }
+                    }
+                }
+                CampQueue(onClose = {}, window = false)
+            }
+            return@PageFrame
+        }
         // Under the top bar, not behind it: the pinned buttons sit right under the bar, nothing showing above them.
         // A long queue has the handle (item 146) below the pinned buttons, its bubble counting songs: Autoplay's card
         // among them is not one.
@@ -945,7 +969,8 @@ private fun NameDialog(title: String, field: String, start: String, confirm: Str
  * where it is ("12 of 48") with "All queues", then the list, opening with the current song marked and in view; at the
  * foot ([QueueSheetFoot]), pinned whatever the list's scroll, "Save as playlist" and the other queues ([OtherQueues], as
  * the Queues page lists them; each opens that queue's page, and none shows without one). A lazy list: a queue may hold
- * the whole library. It hosts its songs' double taps itself ([doubleTapHost]).
+ * the whole library. It hosts its songs' double taps itself ([doubleTapHost]). The host's copy of its Camp queue
+ * playing shows as the Camp queue ([CampQueue], u3 fix 2).
  * [onClose] shuts the panel.
  */
 @Composable
@@ -956,6 +981,10 @@ fun QueueSheet(onClose: () -> Unit) {
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val book by connection.book.collectAsStateWithLifecycle()
+    if (campCopy(rememberCampView(), book.current)) {
+        CampQueue(onClose, window = false)
+        return
+    }
     val library by connection.library.collectAsStateWithLifecycle()
     val toasts = LocalToasts.current
     val resources = LocalResources.current

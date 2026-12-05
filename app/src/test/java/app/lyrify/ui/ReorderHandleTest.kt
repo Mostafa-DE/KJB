@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -55,6 +57,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -62,6 +65,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.arranged
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
@@ -465,7 +469,150 @@ class ReorderHandleTest {
         compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertExists()
     }
 
-    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false, positionMs: Long = 0) {
+    @Test
+    fun everyWayTheHostEditsOrPlaysFromItsCampQueueGoesToTheCampOrAsksFirstNeverToItsOwnCopy() {
+        // camp-timeline/host-edit-paths.md (u3 fix 2), a row each: the host's player plays its copy of the Camp queue (the
+        // song playing and one next), with Old songs in Recent at its second song.
+        val activity = compose.activity
+        val core = PlayerGraph.core(activity)
+        val connection = PlayerGraph.connection(activity)
+        val old = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Old songs/Paper Lantern $it.mp3") }
+        val olds = QueueSource(SourceKind.FOLDER, "old-songs", "Old songs")
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread {
+            core.change {
+                val played = QueueBook().play(old, 0, olds, now = 1).book.let { it.jump(it.currentId!!, 1, now = 1).book }
+                played.play((1..2).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $it.mp3") }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2).book
+            }
+        }
+        val start = core.book.value
+        val copy = start.currentId!!
+        val oldId = start.recent.single()
+        var page by mutableStateOf<String?>(null)
+        campQueue(host = true) {
+            Box {
+                ToastSlot()
+                page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {})
+            }
+        }
+        val hosting = HuddleGraph.camp(activity).view.value
+        val own = start.resume(oldId, now = 3).book
+        fun state(away: StepOut?, shown: String?) {
+            camp(hosting.copy(away = away))
+            compose.runOnUiThread { core.change { if (away == StepOut.OWN) own else start } }
+            page = shown
+            settle()
+        }
+        val words = { id: Int -> activity.getString(id) }
+        fun absent(text: String) = assertTrue(text, compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isEmpty())
+        fun campRows() {
+            compose.onNodeWithText("Lantern Moss 3").assertExists()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, "Lantern Moss 2")).assertExists()
+        }
+        // A song tapped elsewhere waits for the Camp's sheet with the songs the Camp would take, the player as it was.
+        fun asks(songs: List<SongRef>, tap: () -> Unit) {
+            compose.runOnUiThread(tap)
+            settle()
+            val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
+            connection.picked(play = false)
+            assertEquals(songs, campPickSongs(pick))
+            assertEquals(start, core.book.value)
+        }
+        val rows = listOf<Pair<String, () -> Unit>>(
+            "B2-B5 the Queue sheet shows the Camp queue" to {
+                state(null, null)
+                campRows()
+            },
+            "C1-C5 the copy's page shows the Camp queue, no From the start" to {
+                state(null, copy)
+                campRows()
+                absent(words(R.string.queue_from_start))
+            },
+            "C1, C5 away on its own music: the copy's page shows the Camp queue and Rejoin" to {
+                state(StepOut.OWN, copy)
+                campRows()
+                compose.onNodeWithContentDescription(words(R.string.camp_rejoin)).assertExists()
+                absent(words(R.string.queue_resume))
+                absent(words(R.string.queue_from_start))
+            },
+            "B3-B5, C2-C5 the copy itself takes no remove, move, tap or start" to {
+                state(null, null)
+                val next = start.current!!.items[1].uid
+                compose.runOnUiThread {
+                    assertEquals(null, connection.remove(copy, next))
+                    connection.move(copy, 1, 0)
+                    connection.jump(copy, 1)
+                    connection.playFromStart(copy)
+                }
+                settle()
+                assertEquals(start, core.book.value)
+            },
+            "C4, C5 away on its own music: nor a Resume or a tap" to {
+                state(StepOut.OWN, null)
+                compose.runOnUiThread {
+                    connection.resume(copy)
+                    connection.jump(copy, 0)
+                }
+                settle()
+                assertEquals(own, core.book.value)
+            },
+            "C10 away on its own music: Add to lists no copy of the Camp queue" to {
+                state(StepOut.OWN, null)
+                val targets = addTargets(connection.queues.value, emptyList(), "camp-1")
+                assertTrue("$targets", targets.none { it is AddTarget.Queue && it.queue.camp == "camp-1" })
+            },
+            "C9 another queue's tap, Resume and From the start ask first, from its place" to {
+                state(null, null)
+                asks(old.drop(2)) { connection.jump(oldId, 2) }
+                asks(old.drop(1)) { connection.resume(oldId) }
+                asks(old) { connection.playFromStart(oldId) }
+            },
+            "D2 Shuffle asks first, the Camp taking the songs shuffled" to {
+                state(null, null)
+                compose.runOnUiThread { connection.shuffle(old, olds) }
+                settle()
+                val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
+                connection.picked(play = false)
+                assertEquals(old.toSet(), campPickSongs(pick).toSet())
+                assertEquals(old.size, campPickSongs(pick).size)
+                assertEquals(start, core.book.value)
+            },
+            "D5 Keep this mood asks first" to {
+                state(null, null)
+                asks(listOf(old[3])) { connection.keepMood(old[3], olds) }
+            },
+            "D6 a friend's song asks first" to {
+                state(null, null)
+                asks(listOf(old[0])) { connection.playAlong(old[0], 0, QueueSource(SourceKind.HUDDLE, "friend:f-auk", "Auk")) }
+            },
+            "C9 Just for me plays the other queue from the song tapped" to {
+                state(null, null)
+                compose.runOnUiThread { connection.jump(oldId, 2) }
+                settle()
+                // Its Play then asks the session's controller: here the service binds to nothing, and the Play is let go.
+                shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+                compose.runOnUiThread { connection.picked(play = true) }
+                settle()
+                assertEquals(oldId, core.book.value.currentId)
+                assertEquals(2, core.book.value.current!!.index)
+            },
+            "A2, A1 the Queue sheet's X and tap are the Camp's commands" to {
+                state(null, null)
+                compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, "Lantern Moss 2")).performClick()
+                settle()
+                assertEquals(listOf(1L, 3L, 4L, 5L, 6L), ids())
+                compose.onNodeWithText("Lantern Moss 4").performClick()
+                settle()
+                assertEquals(listOf(4L, 5L, 6L), ids())
+                assertEquals(start, core.book.value)
+            },
+        )
+        val wrong = rows.mapNotNull { (row, check) -> runCatching(check).exceptionOrNull()?.let { "$row: ${it.message}" } }
+        connection.picked(play = false)
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false, positionMs: Long = 0, content: @Composable () -> Unit = { CampSheetsHost(CampSheet.Queue) {} }) {
         val card = { at: Int -> CardSong(if (at == 6) LONG else "Lantern Moss $at", "Made-up Band", null, 600_000) }
         val camp = HuddleGraph.camp(compose.activity)
         val serverNow = System.currentTimeMillis()
@@ -483,7 +630,7 @@ class ReorderHandleTest {
         } else {
             camp(CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state))
         }
-        compose.setContent { Shell { CampSheetsHost(CampSheet.Queue) {} } }
+        compose.setContent { Shell(content) }
         compose.waitForIdle()
         settle()
     }

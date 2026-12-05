@@ -101,6 +101,13 @@ fun pausedBy(reason: Int): PausedBy = when (reason) {
 fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !view.ownQueue && view.away != StepOut.OWN
 
 /**
+ * Whether [queue] is this host's copy of its Camp queue, playing or not (u3 fix 2): it shows the Camp queue's rows, and the
+ * Camp's commands edit and play it, never this phone's own queue edits, which the Camp would put back.
+ */
+fun campCopy(view: CampView, queue: Queue?): Boolean =
+    view.phase == CampPhase.HOSTING && !view.ownQueue && queue?.source?.let { it.kind == SourceKind.CAMP && it.key == view.campId } == true
+
+/**
  * Whether a following player is asked to play or to pause for [step] now, as [playWhenReady] is: a Play goes once the
  * player is [onQueueSong] (the queue's change, a song put on, reaches it a moment later; a Play before would start the song
  * it was on, at a song's end the next one from its start); a pause at once. Null leaves it as it is.

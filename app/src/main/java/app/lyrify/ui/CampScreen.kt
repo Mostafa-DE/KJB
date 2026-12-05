@@ -376,9 +376,9 @@ fun campInvited(able: List<Friend>, friend: String?): Set<String> =
 
 /**
  * What Add to the Camp takes of a tap waiting for the Camp's sheet ([pick]): every song a selection's Play picked
- * ([pickedSource], ma1), else the one song tapped in its list.
+ * ([pickedSource], ma1) or one played just here would ([CampPicked.own]), else the one song tapped in its list.
  */
-fun campPickSongs(pick: CampPicked): List<SongRef> = if (pick.source.key == pickedSource("").key) pick.songs else listOfNotNull(pick.songs.getOrNull(pick.start))
+fun campPickSongs(pick: CampPicked): List<SongRef> = if (pick.own != null || pick.source.key == pickedSource("").key) pick.songs else listOfNotNull(pick.songs.getOrNull(pick.start))
 
 /**
  * Why Add to the Camp cannot take [count] songs at once, though this phone may add (ma1): more than

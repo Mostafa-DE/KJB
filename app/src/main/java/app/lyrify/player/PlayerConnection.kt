@@ -90,8 +90,12 @@ data class PlayerUi(
     }
 }
 
-/** A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source]. */
-data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource)
+/**
+ * A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source].
+ * [own] plays it just here when it is not a play of [songs] (a Shuffle, another queue, a mood, a friend's song); the Camp
+ * then takes all [songs], in their order.
+ */
+data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null)
 
 /**
  * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
@@ -288,6 +292,7 @@ class PlayerConnection(
         val pick = _campPick.value ?: return
         _campPick.value = null
         if (!play) return
+        if (pick.own != null) return pick.own.invoke()
         switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }
         send { it.play() }
     }
@@ -304,12 +309,12 @@ class PlayerConnection(
     }
 
     /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
-    fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) {
+    fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {
         core.switch { it.playAlong(song, positionMs, source, core.now()) }
         send { it.play() }
     }
 
-    override fun shuffle(songs: List<SongRef>, source: QueueSource) {
+    override fun shuffle(songs: List<SongRef>, source: QueueSource) = orCamp(source, { songs.shuffled(core.shuffleRandom()) }) {
         core.switch(Move.START) { it.shuffle(songs, source, core.shuffleRandom(), core.now()) }
         send { it.play() }
     }
@@ -337,7 +342,7 @@ class PlayerConnection(
         }
     }
 
-    override fun keepMood(song: SongRef, source: QueueSource) {
+    override fun keepMood(song: SongRef, source: QueueSource) = orCamp(source, { listOf(song) }) {
         core.switch { it.keepMood(song, source, core.now()) }
         send { it.play() }
     }
@@ -373,20 +378,20 @@ class PlayerConnection(
      * "Resume": that queue plays at its place; an "Opened file" queue on a book's file as that book ([resumeIntoBook]), a
      * cache copy looked up off the main thread. A later Resume, or another start meanwhile, wins.
      */
-    fun resume(queueId: String) {
+    fun resume(queueId: String) = playQueue(queueId, { it.items.drop(it.index) }) {
         resuming?.cancel()
         resuming = scope.launch {
             if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { OpenedFiles.libraryCopyOf(context, path, it.all) } }) send { it.play() }
         }
     }
 
-    fun playFromStart(queueId: String) {
+    fun playFromStart(queueId: String) = playQueue(queueId, Queue::items) {
         switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }
         send { it.play() }
     }
 
     /** A tap on a song of a queue's list: that queue plays from it (a book's file in another queue: its book). */
-    fun jump(queueId: String, index: Int) {
+    fun jump(queueId: String, index: Int) = playQueue(queueId, { it.items.drop(index) }) {
         switchAsBook { it.jump(queueId, index, core.now()) }
         send { it.play() }
     }
@@ -400,10 +405,12 @@ class PlayerConnection(
         send { it.play() }
     }
 
-    fun move(queueId: String, from: Int, to: Int) = core.change { it.move(queueId, from, to) }
+    fun move(queueId: String, from: Int, to: Int) {
+        if (!hostsCopy(queueId)) core.change { it.move(queueId, from, to) }
+    }
 
     /** Swipe to remove, or "Remove from queue"; Undo puts the song back (not when the queue went with its last song). */
-    fun remove(queueId: String, uid: Long): Undo? = core.edit { book ->
+    fun remove(queueId: String, uid: Long): Undo? = if (hostsCopy(queueId)) null else core.edit { book ->
         book.remove(queueId, uid)?.let { removed ->
             removed.book to if (removed.queueGone) null else Undo { core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) } }
         }
@@ -416,6 +423,23 @@ class PlayerConnection(
     }
 
     private fun picked(): QueueSource = pickedSource("")
+
+    private fun hostsCopy(queueId: String): Boolean = campCopy(HuddleGraph.camp(context).view.value, core.book.value.queue(queueId))
+
+    /**
+     * [own] plays queue [queueId]: the queue playing at once, another as [orCamp] has it ([songs] of it what the Camp would
+     * take); never the host's copy of its Camp queue.
+     */
+    private fun playQueue(queueId: String, songs: (Queue) -> List<QueueItem>, own: () -> Unit) {
+        val book = core.book.value
+        val queue = book.queue(queueId)?.takeUnless { hostsCopy(queueId) } ?: return
+        if (queueId == book.currentId) own() else orCamp(queue.source, { songs(queue).map { it.song } }, own)
+    }
+
+    /** [own] plays at once, or, while this phone's Camp asks first ([campAsks]), waits for the Camp's sheet with [songs]. */
+    private fun orCamp(source: QueueSource, songs: () -> List<SongRef>, own: () -> Unit) {
+        if (campAsks(HuddleGraph.camp(context).view.value, source)) _campPick.value = CampPicked(songs(), 0, source, own) else own()
+    }
 
     /**
      * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.

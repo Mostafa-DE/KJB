@@ -352,7 +352,7 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
  * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Content that is a
  * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
- * flow's own window.
+ * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page).
  */
 @Composable
 fun LyrifySheet(
@@ -363,9 +363,10 @@ fun LyrifySheet(
     scroll: ScrollState = rememberScrollState(),
     dismissible: Boolean = true,
     list: LazyListState? = null,
+    window: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (LocalSheetFlow.current) {
+    if (!window || LocalSheetFlow.current) {
         Column { SheetBody(footer, spacing, padding, scroll, list, content) }
     } else {
         SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, content) }
