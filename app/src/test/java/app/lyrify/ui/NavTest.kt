@@ -29,6 +29,18 @@ class NavTest {
         assertEquals(emptyList<FullScreen>(), nav.views)
     }
 
+    /** Council u7 r4 (Opus P3-3): a rename onto the page right under it left that page twice, so one Back did nothing. */
+    @Test
+    fun `a page renamed into the one right under it is that page once, with the upper one's way back`() {
+        val kept = Page.Artist("Kit Calloway")
+        val before = NavState.start(DockTab.LIBRARY).open(kept).show(FullScreen.Player).open(artist)
+
+        val renamed = before.rename(artist, kept)
+
+        assertEquals(listOf<Page>(kept), renamed.pages)
+        assertEquals(before.stacks.getValue(DockTab.LIBRARY).last().origin, renamed.stacks.getValue(DockTab.LIBRARY).single().origin)
+    }
+
     @Test
     fun `each tab keeps its own stack`() {
         val nav = NavState.start(DockTab.LIBRARY).open(album).select(DockTab.TOOLS).open(Page.Duplicates).select(DockTab.LIBRARY)
