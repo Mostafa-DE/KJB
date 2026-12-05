@@ -1,5 +1,7 @@
 package app.lyrify.dupes
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -82,6 +84,20 @@ class ContentHasherTest {
         val full = hasher.full(file)
         assertEquals(16L, read["a.mp3"])
         assertNotEquals(full, hasher.full(audio("b.mp3", bytes("HEAD-MIDDLE-TAIL"))))
+    }
+
+    @Test
+    fun `a full hash whose coroutine is cancelled, as a timeout cancels it, stops reading the audio (tl2b council 4 Grok P3, Opus P3-B)`() = runTest {
+        val file = audio("a.mp3", TagFixtures.mp3(audio = TagFixtures.mp3Audio(frames = 400)))
+        var full: String? = null
+        val hashing = launch {
+            cancel()
+            full = hasher.full(file)
+        }
+        hashing.join()
+        assertTrue(hashing.isCancelled)
+        assertNull(full)
+        assertEquals(emptyList<String>(), opened)
     }
 
     @Test

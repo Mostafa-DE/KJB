@@ -1909,13 +1909,15 @@ class Camp(
         val self = link.huddle().self
         val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = self) ?: return false
         _view.update { view -> view.copy(copies = mapOf(song.hash to ref) + view.copies, lookedUp = view.lookedUp + song.hash) }
-        fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }
-        // A full Camp takes no new song (18.13): it plays here instead.
-        if (lock.withLock { line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } } != song.hash) return false
-        // It plays at once; the songs after it follow as they are read, each within HASH_STUCK_MS as the hasher reads, unless
-        // another pick or the Camp's end comes first.
+        if (!fold { line, now -> if (pick != picks) null else hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }) return false
         lock.withLock {
-            if (pick == picks) picking = scope.launch {
+            // A later pick, or a new Camp since End, came first: the car leaves the player to it.
+            if (pick != picks) return _view.value.phase == CampPhase.HOSTING
+            // A full Camp takes no new song (18.13): it plays here instead.
+            if (line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } != song.hash) return false
+            // It plays at once; the songs after it follow as they are read, each within HASH_STUCK_MS as the hasher reads, unless
+            // another pick or the Camp's end comes first.
+            picking = scope.launch {
                 val found = picked.drop(1).mapNotNull { ref -> withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.let { it.copy(by = self) to ref } }
                 if (found.isEmpty()) return@launch
                 _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }

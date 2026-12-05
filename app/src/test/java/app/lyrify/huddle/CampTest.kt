@@ -2096,6 +2096,46 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host's car pick whose first song is read after End and a new start leaves the new Camp as it is (tl2b council 4 Grok P2)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        host.player.songMs = mapOf(tinRoof.path to 5_000)
+        val pick = async { host.camp.playNow(listOf(tinRoof)) }
+        wait(1_000)
+        host.camp.end()
+        runCurrent()
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val again = host.view.campId
+        wait(6_000)
+        assertTrue("the car leaves the player to the new Camp", pick.await())
+        assertEquals(again, host.view.campId)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-tin" })
+    }
+
+    @Test
+    fun `a founding host's earlier car pick whose first song is read last does not play over the later one (tl2b council 4 Grok P3, Opus P3-A)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+        host.player.songMs = mapOf(tinRoof.path to 5_000, reedSong.path to 1_000)
+        val earlier = async { host.camp.playNow(listOf(tinRoof)) }
+        wait(1_000)
+        val later = async { host.camp.playNow(listOf(reedSong, copperMoon)) }
+        wait(8_000)
+        assertTrue(later.await())
+        assertTrue("the car leaves the player to the later pick", earlier.await())
+        assertEquals("h-reed", net.states("kit").last().hash)
+        assertEquals("h-copper", net.states("kit").last().next.first().hash)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-tin" })
+    }
+
+    @Test
     fun `a founding host's car pick reads each song after the first within HASH_STUCK_MS, so a stuck one does not keep the rest out (tl2b council 3 Grok P3, Opus P3-3)`() = runTest {
         val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
         val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
