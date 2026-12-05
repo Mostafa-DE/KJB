@@ -1762,10 +1762,12 @@ class CampTest {
             }
         }
 
+        override fun endWith(songs: List<SongRef>) = playNext(songs, play = false)
+
         /** Each Camp's songs kept in its queue in Recent, as they came. */
         val kept = mutableListOf<Pair<String, List<SongRef>>>()
 
-        override fun keep(campId: String, songs: List<SongRef>) {
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
             kept += campId to songs
         }
 
@@ -2008,6 +2010,25 @@ class CampTest {
         wait(2_000)
         assertEquals("h-tin", net.states("kit").last().hash)
         assertEquals(tinRoof, host.view.copies["h-tin"])
+    }
+
+    @Test
+    fun `a founding host's car pick plays at once from its first song's read, the songs after it follow as read, and one whose first song cannot be read is not taken (tl2b council 2 Opus P3-2)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
+        host.player.songMs = mapOf(copperMoon.path to 5_000)
+        assertFalse(host.camp.playNow(listOf(reedSong, tinRoof)))
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-tin" })
+        val at = currentTime
+        assertTrue(host.camp.playNow(listOf(tinRoof, copperMoon)))
+        assertTrue("at once: ${currentTime - at}", currentTime - at < 1_000)
+        wait(2_000)
+        assertEquals("h-tin", net.states("kit").last().hash)
+        wait(5_000)
+        assertEquals("h-copper", net.states("kit").last().next.first().hash)
     }
 
     @Test
@@ -5830,12 +5851,30 @@ class CampTest {
         val net = unread()
         val kit = net["kit"]
         kit.player.songFails += tinRoof.path to 2
-        wait(100)
+        wait(400)
         kit.camp.attach(null)
         wait(Camp.HEARTBEAT_MS + 2_000)
         assertNotNull("not dropped", kit.camp.timeline!!.entries.firstOrNull { it.card == ferry && it.hash == null })
         kit.camp.attach(kit.player)
         wait(Camp.HEARTBEAT_MS + 3_000)
+        assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-copper", "h-reed"), kit.view.state!!.next.map { it.hash })
+    }
+
+    @Test
+    fun `a Timeline host whose player is replaced while a song's read fails reads it from the new one at once, with no send needed (tl2b council 2 Grok P2)`() = runTest {
+        val net = unread()
+        val kit = net["kit"]
+        kit.player.songFails += tinRoof.path to 2
+        wait(400)
+        val again = FakePlayer({ currentTime }).apply {
+            songs = kit.player.songs
+            mine = kit.player.mine
+            now = kit.player.now
+        }
+        kit.camp.attach(null)
+        kit.camp.attach(again)
+        wait(3_000)
+        assertEquals(listOf(tinRoof.path, copperMoon.path, reedSong.path), again.songReads.map { it.second })
         assertEquals(listOf("h-bell", "h-ferry", "h-tin", "h-copper", "h-reed"), kit.view.state!!.next.map { it.hash })
     }
 

@@ -130,6 +130,29 @@ class QueuesTest {
     }
 
     @Test
+    fun `a Camp's songs left at its End go to its queue in Recent, a new one there when it has none or plays now, the queue playing untouched`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        // Started on a podcast, never in the Camp: no Camp queue was made.
+        val podcast = playing(2)
+        val left = podcast.campLeft(folder.take(2), camp, now = 3)
+        assertEquals(podcast.current, left.current)
+        val kept = left.queue(left.recent.first())!!
+        assertTrue(kept.from(camp))
+        assertEquals("Wren", kept.source.name)
+        assertEquals(listOf("Rips 1", "Rips 2"), paths(kept))
+        assertEquals(listOf(kept.id), left.others.map { it.id })
+        // On its own in the Camp's queue ("On my own"): that queue plays on as it is, the Camp's songs in a new one.
+        val along = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book
+        val own = along.campLeft(folder.drop(1), camp, now = 3)
+        assertEquals(along.current, own.current)
+        assertEquals(listOf("Rips 2", "Rips 3", "Rips 4"), paths(own.queue(own.recent.first())))
+        // Its queue in Recent already: the songs go to its end, each once.
+        val again = own.campLeft(folder, camp, now = 4)
+        assertEquals(own.recent, again.recent)
+        assertEquals(listOf("Rips 2", "Rips 3", "Rips 4", "Rips 1"), paths(again.queue(own.recent.first())))
+    }
+
+    @Test
     fun `a Camp's songs go into its one queue, each once, and another Camp has its own`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val first = playing(2).playAlong(folder[0], 61_000, camp, now = 2).book

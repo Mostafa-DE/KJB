@@ -1944,6 +1944,21 @@ class CampPartTest {
     }
 
     @Test
+    fun `a host's End plays on with its Camp's songs after the one its player is on, never again the song it just finished (tl2b council 2 Opus P3-4)`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val (lantern, bell, ferry) = listOf(song("Paper Lantern"), song("Brass Bell"), song("Night Ferry")).map { it.ref }
+        // Its player ran on into the bell at the lantern's end, a moment before its Camp's line did.
+        val ranOn = QueueBook().play(listOf(lantern, bell), 1, camp, now = 1).book
+        val ended = ranOn.playNext(CampPart.campPlaysOn(listOf(lantern, bell, ferry), bell.path), camp, now = 2)!!.book
+        assertEquals(listOf(lantern, bell, ferry), ended.current!!.items.map { it.song })
+        assertEquals(1, ended.current!!.index)
+        val inStep = QueueBook().play(listOf(lantern, bell), 0, camp, now = 1).book
+        val onLantern = inStep.playNext(CampPart.campPlaysOn(listOf(lantern, bell, ferry), lantern.path), camp, now = 2)!!.book
+        assertEquals(listOf(lantern, bell, ferry), onLantern.current!!.items.map { it.song })
+        assertEquals(0, onLantern.current!!.index)
+    }
+
+    @Test
     fun `a song queued twice plays the one the tap counted from the end, the songs before it passed over`() = runTest {
         val songs = listOf(song("Paper Lantern"), song("Gale"), song("Brass Bell"), song("Gale copy"), song("Night Ferry"))
         val hashes = mapOf("Paper Lantern" to "h-lantern", "Gale" to "h-gale", "Brass Bell" to "h-bell", "Gale copy" to "h-gale", "Night Ferry" to "h-ferry")

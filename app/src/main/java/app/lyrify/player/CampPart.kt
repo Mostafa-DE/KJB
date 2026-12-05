@@ -1180,9 +1180,12 @@ class CampPart : ServicePart, CampPlayer {
         }
     }
 
-    override fun keep(campId: String, songs: List<SongRef>) {
-        val source = QueueSource(SourceKind.CAMP, campId, "")
-        scope?.launch { core.change { book -> book.queues.lastOrNull { it.from(source) && it.id != book.currentId }?.let { book.addTo(it.id, songs)?.book } ?: book } }
+    override fun endWith(songs: List<SongRef>) {
+        scope?.launch { PlayerGraph.connection(service).playNext(campPlaysOn(songs, core.book.value.current?.current?.song?.path)) }
+    }
+
+    override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
+        scope?.launch { core.change { it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()) } }
     }
 
     override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
@@ -1238,11 +1241,14 @@ class CampPart : ServicePart, CampPlayer {
          * ([playsAsBook]); null for anything else (a podcast, an audiobook, an opened file, a song gone). What a host's state
          * names ([playing]), and the only move of the host's own its Camp takes (council round 4, P1).
          */
+        internal fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
+            queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
+
         /** The index of [queue]'s item a Camp starts at from [at]: that one when it is music, else the next music after it (5.1: a podcast or a book plays); null for none. */
         internal fun campStart(queue: Queue, lib: Library, at: Int): Int? = (at until queue.items.size).firstOrNull { campMusic(queue, lib, queue.items[it].uid) != null }
 
-        internal fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
-            queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
+        /** A Camp's [songs] its host plays on with at End past the one at [playing], the player's song: it ran on into it at a song's end. */
+        internal fun campPlaysOn(songs: List<SongRef>, playing: String?): List<SongRef> = songs.drop(songs.indexOfFirst { it.path == playing } + 1)
 
         /**
          * The uid of [queue]'s next song of [hash] with [nth] more of it after it (pk1), among its next songs as the Camp's

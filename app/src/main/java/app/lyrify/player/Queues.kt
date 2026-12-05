@@ -217,6 +217,18 @@ data class QueueBook(
     }
 
     /**
+     * A Camp's [songs] left at its End (5.2): at the end of its queue from [source] that is not playing, each once, else a new
+     * queue of them at the front of Recent. The queue playing stays as it is, the Camp's own too (its host on its own in it).
+     */
+    fun campLeft(songs: List<SongRef>, source: QueueSource, now: Long): QueueBook {
+        queues.lastOrNull { it.from(source) && it.id != currentId }?.let { return addTo(it.id, songs)!!.book }
+        if (songs.isEmpty()) return this
+        val (book, queue) = made(source, songs, startPath = null, now, shuffle = null)
+        val kept = recentKept(listOf(queue.id) + recent) { book.queue(it)?.items?.size ?: 0 }
+        return book.copy(recent = kept).dropped(recent.toSet() - kept.toSet(), evenCurrent = false)
+    }
+
+    /**
      * The song playing carried on into a new queue from [source] (a Camp's start, 5.1): the same item, so the player goes on
      * with it and loads nothing ([QueueBridge.sync]). The queue left goes to Recent as from a tap, its copy of the song under
      * a new uid, so no uid is in two queues. Null with no song playing.

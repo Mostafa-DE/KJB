@@ -19,6 +19,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.scale
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -108,7 +109,7 @@ class CarBrowse(
     private val search: TreeSearch = NameSearch,
     private val access: ControllerAccess = ControllerAccess.of(context),
     /** Music picked while its host is in its Camp: true when the Camp plays it now for everyone (5.3), the queue left as it is. */
-    private val campPick: (List<SongRef>) -> Boolean = { false },
+    private val campPick: suspend (List<SongRef>) -> Boolean = { false },
 ) {
     /** Each connection's access while it is connected. Main thread. */
     private val connected = HashMap<MediaSession.ControllerInfo, Access>()
@@ -222,12 +223,14 @@ class CarBrowse(
             val data = data(controller, plays = words == null && needsPlays(item.mediaId))
             val found = words?.takeIf(String::isNotBlank)?.let { find(it, data.library) }
             val play = withContext(Dispatchers.Default) { if (words == null) LibraryTree.play(item.mediaId, data) else LibraryTree.voice(found, data) }
+            var taken = false
             when (play) {
                 // A book's file plays its book, as in the app (books/BookPlayback.kt).
                 is TreePlay.FromList -> {
                     // Music picked in a Camp plays now for everyone; anything else plays here, its host on its own (5.3).
                     val music = play.songs.drop(play.start).filter { song -> data.library.song(song.path)?.let { !it.isAudiobook && !it.isPodcast } == true }
-                    if (music.firstOrNull() != play.songs.getOrNull(play.start) || !campPick(music)) core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
+                    taken = music.firstOrNull() == play.songs.getOrNull(play.start) && campPick(music)
+                    if (!taken) core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
                 }
                 is TreePlay.InQueue -> core.switch { it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now()) }
                 is TreePlay.Shuffle -> core.switch(Move.START) { it.shuffle(play.songs, play.source, core.shuffleRandom(), core.now()) }
@@ -237,7 +240,8 @@ class CarBrowse(
                     throw IllegalStateException("nothing to play")
                 }
             }
-            playing()
+            // A pick its Camp took leaves this player where it is, its Camp moving it (LyrifyPlayer.handleSetMediaItems).
+            playing().let { if (taken) MediaSession.MediaItemsWithStartPosition(it.mediaItems, C.INDEX_UNSET, C.TIME_UNSET) else it }
         }
     }
 

@@ -234,7 +234,7 @@ class PlaybackService : MediaLibraryService() {
         session = built
         browse = CarBrowse(this, built, core, settings, scope, ::playing, search = SearchGraph.songs(this)) { songs ->
             val camp = HuddleGraph.camp(this)
-            campIntents(camp.view.value).also { taken -> if (taken) scope.launch { camp.playNow(songs) } }
+            campIntents(camp.view.value) && camp.playNow(songs)
         }
         notifications = CampNotifications(
             DefaultMediaNotificationProvider.Builder(this).setChannelName(R.string.player_channel).build().apply { setSmallIcon(R.drawable.ic_stat_kjb) },

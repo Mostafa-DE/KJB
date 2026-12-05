@@ -647,7 +647,9 @@ class CampSimTest {
                 }
             }
 
-            override fun keep(campId: String, songs: List<SongRef>) = Unit
+            override fun endWith(songs: List<SongRef>) = playNext(CampPart.campPlaysOn(songs, core.book.value.current?.current?.song?.path), play = false)
+
+            override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
 
             override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
                 scope.backgroundScope.launch {
