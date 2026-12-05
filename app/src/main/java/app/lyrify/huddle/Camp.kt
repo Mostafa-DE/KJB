@@ -1852,6 +1852,11 @@ class Camp(
             val hosting = v.phase == CampPhase.HOSTING && (why == StepOut.PAUSED || !v.ownQueue)
             if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.STEPPED_OUT, away = if (it.away == StepOut.OWN) StepOut.OWN else why) }
+            // The host's own music is its latest pick: a car pick still reading loses its token.
+            if (hosting && why == StepOut.OWN) {
+                picking?.cancel()
+                picks++
+            }
             if (v.away != null) return true
             if (hosting) awayFrom = v.state?.let { state -> line?.let { line -> serverNow()?.let { line.at(it, state).wire(null) } } ?: state }
             v.campId!! to if (hosting) joined.map { it.friendId } else listOf(v.hostId!!)
@@ -1938,28 +1943,40 @@ class Camp(
      */
     suspend fun playNow(songs: List<SongRef>): Boolean {
         val player = player ?: return false
-        if (_view.value.phase != CampPhase.HOSTING) return false
         val picked = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val ref = picked.firstOrNull() ?: return false
-        // The latest pick wins: the songs still to follow an earlier one are let go now, not once this one is read.
+        // The latest pick wins: the songs still to follow an earlier one are let go now, not once this one is read. Its token
+        // is taken with the check that this phone hosts, so no End, new start or step out comes between them.
         val pick = lock.withLock {
+            val v = _view.value
+            if (v.phase != CampPhase.HOSTING || v.ownQueue || v.away == StepOut.OWN) return false
             picking?.cancel()
             ++picks
         }
         val self = link.huddle().self
-        val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = self) ?: return false
-        _view.update { view -> view.copy(copies = mapOf(song.hash to ref) + view.copies, lookedUp = view.lookedUp + song.hash) }
-        fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }
-        // A full Camp takes no new song (18.13): it plays here instead.
-        if (lock.withLock { line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } } != song.hash) return false
-        // It plays at once; the songs after it follow as they are read, each within HASH_STUCK_MS as the hasher reads, unless
-        // another pick or the Camp's end comes first.
+        // A pick that lost its token (camp-timeline/car-pick-design.md) acts nowhere: true, the car leaves the player as it is.
+        // An unreadable first song of the latest pick plays here.
+        val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = self) ?: return lock.withLock { pick != picks }
+        fold { line, now ->
+            if (pick != picks) return@fold null
+            _view.update { view -> view.copy(copies = mapOf(song.hash to ref) + view.copies, lookedUp = view.lookedUp + song.hash) }
+            hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) }
+        }
         lock.withLock {
-            if (pick == picks) picking = scope.launch {
+            if (pick != picks) return true
+            // A full Camp takes no new song (18.13): it plays here instead.
+            if (line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } != song.hash) return false
+            // It plays at once; the songs after it follow as they are read, each within HASH_STUCK_MS as the hasher reads, unless
+            // another pick or the Camp's end comes first.
+            picking = scope.launch {
                 val found = picked.drop(1).mapNotNull { ref -> withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.let { it.copy(by = self) to ref } }
                 if (found.isEmpty()) return@launch
-                _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
-                insert(found.map { it.first }, pick)
+                // As insert does, under the pick's token.
+                fold { _, _ ->
+                    if (pick != picks) return@fold null
+                    _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+                    Timeline.Command.Add(found.map { (song) -> Timeline.Entry(0, song.song, song.hash, song.by, song.favourite) }, next = true)
+                }
             }
         }
         return true
@@ -2362,6 +2379,9 @@ class Camp(
             if (state.campId != v.campId || v.phase !in MEMBER && !back || state.seq <= (v.state?.seq ?: -1)) return
             if (back) {
                 tookOver = false
+                // No longer writing this Camp: a car pick still reading loses its token, as stop() does.
+                picking?.cancel()
+                picks++
                 joined = emptyList()
                 invited = emptySet()
                 opened = emptySet()
@@ -2905,11 +2925,10 @@ class Camp(
     /**
      * [songs] after the song playing and earlier additions, in their order, on this host's timeline, in one change. On a
      * timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a queue
-     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1). Nothing for a car
-     * [pick] a later one has replaced.
+     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1).
      */
-    private suspend fun insert(songs: List<CampSong>, pick: Int? = null) {
-        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite) }, next = true).takeIf { pick == null || pick == picks } }
+    private suspend fun insert(songs: List<CampSong>) {
+        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite) }, next = true) }
     }
 
     /**

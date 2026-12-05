@@ -54,9 +54,10 @@ data class PayloadSlice(val format: AudioFormat, val sha256: String, val whole: 
 object PayloadHash {
     /**
      * [path]'s payload, or null when its format is not allowed or the file is not well formed. A read that fails is null
-     * too, or, when [strict], throws (for the tag writer, where an error decides nothing).
+     * too, or, when [strict], throws (for the tag writer, where an error decides nothing). [active] runs before each read
+     * of the file, so a cancelled caller can stop it there.
      */
-    fun of(path: Path, strict: Boolean = false): Payload? = read(path, Long.MAX_VALUE, strict)?.payload
+    fun of(path: Path, strict: Boolean = false, active: () -> Unit = {}): Payload? = read(path, Long.MAX_VALUE, strict, active)?.payload
 
     /**
      * The first [bytes] of [path]'s audio payload (all of it when shorter), hashed as [of] hashes it, without M4A's
@@ -68,12 +69,12 @@ object PayloadHash {
     /** A payload hashed up to a limit: [whole] when the limit left nothing out. */
     private class Read(val payload: Payload, val whole: Boolean)
 
-    private fun read(path: Path, limit: Long, strict: Boolean = false): Read? {
+    private fun read(path: Path, limit: Long, strict: Boolean = false, active: () -> Unit = {}): Read? {
         val extension = path.fileName?.toString()?.substringAfterLast('.', "")?.lowercase() ?: return null
         if (extension !in AudioFormat.EXTENSIONS) return null
         return try {
             FileInputStream(path.toFile()).use { input ->
-                val file = Reader(input.channel)
+                val file = Reader(input.channel, active)
                 when (extension) {
                     "mp3" -> mp3(file, limit)
                     "flac" -> flac(file, limit)
@@ -338,11 +339,12 @@ object PayloadHash {
     }
 
     /** Positional reads of one file; reading past its end makes it malformed. */
-    private class Reader(private val channel: FileChannel) {
+    private class Reader(private val channel: FileChannel, private val active: () -> Unit = {}) {
         val size: Long = channel.size()
 
         fun read(at: Long, length: Int): ByteArray {
             if (length < 0 || at < 0 || at + length > size) throw Malformed()
+            active()
             val buffer = ByteBuffer.allocate(length)
             while (buffer.hasRemaining()) {
                 if (channel.read(buffer, at + buffer.position()) < 0) throw Malformed()
@@ -354,6 +356,7 @@ object PayloadHash {
             val buffer = ByteBuffer.allocate(BUFFER_BYTES)
             var at = from
             while (at < to) {
+                active()
                 buffer.clear().limit(minOf(BUFFER_BYTES.toLong(), to - at).toInt())
                 val read = channel.read(buffer, at)
                 if (read < 0) throw Malformed()

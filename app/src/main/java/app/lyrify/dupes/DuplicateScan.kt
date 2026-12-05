@@ -52,7 +52,8 @@ class ContentHasher(
 
     /** All of [file]'s audio, or else every byte of it; null when it cannot be read or is not [AudioFile.size] long. */
     suspend fun full(file: AudioFile): String? {
-        PayloadHash.of(File(file.path).toPath())?.let { return "$AUDIO${it.format}:${it.sha256}" }
+        val context = currentCoroutineContext()
+        PayloadHash.of(File(file.path).toPath()) { context.ensureActive() }?.let { return "$AUDIO${it.format}:${it.sha256}" }
         return hash(file) { channel, digest, buffer -> digestRange(channel, 0, file.size, digest, buffer) }?.let { "$BYTES${file.size}:$it" }
     }
 

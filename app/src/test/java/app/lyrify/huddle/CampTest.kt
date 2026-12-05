@@ -2098,6 +2098,147 @@ class CampTest {
         assertTrue(first.camp.timeline!!.entries.none { it.hash == "h-copper" })
     }
 
+    /** What happens while a car pick reads (camp-timeline/car-pick-design.md, E0-E7). */
+    private enum class During { NOTHING, NEWER_PICK, END, END_AND_START, HAND_OVER, OWN, PAUSED, DETACHED }
+
+    @Test
+    fun `a founding host's car pick, each of its states against each event during its reads, is decided by its one token (tl2b car-pick design)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        // A pick that lost: to a newer pick, or this phone no longer writing this Camp, or the host on its own music.
+        val lost = setOf(During.NEWER_PICK, During.END, During.END_AND_START, During.HAND_OVER, During.OWN)
+        val wrong = mutableListOf<String>()
+        for (row in listOf("read", "full", "null", "stuck", "tail")) for (event in During.entries) {
+            val net = if (row == "full") minutes(Timeline.CAMP_QUEUE_MAX) else camped(listOf("kit"))
+            val host = net["wren"]
+            host.player.songs += mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+            host.player.songMs = when (row) {
+                "stuck" -> mapOf(tinRoof.path to Camp.HASH_STUCK_MS + 5_000)
+                "tail" -> mapOf(copperMoon.path to 5_000)
+                else -> mapOf(tinRoof.path to 5_000)
+            }
+            if (row == "null") host.player.songFails[tinRoof.path] = 1
+            val pick = async { host.camp.playNow(if (row == "tail") listOf(tinRoof, copperMoon) else listOf(tinRoof)) }
+            wait(1_000)
+            when (event) {
+                During.NOTHING -> Unit
+                During.NEWER_PICK -> async { host.camp.playNow(listOf(reedSong)) }
+                During.END -> host.camp.end()
+                During.END_AND_START -> {
+                    host.camp.end()
+                    runCurrent()
+                    assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+                }
+                During.HAND_OVER -> assertTrue(host.camp.leave(handTo = "f-kit"))
+                During.OWN -> assertTrue(host.camp.stepOut(StepOut.OWN))
+                During.PAUSED -> assertTrue(host.camp.stepOut(StepOut.PAUSED))
+                During.DETACHED -> host.camp.attach(null)
+            }
+            runCurrent()
+            wait(Camp.HASH_STUCK_MS + 6_000)
+            val answer = pick.await()
+            val lines = listOf("wren", "kit").mapNotNull { net[it].camp.timeline }
+            val named = lines.mapNotNull { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash }
+            val inLine = { hash: String -> lines.any { line -> line.entries.any { it.hash == hash } } }
+            val expected = when {
+                row == "tail" -> if (event in lost) "NONE" else "ADD"
+                event in lost -> "DROP"
+                row == "read" -> "OK"
+                else -> "HERE"
+            }
+            val right = when (expected) {
+                "OK" -> answer && "h-tin" in named
+                "HERE" -> !answer && !inLine("h-tin")
+                "DROP" -> answer && !inLine("h-tin")
+                "ADD" -> answer && inLine("h-copper")
+                else -> answer && !inLine("h-copper")
+            }
+            if (!right) wrong += "$row x $event: $expected wanted, answer $answer, named $named, tin in ${inLine("h-tin")}, copper in ${inLine("h-copper")}"
+        }
+        // The event before the pick takes its token: after End no Camp takes it, after a new start the new one does, and
+        // on its own music the host plays it here (as campIntents says).
+        for (event in listOf(During.END, During.END_AND_START, During.OWN)) {
+            val net = camped(listOf("kit"))
+            val host = net["wren"]
+            host.player.songs += tinRoof.path to CampSong(tin, "h-tin")
+            when (event) {
+                During.END -> host.camp.end()
+                During.END_AND_START -> {
+                    host.camp.end()
+                    runCurrent()
+                    assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+                }
+                else -> assertTrue(host.camp.stepOut(StepOut.OWN))
+            }
+            runCurrent()
+            val answer = host.camp.playNow(listOf(tinRoof))
+            wait(2_000)
+            val tinIn = host.camp.timeline?.entries?.any { it.hash == "h-tin" } == true
+            if (answer != (event == During.END_AND_START) || tinIn != answer) wrong += "before x $event: answer $answer, tin in $tinIn"
+        }
+        // A host by take-over that hears its host played on goes back to listening: a pick still reading loses its token.
+        val back = camped()
+        val kit = back["kit"]
+        back["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        kit.player.songs += tinRoof.path to CampSong(tin, "h-tin")
+        kit.player.songMs = mapOf(tinRoof.path to 5_000)
+        val pick = async { kit.camp.playNow(listOf(tinRoof)) }
+        wait(1_000)
+        back["wren"].link.online = true
+        back["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        wait(6_000)
+        val answer = pick.await()
+        if (!answer || back["wren"].camp.timeline!!.entries.any { it.hash == "h-tin" }) wrong += "read x YIELDED: DROP wanted, answer $answer"
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test
+    fun `a founding host's car pick whose first song is read after End and a new start leaves the new Camp as it is (tl2b council 4 Grok P2)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        host.player.songMs = mapOf(tinRoof.path to 5_000)
+        val pick = async { host.camp.playNow(listOf(tinRoof)) }
+        wait(1_000)
+        host.camp.end()
+        runCurrent()
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val again = host.view.campId
+        wait(6_000)
+        assertTrue("the car leaves the player to the new Camp", pick.await())
+        assertEquals(again, host.view.campId)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-tin" })
+    }
+
+    @Test
+    fun `a founding host's earlier car pick whose first song is read last does not play over the later one (tl2b council 4 Grok P3, Opus P3-A)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+        host.player.songMs = mapOf(tinRoof.path to 5_000, reedSong.path to 1_000)
+        val earlier = async { host.camp.playNow(listOf(tinRoof)) }
+        wait(1_000)
+        val later = async { host.camp.playNow(listOf(reedSong, copperMoon)) }
+        wait(8_000)
+        assertTrue(later.await())
+        assertTrue("the car leaves the player to the later pick", earlier.await())
+        assertEquals("h-reed", net.states("kit").last().hash)
+        assertEquals("h-copper", net.states("kit").last().next.first().hash)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-tin" })
+    }
+
     @Test
     fun `a founding host's car pick reads each song after the first within HASH_STUCK_MS, so a stuck one does not keep the rest out (tl2b council 3 Grok P3, Opus P3-3)`() = runTest {
         val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
