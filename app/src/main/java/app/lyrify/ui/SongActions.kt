@@ -57,6 +57,7 @@ import app.lyrify.cut.CutFormats
 import app.lyrify.dupes.Confirmation
 import app.lyrify.dupes.trashFile
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.Messages
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.FavouritesPort
@@ -75,6 +76,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
+import app.lyrify.player.campIntents
 import app.lyrify.player.Undo
 import app.lyrify.player.moodSource
 import app.lyrify.player.pickedSource
@@ -253,12 +255,14 @@ sealed interface AddTarget {
 /**
  * The Add to sheet's places, the queues first: the queue playing, by name, with Play next and Add to end (without one
  * they make a queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
- * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp]), the Camp
- * queue before them all (ma1).
+ * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp], its id), the
+ * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3).
  */
-fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: Boolean = false): List<AddTarget> {
+fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null): List<AddTarget> {
     val collator = Collator.getInstance()
-    return listOfNotNull(AddTarget.Camp.takeIf { camp }, AddTarget.PlayNext, AddTarget.AddToQueue(queues.firstOrNull { it.playing })) +
+    val playing = queues.firstOrNull { it.playing }
+    // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
+    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext, AddTarget.AddToQueue(playing).takeUnless { camp != null && playing?.camp == camp }) +
         queues.filterNot { it.playing }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
@@ -362,6 +366,9 @@ sealed interface Said {
 
     /** The change could not be stored: nothing changed. */
     data object NotSaved : Said
+
+    /** Play next while this phone hosts its Camp: [count] songs went to the Camp queue, or none could ([added] false); [title] names one. */
+    data class CampAdded(val added: Boolean, val count: Int, val title: String) : Said
 }
 
 /** What a toast says after an action, and its Undo when the action can be taken back (false when that was not stored). */
@@ -372,8 +379,17 @@ class Outcome(val said: Said, val undo: (suspend () -> Boolean)? = null)
  * [playback] (the player's own model, milestone P1); playlists and Favourites through [playlists] and [favourites]. Each
  * returns what its toast says, with Undo; null when nothing changed (the player has no queue yet).
  */
-class SongActions(private val playback: PlaybackCommands, private val playlists: PlaylistStore, private val favourites: FavouritesPort = playlists) {
-    fun playNext(songs: List<SongRef>): Outcome? = playback.playNext(songs)?.let { Outcome(Said.PlaysNext, it.asUndo()) }
+class SongActions(
+    private val playback: PlaybackCommands,
+    private val playlists: PlaylistStore,
+    private val favourites: FavouritesPort = playlists,
+    private val camp: suspend (List<SongRef>) -> Boolean? = { null },
+) {
+    /** Play next; while this phone hosts its Camp ([camp] not null) the songs go to the Camp queue, as Add to Camp takes them. */
+    suspend fun playNext(songs: List<SongRef>, title: String): Outcome? {
+        val added = camp(songs) ?: return playback.playNext(songs)?.let { Outcome(Said.PlaysNext, it.asUndo()) }
+        return Outcome(Said.CampAdded(added, minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title))
+    }
 
     fun addToQueue(songs: List<SongRef>): Outcome? = playback.addToQueue(songs)?.let { Outcome(Said.AddedToQueue, it.asUndo()) }
 
@@ -633,7 +649,8 @@ fun rememberSongSheets(): SongSheets = rememberSaveable(saver = SongSheetsSaver)
 @Composable
 fun rememberSongActions(): SongActions {
     val context = LocalContext.current
-    return remember(context) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) }
+    val camp = rememberCamp()
+    return remember(context, camp) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) { songs -> camp.takeIf { campIntents(it.view.value) }?.add(songs) } }
 }
 
 /** Shows what [outcome] says, with Undo when it has one; an Undo that could not be stored says so. */
@@ -668,6 +685,7 @@ fun saidText(resources: Resources, said: Said): String = when (said) {
         if (said.count == 1) resources.getString(R.string.lib_shown_again) else resources.getQuantityString(R.plurals.lib_shown_again_songs, said.count, said.count)
     Said.FolderHidden -> resources.getString(R.string.lib_folder_hidden)
     Said.NotSaved -> resources.getString(R.string.lib_not_saved)
+    is Said.CampAdded -> campAddedWords(said.added, said.count, said.title, resources)
 }
 
 @DrawableRes
@@ -684,6 +702,7 @@ private fun saidIcon(said: Said): Int = when (said) {
     is Said.Hidden, Said.FolderHidden -> R.drawable.ic_visibility_off
     is Said.Unhidden -> R.drawable.ic_visibility
     Said.NotSaved -> R.drawable.ic_error
+    is Said.CampAdded -> R.drawable.ic_local_fire_department
 }
 
 /** A song's heart for TalkBack (the sheet's, the player's, the widget's, the notification's): what a tap does now. */
@@ -771,6 +790,12 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         onActed()
         scope.launch { toasts.say(resources, action()) }
     }
+    // In the activity's scope, as Add to the Camp: while this phone hosts its Camp the songs go there, the page gone or not.
+    fun playNext(songs: List<SongRef>, title: String) {
+        sheets.close()
+        onActed()
+        lasting.launch { toasts.say(resources, actions.playNext(songs, title)) }
+    }
     // The queue a queue's sheet was opened in, and where the song's row is in it in [book]; null elsewhere, or once the row is gone.
     fun queued(place: SheetPlace, book: QueueBook = connection.book.value): Pair<Queue, Int>? = (place as? SheetPlace.Queue)?.let { at ->
         book.queue(at.id)?.let { queue -> queue.items.indexOfFirst { it.uid == at.uid }.takeIf { it >= 0 }?.let { queue to it } }
@@ -811,7 +836,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
                 ) { row ->
                     when (row) {
-                        SheetRow.PLAY_NEXT -> done(actions.playNext(listOf(song.ref)))
+                        SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))
                         SheetRow.ADD_TO -> sheets.show(OpenSheet.AddTo(listOf(song.ref), null, ui.title(song)))
                         SheetRow.FAVOURITE -> scope.launch { toasts.say(resources, actions.favourite(listOf(song.ref), ui.playlists.favouriteSongs)) }
                         SheetRow.LYRICS -> {
@@ -899,7 +924,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                                 toasts.show(Toast(campAddedWords(added, step.songs.size, title, resources), R.drawable.ic_local_fire_department))
                             }
                         }
-                        AddTarget.PlayNext -> done(actions.playNext(step.songs))
+                        AddTarget.PlayNext -> playNext(step.songs, title)
                         is AddTarget.AddToQueue -> done(actions.addToEnd(target.playing, step.songs))
                         is AddTarget.Queue -> done(actions.addToQueue(target.queue, step.songs))
                         AddTarget.NewQueue -> sheets.show(OpenSheet.NewQueue(step.songs, step.source, step.name))

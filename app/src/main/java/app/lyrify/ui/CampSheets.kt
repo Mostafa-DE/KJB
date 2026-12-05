@@ -1021,8 +1021,10 @@ internal fun CampAnswerSheets(view: CampView) {
                         connection.picked(play = true)
                     }
                 } else {
-                    connection.picked(play = true)
-                    nav.show(FullScreen.Player)
+                    connection.picked(play = false)
+                    scope.launch {
+                        if (camp.playNow(refs)) nav.show(FullScreen.Player) else toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))
+                    }
                 }
             },
             onDismiss = { connection.picked(play = false) },

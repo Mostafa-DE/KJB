@@ -293,7 +293,22 @@ class SongActionsTest {
         // With nothing playing, Play next and Add to queue make a queue of the songs.
         assertEquals(listOf(AddTarget.PlayNext, AddTarget.AddToQueue(null), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist), addTargets(emptyList(), emptyList()))
         // In a Camp this phone may add to, the Camp queue comes first (ma1).
-        assertEquals(listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.AddToQueue(null), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist), addTargets(emptyList(), emptyList(), camp = true))
+        assertEquals(listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.AddToQueue(null), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist), addTargets(emptyList(), emptyList(), camp = "c1"))
+    }
+
+    @Test
+    fun `while this phone may add to its Camp, the Camp's own queue playing is not an Add to end, a queue of its own playing still is (tl3)`() {
+        val campQueue = QueueTarget("q4", "Wren's Camp", 6, playing = true, camp = "c1")
+        val older = QueueTarget("q3", "Road trip", 20, playing = false)
+        assertEquals(
+            listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1"),
+        )
+        // Stepped out with a queue of its own, or an earlier Camp's queue playing: that one is the queue playing.
+        val own = older.copy(playing = true)
+        assertEquals(AddTarget.AddToQueue(own), addTargets(listOf(own, campQueue.copy(playing = false)), emptyList(), camp = "c1")[2])
+        assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList(), camp = "c2")[2])
+        assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList())[1])
     }
 
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
@@ -444,13 +459,33 @@ class SongActionsTest {
     fun `Play next and Add to queue say so and take it back`() = runBlocking {
         val player = FakePlayback()
         val actions = SongActions(player, MemoryPlaylists())
-        val next = actions.playNext(listOf(lantern.ref))
+        val next = actions.playNext(listOf(lantern.ref), "Paper Lantern")
         assertEquals(Said.PlaysNext, next?.said)
         assertTrue(next?.undo?.invoke() == true)
         assertEquals(Said.AddedToQueue, actions.addToQueue(listOf(lantern.ref))?.said)
         assertEquals(listOf("next"), player.undone)
         // Nothing to say while the player has no queue.
-        assertNull(SongActions(NoPlayback, MemoryPlaylists()).playNext(listOf(lantern.ref)))
+        assertNull(SongActions(NoPlayback, MemoryPlaylists()).playNext(listOf(lantern.ref), "Paper Lantern"))
+    }
+
+    @Test
+    fun `Play next while this phone hosts its Camp adds the songs to the Camp, up to 10, and says so, the player's queue as it was (tl3)`() = runBlocking {
+        val player = BookPlayback(QueueBook())
+        val sent = mutableListOf<List<SongRef>>()
+        var takes = true
+        val actions = SongActions(player, MemoryPlaylists()) { songs -> sent += songs; takes }
+        val next = actions.playNext(listOf(lantern.ref), "Paper Lantern")
+        assertEquals(Said.CampAdded(true, 1, "Paper Lantern"), next?.said)
+        assertNull(next?.undo)
+        val many = List(12) { SongRef("Music/Made Up/Song $it.mp3") }
+        assertEquals(Said.CampAdded(true, 10, "12 songs"), actions.playNext(many, "12 songs")?.said)
+        takes = false
+        assertEquals(Said.CampAdded(false, 1, "Paper Lantern"), actions.playNext(listOf(lantern.ref), "Paper Lantern")?.said)
+        assertEquals(listOf(listOf(lantern.ref), many, listOf(lantern.ref)), sent)
+        assertEquals(QueueBook(), player.book)
+        // Not hosting: the player's own Play next.
+        assertEquals(Said.PlaysNext, SongActions(player, MemoryPlaylists()) { null }.playNext(listOf(lantern.ref), "Paper Lantern")?.said)
+        assertEquals(listOf(lantern.path), player.book.current!!.items.map { it.song.path })
     }
 
     @Test

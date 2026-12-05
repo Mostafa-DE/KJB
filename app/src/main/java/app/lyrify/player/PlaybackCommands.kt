@@ -35,8 +35,11 @@ fun interface Undo {
     fun undo()
 }
 
-/** A queue, as the Add to sheet and the Playlists tab's Queues row show it ([QueueBook.listed]). [id] never changes. */
-data class QueueTarget(val id: String, val name: String, val songs: Int, val playing: Boolean)
+/**
+ * A queue, as the Add to sheet and the Playlists tab's Queues row show it ([QueueBook.listed]). [id] never changes; [camp]
+ * is the Camp's id for a Camp's queue.
+ */
+data class QueueTarget(val id: String, val name: String, val songs: Int, val playing: Boolean, val camp: String? = null)
 
 /** Songs added to a queue that is not playing: [added] of them, [already] skipped because the queue holds them. */
 data class QueueAdded(val added: Int, val already: Int, val undo: Undo?)

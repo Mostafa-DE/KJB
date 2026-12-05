@@ -393,7 +393,7 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDismiss: () -> Unit, onTarget: (AddTarget) -> Unit) {
     val view = rememberCampView()
     val huddle = rememberHuddleState()
-    val camp = campAdds(view, huddle?.self)
+    val camp = view.campId?.takeIf { campAdds(view, huddle?.self) }
     val context = LocalContext.current
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
     val targets = remember(queues, ui.playlists.playlists, camp) { addTargets(queues, ui.playlists.playlists, camp) }

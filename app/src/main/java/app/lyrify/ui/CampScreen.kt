@@ -413,13 +413,13 @@ internal fun campAddedWords(added: Boolean, count: Int, title: String, resources
 enum class CampPick { ADD, NOW, JUST_ME }
 
 /**
- * The host on its own queue adds the song or plays it now (the Camp follows); a handed-over host adds it or steps out
- * with it; a member adds it when the host lets members add or lets them control ([campControls]), and can always play it just for
+ * The host on its own queue adds the song or plays it now (the Camp follows); a host on its Timeline adds it, plays it
+ * now in the Camp or steps out with it (tl3); a member adds it when the host lets members add or lets them control ([campControls]), and can always play it just for
  * themselves.
  */
 fun campPicks(view: CampView, self: String?): List<CampPick> = when {
     view.phase == CampPhase.HOSTING && view.ownQueue -> listOf(CampPick.ADD, CampPick.NOW)
-    view.phase == CampPhase.HOSTING -> listOf(CampPick.ADD, CampPick.JUST_ME)
+    view.phase == CampPhase.HOSTING -> listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME)
     view.state?.let { it.membersAdd || campControls(it, self) } == true -> listOf(CampPick.ADD, CampPick.JUST_ME)
     else -> listOf(CampPick.JUST_ME)
 }

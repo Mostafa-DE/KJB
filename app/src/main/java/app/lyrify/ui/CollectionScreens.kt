@@ -460,7 +460,7 @@ private fun rememberPlayNext(): (List<Song>) -> Unit {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
-    return { songs -> scope.launch { toasts.say(resources, actions.playNext(songs.map { it.ref })) } }
+    return { songs -> scope.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
 }
 
 /** An artist's albums, the newest first, as a row of cards that scrolls sideways inside the page. */
