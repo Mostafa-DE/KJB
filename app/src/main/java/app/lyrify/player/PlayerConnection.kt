@@ -336,7 +336,7 @@ class PlayerConnection(
         }
     }
 
-    override fun addToQueue(songs: List<SongRef>): Undo? = core.edit { book ->
+    override fun addToQueue(songs: List<SongRef>): Undo? = if (core.book.value.currentId?.let(::hostsCopy) == true) null else core.edit { book ->
         book.addToCurrent(songs, picked(), core.now())?.takeIf { it.added > 0 }?.let { added ->
             added.book to Undo { core.change { it.removeUids(added.queueId, added.uids) } }
         }

@@ -519,10 +519,13 @@ class ReorderHandleTest {
         val copy = start.currentId!!
         val oldId = start.recent.single()
         var page by mutableStateOf<String?>(null)
+        var adding by mutableStateOf(false)
+        val ui = LibraryUi(LibraryState.Ready(Library.of(emptyList(), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
         campQueue(host = true) {
             Box {
                 ToastSlot()
                 page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {})
+                if (adding) AddToSheet(listOf(old[0]), "Paper Lantern 1", ui, onDismiss = {}) {}
             }
         }
         val hosting = HuddleGraph.camp(activity).view.value
@@ -638,6 +641,22 @@ class ReorderHandleTest {
                 assertEquals(pickedSource("").key, alone.source.key)
                 assertEquals(listOf(old[1]), alone.items.map { it.song })
                 assertEquals(30_000L, alone.positionMs)
+            },
+            "D4 Add to has no Add to queue while the copy plays, and the copy takes no add" to {
+                state(null, null)
+                adding = true
+                settle()
+                try {
+                    compose.onNodeWithText(words(R.string.lib_play_next)).assertExists()
+                    absent(words(R.string.lib_add_to_queue))
+                    absent(words(R.string.lib_add_to_end))
+                } finally {
+                    adding = false
+                    settle()
+                }
+                compose.runOnUiThread { assertEquals(null, connection.addToQueue(listOf(old[0]))) }
+                settle()
+                assertEquals(start, core.book.value)
             },
             "A2, A1 the Queue sheet's X and tap are the Camp's commands" to {
                 state(null, null)

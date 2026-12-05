@@ -430,12 +430,15 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
-            LyrifyButton(
-                stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
-                { onTarget(AddTarget.AddToQueue(playing)) },
-                Modifier.weight(1f),
-                kind = ButtonKind.SECONDARY,
-            )
+            // Not listed while the Camp's copy plays: an add there would be dropped at its next song.
+            if (targets.any { it is AddTarget.AddToQueue }) {
+                LyrifyButton(
+                    stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
+                    { onTarget(AddTarget.AddToQueue(playing)) },
+                    Modifier.weight(1f),
+                    kind = ButtonKind.SECONDARY,
+                )
+            }
         }
         var heading: Int? = R.string.lib_queues
         targets.forEach { target ->
