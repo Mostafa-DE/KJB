@@ -270,6 +270,17 @@ class QueueWritesTest {
             call()
             assertEquals(start, core.book.value)
         }
+        // Undo of a Delete, Clear all, Delete selected or Keep selected that took the copy (not playing): all of it comes back.
+        val undo: (QueueBook, List<String>) -> Unit = { start, ids ->
+            from(start)
+            val cleared = core.edit { b -> b.deletedAll(ids)?.let { it.book to it } }!!
+            assertEquals(ids.toSet(), cleared.gone.map { it.queue.id }.toSet())
+            assertTrue("Undo refused", core.change { it.undeleteAll(cleared) })
+            assertEquals(start, core.book.value)
+        }
+        // Away on its own music with a queue Car kept, and another list playing: the copy and Old songs are in Recent.
+        val car = away.newQueue("Car", songs, songsTab, currentTime)!!.book
+        val third = car.play(library.subList(30, 32), 0, songsTab, currentTime).book
         val follower: (QueueBook, (QueueBook) -> QueueBook) -> Unit = { start, write ->
             refuse(start) { core.change(write) }
             core.campWrite { Switched(write(it), toRecent = false) }
@@ -310,8 +321,16 @@ class QueueWritesTest {
             "forget" to { refuse(hosted) { core.change { it.forget(setOf(next.song.path)) } } },
             "refresh" to { refuse(hosted) { core.change { b -> b.refresh { ref -> if (ref == next.song) songs[1] else ref } } } },
             "controllerMove" to { refuse(hosted) { core.change { controllerMove(it, listOf(playing.uid, next.uid), 1, 2, 0) } } },
-            "undelete" to { refuse(away.delete(copy)) { core.change { b -> b.undelete(away.deleted(copy)!!) } } },
-            "undeleteAll" to { refuse(away.delete(copy)) { core.change { b -> b.undeleteAll(away.deletedAll(listOf(copy))!!) } } },
+            "undelete" to {
+                from(away)
+                val gone = core.edit { b -> b.deleted(copy)?.let { it.book to it } }!!
+                assertTrue("Undo refused", core.change { it.undelete(gone) })
+                assertEquals(away, core.book.value)
+            },
+            "undeleteAll" to {
+                undo(third, listOf(copy, own))
+                undo(third, third.keepOnly(car.saved.toSet() - own))
+            },
             "campNext" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
             "adopt" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
             "campLeft" to { follower(away) { it.campLeft(songs, camp, currentTime) } },

@@ -266,14 +266,14 @@ class PlayerCore(
 
     /**
      * Whether [after] edits the host's copy of its Camp queue ([copy]) that [before] has (its songs, their order, Shuffle,
-     * mood, a copy made or gone while playing), plays it or jumps in it. Its place moving as the player plays (Next and a
-     * song's end included, [QueueBook.at]), a name, a pin, or its delete once it is not playing are not edits.
+     * mood, the copy gone while playing), plays it or jumps in it. Its place moving as the player plays (Next and a song's
+     * end included, [QueueBook.at]), a name, a pin, its delete once it is not playing, and its Undo are not edits.
      */
     private fun touches(before: QueueBook, after: QueueBook): Boolean {
         fun QueueBook.copies() = queues.filter(copy).associate { queue -> queue.id to listOf(queue.items.map { it.uid to it.song }, queue.unshuffled, queue.smart, queue.mood, queue.source) }
         val was = before.copies()
         val now = after.copies()
-        val edited = now.any { (id, songs) -> was[id] != songs } || (was.keys - now.keys).any { it == before.currentId }
+        val edited = now.any { (id, songs) -> id in was && was[id] != songs } || (was.keys - now.keys).any { it == before.currentId }
         val played = after.current?.let(copy) == true && (after.currentId != before.currentId || after.jumps != before.jumps)
         return edited || played
     }
