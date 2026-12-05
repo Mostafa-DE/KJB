@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.backup.RestorePlan
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookStart
@@ -327,6 +328,9 @@ class QueueWritesTest {
                 val gone = core.edit { b -> b.deleted(copy)?.let { it.book to it } }!!
                 assertTrue("Undo refused", core.change { it.undelete(gone) })
                 assertEquals(away, core.book.value)
+                // Back with the songs it had, not playing; playing it is still the Camp's.
+                assertFalse(core.switch { it.resume(copy, currentTime) })
+                assertEquals(away, core.book.value)
             },
             "QueueBook.undeleteAll(Cleared)" to {
                 undo(third, listOf(copy, own))
@@ -379,6 +383,17 @@ class QueueWritesTest {
         val hosted = core.book.value
         assertFalse(core.changeNow(tries = 1) { QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book })
         assertEquals(hosted, core.book.value)
+        // A backup that holds an older copy of this Camp: the restore would add it under a new id, a second copy.
+        val backup = QueueBook().play(library.subList(40, 43), 0, camp, currentTime).book.let { it.play(library.subList(5, 8), 0, songsTab, currentTime).book }
+        assertFalse("a second copy restored", core.changeNow(tries = 1) { RestorePlan.mergeQueues(it, backup) })
+        assertEquals(hosted, core.book.value)
+        // Away on its own music: the copy not playing is not made again with other songs.
+        core.campWrite { it.play(library.subList(10, 12), 0, songsTab, currentTime) }
+        runCurrent()
+        val away = core.book.value
+        val copy = away.queues.single { it.from(camp) }
+        assertFalse("the copy made again", core.change { it.delete(copy.id).let { b -> b.copy(queues = b.queues + copy.copy(id = "q9", items = library.subList(40, 42).mapIndexed { i, song -> QueueItem(b.nextUid + i, song) }), nextUid = b.nextUid + 2) } })
+        assertEquals(away, core.book.value)
         // Not hosting: the same restore goes in.
         assertTrue(PlayerCore(files, backgroundScope, wall = { currentTime }).let { other -> runCurrent(); other.changeNow(tries = 1) { QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book } })
     }
