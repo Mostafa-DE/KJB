@@ -23,6 +23,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -51,6 +53,7 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -1366,36 +1369,85 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a look that found a saved song's file before it was deleted never stands over one that found it gone after (c5 look order)`() = runBlocking {
+    fun `a look at a saved song's file that looked before its delete never stands over one that looked after (c5 look order)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             withTimeout(30_000) {
-                val server = FakeFiles { 1_000L }
-                val (kept) = campFiles(server, scope, 90)
-                val receiver = Side("receiver", server, listOf(juniper))
-                val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
-                lateinit var files: SongFiles
-                var hold = false
-                // Every look on this thread, in order. The held one has found the file; before it is kept, the file is
-                // deleted and a later look finds it gone.
-                files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, onDisk = { file ->
-                    file.isFile.also {
+                // The held look stops after its check (the file deleted then) or before it (the file deleted first), while another
+                // look starts on another thread and runs as far as it can.
+                for (checkFirst in listOf(true, false)) {
+                    val server = FakeFiles { 1_000L }
+                    val (kept) = campFiles(server, scope, 90)
+                    val receiver = Side("receiver-$checkFirst", server, listOf(juniper))
+                    val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
+                    lateinit var files: SongFiles
+                    var hold = false
+                    var other: Thread? = null
+                    files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, onDisk = { file ->
                         if (hold && file.path == saved.path) {
                             hold = false
-                            assertTrue(file.delete())
-                            assertNull(runBlocking { files.playableNow(kept.hash) })
+                            val before = if (checkFirst) file.isFile.also { assertTrue(file.delete()) } else null
+                            val next = thread { runBlocking { files.playableNow(kept.hash) } }.also { other = it }
+                            while (next.isAlive && next.state != Thread.State.BLOCKED) Thread.onSpinWait()
+                            before ?: run {
+                                assertTrue(file.delete())
+                                file.isFile
+                            }
+                        } else {
+                            file.isFile
                         }
-                    }
-                })
-                files.putIncoming(listOf(IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)))
-                assertEquals(SongRef(saved.path), files.playable(kept.hash))
-                hold = true
-                assertNull(files.playableNow(kept.hash))
-                assertFalse(hold)
-                assertNull(files.playable(kept.hash))
+                    })
+                    files.putIncoming(listOf(IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)))
+                    assertEquals(SongRef(saved.path), files.playable(kept.hash))
+                    hold = true
+                    files.playableNow(kept.hash)
+                    assertFalse(hold)
+                    other!!.join()
+                    assertNull("checkFirst=$checkFirst", files.playable(kept.hash))
+                }
             }
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a saved song's file saved again while a look at it runs is looked at again once that look is done (c5 look order)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val io = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 91)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }
+                val row = IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)
+                lateinit var files: SongFiles
+                var hold = false
+                // The held look, on io, has found the file gone; before it is kept, the file is saved again and its row written,
+                // which asks for a look of its own.
+                files = receiver.files(scope, windowRecords = 8, io = io, onDisk = { file ->
+                    file.isFile.also {
+                        if (hold && file.path == saved.path) {
+                            hold = false
+                            saved.writeText("audio")
+                            runBlocking { files.putIncoming(listOf(row.copy(at = 902))) }
+                        }
+                    }
+                })
+                files.putIncoming(listOf(row))
+                withContext(io) {}
+                hold = true
+                files.putIncoming(listOf(row.copy(at = 901)))
+                // io runs one task at a time: the held look, then what it queued as it ended.
+                withContext(io) {}
+                withContext(io) {}
+                assertFalse(hold)
+                assertEquals(SongRef(saved.path), files.playable(kept.hash))
+            }
+        } finally {
+            scope.cancel()
+            io.close()
         }
     }
 
