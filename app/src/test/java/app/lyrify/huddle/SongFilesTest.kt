@@ -1388,7 +1388,8 @@ class SongFilesTest {
                             hold = false
                             val before = if (checkFirst) file.isFile.also { assertTrue(file.delete()) } else null
                             val next = thread { runBlocking { files.playableNow(kept.hash) } }.also { other = it }
-                            while (next.isAlive && next.state != Thread.State.BLOCKED) Thread.onSpinWait()
+                            val until = System.nanoTime() + 30.seconds.inWholeNanoseconds
+                            while (next.isAlive && next.state != Thread.State.BLOCKED) check(System.nanoTime() < until).also { Thread.onSpinWait() }
                             before ?: run {
                                 assertTrue(file.delete())
                                 file.isFile
@@ -1448,6 +1449,41 @@ class SongFilesTest {
         } finally {
             scope.cancel()
             io.close()
+        }
+    }
+
+    @Test
+    fun `a look that ends after its row left the book is not kept for that row coming back (c5 look order)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 92)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
+                val row = IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)
+                lateinit var files: SongFiles
+                var hold = false
+                // Every look on this thread. The held look has found the file; before it is kept, its row leaves the book.
+                files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, onDisk = { file ->
+                    file.isFile.also {
+                        if (hold && file.path == saved.path) {
+                            hold = false
+                            runBlocking { files.putIncoming(emptyList()) }
+                        }
+                    }
+                })
+                files.putIncoming(listOf(row))
+                hold = true
+                assertNull(files.playableNow(kept.hash))
+                assertFalse(hold)
+                // The row back at that path, its file gone meanwhile: looked at afresh, never the look from before.
+                assertTrue(saved.delete())
+                files.putIncoming(listOf(row.copy(at = 901)))
+                assertNull(files.playable(kept.hash))
+            }
+        } finally {
+            scope.cancel()
         }
     }
 

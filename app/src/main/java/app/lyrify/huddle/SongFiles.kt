@@ -1728,9 +1728,15 @@ class SongFiles(
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
     private fun stat(entry: IncomingFile) = Look(System.nanoTime() / 1_000_000, entry.saved, entry.saved?.let { onDisk(File(it)) } == true, onDisk(File(temporaryDir, "${entry.fileId}.${entry.file.ext}")))
 
-    /** [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5). */
+    /**
+     * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
+     * Not kept once its row left the book meanwhile ([show] drops its looks): never there for that row coming back (Grok review).
+     */
     private fun keepLook(entry: IncomingFile) {
-        synchronized(lookLock) { looked[entry.fileId] = stat(entry) }
+        synchronized(lookLock) {
+            val look = stat(entry)
+            if (entry.fileId in _incoming.value) looked[entry.fileId] = look
+        }
     }
 
     /**
@@ -2061,7 +2067,7 @@ class SongFiles(
         _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
         // A saved row looked for on disk now, so [playable] has its answer when asked: a new one, or one not there last time
         // and written now (saved again, council), never on each write of another row (Grok review).
-        looked.keys.retainAll(book.incoming.mapTo(HashSet()) { it.fileId })
+        synchronized(lookLock) { looked.keys.retainAll(book.incoming.mapTo(HashSet()) { it.fileId }) }
         book.incoming.filter { it.stage == FileStage.SAVED && looked[it.fileId]?.let { last -> last.saved != it.saved || !last.there && before[it.fileId] != it } != false }.forEach(::look)
         _asks.value = book.asks
         _wants.value = book.wants
