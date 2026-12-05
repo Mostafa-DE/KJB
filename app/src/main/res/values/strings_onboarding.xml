@@ -91,6 +91,23 @@
     <string name="whats_new_photo_text">Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.</string>
     <string name="whats_new_face_title">Join from a friend\'s face</string>
     <string name="whats_new_face_text">Tap a friend\'s face to join the Camp they\'re in, or ask to join. Hosts can invite more friends any time in Who\'s in the Camp.</string>
+    <!-- KJB 4.4's cards. -->
+    <string name="whats_new_together_title">A Camp needs KJB 4.4</string>
+    <string name="whats_new_together_text">Every phone in a Camp must be on KJB 4.4 so you can all start together. A friend on an older KJB sees \"Needs KJB 4.4\" until they update.</string>
+    <string name="whats_new_start_title">Everyone starts together</string>
+    <string name="whats_new_start_text">Skip a song, and every phone fades out and starts the next one at the same moment. You see \"Starting together\" for about a second. That\'s the show 🎸</string>
+    <string name="whats_new_pause_title">Pause is yours</string>
+    <string name="whats_new_pause_text">In a Camp, Pause stops your own phone only. Tap Play and you are back in step with everyone.</string>
+    <string name="whats_new_queue_title">The host\'s Camp queue</string>
+    <string name="whats_new_queue_text">The host sees every song still to come. Tap one to play it now, tap the X to take it out, or drag it to move it.</string>
+    <string name="whats_new_react18_title">18 reactions that move</string>
+    <string name="whats_new_react18_text">Tap the smiley on the cover for the six you send most, and the arrow for all 18. Seventeen are animated. Rock on 🤘</string>
+    <string name="whats_new_steady_title">No cut-outs</string>
+    <string name="whats_new_steady_text">A call, a voice note or switching apps no longer takes you out of the Camp. Your music holds, and Play brings you back at the Camp\'s place.</string>
+    <string name="whats_new_share_title">Songs from friends</string>
+    <string name="whats_new_share_text">A song a friend sends now shows as a card at once. If you already have it, the card says \"Already in your library\" and nothing downloads.</string>
+    <string name="whats_new_camps_title">Your Camps in Insights</string>
+    <string name="whats_new_camps_text">See the time you listened together, who you listened with most, and the songs played most in Camps. It stays on your phone.</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>

@@ -92,16 +92,23 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_3's release is this build's versionCode 21 with its cards, and 4_2's stays at 19`() {
-        assertEquals(listOf(21, 19), RELEASES.map { it.versionCode })
+    fun `KJB 4_4's release is this build's versionCode 22 with its cards, and 4_3's stays at 21`() {
+        assertEquals(listOf(22, 21, 19), RELEASES.map { it.versionCode })
         assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
-        assertEquals(listOf("4.3", "4.2"), RELEASES.map { it.name })
+        assertEquals(listOf("4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val new = RELEASES.first()
         assertEquals(
-            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title, R.string.whats_new_face_title),
+            listOf(R.string.whats_new_together_title, R.string.whats_new_start_title, R.string.whats_new_pause_title, R.string.whats_new_queue_title, R.string.whats_new_react18_title, R.string.whats_new_steady_title, R.string.whats_new_share_title, R.string.whats_new_camps_title),
             new.cards.map { it.title },
         )
-        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO, TryIt.HUDDLE), new.cards.map { it.tryIt })
+        assertEquals(listOf(null, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, TryIt.HUDDLE, null), new.cards.map { it.tryIt })
+        assertEquals("Every phone in a Camp must be on KJB 4.4 so you can all start together. A friend on an older KJB sees \"Needs KJB 4.4\" until they update.", text(R.string.whats_new_together_text))
+        val three = RELEASES.single { it.versionCode == 21 }
+        assertEquals(
+            listOf(R.string.whats_new_join_title, R.string.whats_new_control_title, R.string.whats_new_react_title, R.string.whats_new_getting_title, R.string.whats_new_widget_title, R.string.whats_new_update_title, R.string.whats_new_photo_title, R.string.whats_new_face_title),
+            three.cards.map { it.title },
+        )
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, null, null, TryIt.PHOTO, TryIt.HUDDLE), three.cards.map { it.tryIt })
         // The owner's words for card 7 (av1).
         assertEquals("Your photo in Huddle", text(R.string.whats_new_photo_title))
         assertEquals("Tap your name at the top of the Huddle page to add a photo. Your friends see it wherever your face shows.", text(R.string.whats_new_photo_text))
@@ -109,7 +116,7 @@ class WhatsNewTest {
 
     @Test
     fun `4_3's last card says, in the owner's words, that a friend's face joins their Camp and hosts invite more (cj1)`() {
-        val card = RELEASES.first().cards.last()
+        val card = RELEASES.single { it.versionCode == 21 }.cards.last()
         assertEquals("Join from a friend's face", text(card.title))
         assertEquals("Tap a friend's face to join the Camp they're in, or ask to join. Hosts can invite more friends any time in Who's in the Camp.", text(card.text))
         assertEquals(TryIt.HUDDLE, card.tryIt)
@@ -127,13 +134,13 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_2_0 or on the 4_3 test build sees 4_3's cards once, a new 4_3 install none`() {
+    fun `a phone on 4_3_0 sees 4_4's cards once, one on 4_2_0 both, a new 4_4 install none`() {
         val new = RELEASES.first()
-        assertEquals(listOf(new), whatsNewDue(19, current = 21))
-        assertEquals(listOf(new), whatsNewDue(20, current = 21))
-        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(18, current = 21))
-        assertEquals(21, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 21))
-        assertEquals(emptyList<Release>(), whatsNewDue(21, current = 21))
+        assertEquals(listOf(new), whatsNewDue(21, current = 22))
+        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(19, current = 22))
+        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(20, current = 22))
+        assertEquals(22, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 22))
+        assertEquals(emptyList<Release>(), whatsNewDue(22, current = 22))
     }
 
     @Test
@@ -155,7 +162,7 @@ class WhatsNewTest {
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.3", text(R.string.whats_new_show_line, RELEASES.first().name))
+        assertEquals("See what came in KJB 4.4", text(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
@@ -341,7 +348,7 @@ class WhatsNewTest {
         compose.setContent {
             Shell {
                 nav = LocalNavigator.current
-                WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.first().cards.single { it.tryIt == TryIt.PHOTO })))) {}
+                WhatsNewSheet(listOf(Release(21, "4.3", listOf(RELEASES.single { it.versionCode == 21 }.cards.single { it.tryIt == TryIt.PHOTO })))) {}
             }
         }
         compose.onNodeWithText(text(R.string.whats_new_try)).performClick()

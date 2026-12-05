@@ -69,14 +69,29 @@ data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @Dr
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
 /**
- * Every release's cards, the newest first. KJB 4.3 is versionCode 21 (a 4.3 test build was 20), KJB 4.2 is 19 (4.1.0 is
- * 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
+ * Every release's cards, the newest first. KJB 4.4 is versionCode 22, KJB 4.3 is 21 (a 4.3 test build was 20), KJB 4.2
+ * is 19 (4.1.0 is 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
  * pink to amber, the story's teal to the ink violet, a friend's green to the story's deep sea, the medal's violet to
- * the ink violet, a friend's teal to the ticket's pink (av1), and a friend's coral to the ticket's purple (cj1).
+ * the ink violet, a friend's teal to the ticket's pink (av1), and a friend's coral to the ticket's purple (cj1). 4.4: the
+ * same eight grounds, the medal's violet first.
  */
 val RELEASES: List<Release> = listOf(
+    Release(
+        22,
+        "4.4",
+        listOf(
+            WhatsNewCard(R.string.whats_new_together_title, R.string.whats_new_together_text, R.drawable.ic_system_update, listOf(MedalViolet[1], OwnFaceColor)),
+            WhatsNewCard(R.string.whats_new_start_title, R.string.whats_new_start_text, R.drawable.ic_schedule, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_pause_title, R.string.whats_new_pause_text, R.drawable.ic_pause_circle, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_queue_title, R.string.whats_new_queue_text, R.drawable.ic_queue_music, listOf(StoryTeal[0], OwnFaceColor), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_react18_title, R.string.whats_new_react18_text, R.drawable.ic_add_reaction, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_steady_title, R.string.whats_new_steady_text, R.drawable.ic_headphones, listOf(FriendColors[6], StoryTeal[2])),
+            WhatsNewCard(R.string.whats_new_share_title, R.string.whats_new_share_text, R.drawable.ic_share, listOf(FriendColors[1], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_camps_title, R.string.whats_new_camps_text, R.drawable.ic_bar_chart, listOf(FriendColors[0], HuddleTicket[0])),
+        ),
+    ),
     Release(
         21,
         "4.3",
