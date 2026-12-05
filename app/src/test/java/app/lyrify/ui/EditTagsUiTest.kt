@@ -865,6 +865,8 @@ class EditTagsUiTest {
         waitFor { true }
 
         assertFalse(asked)
+        assertEquals(Page.Album(albumKey(lamp)!!), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
 
     /** E4: a notification's page opened over an edited editor kept it under the page, to come back fresh. */
@@ -966,6 +968,29 @@ class EditTagsUiTest {
         compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
 
         waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)) }
+    }
+
+    /** N7, Grok r6 P2: after a partly saved rename, another name typed left out the songs the first save had moved. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `N7 after a partly saved rename, another name typed still renames the songs the first save moved`() {
+        val songs = listOf("Ash Line" to 96L, "Coal Path" to 97L, "Dune Weir" to 98L).map { (title, id) -> written(title, id, album = "Harbour Glas") }
+        val key = albumKey(songs.first())!!
+        open(emptyList(), library = songs, view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        rig.busy.inUse += songs[1].path
+        field(0).performTextReplacement("Harbour Glass")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 3, 3)) }
+        change()
+        waitFor { shows(compose.activity.getString(R.string.edit_left_title)) }
+        shelf = songs.mapIndexed { at, song -> if (at == 1) song else song.copy(album = "Harbour Glass") }
+        repository.refresh()
+        waitFor { (repository.state.value as LibraryState.Ready).library.album(key)?.songs?.size == 1 }
+
+        rig.busy.inUse.clear()
+        field(0).performTextReplacement("Harbour Glass (Live)")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 3, 3)) }
     }
 
     /** Q1, Claude r5 P3-2: Back while the other songs were looked up asked Leave, then Also change on top of it. */

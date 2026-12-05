@@ -311,10 +311,11 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
     val artist = rememberSaveable { library.album(view.key)?.artist.orEmpty() }
     val all = remember(refs, library) { refs.mapNotNull(library.resolver::find) }
     var form by rememberSaveable(stateSaver = FORM_SAVER) { mutableStateOf(TagForm.of(all, TagEdits.ALBUM_FIELDS)) }
-    // A song a write moved out of the album before this session began drops out once the library is read again; an album
-    // renamed as a whole keeps its songs.
+    // A song a write moved out of the album before this session began drops out once the library is read again; one
+    // this session's own Save renamed stays, and an album renamed as a whole keeps its songs.
     val typed = form.value(TagField.ALBUM).trim()
-    val songs = remember(all, typed) { all.filter { albumKey(it) == view.key || it.album == typed }.ifEmpty { all } }
+    var renamed by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val songs = remember(all, typed, renamed) { all.filter { albumKey(it) == view.key || it.album == typed || it.album in renamed }.ifEmpty { all } }
     if (songs.isEmpty()) {
         // The songs gone: the frame, closed once on top.
         LaunchedEffect(top) { if (top) nav.close(view) }
@@ -373,6 +374,7 @@ fun EditAlbumView(view: FullScreen.EditAlbum) {
         val name = asked.first().after.album ?: title
         ConfirmWrite(asked.size, stringResource(R.string.edit_confirm_album, title), onDismiss = { run.asking = null }) {
             run.asking = null
+            renamed = (renamed + asked.mapNotNull { it.after.album }).distinct()
             run.saving = true
             run.left = emptyList()
             startWrite(context, { run.toasts }, resources, asked, EditKind.ALBUM, resources.getString(R.string.edit_label_album, name), resources.getString(R.string.edit_album_saved)) { result ->
