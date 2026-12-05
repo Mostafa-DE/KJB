@@ -82,6 +82,7 @@ import app.lyrify.books.BookKind
 import app.lyrify.books.partTitle
 import app.lyrify.books.toBookmark
 import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.AbPart
@@ -103,6 +104,7 @@ import app.lyrify.player.SongMark
 import app.lyrify.player.SongState
 import app.lyrify.player.Speed
 import app.lyrify.player.abPart
+import app.lyrify.player.campCopy
 import app.lyrify.player.sleepAfter
 import app.lyrify.player.sleepFor
 import app.lyrify.player.sleepLeftMs
@@ -738,6 +740,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
         return
     }
     val core = PlayerGraph.core(context)
+    if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current)) return connection.markAlone(song, positionMs)
     PlayerExtras.of(context).jumpingTo = song.path
     core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }
     connection.play()

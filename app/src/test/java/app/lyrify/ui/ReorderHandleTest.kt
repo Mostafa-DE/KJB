@@ -72,6 +72,7 @@ import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -500,7 +501,7 @@ class ReorderHandleTest {
 
     @Test
     fun everyWayTheHostEditsOrPlaysFromItsCampQueueGoesToTheCampOrAsksFirstNeverToItsOwnCopy() {
-        // camp-timeline/host-edit-paths.md (u3 fix 2), a row each: the host's player plays its copy of the Camp queue (the
+        // camp-timeline/host-edit-paths.md (u3 fix 2 and 3), a row each: the host's player plays its copy of the Camp queue (the
         // song playing and one next), with Old songs in Recent at its second song.
         val activity = compose.activity
         val core = PlayerGraph.core(activity)
@@ -625,6 +626,18 @@ class ReorderHandleTest {
                 settle()
                 assertEquals(oldId, core.book.value.currentId)
                 assertEquals(2, core.book.value.current!!.index)
+            },
+            "D8 a bookmark's jump asks first, and Just for me plays its song alone from the mark" to {
+                state(null, null)
+                asks(listOf(old[1])) { jumpTo(activity, old[1], 30_000) }
+                compose.runOnUiThread { jumpTo(activity, old[1], 30_000) }
+                settle()
+                compose.runOnUiThread { connection.picked(play = true) }
+                settle()
+                val alone = core.book.value.current!!
+                assertEquals(pickedSource("").key, alone.source.key)
+                assertEquals(listOf(old[1]), alone.items.map { it.song })
+                assertEquals(30_000L, alone.positionMs)
             },
             "A2, A1 the Queue sheet's X and tap are the Camp's commands" to {
                 state(null, null)

@@ -308,6 +308,15 @@ class PlayerConnection(
         send { it.play() }
     }
 
+    /**
+     * A bookmark's jump to [song] at [positionMs] while the host's copy of its Camp queue plays: never inside the copy, it asks
+     * first as a Play ([orCamp]); just here, the song alone from the mark.
+     */
+    fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
+        PlayerExtras.of(context).jumpingTo = song.path
+        playFrom(listOf(song), 0, positionMs, picked())
+    }
+
     /** A friend's [song] from [positionMs], in their one queue ([source], [QueueBook.playAlong]): Huddle's Play on a friend's song. */
     fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {
         core.switch { it.playAlong(song, positionMs, source, core.now()) }
