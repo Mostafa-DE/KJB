@@ -331,8 +331,10 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText("Moss") and hasText(activity.getString(R.string.camp_away))).assertExists()
         // You host: your row says so.
         compose.onNodeWithText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_you)} · ${activity.getString(R.string.camp_listening)}", useUnmergedTree = true).assertExists()
-        // A member's phone: Kit hosts; a host gone quiet ("Waiting for Kit") shows away.
+        // A member's phone: Kit hosts; waiting for Kit is no Away (tl3), its own Pause or music is.
         camp(member.copy(state = state.copy(members = members), waiting = true))
+        compose.onNode(hasText("Kit") and hasText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_away)}")).assertDoesNotExist()
+        camp(member.copy(state = state.copy(members = members), hostAway = true))
         compose.onNode(hasText("Kit") and hasText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_away)}")).assertExists()
         compose.onNode(hasText("Auk") and hasText(activity.getString(R.string.camp_listening))).assertExists()
     }

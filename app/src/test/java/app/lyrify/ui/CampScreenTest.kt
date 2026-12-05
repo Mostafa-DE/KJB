@@ -177,13 +177,13 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a face says whether that member is getting the song as the host lists them, and a host gone quiet is away (cm1)`() {
+    fun `a face says whether that member is getting the song as the host lists them, and the host is away only by its own presence, never by a wait (cm1, tl3)`() {
         val members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
+        // "Waiting for <host>" (quiet for 45 s, or the Camp past its end, 14.6) is the pill's to say, not the host's face (lead, tl3).
         val faces = campFaces(member(state = state(members = members)).copy(waiting = true), me)
-        // "Waiting for <host>": no state from them for 45 s.
-        assertTrue(faces.first().away)
+        assertFalse(faces.first().away)
         assertEquals(listOf(false, true, false), faces.map { it.getting })
-        assertFalse(campFaces(member(state = state(members = members)), me).first().away)
+        assertTrue(campFaces(member(state = state(members = members)).copy(hostAway = true), me).first().away)
     }
 
     @Test

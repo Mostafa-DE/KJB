@@ -268,7 +268,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 
 /**
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
- * who they are), the [host], [away] (their own Pause or music, quiet for a while, or a host not heard from: greyed), and
+ * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
  * a member [getting] the song as the host lists them, one the host lets [controls], and one on KJB 4.3 the host
  * [canControl] (on the host's phone; cm1).
  */
@@ -276,14 +276,15 @@ data class CampFace(val name: String, val key: String, val you: Boolean, val hos
 
 /**
  * Who is in [view]'s Camp, the host first, then the members the longest present first: your friends by the name you call
- * them, others by the host's; you away at once on your own phone, and a host this phone waits for away (cm1).
+ * them, others by the host's; you away at once on your own phone, and a host by its own Pause or music only, never by a
+ * wait for it ("Waiting for <host>" is the pill's, tl3).
  */
 fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     val hosting = view.phase == CampPhase.HOSTING
     val host = if (hosting) {
         CampFace(huddle.name.orEmpty(), huddle.self.orEmpty(), you = true, host = true, away = view.away != null)
     } else {
-        CampFace(view.hostName.orEmpty(), view.hostId.orEmpty(), you = false, host = true, away = view.hostAway || view.waiting)
+        CampFace(view.hostName.orEmpty(), view.hostId.orEmpty(), you = false, host = true, away = view.hostAway)
     }
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
