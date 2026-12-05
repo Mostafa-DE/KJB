@@ -223,14 +223,15 @@ object TagEdits {
 
     /**
      * Edit album for [songs] in the album page's order: each shared field changed (an emptied one removed, a mixed one
-     * left empty kept) in every song that differs; with [numberInOrder], the tracks numbered 1, 2, 3 in that order on
-     * disc 1 (a song without a disc number keeps none).
+     * left empty kept) in every song that differs and KJB can change ([changeable]); with [numberInOrder], the tracks
+     * numbered 1, 2, 3 by each song's place in [songs] on disc 1 (a song without a disc number keeps none).
      */
     fun album(songs: List<Song>, form: TagForm, cover: CoverEdit, numberInOrder: Boolean, opus: Map<String, Int> = emptyMap()): List<SongPlan> {
         val shared = ALBUM_FIELDS.filter { form.changed(it) }.associateWith { form.value(it).trim() }
             .filterNot { (field, value) -> value.isEmpty() && field in form.mixed }
-        return plans(songs, cover, opus) { song, at ->
+        return plans(songs.filter(::changeable), cover, opus) { song, _ ->
             val fields = shared.filter { (field, value) -> field.of(song) != value }.toMutableMap()
+            val at = songs.indexOf(song)
             if (numberInOrder) {
                 if (song.track != at + 1) fields[TagField.TRACK] = (at + 1).toString()
                 if (song.disc != null && song.disc != 1) fields[TagField.DISC] = "1"
@@ -481,9 +482,6 @@ object OpusHeader {
     private const val BASE64_HEAD = 8
 }
 
-/** Whether a write or an Undo changed any song: only then does a page follow its album or artist to the new name. */
-fun BatchResult.wroteAny(): Boolean = this is BatchResult.Done && report().written > 0
-
 /** One edit in History: what it was, how many songs, and whether every one of them is undone. */
 data class HistoryRow(val id: Long, val kind: EditKind, val label: String, val at: Long, val songs: Int, val undone: Boolean)
 
@@ -612,8 +610,8 @@ object FavouriteMoves {
  * of the favourite albums and artists the edit renamed ([FavouriteMoves]). Each song whose cover it wrote gets a new
  * cover version ([CoverVersions]), as Covers & tags gives one, so KJB, the lock screen, the car and the widget show it.
  */
-suspend fun writeEdit(context: Context, plans: List<SongPlan>, kind: EditKind, label: String): BatchResult =
-    writeEdit(context, plans.mapNotNull { it.job }, plans.map { it.song to it.after }, kind, label)
+suspend fun writeEdit(context: Context, plans: List<SongPlan>, kind: EditKind, label: String, moved: (List<Pair<Song, Song>>, Library) -> Unit = { _, _ -> }): BatchResult =
+    writeEdit(context, plans.mapNotNull { it.job }, plans.map { it.song to it.after }, kind, label, moved = moved)
 
 /**
  * Writes [jobs] as one History entry, as [writeEdit] does plans; [changed] is each song as the library reads it now and
@@ -628,13 +626,17 @@ suspend fun writeEdit(
     label: String,
     progress: Progress = Progress.NONE,
     coversChanged: (Collection<String>) -> Unit = CoverVersions::bump,
+    moved: (List<Pair<Song, Song>>, Library) -> Unit = { _, _ -> },
 ): BatchResult {
     val app = context.applicationContext
     val library = (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library
-    return writeEdit(withContext(Dispatchers.IO) { TagsGraph.writer(app) }, LibraryGraph.favourites(app), library, jobs, changed, kind, label, progress, coversChanged)
+    return writeEdit(withContext(Dispatchers.IO) { TagsGraph.writer(app) }, LibraryGraph.favourites(app), library, jobs, changed, kind, label, progress, moved, coversChanged)
 }
 
-/** [writeEdit] over its parts: [library] as it read the songs before the write; [coversChanged] hears the songs whose cover was written. */
+/**
+ * [writeEdit] over its parts: [library] as it read the songs before the write; [coversChanged] hears the songs whose
+ * cover was written, and [moved] the songs written, each before and after, with [library].
+ */
 internal suspend fun writeEdit(
     writer: SafeWriter,
     favourites: FavouritesPort,
@@ -644,6 +646,7 @@ internal suspend fun writeEdit(
     kind: EditKind,
     label: String,
     progress: Progress = Progress.NONE,
+    moved: (List<Pair<Song, Song>>, Library) -> Unit = { _, _ -> },
     coversChanged: (Collection<String>) -> Unit = {},
 ): BatchResult {
     val result = writer.write(jobs, kind, label, progress)
@@ -651,7 +654,11 @@ internal suspend fun writeEdit(
         afterSongs {
             val written = result.writtenPaths()
             newCovers(coversChanged, jobs.filter { it.edit.cover != CoverEdit.Keep && it.song.path in written }.map { it.song.path })
-            if (library != null) moveHearts(favourites) { FavouriteMoves.of(changed.filter { it.first.path in written }, library, it) }
+            if (library != null) {
+                val pairs = changed.filter { it.first.path in written }
+                moved(pairs, library)
+                moveHearts(favourites) { FavouriteMoves.of(pairs, library, it) }
+            }
         }
     }
     return result
@@ -662,21 +669,30 @@ internal suspend fun writeEdit(
  * new cover version again ([CoverVersions]). Every Undo of a tag edit comes here: the message's Undo, History's and
  * Covers & tags' (which gives its songs their versions itself, [coversChanged] none).
  */
-suspend fun undoEdit(context: Context, entryId: Long, coversChanged: (Collection<String>) -> Unit = CoverVersions::bump): BatchResult {
+suspend fun undoEdit(
+    context: Context,
+    entryId: Long,
+    coversChanged: (Collection<String>) -> Unit = CoverVersions::bump,
+    moved: (List<Pair<Song, Song>>, Library) -> Unit = { _, _ -> },
+): BatchResult {
     val app = context.applicationContext
     // Read again first: an Undo right after its edit must see the names the edit wrote.
     val library = freshLibrary(app)
     val (writer, undo) = withContext(Dispatchers.IO) { TagsGraph.writer(app) to TagsGraph.undo(app) }
-    return undoEdit(writer, undo, LibraryGraph.favourites(app), library, entryId, coversChanged)
+    return undoEdit(writer, undo, LibraryGraph.favourites(app), library, entryId, moved, coversChanged)
 }
 
-/** [undoEdit] over its parts: [library] as it reads the songs the edit wrote; [coversChanged] hears the songs whose cover went back. */
+/**
+ * [undoEdit] over its parts: [library] as it reads the songs the edit wrote; [coversChanged] hears the songs whose
+ * cover went back, and [moved] the songs changed back, each before and after, with [library].
+ */
 internal suspend fun undoEdit(
     writer: SafeWriter,
     undo: UndoStore,
     favourites: FavouritesPort,
     library: Library?,
     entryId: Long,
+    moved: (List<Pair<Song, Song>>, Library) -> Unit = { _, _ -> },
     coversChanged: (Collection<String>) -> Unit = {},
 ): BatchResult {
     val result = writer.undo(entryId)
@@ -688,7 +704,11 @@ internal suspend fun undoEdit(
             // The songs by MediaStore id: the entry's paths are hints, the Undo's are where the songs are now.
             val covers = entry.songs.filter { it.coverChanged }.mapTo(HashSet()) { it.mediaStoreId }
             newCovers(coversChanged, result.songs.filter { it.song.path in written && it.song.mediaStoreId in covers }.map { it.song.path })
-            if (library != null) moveHearts(favourites) { FavouriteMoves.of(FavouriteMoves.undone(entry, written, library), library, it) }
+            if (library != null) {
+                val pairs = FavouriteMoves.undone(entry, written, library)
+                moved(pairs, library)
+                moveHearts(favourites) { FavouriteMoves.of(pairs, library, it) }
+            }
         }
     }
     return result

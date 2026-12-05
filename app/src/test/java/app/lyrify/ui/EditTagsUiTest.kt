@@ -6,14 +6,16 @@ import android.os.Looper
 import android.provider.Settings.Secure
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -35,6 +37,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -106,6 +110,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -435,6 +440,8 @@ class EditTagsUiTest {
         compose.waitForIdle()
         compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
         waitFor { compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)).fetchSemanticsNodes().isNotEmpty() }
+        // What the library reads once the songs are written: the old album is gone.
+        shelf = listOf(ember, ash).map { it.copy(album = "Harbour Glass") } + salt
 
         change()
 
@@ -506,6 +513,8 @@ class EditTagsUiTest {
         compose.waitForIdle()
         compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
         waitFor { compose.onAllNodesWithText(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)).fetchSemanticsNodes().isNotEmpty() }
+        // What the library reads once the songs are written: the old album is gone.
+        shelf = listOf(ember, ash).map { it.copy(album = "Harbour Glass") } + salt
         synchronized(TagsGraph) {
             change()
             // History while it says Saving: no question.
@@ -531,15 +540,28 @@ class EditTagsUiTest {
         repository.refresh()
         compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.album(key) == null }
 
-        preview = listOf(view)
-        compose.waitForIdle()
-        compose.runOnUiThread {
-            navNow.back()
-            preview = emptyList()
-        }
-        waitFor { true }
+        startSwipe()
+        endSwipe(commit = true)
 
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** Round 6 harness probe: a back swipe sent through the activity's dispatcher reaches the shell's own Back. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a back swipe from History draws the editor under it while the finger is down, and letting go shows it`() {
+        val key = albumKey(lantern)!!
+        val view = FullScreen.EditAlbum(key)
+        open(emptyList(), library = listOf(lantern, tide, porch), view = view, page = Page.Album(key))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+        waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        waitFor { compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.edit_close)).fetchSemanticsNodes().isEmpty() }
+
+        startSwipe()
+        assertEquals(Page.TagHistory, navNow.state.pages.lastOrNull())
+        assertTrue(compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.edit_close)).fetchSemanticsNodes().isNotEmpty())
+        endSwipe(commit = true)
+
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
     }
 
     /** Council u7 r4 (Opus P2-1, the Edit tags twin): the same with the songs gone. */
@@ -553,13 +575,8 @@ class EditTagsUiTest {
         repository.refresh()
         compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.resolver?.find(lantern.ref) == null }
 
-        preview = listOf(view)
-        compose.waitForIdle()
-        compose.runOnUiThread {
-            navNow.back()
-            preview = emptyList()
-        }
-        waitFor { true }
+        startSwipe()
+        endSwipe(commit = true)
 
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
@@ -645,7 +662,7 @@ class EditTagsUiTest {
         // The end is state each editor reads, closing with the Navigator it has then: never one a callback captured.
         val screen = File("src/main/java/app/lyrify/ui/EditTagsScreen.kt").readText()
         assertEquals(0, Regex("""run\.nav\.close\(""").findAll(screen).count())
-        assertEquals(2, Regex("""LaunchedEffect\(run\.done\) \{""").findAll(screen).count())
+        assertEquals(2, Regex("""LaunchedEffect\(run\.done, top\) \{""").findAll(screen).count())
     }
 
     /** Council u7 r2 (Grok P3): a turn while a write's message showed parked it for good, on a ToastState no screen had. */
@@ -706,6 +723,406 @@ class EditTagsUiTest {
 
         val question = compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callaway")
         waitFor { compose.onAllNodesWithText(question).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    // Round 6: the editor's life, rows of u7-editor-design.md (Revisions 2 and 3)
+
+    /** B3, G4: a back swipe's preview of an editor is its frame, with no fields until the swipe is let go. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B3 a back swipe from History draws the editor's frame only, and its fields once let go`() {
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!))
+        toHistory()
+
+        startSwipe()
+        assertTrue(shown(compose.activity.getString(R.string.edit_close)))
+        assertEquals(0, fields())
+        endSwipe(commit = true)
+
+        waitForFields()
+    }
+
+    /** B5, Claude r5 P2-1: once a back swipe brought the editor back, the shell's Back closed it without asking. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B5 after a back swipe from History brings the editor back, Back with something typed asks first`() {
+        val view = FullScreen.EditTags(listOf(lantern.ref))
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!))
+        toHistory()
+        startSwipe()
+        endSwipe(commit = true)
+        waitForFields()
+
+        field(TITLE).performTextReplacement("Paper Lantern (Live)")
+        compose.waitForIdle()
+        back()
+        waitFor { true }
+
+        assertTrue(shows(compose.activity.getString(R.string.edit_leave_title)))
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
+    }
+
+    /** B4: a back swipe from History given up left the editor's Back on top while it went, so the next Back did nothing. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B4 Back right after a back swipe from History is given up is History's own`() {
+        val view = FullScreen.EditTags(listOf(lantern.ref))
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!))
+        toHistory()
+        startSwipe()
+
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        shadowOf(Looper.getMainLooper()).idle()
+        back()
+        compose.mainClock.autoAdvance = true
+        waitFor { true }
+
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
+    }
+
+    /** B7, Grok r5 P3: Back while the editor left for History during a save did nothing. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B7 Back while the editor leaves for History during a save is History's`() {
+        val lamp = written("Lamp Oil", 81)
+        val key = albumKey(lamp)!!
+        open(listOf(lamp), library = listOf(lamp, porch), page = Page.Album(key))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+            framesUntil { navNow.state.pages.lastOrNull() == Page.TagHistory }
+            frame()
+            back()
+            compose.mainClock.autoAdvance = true
+        }
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+        waitFor { true }
+
+        assertEquals(Page.Album(key), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** B8, Grok r5 P3: Back while a left editor went asked "Leave without saving?" again, over the page. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B8 Back while a left editor leaves is the page's, and never asks again`() {
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!))
+        field(TITLE).performTextReplacement("Paper Lantern (Live)")
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_close)).performClick()
+        waitFor { shows(compose.activity.getString(R.string.edit_leave_title)) }
+
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_leave)).performClick()
+        framesUntil { navNow.state.views.isEmpty() }
+        frame()
+        back()
+        compose.mainClock.autoAdvance = true
+        waitFor { true }
+
+        assertFalse(shows(compose.activity.getString(R.string.edit_leave_title)))
+        assertEquals(emptyList<Page>(), navNow.state.pages)
+    }
+
+    /** B12, D9: an editor restored before the library is read drew nothing, with no Close. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B12 an editor shown before the library is read draws its frame, and Back closes it`() {
+        reads = CountDownLatch(1)
+        try {
+            open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(albumKey(lantern)!!), fields = false)
+            waitFor { shown(compose.activity.getString(R.string.edit_close)) }
+
+            back()
+            waitFor { navNow.state.views.isEmpty() }
+        } finally {
+            reads.countDown()
+        }
+    }
+
+    /** B14: a back swipe on the editor when its own write ended finished on the editor and asked Leave over the page. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `B14 a back swipe on the editor when its write ends asks nothing`() {
+        val lamp = written("Lamp Oil", 82)
+        open(listOf(lamp), library = listOf(lamp, porch), page = Page.Album(albumKey(lamp)!!))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            startSwipe()
+            compose.mainClock.autoAdvance = false
+        }
+        // The write ends on the writer's thread: waited for in real time, the screen's clock still.
+        val until = System.currentTimeMillis() + 10_000
+        while (toastsNow.current == null && System.currentTimeMillis() < until) {
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        framesUntil { navNow.state.views.isEmpty() }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        // While the editor is still leaving.
+        repeat(3) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+        }
+        val asked = shows(compose.activity.getString(R.string.edit_leave_title))
+        compose.mainClock.autoAdvance = true
+        waitFor { true }
+
+        assertFalse(asked)
+        assertEquals(Page.Album(albumKey(lamp)!!), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** E4: a notification's page opened over an edited editor kept it under the page, to come back fresh. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `E4 a page a notification opens over an editor ends it, and Back goes to the page under the editor`() {
+        val key = albumKey(lantern)!!
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(key))
+        field(TITLE).performTextReplacement("Paper Lantern (Live)")
+
+        compose.runOnUiThread { navNow.open(Page.Bookmarks) }
+        waitFor { true }
+        compose.runOnUiThread { navNow.back() }
+        waitFor { true }
+
+        assertEquals(Page.Album(key), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** E11, critique 2 (2.1): the player's link over an editor kept the editor under the new page. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `E11 a link in the player over an editor ends the editor, and Back goes to the page under it`() {
+        val key = albumKey(lantern)!!
+        open(listOf(lantern), library = listOf(lantern, porch), page = Page.Album(key))
+        field(TITLE).performTextReplacement("Paper Lantern (Live)")
+
+        compose.runOnUiThread {
+            navNow.show(FullScreen.Player)
+            navNow.open(Page.Artist("Kit Calloway"))
+        }
+        waitFor { true }
+        compose.runOnUiThread { navNow.back() }
+        waitFor { true }
+
+        assertEquals(Page.Album(key), navNow.state.pages.lastOrNull())
+        assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** E13, critique 2 (2.6): a write's end closed the editor and the player over it with it. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `E13 an editor whose write ends under the player waits until the player closes`() {
+        val lamp = written("Lamp Oil", 83)
+        val view = FullScreen.EditTags(listOf(lamp.ref))
+        open(listOf(lamp), library = listOf(lamp, porch), page = Page.Album(albumKey(lamp)!!))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        synchronized(TagsGraph) {
+            change()
+            compose.runOnUiThread { navNow.show(FullScreen.Player) }
+            waitFor { true }
+        }
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+
+        assertEquals(listOf(view, FullScreen.Player), navNow.state.views)
+        compose.runOnUiThread { navNow.close(FullScreen.Player) }
+        waitFor { navNow.state.views.isEmpty() }
+    }
+
+    /** N1, Claude r5 P2-2: a retry after a partly saved rename numbered the songs left from 1. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `N1 a retry after a partly saved rename numbers the songs left by their places as first shown`() {
+        val songs = listOf("Ash Line" to 84L, "Coal Path" to 85L, "Dune Weir" to 86L, "Elm Shade" to 87L).map { (title, id) -> written(title, id, album = "Harbour Glas") }
+        val key = albumKey(songs.first())!!
+        open(emptyList(), library = songs, view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        val order = (repository.state.value as LibraryState.Ready).library.album(key)!!.songs
+        rig.busy.inUse += order[1].path
+        rig.busy.inUse += order[3].path
+        field(0).performTextReplacement("Harbour Glass")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_track_order)).performScrollTo().performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 4, 4)) }
+        change()
+        waitFor { shows(compose.activity.getString(R.string.edit_left_title)) }
+        shelf = order.mapIndexed { at, song -> if (at % 2 == 0) song.copy(album = "Harbour Glass", track = at + 1) else song }
+        repository.refresh()
+        waitFor { (repository.state.value as LibraryState.Ready).library.album(key)?.songs?.size == 2 }
+
+        rig.busy.inUse.clear()
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)) }
+        change()
+        waitForToast(compose.activity.getString(R.string.edit_album_saved))
+
+        val retry = rig.undo.memory().entries.maxBy { it.id }
+        assertEquals(mapOf(order[1].path to listOf("2"), order[3].path to listOf("4")), retry.songs.associate { edit -> edit.path to edit.fields.single { it.key == TagField.TRACK.key }.new })
+    }
+
+    /** N5: a song added to the album while its editor was open joined the edit. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `N5 a song added to the album while its editor is open is left out of that edit`() {
+        val ember = written("Ember Road", 88, album = "Harbour Glas")
+        val ash = written("Ash Line", 89, album = "Harbour Glas")
+        val key = albumKey(ember)!!
+        open(emptyList(), library = listOf(ember, ash), view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        shelf = listOf(ember, ash, written("Coal Path", 90, album = "Harbour Glas"))
+        repository.refresh()
+        waitFor { (repository.state.value as LibraryState.Ready).library.album(key)?.songs?.size == 3 }
+
+        field(0).performTextReplacement("Harbour Glass")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)) }
+    }
+
+    /** N7, Grok r6 P2: after a partly saved rename, another name typed left out the songs the first save had moved. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `N7 after a partly saved rename, another name typed still renames the songs the first save moved`() {
+        val songs = listOf("Ash Line" to 96L, "Coal Path" to 97L, "Dune Weir" to 98L).map { (title, id) -> written(title, id, album = "Harbour Glas") }
+        val key = albumKey(songs.first())!!
+        open(emptyList(), library = songs, view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        rig.busy.inUse += songs[1].path
+        field(0).performTextReplacement("Harbour Glass")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 3, 3)) }
+        change()
+        waitFor { shows(compose.activity.getString(R.string.edit_left_title)) }
+        shelf = songs.mapIndexed { at, song -> if (at == 1) song else song.copy(album = "Harbour Glass") }
+        repository.refresh()
+        waitFor { (repository.state.value as LibraryState.Ready).library.album(key)?.songs?.size == 1 }
+
+        rig.busy.inUse.clear()
+        field(0).performTextReplacement("Harbour Glass (Live)")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 3, 3)) }
+    }
+
+    /** Q1, Claude r5 P3-2: Back while the other songs were looked up asked Leave, then Also change on top of it. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `Q1 Back while the other songs are looked up asks Leave only, and the lookup asks nothing after it`() {
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth), page = Page.Album(albumKey(lantern)!!))
+        field(ARTIST).performTextReplacement("Kit Callaway")
+        compose.waitForIdle()
+        // The lookup's busy check waits for the app's lyrics pipeline meanwhile.
+        synchronized(Lyrify) {
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+            compose.waitForIdle()
+            back()
+            waitFor { shows(compose.activity.getString(R.string.edit_leave_title)) }
+        }
+        // Long enough for the lookup to end.
+        repeat(20) {
+            Thread.sleep(100)
+            waitFor { true }
+        }
+
+        assertFalse(shows(compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callaway")))
+        assertTrue(shows(compose.activity.getString(R.string.edit_leave_title)))
+    }
+
+    /** Q8, critique 2 (2.2): a lookup cut short by Leave still asked, with the plans from before the retyping. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `Q8 after Leave is cancelled and the name retyped, only the second lookup asks, with the new name`() {
+        open(listOf(lantern), library = listOf(lantern, porch, reed, moth), page = Page.Album(albumKey(lantern)!!))
+        field(ARTIST).performTextReplacement("Kit Callaway")
+        compose.waitForIdle()
+        synchronized(Lyrify) {
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+            compose.waitForIdle()
+            back()
+            waitFor { shows(compose.activity.getString(R.string.edit_leave_title)) }
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_cancel)).performClick()
+            waitFor { !shows(compose.activity.getString(R.string.edit_leave_title)) }
+            field(ARTIST).performTextReplacement("Kit Callowey")
+            compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+            compose.waitForIdle()
+        }
+
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callowey")) }
+        assertFalse(shows(compose.activity.resources.getQuantityString(R.plurals.edit_others_title, 2, 2, "Kit Calloway", "Kit Callaway")))
+    }
+
+    /** F5, Grok r5 P2: Undo of an album rename left its page on the new name, which no longer had songs. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `F5 the Saved message's Undo of an album rename takes the page back to the old name`() {
+        val ember = written("Ember Road", 91, album = "Harbour Glas")
+        val ash = written("Ash Line", 92, album = "Harbour Glas")
+        historyFromRig()
+        val key = albumKey(ember)!!
+        open(emptyList(), library = listOf(ember, ash), view = FullScreen.EditAlbum(key), page = Page.Album(key))
+        field(0).performTextReplacement("Harbour Glass")
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_save)).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, 2, 2)) }
+        change()
+        waitForToast(compose.activity.getString(R.string.edit_album_saved))
+        val renamed = listOf(ember, ash).map { it.copy(album = "Harbour Glass") }
+        shelf = renamed
+        repository.refresh()
+        waitFor { navNow.state.pages.lastOrNull() == Page.Album(albumKey(renamed.first())!!) }
+
+        compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+        shelf = listOf(ember, ash)
+        repository.refresh()
+
+        waitFor { navNow.state.pages.lastOrNull() == Page.Album(key) }
+    }
+
+    /** F7, Grok r5 P2: Undo of an artist rename left the artist's page on the new name. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `F7 the message's Undo of an artist rename takes the page back to the old name`() {
+        val lamp = written("Lamp Oil", 93)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp), page = Page.Artist("Kit Calloway"))
+        renameArtist(lamp, "Kit Callaway", songs = 1)
+        waitForToast(compose.activity.getString(R.string.edit_renamed))
+        shelf = listOf(lamp.copy(artist = "Kit Callaway"))
+        repository.refresh()
+        waitFor { navNow.state.pages.lastOrNull() == Page.Artist("Kit Callaway") }
+
+        compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+        shelf = listOf(lamp)
+        repository.refresh()
+
+        waitFor { navNow.state.pages.lastOrNull() == Page.Artist("Kit Calloway") }
+    }
+
+    /** F13: an artist rename that left a song as it was took the page to the new name, though the old one still had it. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `F13 an artist rename that leaves a song as it was keeps the page on the old name`() {
+        val lamp = written("Lamp Oil", 94)
+        val ash = written("Ash Line", 95)
+        rig.busy.inUse += ash.path
+        open(listOf(lamp), library = listOf(lamp, ash), page = Page.Artist("Kit Calloway"))
+        renameArtist(lamp, "Kit Callaway", songs = 2)
+        waitFor { rig.undo.memory().entries.size == 1 }
+        shelf = listOf(lamp.copy(artist = "Kit Callaway"), ash)
+        repository.refresh()
+        waitFor { (repository.state.value as LibraryState.Ready).library.artist("Kit Callaway") != null }
+        repeat(3) { waitFor { true } }
+
+        assertEquals(Page.Artist("Kit Calloway"), navNow.state.pages.lastOrNull())
+    }
+
+    /** Opens History from the editor on screen. */
+    private fun toHistory() {
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+        waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory && fields() == 0 }
+    }
+
+    /** Renames artist Kit Calloway to [to] from the artist page under the editor of [over], [songs] songs asked about. */
+    private fun renameArtist(over: Song, to: String, songs: Int) {
+        compose.runOnUiThread {
+            navNow.close(FullScreen.EditTags(listOf(over.ref)))
+            openRename("Kit Calloway")
+        }
+        waitForFields()
+        field(0).performTextReplacement(to)
+        compose.onNodeWithText(compose.activity.getString(R.string.edit_next)).performClick()
+        val rename = compose.activity.resources.getQuantityString(R.plurals.edit_rename_songs, songs, songs)
+        waitFor { shows(rename) }
+        compose.onNodeWithText(rename).performClick()
+        waitFor { shows(compose.activity.resources.getQuantityString(R.plurals.edit_confirm_title, songs, songs)) }
+        change()
     }
 
     // Owner-approved words (2026-12-04)
@@ -844,6 +1261,53 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.edit_undone))
     }
 
+    /** H1: History opened from a clean editor, its Undo tapped, the phone turned while it runs. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `H1 History's Undo over a parked editor says how it went after a turn, and Back comes back to the editor`() {
+        val lamp = written("Lamp Oil", 100)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, porch))
+        val undo = undoInHistory()
+        compose.runOnUiThread { navNow.back() }
+        waitFor { navNow.state.pages.isEmpty() }
+        val view = FullScreen.EditTags(listOf(lamp.ref))
+        compose.runOnUiThread { navNow.show(view) }
+        waitForFields()
+        toHistory()
+        waitFor { compose.onAllNodes(hasContentDescription(undo) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+
+        synchronized(TagsGraph) {
+            compose.onNodeWithContentDescription(undo).performClick()
+            compose.waitForIdle()
+            turn()
+        }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+        compose.runOnUiThread { navNow.back() }
+        waitForFields()
+
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
+    }
+
+    /** H4: the Saved message's Undo tapped, the phone turned while it runs. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `H4 the Saved message's Undo says how it went on the new screen when the phone turns while it runs`() {
+        val lamp = written("Lamp Oil", 101)
+        historyFromRig()
+        open(listOf(lamp), library = listOf(lamp, porch))
+        field(TITLE).performTextReplacement("Lamp Oil (Live)")
+        save()
+        change()
+        waitForToast(compose.activity.getString(R.string.edit_saved))
+
+        synchronized(TagsGraph) {
+            compose.runOnUiThread { toastsNow.current!!.dismiss(acted = true) }
+            waitFor { true }
+            turn()
+        }
+
+        waitForToast(compose.activity.getString(R.string.edit_undone))
+    }
+
     /** Council u7 r3 (both): an Undo that failed unexpectedly said nothing at all. */
     @Test(timeout = TIMEOUT_MS)
     fun `History's Undo that fails unexpectedly says it couldn't undo`() {
@@ -909,8 +1373,10 @@ class EditTagsUiTest {
         waitForToast(compose.activity.getString(R.string.edit_undone))
 
         compose.onNodeWithContentDescription(second).assertIsNotEnabled()
+        // The second Undo's own message: it has ended. One left running would keep the Undo count of every later test.
+        compose.runOnUiThread { toastsNow.current!!.dismiss() }
         gates[1].complete(Unit)
-        waitFor { true }
+        waitForToast(compose.activity.getString(R.string.edit_undone))
     }
 
     /** Saves "Lamp Oil (Live)" in the open editor and opens History: the Undo button's name for that edit. */
@@ -922,7 +1388,8 @@ class EditTagsUiTest {
         waitFor { navNow.state.views.isEmpty() }
         compose.runOnUiThread { navNow.open(Page.TagHistory) }
         val undo = compose.activity.getString(R.string.edit_undo_named, compose.activity.getString(R.string.edit_label_song, "Lamp Oil (Live)"))
-        waitFor { compose.onAllNodesWithContentDescription(undo).fetchSemanticsNodes().isNotEmpty() }
+        // On, not only there: a tap on it while off does nothing.
+        waitFor { compose.onAllNodes(hasContentDescription(undo) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         return undo
     }
 
@@ -942,7 +1409,7 @@ class EditTagsUiTest {
 
         val written = runBlocking { writeEdit(rig.writer, hearts, library, plans.mapNotNull { it.job }, plans.map { it.song to it.after }, EditKind.SONG, "Lamp Oil", coversChanged = versions) }
         val entry = checkNotNull((written as BatchResult.Done).entryId)
-        val undone = runBlocking { undoEdit(rig.writer, rig.undo, hearts, library, entry, versions) }
+        val undone = runBlocking { undoEdit(rig.writer, rig.undo, hearts, library, entry, coversChanged = versions) }
 
         assertEquals(1, (undone as BatchResult.Done).report().written)
     }
@@ -984,10 +1451,10 @@ class EditTagsUiTest {
         assertTrue(Regex("""produceState<List<HistoryRow>\?>\(null, finished\) \{\s+val from = finished\s+value = withContext\(Dispatchers\.IO\) \{[^\n]*\}\s+readFrom = from""").containsMatchIn(page))
         assertTrue(page.contains("enabled = access && undoing == 0 && readFrom >= undoneAt"))
         // Set before the Undo, and cleared however it ends.
-        assertTrue(Regex("""undoing\+\+\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoOrNull\(app, row\.id\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(page))
+        assertTrue(Regex("""undoing\+\+\s+val app = context\.applicationContext\s+edits\.launch \{\s+val result = try \{\s+undoOrNull\(app, row\.id, row\.kind\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(page))
         assertTrue(Regex("""writeEdit\(app, plans, kind, label\)""").containsMatchIn(write))
         // The message's Undo, too.
-        assertTrue(Regex("""undoing\+\+\s+val undone = try \{\s+undoOrNull\(app, entry\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(write))
+        assertTrue(Regex("""undoing\+\+\s+val undone = try \{\s+undoOrNull\(app, entry, kind\)\s+\} finally \{\s+undoneAt = \+\+finished\s+undoing--""").containsMatchIn(write))
     }
 
     // The keyboard's action
@@ -1085,6 +1552,9 @@ class EditTagsUiTest {
 
     // The library a test reads, and changes under an open editor.
     private var shelf = emptyList<Song>()
+
+    // Each read of the songs waits for this: a test holds it to keep the library Loading.
+    private var reads = CountDownLatch(0)
     private lateinit var repository: LibraryRepository
 
     // What the test draws, as the app's shell would; drawn again by a new activity on a real turn of the phone.
@@ -1092,17 +1562,19 @@ class EditTagsUiTest {
 
     // The navigator and messages on screen now: made again on a turn of the phone, as the app's are.
     private lateinit var navNow: Navigator
-    private var preview by mutableStateOf(emptyList<FullScreen>())
     private lateinit var toastsNow: ToastState
 
     /**
      * Edit tags for [edited] (or [view]), over [library], with notification access on and the window edge to edge as
      * KJB's is; the view drawn from the navigator, as the app draws it.
      */
-    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null, view: FullScreen = FullScreen.EditTags(edited.map { it.ref }), page: Page? = null) {
+    private fun open(edited: List<Song>, library: List<Song>, restoration: StateRestorationTester? = null, view: FullScreen = FullScreen.EditTags(edited.map { it.ref }), page: Page? = null, fields: Boolean = true) {
         shelf = library
         val source = object : LibrarySource {
-            override fun read() = SongsRead.Songs(shelf)
+            override fun read(): SongsRead {
+                reads.await()
+                return SongsRead.Songs(shelf)
+            }
             override fun stamp(): String? = shelf.hashCode().toString()
             override val changes = emptyFlow<Unit>()
         }
@@ -1117,9 +1589,16 @@ class EditTagsUiTest {
             navNow = nav
             toastsNow = toasts
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts) {
-                // A back swipe's preview draws the views it goes back to before Back is taken, as the shell's layers do.
-                (nav.state.views + preview.filterNot { it in nav.state.views }).forEach { shown ->
-                    key(shown) {
+                // The shell's own Back and view layers: a back swipe from a page draws the views it goes back to.
+                val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+                val swipe = remember { BackSwipe() }
+                PagesBack(nav, pages, swipe, reduced = false)
+                val top = nav.state.pages.lastOrNull().takeIf { nav.state.views.isEmpty() }
+                if (top == Page.TagHistory) TagHistoryPage()
+                if (top is Page.Artist) rememberLibraryUi()?.library?.let { ArtistEditHost(it, top.name) }
+                SharedTransitionLayout {
+                    ViewsBack(nav, swipe, reduced = false)
+                    ViewLayers(nav.state.views, (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen = false, swipe, reduced = false, remember { Kept(0f) }) { shown ->
                         when (shown) {
                             is FullScreen.EditTags -> EditTagsView(shown)
                             is FullScreen.EditAlbum -> EditAlbumView(shown)
@@ -1127,9 +1606,6 @@ class EditTagsUiTest {
                         }
                     }
                 }
-                val top = nav.state.pages.lastOrNull().takeIf { nav.state.views.isEmpty() }
-                if (top == Page.TagHistory) TagHistoryPage()
-                if (top is Page.Artist) rememberLibraryUi()?.library?.let { ArtistEditHost(it, top.name) }
                 // A slot of the test's own, newer than the editor's: a message stays on screen until a test reads it,
                 // never timed out while the test clock runs ahead.
                 DisposableEffect(toasts, nav.state.views) {
@@ -1140,8 +1616,53 @@ class EditTagsUiTest {
             }
         }
         if (restoration != null) restoration.setContent(content) else compose.setContent(content)
-        waitForFields()
+        if (fields) waitForFields()
     }
+
+    /** A back swipe from the left edge as the platform sends one, through the activity's dispatcher: started, then moved halfway. */
+    private fun startSwipe() {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        waitFor { true }
+    }
+
+    /** The swipe [startSwipe] began, let go of ([commit]) or given up. */
+    private fun endSwipe(commit: Boolean) {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            if (commit) back.onBackPressed() else back.dispatchOnBackCancelled()
+        }
+        waitFor { true }
+    }
+
+    /** The phone's Back, as a key or three-button press: through the activity's dispatcher, the clock left as it is. */
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** With the clock paused: a frame at a time until [done], for at most [frames]. */
+    private fun framesUntil(frames: Int = 30, done: () -> Boolean) {
+        repeat(frames) {
+            if (done()) return
+            frame()
+        }
+        assertTrue("not within $frames frames", done())
+    }
+
+    /** With the clock paused: one frame, drawing the state as it is now. */
+    private fun frame() {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.mainClock.advanceTimeByFrame()
+    }
+
+    private fun shows(text: String): Boolean = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    private fun shown(description: String): Boolean = compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
 
     /** A real turn of the phone: the activity is made again and draws [content] from what the old one saved. */
     private fun turn() {

@@ -376,11 +376,13 @@ data class NavState(
      * Opens [page] on its tab ([homeOf], by the bar's items now, [docked]), closing the views; the page on top already is
      * not opened twice. Opened from a view (the player), from a song's [sheet] or with [keepOrigin] (the headers' Huddle), it
      * keeps where it came from ([Origin]), and Back from it goes there; the page already on top takes that new origin, so
-     * Back still goes back to the player, the sheet or the page.
+     * Back still goes back to the player, the sheet or the page. An editor and the views over it end there, never kept
+     * under the page, unless the editor's own History [parksEditor] (nothing typed, nothing saving).
      */
-    fun open(page: Page, sheet: SheetReturn? = null, docked: List<DockTab> = DOCK_TABS, keepOrigin: Boolean = false): NavState {
+    fun open(page: Page, sheet: SheetReturn? = null, docked: List<DockTab> = DOCK_TABS, keepOrigin: Boolean = false, parksEditor: Boolean = false): NavState {
         val home = homeOf(page, tab, views.isNotEmpty(), docked)
-        val origin = Origin(tab, history, views, sheet).takeIf { views.isNotEmpty() || sheet != null || keepOrigin }
+        val kept = if (parksEditor) views else views.takeWhile { it !is FullScreen.EditTags && it !is FullScreen.EditAlbum }
+        val origin = Origin(tab, history, kept, sheet).takeIf { views.isNotEmpty() || sheet != null || keepOrigin }
         val moved = visit(home).copy(views = emptyList(), reopen = null)
         val stack = moved.stacks[home].orEmpty()
         val top = stack.lastOrNull()
@@ -656,8 +658,8 @@ class Navigator(initial: NavState) {
     var opened: PageOpened by mutableStateOf(PageOpened(null, 0))
         private set
 
-    fun open(page: Page, sheet: SheetReturn? = null, keepOrigin: Boolean = false) {
-        state = state.open(page, sheet, docked, keepOrigin)
+    fun open(page: Page, sheet: SheetReturn? = null, keepOrigin: Boolean = false, parksEditor: Boolean = false) {
+        state = state.open(page, sheet, docked, keepOrigin, parksEditor)
         opened = PageOpened(page, opened.count + 1)
     }
 
