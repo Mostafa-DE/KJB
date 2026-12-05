@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -349,8 +350,9 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
  * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
- * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Inside a [SheetFlow]
- * it is only that flow's current step, in the flow's own window.
+ * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Content that is a
+ * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
+ * flow's own window.
  */
 @Composable
 fun LyrifySheet(
@@ -360,12 +362,13 @@ fun LyrifySheet(
     padding: Dp = 20.dp,
     scroll: ScrollState = rememberScrollState(),
     dismissible: Boolean = true,
+    list: LazyListState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (LocalSheetFlow.current) {
-        Column { SheetBody(footer, spacing, padding, scroll, content) }
+        Column { SheetBody(footer, spacing, padding, scroll, list, content) }
     } else {
-        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, content) }
     }
 }
 
@@ -456,12 +459,12 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
  * once the content is scrolled to its top ([dragDownCloses]), not only from the strip above (phone test 2026-11-11).
  */
 @Composable
-private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
-    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { scroll.value == 0 }) {
+    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
         Column(
-            Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
+            Modifier.weight(1f, fill = false).then(if (list == null) Modifier.verticalScroll(scroll) else Modifier).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
         ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))

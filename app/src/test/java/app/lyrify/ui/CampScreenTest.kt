@@ -666,8 +666,8 @@ class CampScreenTest {
         val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
         // Seeks go through campSeek from the Camp's place.
         assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)"))
-        // The Camp queue is the host's own player's only while it leads (not while the host is paused just for itself).
-        assertTrue(sheets.contains("val own = campTap(view, huddle.self) == CampTap.PLAYER && shown != null"))
+        // The Camp queue is the host's Camp queue while it hosts on its Timeline, paused just for itself too (tl3).
+        assertTrue(sheets.contains("val queue = hostQueue(view).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }"))
         // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))

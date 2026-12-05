@@ -1173,11 +1173,12 @@ internal class Reorder {
         offset = left
     }
 
-    /** The held row let go: it eases into its place and lands, unless another row was taken meanwhile, which it then leaves held. */
-    suspend fun drop(queue: Queue, connection: PlayerConnection) {
+    /**
+     * The held row let go in the queue as it is [now]: it eases into its place and lands ([move], from and to), unless
+     * another row was taken meanwhile, which it then leaves held.
+     */
+    suspend fun drop(now: Queue, move: (Int, Int) -> Unit) {
         val uid = held ?: return
-        // The queue as it is now, not as the list last drew it: a row taken out a moment ago is gone from it.
-        val now = connection.book.value.queue(queue.id) ?: queue
         val from = now.items.indexOfFirst { it.uid == uid }
         val here = now.items.mapTo(HashSet()) { it.uid }
         val shown = order.orEmpty().filter { it.uid in here }
@@ -1186,7 +1187,7 @@ internal class Reorder {
         // A song the queue has come to meanwhile (the Camp's song playing) stays where it is, and none goes above it.
         if (from in within) {
             order = shown
-            connection.move(now.id, from, (if (from > under) under + 1 else under).coerceIn(within))
+            move(from, (if (from > under) under + 1 else under).coerceIn(within))
         } else {
             order = null
         }
@@ -1378,10 +1379,23 @@ private fun QueueSongRow(
 /**
  * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
  * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
- * (read as the queue is at each move), [row] px a place; let go, [connection] moves it in the queue.
+ * (read as the queue is at each move), [row] px a place; let go, it is moved ([move], from and to) in the queue as it is
+ * then ([now]), [connection]'s by default.
  */
 @Composable
-internal fun QueueHandle(queue: Queue, uid: Long, title: String, reorder: Reorder, connection: PlayerConnection, tint: Color, places: (Queue) -> IntRange, row: () -> Float) {
+internal fun QueueHandle(
+    queue: Queue,
+    uid: Long,
+    title: String,
+    reorder: Reorder,
+    connection: PlayerConnection,
+    tint: Color,
+    places: (Queue) -> IntRange,
+    // The queue as it is now, not as the list last drew it: a row taken out a moment ago is gone from it.
+    now: (Queue) -> Queue = { connection.book.value.queue(it.id) ?: it },
+    move: (Queue, Int, Int) -> Unit = { queue, from, to -> connection.move(queue.id, from, to) },
+    row: () -> Float,
+) {
     val resources = LocalResources.current
     val latest by rememberUpdatedState(queue)
     val scope = rememberCoroutineScope()
@@ -1402,7 +1416,7 @@ internal fun QueueHandle(queue: Queue, uid: Long, title: String, reorder: Reorde
                 val drop = {
                     if (lifted) {
                         lifted = false
-                        scope.launch { reorder.drop(latest, connection) }
+                        scope.launch { now(latest).let { queue -> reorder.drop(queue) { from, to -> move(queue, from, to) } } }
                     }
                 }
                 detectDragGestures(
