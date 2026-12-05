@@ -1,6 +1,9 @@
 package app.lyrify.dupes
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -12,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import java.io.File
 import java.nio.ByteBuffer
@@ -87,17 +91,26 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `a full hash whose coroutine is cancelled, as a timeout cancels it, stops reading the audio (tl2b council 4 Grok P3, Opus P3-B)`() = runTest {
-        val file = audio("a.mp3", TagFixtures.mp3(audio = TagFixtures.mp3Audio(frames = 400)))
+    fun `a full hash stops at the next 64 KB read once its coroutine is cancelled, not at the end of the audio (tl2b council 4 Grok P3, Opus P3-B, council 5 Grok P3)`() = runTest {
+        val file = audio("a.mp3", TagFixtures.mp3(audio = TagFixtures.mp3Audio(frames = 2_000)))
+        val path = File(file.path).toPath()
+        var reads = 0
+        PayloadHash.of(path) { reads++ }
+        assertTrue("a whole hash reads in many steps: $reads", reads > 10)
+        // Cancelled inside the audio, three 64 KB reads before its end, as a timeout cancels the hasher: the last two are not made.
+        val job = Job()
+        var checks = 0
+        val stopped = runCatching { PayloadHash.of(path) { if (checks++ == reads - 3) job.cancel(); job.ensureActive() } }.exceptionOrNull()
+        assertTrue("$stopped", stopped is CancellationException)
+        assertEquals(reads - 2, checks)
+        // ContentHasher.full gives that check its own coroutine: cancelled, it returns no hash.
         var full: String? = null
         val hashing = launch {
             cancel()
             full = hasher.full(file)
         }
         hashing.join()
-        assertTrue(hashing.isCancelled)
         assertNull(full)
-        assertEquals(emptyList<String>(), opened)
     }
 
     @Test
