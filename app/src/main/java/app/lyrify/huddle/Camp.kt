@@ -923,7 +923,8 @@ sealed interface CampSaid {
  * [keep] (null till it answers, once per join, fx14). The host knows each friend its invite went to ([invitedFriends]: by
  * name, or its open Camp's), for Invite a friend (cj1). The Camp's songs this phone looked for among its own, found or not,
  * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7). While a member's own control shows
- * ahead of the host's answer, the host's last [real] state ([timeline]).
+ * ahead of the host's answer, the host's last [real] state ([timeline]). A Timeline host's Camp [queue]: every song to come
+ * from the one its Timeline names on, each with the file it queued or a copy known (tl3); empty for a member.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -947,6 +948,7 @@ data class CampView(
     val invitedFriends: Set<String> = emptySet(),
     val lookedUp: Set<String> = emptySet(),
     val real: Message.CampState? = null,
+    val queue: List<Pair<Timeline.Entry, SongRef?>> = emptyList(),
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1270,6 +1272,7 @@ class Camp(
         set(value) {
             field = value
             lines.value = value
+            _view.update { v -> v.copy(queue = value?.let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) } }.orEmpty()) }
         }
     private val lines = MutableStateFlow<Timeline?>(null)
     private val refs = HashMap<Long, SongRef>()
@@ -1607,11 +1610,11 @@ class Camp(
             startedAt = serverNow
             lastSent = nowMs()
             refs += now.queue.mapIndexed { at, (_, ref) -> at + 1L to ref }
-            this.line = line
             // The files it queued are the Camp's songs here, the matcher only for songs with none (5.5).
             val copies = songs.mapNotNull { entry -> entry.hash?.let { it to now.queue[(entry.id - 1).toInt()].second } }.toMap() + listOfNotNull(now.queue.getOrNull(now.at)?.let { now.hash to it.second })
             // A podcast or a book playing (5.1): the Camp from the music after it, this phone on its own till it rejoins.
             _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, line.at(serverNow, base).wire(null), invites = it.invites, weak = clock.weak, invitedFriends = invited + opened, copies = copies, lookedUp = copies.keys, away = StepOut.OWN.takeIf { now.away }) }
+            this.line = line
             goLive()
         }
         if (!now.playing && !now.away) player?.control(CampAction.PLAY, null)
@@ -1998,6 +2001,23 @@ class Camp(
         if (!done) lock.withLock { pickedAt = last }
         return done
     }
+
+    /**
+     * The host's tap on its Camp queue's song of entry [entryId] (tl3): it plays now for everyone, held till read when not read
+     * yet. False off a Timeline host, or within [PICK_GAP_MS] of the last one that went.
+     */
+    suspend fun pick(entryId: Long): Boolean {
+        val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        val done = fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, entryId) } }
+        if (!done) lock.withLock { pickedAt = last }
+        return done
+    }
+
+    /** The host takes its Camp queue's song of entry [entryId] out (tl3), from the start its face shows. False off a Timeline host. */
+    suspend fun remove(entryId: Long): Boolean = fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Remove(by, a, entryId, _view.value.state?.face(now)) } }
+
+    /** The host moves its Camp queue's song of entry [entryId] before entry [beforeId], last for null (tl3). False off a Timeline host. */
+    suspend fun move(entryId: Long, beforeId: Long?): Boolean = fold { _, _ -> Timeline.Command.Move(entryId, beforeId) }
 
     /**
      * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control

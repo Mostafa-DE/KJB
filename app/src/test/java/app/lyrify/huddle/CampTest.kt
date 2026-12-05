@@ -2144,6 +2144,96 @@ class CampTest {
     private fun minuteRefs(count: Int) = List(count) { SongRef("/storage/emulated/0/Music/Song $it.mp3") }
 
     @Test
+    fun `a founding host takes a next song out of its Camp queue, gone from its sends, the song playing on with no new start (tl3)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        val before = net.states("kit").last()
+        val ferry = before.next.first { it.hash == "h-ferry" }.id!!
+        assertTrue(host.camp.remove(ferry))
+        wait(1_000)
+        val after = net.states("kit").last()
+        assertEquals(listOf("h-bell"), after.next.map { it.hash })
+        assertEquals("the lantern plays on", before.c, after.c)
+        assertNull("no new start", after.startMs)
+        assertTrue("rev up: ${before.rev} to ${after.rev}", after.rev!! > before.rev!!)
+        assertTrue(host.view.queue.none { it.first.id == ferry })
+    }
+
+    @Test
+    fun `a founding host that takes the song playing out of its Camp queue starts the song after it for everyone, a move (tl3)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        assertTrue(host.camp.remove(net.states("kit").last().c!!))
+        wait(2_000)
+        assertEquals("h-bell", net.states("kit").last().hash)
+        assertTrue("a move", host.camp.taps.last().move)
+        assertEquals(listOf("h-bell", "h-ferry"), host.view.queue.map { it.first.hash })
+    }
+
+    @Test
+    fun `a founding host that takes out the song its tap waits for moves on to the song after it (tl3, 18_19 item 3)`() = runTest {
+        val net = minutes(40) { it.player.songMs = mapOf(minuteRefs(40)[30].path to 10_000, minuteRefs(40)[31].path to 10_000) }
+        val host = net["wren"]
+        wait(1_000)
+        assertTrue(host.camp.pick(31L))
+        runCurrent()
+        assertEquals(31L, host.camp.timeline!!.held?.entryId)
+        assertTrue(host.camp.remove(31L))
+        runCurrent()
+        assertEquals("the song after it, held till read", 32L, host.camp.timeline!!.held?.entryId)
+        assertEquals("first in its queue", 32L, host.view.queue.first().first.id)
+    }
+
+    @Test
+    fun `a founding host moves a song of its Camp queue before another, the new order in its sends, the song playing on with no new start (tl3)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        wait(1_000)
+        val before = net.states("kit").last()
+        val (bell, ferry) = before.next.map { it.id!! }
+        assertTrue(host.camp.move(ferry, bell))
+        wait(1_000)
+        val after = net.states("kit").last()
+        assertEquals(listOf("h-ferry", "h-bell"), after.next.map { it.hash })
+        assertEquals(before.c, after.c)
+        assertNull("no new start", after.startMs)
+        assertEquals(listOf(ferry, bell), host.view.queue.drop(1).map { it.first.id })
+    }
+
+    @Test
+    fun `a founding host's Camp queue lists every song to come with its file, and a tap on one past the sends' 20 not read yet holds it, then plays it for everyone (tl3)`() = runTest {
+        val net = minutes(40) { it.player.songMs = mapOf(minuteRefs(40)[30].path to 2_000) }
+        val host = net["wren"]
+        wait(1_000)
+        assertEquals("every song to come, with its file", minuteRefs(40), host.view.queue.map { it.second })
+        assertTrue("none for a member", net["kit"].view.queue.isEmpty())
+        assertTrue(host.camp.pick(31L))
+        runCurrent()
+        assertEquals("held till read", 31L, host.camp.timeline!!.held?.entryId)
+        assertEquals("h-0", net.states("kit").last().hash)
+        wait(4_000)
+        assertEquals("then plays for everyone", "h-30", net.states("kit").last().hash)
+    }
+
+    @Test
+    fun `a member's and a host on its own queue's Camp queue edits change nothing and say so (tl3)`() = runTest {
+        val net = camped(listOf("kit"))
+        wait(1_000)
+        val ferry = net.states("kit").last().next.last().id!!
+        val kit = net["kit"].camp
+        assertFalse(kit.pick(ferry))
+        assertFalse(kit.remove(ferry))
+        assertFalse(kit.move(ferry, null))
+        val host = net["wren"]
+        host.camp.putView(host.view.copy(ownQueue = true))
+        assertFalse(host.camp.pick(ferry))
+        assertFalse(host.camp.remove(ferry))
+        assertFalse(host.camp.move(ferry, null))
+    }
+
+    @Test
     fun `a founding host's Camp of 30 songs with no tap and no length change plays on past its first 23, each song read before its time (tl2b council 1 P1)`() = runTest {
         val net = minutes(30)
         val host = net["wren"]
