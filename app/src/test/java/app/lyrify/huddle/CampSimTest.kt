@@ -647,6 +647,8 @@ class CampSimTest {
                 }
             }
 
+            override fun keep(campId: String, songs: List<SongRef>) = Unit
+
             override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
                 scope.backgroundScope.launch {
                     core.switch { book ->

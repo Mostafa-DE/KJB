@@ -38,6 +38,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.mostPlayed
 import app.lyrify.library.notPlayed
 import app.lyrify.library.recentlyPlayed
@@ -106,6 +107,8 @@ class CarBrowse(
     private val playing: () -> MediaSession.MediaItemsWithStartPosition,
     private val search: TreeSearch = NameSearch,
     private val access: ControllerAccess = ControllerAccess.of(context),
+    /** Music picked while its host is in its Camp: true when the Camp plays it now for everyone (5.3), the queue left as it is. */
+    private val campPick: (List<SongRef>) -> Boolean = { false },
 ) {
     /** Each connection's access while it is connected. Main thread. */
     private val connected = HashMap<MediaSession.ControllerInfo, Access>()
@@ -221,7 +224,11 @@ class CarBrowse(
             val play = withContext(Dispatchers.Default) { if (words == null) LibraryTree.play(item.mediaId, data) else LibraryTree.voice(found, data) }
             when (play) {
                 // A book's file plays its book, as in the app (books/BookPlayback.kt).
-                is TreePlay.FromList -> core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
+                is TreePlay.FromList -> {
+                    // Music picked in a Camp plays now for everyone; anything else plays here, its host on its own (5.3).
+                    val music = play.songs.drop(play.start).filter { song -> data.library.song(song.path)?.let { !it.isAudiobook && !it.isPodcast } == true }
+                    if (music.firstOrNull() != play.songs.getOrNull(play.start) || !campPick(music)) core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
+                }
                 is TreePlay.InQueue -> core.switch { it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now()) }
                 is TreePlay.Shuffle -> core.switch(Move.START) { it.shuffle(play.songs, play.source, core.shuffleRandom(), core.now()) }
                 TreePlay.Resume -> Unit

@@ -1931,6 +1931,19 @@ class CampPartTest {
     }
 
     @Test
+    fun `a Camp starts at the music playing, else at the next music after a podcast or a book, and at none with no music (tl2b council 1 Grok P2 D)`() {
+        val lanternSong = song("Paper Lantern")
+        val podcast = song("Harbour Talk 7", podcast = true)
+        val book = song("Lantern Keeper 01", book = true)
+        val bell = song("Brass Bell")
+        val songs = listOf(podcast, book, lanternSong, bell)
+        val lib = Library.of(songs, Settings())
+        assertEquals(2, CampPart.campStart(queue(songs), lib, 0))
+        assertEquals(3, CampPart.campStart(queue(songs), lib, 3))
+        assertNull("no music", CampPart.campStart(queue(listOf(podcast, book)), lib, 0))
+    }
+
+    @Test
     fun `a song queued twice plays the one the tap counted from the end, the songs before it passed over`() = runTest {
         val songs = listOf(song("Paper Lantern"), song("Gale"), song("Brass Bell"), song("Gale copy"), song("Night Ferry"))
         val hashes = mapOf("Paper Lantern" to "h-lantern", "Gale" to "h-gale", "Brass Bell" to "h-bell", "Gale copy" to "h-gale", "Night Ferry" to "h-ferry")

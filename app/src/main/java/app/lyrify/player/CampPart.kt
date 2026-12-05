@@ -1090,16 +1090,20 @@ class CampPart : ServicePart, CampPlayer {
         var moveUid: Long? = null
         var around = emptyList<Pair<CardSong, SongRef>>()
         var aroundAt = 0
+        var away = false
         val (song, next, place) = withContext(Dispatchers.Main.immediate) {
             val queue = core.book.value.current ?: return@withContext null
             // The host's own move waiting for its start (ss1): its song and its place then, as the Camp starts it. Playing,
             // the place its speaker sounds now, "My speaker is late" behind the player's (council round 4, Opus P2).
             val waiting = turns?.waitingIn(queue)
-            val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
-            val item = queue.items.getOrNull(at) ?: return@withContext null
+            val playingAt = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
+            val at = campStart(queue, lib, playingAt) ?: return@withContext null
+            away = at != playingAt
+            val item = queue.items[at]
             val song = campMusic(queue, lib, item.uid) ?: return@withContext null
             val engine = service.playbackEngine
             val positionMs = when {
+                away -> 0
                 waiting?.uid == item.uid -> waiting.positionMs
                 engine.loaded.getOrNull(engine.index) == item.uid -> (engine.positionMs - if (engine.isPlaying) lateMs() else 0).coerceAtLeast(0)
                 else -> queue.positionMs
@@ -1116,12 +1120,12 @@ class CampPart : ServicePart, CampPlayer {
             val from = (mine - Timeline.CAMP_BEFORE_MAX).coerceAtLeast(0)
             around = music.drop(from).take(Timeline.CAMP_QUEUE_MAX).map { Messages.song(it.second) to it.second.ref }
             aroundAt = mine - from
-            Triple(song, next, positionMs to engine.playWhenReady)
+            Triple(song, next, positionMs to (engine.playWhenReady || away))
         } ?: return null
         val hash = hashOf(song) ?: return null
         // This phone's favourites among them: the hearts in the Camp queue.
         val favourites = LibraryGraph.favourites(service).songs.first().mapTo(HashSet()) { it.path }
-        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid, around, aroundAt)
+        return CampNow(campCard(song, decodedMs), hash, place.first, place.second, next.mapNotNull { s -> hashOf(s)?.let { CampSong(Messages.song(s), it, favourite = s.path in favourites) } }, readMs, buffering, song.path in favourites, move, held, moveUid, around, aroundAt, away)
     }
 
     override fun waitingMove(): Pair<Long, Long?>? = _waiting.value?.let { it.number to it.uid }
@@ -1174,6 +1178,11 @@ class CampPart : ServicePart, CampPlayer {
             turns?.let { campResume(service.playbackEngine, it, HuddleGraph.camp(service).view.value) { ++moveCount } }
             session.player.play()
         }
+    }
+
+    override fun keep(campId: String, songs: List<SongRef>) {
+        val source = QueueSource(SourceKind.CAMP, campId, "")
+        scope?.launch { core.change { book -> book.queues.lastOrNull { it.from(source) && it.id != book.currentId }?.let { book.addTo(it.id, songs)?.book } ?: book } }
     }
 
     override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
@@ -1229,6 +1238,9 @@ class CampPart : ServicePart, CampPlayer {
          * ([playsAsBook]); null for anything else (a podcast, an audiobook, an opened file, a song gone). What a host's state
          * names ([playing]), and the only move of the host's own its Camp takes (council round 4, P1).
          */
+        /** The index of [queue]'s item a Camp starts at from [at]: that one when it is music, else the next music after it (5.1: a podcast or a book plays); null for none. */
+        internal fun campStart(queue: Queue, lib: Library, at: Int): Int? = (at until queue.items.size).firstOrNull { campMusic(queue, lib, queue.items[it].uid) != null }
+
         internal fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
             queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
 

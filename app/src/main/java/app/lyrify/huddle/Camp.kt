@@ -1024,7 +1024,7 @@ private fun List<CampSong>.entry(hash: String, nth: Int): Long? = nth(hash, nth)
  * the song playing for a Camp to start from (5.1), up to [Timeline.CAMP_BEFORE_MAX] songs before it and
  * [Timeline.CAMP_QUEUE_MAX] in all, the song playing at [at].
  */
-data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false, val moveUid: Long? = null, val queue: List<Pair<CardSong, SongRef>> = emptyList(), val at: Int = 0)
+data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, val playing: Boolean, val next: List<CampSong>, val readMs: Long? = null, val buffering: Boolean = false, val favourite: Boolean = false, val move: Long? = null, val held: Boolean = false, val moveUid: Long? = null, val queue: List<Pair<CardSong, SongRef>> = emptyList(), val at: Int = 0, val away: Boolean = false)
 
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
@@ -1066,6 +1066,9 @@ interface CampPlayer {
      * plays something already.
      */
     fun playNext(songs: List<SongRef>, play: Boolean)
+
+    /** The Camp [campId]'s [songs] go to the end of its queue in Recent, the queue playing untouched: a host on its own music at End (5.2). */
+    fun keep(campId: String, songs: List<SongRef>)
 
     /**
      * The number and song (uid) of the host's own move waiting for its start now ([CampNow.move], [CampNow.moveUid]; null
@@ -1596,10 +1599,11 @@ class Camp(
             this.line = line
             // The files it queued are the Camp's songs here, the matcher only for songs with none (5.5).
             val copies = songs.mapNotNull { entry -> entry.hash?.let { it to now.queue[(entry.id - 1).toInt()].second } }.toMap() + listOfNotNull(now.queue.getOrNull(now.at)?.let { now.hash to it.second })
-            _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, line.at(serverNow, base).wire(null), invites = it.invites, weak = clock.weak, invitedFriends = invited + opened, copies = copies, lookedUp = copies.keys) }
+            // A podcast or a book playing (5.1): the Camp from the music after it, this phone on its own till it rejoins.
+            _view.update { CampView(CampPhase.HOSTING, campId, null, huddle.name, line.at(serverNow, base).wire(null), invites = it.invites, weak = clock.weak, invitedFriends = invited + opened, copies = copies, lookedUp = copies.keys, away = StepOut.OWN.takeIf { now.away }) }
             goLive()
         }
-        if (!now.playing) player?.control(CampAction.PLAY, null)
+        if (!now.playing && !now.away) player?.control(CampAction.PLAY, null)
         log("camp: started, ${friends.size} invited")
         friends.forEach { friend -> link.post(friend.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = now.song, startedAt = serverNow, join = settings.join) } }
         return true
@@ -1712,18 +1716,20 @@ class Camp(
         }
         val campId = v.campId ?: return true
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
+        var keepIn: String? = null
         val to = lock.withLock {
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return true
             // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp.
             if (now.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return false
             rest = playsOn()
+            keepIn = campId.takeIf { now.away == StepOut.OWN }
             stop()
             files.ended()
             _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null, knocks = emptyList()) }
             if (now.phase == CampPhase.HOSTING) handTo else now.hostId
         } ?: return true
-        playOn(rest)
+        playOn(rest, keepIn)
         val type = if (v.phase == CampPhase.HOSTING) CampSignalType.HAND_OVER else CampSignalType.LEAVE
         log("camp: left, ${type.name.lowercase()}")
         link.post(to) { id, at -> Message.CampSignal(id, at, campId, type) }
@@ -1731,22 +1737,29 @@ class Camp(
     }
 
     /**
-     * The Camp's songs after the one it names now, which its host plays on with once it ends or hands the Camp over (5.2):
-     * none while away on its own music, whose audio stays as it is; after the song it paused on while away paused. Each with
-     * the file it queued or a copy known. Under [lock].
+     * The Camp's songs from the one it names now (a start still to come's, the last one once it ran out), its host's once it
+     * ends or hands the Camp over (5.2); from the song it paused on while away paused. Each with the file it queued or a copy
+     * known. Under [lock].
      */
     private fun playsOn(): List<Pair<Timeline.Entry, SongRef?>> {
         val v = _view.value
-        val line = line?.takeIf { v.phase == CampPhase.HOSTING && v.away != StepOut.OWN }?.let { line -> serverNow()?.let(line::rebased) ?: line } ?: return emptyList()
-        val at = awayFrom?.c?.takeIf { c -> v.away == StepOut.PAUSED && line.entries.any { it.id == c } } ?: (line.pending ?: line.current)?.entryId
-        return line.entries.dropWhile { it.id != at }.drop(1).filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) }
+        val line = line?.takeIf { v.phase == CampPhase.HOSTING }?.let { line -> serverNow()?.let(line::rebased) ?: line } ?: return emptyList()
+        val at = awayFrom?.c?.takeIf { c -> v.away == StepOut.PAUSED && line.entries.any { it.id == c } } ?: line.named?.entryId
+        return line.entries.dropWhile { it.id != at }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) }
     }
 
-    /** The host plays on with [rest] ([playsOn]): a song with no file known yet from its library's same audio, one it lacks left out. */
-    private suspend fun playOn(rest: List<Pair<Timeline.Entry, SongRef?>>) {
+    /**
+     * The host plays on with [rest] ([playsOn]) after its song playing, or on its own music keeps them in its Camp [keepIn]'s
+     * queue in Recent, its audio untouched: a song with no file known yet from its library's same audio, one it lacks left out.
+     */
+    private suspend fun playOn(rest: List<Pair<Timeline.Entry, SongRef?>>, keepIn: String?) {
         val player = player ?: return
         val songs = rest.mapNotNull { (entry, ref) -> ref ?: entry.hash?.let { player.copy(entry.card, it)?.same } }
-        if (songs.isNotEmpty()) player.playNext(songs, play = false)
+        when {
+            songs.isEmpty() -> Unit
+            keepIn != null -> player.keep(keepIn, songs)
+            else -> player.playNext(songs, play = false)
+        }
     }
 
     /**
@@ -1760,16 +1773,18 @@ class Camp(
         }
         sendState(ended = true)
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
+        var keepIn: String? = null
         val (campId, told) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
             rest = playsOn()
+            keepIn = v.campId.takeIf { v.away == StepOut.OWN }
             stop()
             files.ended()
             _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList()) }
             v.campId!! to (invited + opened + joined.map { it.friendId })
         }
-        playOn(rest)
+        playOn(rest, keepIn)
         log("camp: ended, ${told.size} told")
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END) } }
     }
@@ -1864,6 +1879,17 @@ class Camp(
         _reactions.tryEmit(reaction)
         sendReactions()
         return true
+    }
+
+    /** The host's music picked in the car or by voice (5.3): [songs], the first [Messages.CAMP_ADD_MAX], play now for everyone. False when it cannot. */
+    suspend fun playNow(songs: List<SongRef>): Boolean {
+        val player = player ?: return false
+        if (_view.value.phase != CampPhase.HOSTING) return false
+        val self = link.huddle().self
+        val found = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX).mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self) to ref } }
+        if (found.isEmpty()) return false
+        _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+        return fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, found.map { (song, _) -> Timeline.Entry(0, song.song, song.hash, song.by, song.favourite) }) } }
     }
 
     /**

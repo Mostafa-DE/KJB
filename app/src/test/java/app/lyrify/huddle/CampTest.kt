@@ -1762,6 +1762,13 @@ class CampTest {
             }
         }
 
+        /** Each Camp's songs kept in its queue in Recent, as they came. */
+        val kept = mutableListOf<Pair<String, List<SongRef>>>()
+
+        override fun keep(campId: String, songs: List<SongRef>) {
+            kept += campId to songs
+        }
+
         override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
             jumps += Triple(ahead, positionMs, hash)
             pausedOns += pausedOn
@@ -1963,17 +1970,59 @@ class CampTest {
     }
 
     @Test
-    fun `a founding host that ends its Camp plays on with the Camp's songs after the one playing, unless it is away on its own music (tl2b 5_2)`() = runTest {
+    fun `a founding host that ends its Camp plays on with the Camp's songs from the one playing, and away on its own music keeps its music and the Camp's songs go to Recent (tl2b 5_2, council 1 Grok P2 B)`() = runTest {
         val net = camped(listOf("kit"))
         val host = net["wren"]
         host.camp.end()
         runCurrent()
-        assertEquals(listOf(listOf(bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        assertEquals(listOf(listOf(lanternCopy, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        assertTrue(host.player.kept.isEmpty())
         val away = camped(listOf("kit"))
+        val campId = camp(away)
         assertTrue(away["wren"].camp.stepOut(StepOut.OWN))
         away["wren"].camp.end()
         runCurrent()
         assertEquals("its own music as it is", emptyList<List<SongRef>>(), away["wren"].player.nexts)
+        assertEquals(listOf(campId to listOf(lanternCopy, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), away["wren"].player.kept)
+    }
+
+    @Test
+    fun `a founding host that ends its Camp while its tap's start is still to come plays on from that start's song, never behind it (tl2b council 1 Grok P2 A)`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.camp.control(CampAction.NEXT, null)
+        runCurrent()
+        assertNotNull("a start to come", host.camp.timeline!!.let { it.pending ?: it.held })
+        host.camp.end()
+        runCurrent()
+        assertEquals(listOf(listOf(bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+    }
+
+    @Test
+    fun `a founding host's music picked in the car or by voice plays now for everyone, from its own file (tl2b council 1 Grok P2 C)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        assertTrue(host.camp.playNow(listOf(tinRoof)))
+        wait(2_000)
+        assertEquals("h-tin", net.states("kit").last().hash)
+        assertEquals(tinRoof, host.view.copies["h-tin"])
+    }
+
+    @Test
+    fun `a host playing a podcast with music after it starts its Camp at that music, on its own and its podcast untouched (tl2b council 1 Grok P2 D)`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing.copy(playing = false, away = true)
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertEquals(StepOut.OWN, host.view.away)
+        assertTrue("its podcast left as it is", host.player.controls.isEmpty())
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals("h-lantern", net.states("kit").last().hash)
+        assertTrue(net.states("kit").last().playing)
     }
 
     /** Wren founding a Camp with Kit from a queue of [count] songs [lengthMs] long, its own files, the first 20 after the first read with it; [before] its start. */
@@ -2022,22 +2071,22 @@ class CampTest {
     }
 
     @Test
-    fun `a founding host that ends or hands over its Camp two songs in plays on with the songs after the live one only, and with nothing once the Camp ran out (tl2b council 1 P1)`() = runTest {
+    fun `a founding host that ends or hands over its Camp two songs in plays on from the live song, and on the last one once the Camp ran out (tl2b council 1 P1)`() = runTest {
         val ended = minutes(5)
         wait(150_000)
         ended["wren"].camp.end()
         runCurrent()
-        assertEquals(listOf(minuteRefs(5).drop(3)), ended["wren"].player.nexts)
+        assertEquals(listOf(minuteRefs(5).drop(2)), ended["wren"].player.nexts)
         val handed = minutes(5)
         wait(150_000)
         assertTrue(handed["wren"].camp.leave(handTo = "f-kit"))
         runCurrent()
-        assertEquals(listOf(minuteRefs(5).drop(3)), handed["wren"].player.nexts)
+        assertEquals(listOf(minuteRefs(5).drop(2)), handed["wren"].player.nexts)
         val ranOut = minutes(5)
         wait(330_000)
         ranOut["wren"].camp.end()
         runCurrent()
-        assertEquals("at the last one, stopped", emptyList<List<SongRef>>(), ranOut["wren"].player.nexts)
+        assertEquals("at the last one, stopped", listOf(minuteRefs(5).takeLast(1)), ranOut["wren"].player.nexts)
     }
 
     @Test
@@ -2050,7 +2099,7 @@ class CampTest {
         wait(120_000)
         host.camp.end()
         runCurrent()
-        assertEquals(listOf(minuteRefs(6).drop(2)), host.player.nexts)
+        assertEquals(listOf(minuteRefs(6).drop(1)), host.player.nexts)
     }
 
     @Test
@@ -2063,7 +2112,7 @@ class CampTest {
         assertEquals(tinRoof, host.view.copies["h-tin"])
         host.camp.end()
         runCurrent()
-        assertEquals(listOf(listOf(tinRoof, copperMoon, reedSong, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        assertEquals(listOf(listOf(lanternCopy, tinRoof, copperMoon, reedSong, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
     }
 
     @Test
@@ -2078,7 +2127,7 @@ class CampTest {
         wait(2_000)
         host.camp.end()
         runCurrent()
-        assertEquals(listOf(listOf(tinMine, copperMine, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
+        assertEquals(listOf(listOf(lanternCopy, tinMine, copperMine, bellCopy, SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))), host.player.nexts)
     }
 
     @Test
