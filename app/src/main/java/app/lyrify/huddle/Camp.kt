@@ -61,6 +61,10 @@ fun campPlace(state: Message.CampState, serverNow: Long): CampPlace? {
     return null
 }
 
+/** How far [state]'s named song, playing, is past the end of the last song it names at [serverNow] (a boundary wait, 13.4); null paused or with none. */
+private fun pastEndMs(state: Message.CampState, serverNow: Long): Long? =
+    state.song?.takeIf { state.playing }?.let { song -> state.positionMs + (serverNow - (state.startMs ?: state.serverMs)).coerceAtLeast(0) - song.durationMs - state.next.sumOf { it.song.durationMs } }
+
 /**
  * This state moved on to [serverNow]: the song playing then at its place ([campPlace]), who added it as its next song told
  * ([CampSong.by]), with the songs after it; no song past the last. A start still ahead (ss1) stays as it is, its time too.
@@ -434,7 +438,7 @@ class CampFollower(private val ticks: () -> Long) {
         onSong = null
         val place = campPlace(state, serverNow) ?: run {
             // A named song playing past its end (a boundary wait, 13.4): awake for the start its host stamps, so long at most (14.6).
-            val past = state.song?.takeIf { state.playing }?.let { song -> state.positionMs + (serverNow - (state.startMs ?: state.serverMs)).coerceAtLeast(0) - song.durationMs - state.next.sumOf { it.song.durationMs } }
+            val past = pastEndMs(state, serverNow)
             // From when this start was first seen past its end: a ran-out host sends it again, pinned there, each heartbeat.
             val start = state.campId to Triple(state.hash, state.c, state.cn)
             pastEnd = past?.let { start to (pastEnd?.takeIf { it.first == start }?.second ?: (serverNow - it)) }
@@ -924,7 +928,9 @@ sealed interface CampSaid {
  * name, or its open Camp's), for Invite a friend (cj1). The Camp's songs this phone looked for among its own, found or not,
  * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7). While a member's own control shows
  * ahead of the host's answer, the host's last [real] state ([timeline]). A Timeline host's Camp [queue]: every song to come
- * from the one its Timeline names on, each with the file it queued or a copy known (tl3); empty for a member.
+ * from the one its Timeline names on, each with the file it queued or a copy known (tl3); empty for a member. The latest
+ * [answer] to this phone's own tap that says why it did nothing (once per tap, 18.26 item 3), and whether a Timeline host's
+ * Camp [ranOut] of songs (5.7, tl3).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -949,6 +955,8 @@ data class CampView(
     val lookedUp: Set<String> = emptySet(),
     val real: Message.CampState? = null,
     val queue: List<Pair<Timeline.Entry, SongRef?>> = emptyList(),
+    val answer: Timeline.Answer? = null,
+    val ranOut: Boolean = false,
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1272,7 +1280,12 @@ class Camp(
         set(value) {
             field = value
             lines.value = value
-            _view.update { v -> v.copy(queue = value?.let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) } }.orEmpty()) }
+            _view.update { v ->
+                v.copy(
+                    queue = value?.let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) } }.orEmpty(),
+                    ranOut = value?.mode == Timeline.Mode.RAN_OUT,
+                )
+            }
         }
     private val lines = MutableStateFlow<Timeline?>(null)
     private val refs = HashMap<Long, SongRef>()
@@ -1345,6 +1358,12 @@ class Camp(
      */
     private var tapped = 0L
     private var waitingT: Long? = null
+
+    /** This phone's last tap answered ([answered]), so a heartbeat with the same `k` answers nothing again. */
+    private var answeredT = 0L
+
+    /** The start a member's Camp last stood past its end at, and when it ended as first seen (server's clock), as [CampFollower]'s (14.6). */
+    private var endedAt: Pair<Triple<String?, Long?, Long?>, Long>? = null
     private var waitingA: Long? = null
     private var tapPosted: Deferred<Unit> = CompletableDeferred(Unit)
 
@@ -2375,15 +2394,18 @@ class Camp(
                 waitingT = null
                 rollBack()
             }
+            answered(state.k?.takeIf { k -> state.rev != null && waitingT?.let { k.t >= it } == true })
             // A host on its own queue answers none: a tap made under it chains on nothing (18.27 item 6).
             if (state.rev == null || state.k?.let { it.t >= (waitingT ?: Long.MAX_VALUE) && it.outcome != Timeline.Outcome.HELD } == true) waitingT = null
             // Kept without its reactions: they float once, and a member who comes to host never sends them on.
             val bare = state.copy(reactions = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
+            // Out of the update, which may run again: it keeps when this start was first seen past its end.
+            val waits = pastWake(bare, serverNow)
             // Its invite names the host it is with now, so a Rejoin after Leave goes to it, not to one gone (cf2).
             _view.update {
                 it.copy(
-                    phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = false, hostAway = it.hostAway && v.hostId == friend.id,
+                    phase = phase, state = shown, hostId = friend.id, hostName = friend.shownName, waiting = waits, hostAway = it.hostAway && v.hostId == friend.id,
                     invites = it.invites.map { invite -> if (invite.campId == state.campId) invite.copy(hostId = friend.id, hostName = friend.shownName) else invite },
                 )
             }
@@ -2715,6 +2737,32 @@ class Camp(
     }
 
     /**
+     * [k], this phone's tap answered past HELD, into [CampView.answer] the first time for its `t` (18.26 item 3), unless
+     * there is nothing to say: applied, made by another phone's tap, already there, or cut off by a hand-over (tl3). Under [lock].
+     */
+    private fun answered(k: Timeline.Answer?) {
+        if (k == null || k.outcome == Timeline.Outcome.HELD || k.t <= answeredT) return
+        answeredT = k.t
+        if (k.outcome !in setOf(Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER)) _view.update { it.copy(answer = k) }
+    }
+
+    /**
+     * Whether [state] has stood past its last song's end at [serverNow] longer than [CampFollower.PAST_END_WAKE_MS]: the
+     * follower sleeps till the next state, and a member waits for its host (14.6, tl3). Under [lock].
+     */
+    private fun pastWake(state: Message.CampState?, serverNow: Long?): Boolean {
+        val past = serverNow?.let { now -> state?.takeIf { campPlace(it, now) == null }?.let { pastEndMs(it, now) } }
+        if (state == null || serverNow == null || past == null) {
+            endedAt = null
+            return false
+        }
+        val start = Triple(state.hash, state.c, state.cn)
+        val since = endedAt?.takeIf { it.first == start }?.second ?: (serverNow - past)
+        endedAt = start to since
+        return serverNow - since >= CampFollower.PAST_END_WAKE_MS
+    }
+
+    /**
      * The command [make] makes of this host's Timeline at the server's time now, folded (tl2a, section 3) and shown here at
      * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. Nothing for none. False on its own queue.
      */
@@ -2726,7 +2774,9 @@ class Camp(
             val folded = line.apply(command, serverNow, startLead())
             this.line = folded
             val state = _view.value.state
-            _view.update { it.copy(state = state?.let { base -> folded.at(serverNow, base).wire(null) }) }
+            val sent = state?.let { base -> folded.at(serverNow, base) }
+            _view.update { it.copy(state = sent?.wire(null)) }
+            answered(sent?.k?.get(folded.host))
             val within = state?.takeIf { command is Timeline.Command.Hashed }?.let { folded.sendWithin(line, serverNow, it) } ?: 0
             val by = nowMs() + within
             if (within > COALESCE_MS && hashesBy?.let { it <= by } != true) {
@@ -3297,7 +3347,7 @@ class Camp(
                             log("camp: host gone")
                         }
                         quiet >= HAND_OVER_MS && self != null && v.state?.members?.firstOrNull()?.self == self -> take = true
-                        quiet >= WAITING_MS && !v.waiting -> _view.update { it.copy(waiting = true) }
+                        (quiet >= WAITING_MS || pastWake(v.timeline, serverNow())) && !v.waiting -> _view.update { it.copy(waiting = true) }
                     }
                 }
                 else -> Unit

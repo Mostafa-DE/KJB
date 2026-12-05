@@ -11,8 +11,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -2124,6 +2127,58 @@ class CampTest {
         wait(2_000)
         assertEquals("h-lantern", net.states("kit").last().hash)
         assertTrue(net.states("kit").last().playing)
+    }
+
+    @Test
+    fun `a member whose Camp stands past its last song longer than it stays awake for waits for its host, and the host's next start clears it, never on the host (14_6, tl3)`() = runTest {
+        val net = minutes(2)
+        val host = net["wren"]
+        val kit = net["kit"]
+        wait(120_000 + 2_000)
+        assertFalse(kit.view.waiting)
+        wait(CampFollower.PAST_END_WAKE_MS)
+        assertTrue(kit.view.waiting)
+        // Wren's heartbeats send it again, pinned there: still waiting.
+        wait(Camp.HEARTBEAT_MS)
+        assertTrue(kit.view.waiting)
+        assertFalse(host.view.waiting)
+        host.player.songs = host.player.songs + (tinRoof.path to CampSong(CardSong("Tin Roof", "Rook Ellery", null, 199_000), "h-tin"))
+        assertTrue(host.camp.add(listOf(tinRoof)))
+        wait(2_000)
+        assertEquals("h-tin", net.states("kit").last().hash)
+        assertFalse(kit.view.waiting)
+    }
+
+    @Test
+    fun `a founding host whose Camp ran out of songs sees so, and an add clears it (5_7, tl3)`() = runTest {
+        val net = minutes(2)
+        val host = net["wren"]
+        wait(60_000)
+        assertFalse(host.view.ranOut)
+        wait(60_000 + 2_000)
+        assertTrue(host.view.ranOut)
+        host.player.songs = host.player.songs + (tinRoof.path to CampSong(CardSong("Tin Roof", "Rook Ellery", null, 199_000), "h-tin"))
+        assertTrue(host.camp.add(listOf(tinRoof)))
+        runCurrent()
+        assertFalse(host.view.ranOut)
+        assertFalse(net["kit"].view.ranOut)
+    }
+
+    @Test
+    fun `a founding host's own Next on its Camp's last song is answered LAST, once per tap (18_26 item 3, tl3)`() = runTest {
+        val net = minutes(1)
+        val host = net["wren"]
+        wait(2_000)
+        host.camp.control(CampAction.NEXT)
+        runCurrent()
+        val first = host.view.answer
+        assertEquals(Timeline.Outcome.LAST, first?.outcome)
+        wait(Camp.HEARTBEAT_MS)
+        assertEquals(first, host.view.answer)
+        host.camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals(Timeline.Outcome.LAST, host.view.answer?.outcome)
+        assertTrue(host.view.answer!!.t > first!!.t)
     }
 
     /** Wren founding a Camp with Kit from a queue of [count] songs [lengthMs] long, its own files, the first 20 after the first read with it; [before] its start. */
@@ -5029,6 +5084,49 @@ class CampTest {
             assertEquals("$outcome", answer, kit.view.state)
             assertNull(kit.view.real)
         }
+    }
+
+    @Test
+    fun `a member's tap a Timeline host folds STALE is answered once, its heartbeat after it adding nothing (18_26 item 3, tl3)`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        val answers = mutableListOf<Timeline.Answer?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { kit.camp.view.map { it.answer }.distinctUntilChanged().collect { answers += it } }
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        val stale = Timeline.Answer(net.lastTap("kit").t!!, Timeline.Outcome.STALE)
+        kit.camp.received(friendOf("wren"), net.timelined(2, stale))
+        kit.camp.received(friendOf("wren"), net.timelined(3, stale))
+        assertEquals(stale, kit.view.answer)
+        // Never cleared and given again: one change, to it.
+        assertEquals(listOf(null, stale), answers)
+    }
+
+    @Test
+    fun `a member's tap someone else's made, that was already there, or a hand-over cut off says nothing (tl3)`() = runTest {
+        for (outcome in listOf(Timeline.Outcome.HAND_OVER, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.APPLIED, Timeline.Outcome.HELD)) {
+            val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+            val kit = net["kit"]
+            net["wren"].link.online = false
+            kit.camp.received(friendOf("wren"), net.timelined(1))
+            kit.camp.control(CampAction.NEXT)
+            runCurrent()
+            kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(net.lastTap("kit").t!!, outcome)))
+            assertNull("$outcome", kit.view.answer)
+        }
+        // An answer to a tap before a new host's first state, which ended it (18.3): none.
+        val net = camped(members = listOf("kit", "auk"), settings = CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        kit.camp.received(friendOf("wren"), net.timelined(1))
+        kit.camp.control(CampAction.NEXT)
+        runCurrent()
+        val t = net.lastTap("kit").t!!
+        kit.camp.received(friendOf("auk"), net.timelined(2).copy(id = "auk-1"))
+        kit.camp.received(friendOf("auk"), net.timelined(3, Timeline.Answer(t, Timeline.Outcome.GONE)).copy(id = "auk-2"))
+        assertNull(kit.view.answer)
     }
 
     @Test
