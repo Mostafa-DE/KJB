@@ -51,9 +51,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -1519,6 +1522,46 @@ class SongFilesTest {
                 assertFalse(hold)
             }
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a book write never waits on a look at the disk, however long that look takes (c5 look order)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CountDownLatch(1)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 94)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val saved = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
+                val row = IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = saved.path, at = 900)
+                val stuck = CompletableDeferred<Thread>()
+                // A look stuck on the disk (a slow card) till the end of the test.
+                val files = receiver.files(scope, windowRecords = 8, onDisk = { file ->
+                    if (file.path == saved.path && stuck.complete(Thread.currentThread())) go.await()
+                    file.isFile
+                })
+                files.putIncoming(listOf(row))
+                val asked = scope.async { files.playableNow(kept.hash) }
+                val looking = stuck.await()
+                // A book write as a tap on a screen makes it, on its own thread: done, or waiting on the stuck look's thread.
+                val written = AtomicBoolean(false)
+                val writer = thread {
+                    runBlocking { files.putIncoming(listOf(row.copy(at = 901))) }
+                    written.set(true)
+                }
+                val threads = ManagementFactory.getThreadMXBean()
+                val until = System.nanoTime() + 30.seconds.inWholeNanoseconds
+                while (!written.get() && threads.getThreadInfo(writer.id)?.lockOwnerId != looking.id) check(System.nanoTime() < until).also { Thread.onSpinWait() }
+                assertTrue("the book write waited on the look", written.get())
+                go.countDown()
+                writer.join()
+                assertEquals(SongRef(saved.path), asked.await())
+            }
+        } finally {
+            go.countDown()
             scope.cancel()
         }
     }

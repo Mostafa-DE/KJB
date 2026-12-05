@@ -1730,13 +1730,15 @@ class SongFiles(
 
     /**
      * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
-     * Kept only while its row is still at that path: not once the row left the book ([show] drops its looks) or moved, so a
-     * look at an old path never stands over one at the new (Grok review).
+     * Kept only while its row is still at that path, so a look at an old path never stands over one at the new, and taken back
+     * if the row left the book meanwhile: [show] drops a row's looks without this lock, as it runs on the caller's thread, the
+     * main one for a tap (Grok review).
      */
     private fun keepLook(entry: IncomingFile) {
         synchronized(lookLock) {
             val look = stat(entry)
-            if (_incoming.value[entry.fileId]?.let { it.saved == entry.saved } == true) looked[entry.fileId] = look
+            looked.compute(entry.fileId) { _, last -> if (_incoming.value[entry.fileId]?.saved == entry.saved) look else last }
+            if (entry.fileId !in _incoming.value) looked.remove(entry.fileId, look)
         }
     }
 
@@ -2068,7 +2070,7 @@ class SongFiles(
         _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
         // A saved row looked for on disk now, so [playable] has its answer when asked: a new one, or one not there last time
         // and written now (saved again, council), never on each write of another row (Grok review).
-        synchronized(lookLock) { looked.keys.retainAll(book.incoming.mapTo(HashSet()) { it.fileId }) }
+        looked.keys.retainAll(book.incoming.mapTo(HashSet()) { it.fileId })
         book.incoming.filter { it.stage == FileStage.SAVED && looked[it.fileId]?.let { last -> last.saved != it.saved || !last.there && before[it.fileId] != it } != false }.forEach(::look)
         _asks.value = book.asks
         _wants.value = book.wants
