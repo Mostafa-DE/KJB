@@ -704,6 +704,8 @@ class SongFiles(
     private val askMs: Long = ASK_MS,
     /** How old a look at a saved song's file may be before [playable] looks again (c5). */
     private val lookMs: Long = LOOK_MS,
+    /** Whether a song's copy is on the disk: [File.isFile]; a test holds a look there (c5). */
+    private val onDisk: (File) -> Boolean = File::isFile,
 ) : HuddleFeatures, CampFiles {
     private val lock = Mutex()
 
@@ -757,7 +759,13 @@ class SongFiles(
 
     /** By file id, the last look at a saved row's copies ([stat]). */
     private val looked = ConcurrentHashMap<String, Look>()
+
+    /** Held for each look, from its clock read through its keep ([keepLook]). */
+    private val lookLock = Any()
     private val looking: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** The file ids a look was asked for and not begun yet ([look]). */
+    private val lookAsked: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The file ids a Camp end takes back ([ended]): not here for [playable] from its call till its book change and delete. */
     private val going: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -1470,8 +1478,8 @@ class SongFiles(
     /** This phone's copy of a friend's song (u6): the same audio at [path], or (null) another version of the song. */
     private class Copy(val path: String?)
 
-    /** A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], at [at] (elapsed ms). */
-    private class Look(val saved: String?, val there: Boolean, val kept: Boolean, val at: Long)
+    /** A look at a saved row's copy at [saved] and its copy kept for a Camp: [there] and [kept], begun at [at] (elapsed ms). */
+    private class Look(val at: Long, val saved: String?, val there: Boolean, val kept: Boolean)
 
     /**
      * Fetches [file]'s records [arrival] lacks, the ones the player waits for first: by Range, a run of a part's records in
@@ -1718,11 +1726,20 @@ class SongFiles(
     }
 
     /** Whether [entry]'s saved copy (in the kjb folder, or as had) and its copy kept for a Camp are on the disk now: the one look (c5). */
-    private fun stat(entry: IncomingFile) = Look(entry.saved, entry.saved?.let { File(it).isFile } == true, File(temporaryDir, "${entry.fileId}.${entry.file.ext}").isFile, System.nanoTime() / 1_000_000)
+    private fun stat(entry: IncomingFile) = Look(System.nanoTime() / 1_000_000, entry.saved, entry.saved?.let { onDisk(File(it)) } == true, onDisk(File(temporaryDir, "${entry.fileId}.${entry.file.ext}")))
 
-    /** [look] kept unless one taken after it is there already: a slow look never undoes a newer one ([playableNow]). */
-    private fun keepLook(fileId: String, look: Look) {
-        looked.merge(fileId, look) { old, new -> if (new.at >= old.at) new else old }
+    /**
+     * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
+     * Kept only while its row is still at that path, so a look at an old path never stands over one at the new, and taken back
+     * if the row left the book meanwhile: [show] drops a row's looks without this lock, as it runs on the caller's thread, the
+     * main one for a tap (Grok review).
+     */
+    private fun keepLook(entry: IncomingFile) {
+        synchronized(lookLock) {
+            val look = stat(entry)
+            looked.compute(entry.fileId) { _, last -> if (_incoming.value[entry.fileId]?.saved == entry.saved) look else last }
+            if (entry.fileId !in _incoming.value) looked.remove(entry.fileId, look)
+        }
     }
 
     /**
@@ -1736,13 +1753,16 @@ class SongFiles(
         return last?.let { it.there to it.kept } ?: (true to false)
     }
 
+    /** [entry] looked at on [io], one look per file id at a time; one asked for meanwhile runs after it, on the row as it is then. */
     private fun look(entry: IncomingFile) {
+        lookAsked += entry.fileId
         if (!looking.add(entry.fileId)) return
         scope.launch(io) {
             try {
-                keepLook(entry.fileId, stat(entry))
+                while (lookAsked.remove(entry.fileId)) _incoming.value[entry.fileId]?.let(::keepLook)
             } finally {
                 looking.remove(entry.fileId)
+                if (entry.fileId in lookAsked) look(entry)
             }
         }
     }
@@ -1810,7 +1830,7 @@ class SongFiles(
      */
     /** [playable], every saved row of [hash] looked at on the disk first, on [io]: what Camp decides once on is never an old look (c5). */
     override suspend fun playableNow(hash: String): SongRef? {
-        withContext(io) { _incoming.value.values.filter { it.file.hash == hash && it.stage == FileStage.SAVED }.forEach { keepLook(it.fileId, stat(it)) } }
+        withContext(io) { _incoming.value.values.filter { it.file.hash == hash && it.stage == FileStage.SAVED }.forEach(::keepLook) }
         return playable(hash)
     }
 
