@@ -592,7 +592,8 @@ class ReorderHandleTest {
             },
             "C9 another queue's tap, Resume and From the start ask first, from its place" to {
                 state(null, null)
-                asks(old.drop(2)) { connection.jump(oldId, 2) }
+                // A row tap takes its one song to the Camp, as a Library tap does (5.4); Resume and From the start the list.
+                asks(listOf(old[2])) { connection.jump(oldId, 2) }
                 asks(old.drop(1)) { connection.resume(oldId) }
                 asks(old) { connection.playFromStart(oldId) }
             },

@@ -390,8 +390,11 @@ class PlayerConnection(
         send { it.play() }
     }
 
-    /** A tap on a song of a queue's list: that queue plays from it (a book's file in another queue: its book). */
-    fun jump(queueId: String, index: Int) = playQueue(queueId, { it.items.drop(index) }) {
+    /**
+     * A tap on a song of a queue's list: that queue plays from it (a book's file in another queue: its book). The Camp takes
+     * only that song, as a Library tap.
+     */
+    fun jump(queueId: String, index: Int) = playQueue(queueId, { listOfNotNull(it.items.getOrNull(index)) }) {
         switchAsBook { it.jump(queueId, index, core.now()) }
         send { it.play() }
     }
