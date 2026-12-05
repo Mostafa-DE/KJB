@@ -1166,7 +1166,8 @@ internal class Reorder {
     fun drag(queue: Queue, dy: Float, row: Float) {
         val list = order ?: return
         val at = list.indexOfFirst { it.uid == held }
-        val within = places(queue)
+        // Within the rows shown too: a song added meanwhile joins them at the next layout.
+        val within = places(queue).let { it.first..minOf(it.last, list.lastIndex) }
         if (at !in within) return
         val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row)
         if (to + within.first != at) order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }

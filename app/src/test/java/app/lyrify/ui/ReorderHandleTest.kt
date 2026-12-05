@@ -386,6 +386,27 @@ class ReorderHandleTest {
     }
 
     @Test
+    fun songsAddedToTheCampDuringADragLetItGoOnPastTheRowsItStartedWithAndJoinUnderThem() {
+        campQueue(host = true)
+        handle("Lantern Moss 3").performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+        }
+        // A friend adds four songs meanwhile: the queue is longer than the rows the drag started with.
+        val camp = HuddleGraph.camp(compose.activity)
+        val line = Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(camp) as Timeline
+        runBlocking { camp.putLine(line.copy(entries = line.entries + (7..10).map { Timeline.Entry(it.toLong(), CardSong("Lantern Moss $it", "Made-up Band", null, 600_000), "h-$it") }, nextId = 11), emptyMap()) }
+        compose.waitForIdle()
+        handle("Lantern Moss 3").performTouchInput {
+            repeat(80) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+            up()
+        }
+        settle()
+        // It lands under the last row it was dragged past; the added songs stay after it.
+        assertEquals(listOf(1L, 2L, 4L, 5L, 6L, 3L, 7L, 8L, 9L, 10L), ids())
+    }
+
+    @Test
     fun aCampQueueTakeOutDuringADragAndAPlayAfterItActOnTheirOwnSongs() {
         campQueue(host = true)
         val density = compose.activity.resources.displayMetrics.density
