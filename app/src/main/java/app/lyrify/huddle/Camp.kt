@@ -3431,6 +3431,7 @@ class Camp(
         feeding = null
         picking?.cancel()
         picking = null
+        picks++
         resends.values.forEach { it.cancel() }
         resends.clear()
         line = null
