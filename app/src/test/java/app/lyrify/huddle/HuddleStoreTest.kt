@@ -1,6 +1,8 @@
 package app.lyrify.huddle
 
 import app.lyrify.backup.ZipLimits
+import app.lyrify.stats.JdbcPlayLog
+import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -333,6 +335,36 @@ class HuddleStoreTest {
         assertEquals(listOf("m13"), history.received(2, 5)!!.map { it.id })
         assertEquals(listOf("m10", "m12", "m9", "m13", "m11"), history.cards(0, 10)!!.map { it.id })
         assertTrue(history.received(5, 5)!!.isEmpty())
+    }
+
+    @Test
+    fun `Sent to you's filter reads one friend's received cards, the newest first, in pages, on plays db's SQL and the default alike`() = runBlocking {
+        val history = history(cards + Received("m12", "f2", 4_200, card) + Received("m13", "f1", 4_000, card.copy(note = "same time")))
+        // RECEIVED_FROM as SqlHuddleLog runs it: the friend, then the page's size and start, bound as text.
+        fun sql(friend: String, from: Int, limit: Int) = history.db.query(PlaysSchema.RECEIVED_FROM, friend, limit.toString(), from.toString()) { rows ->
+            val at = JdbcPlayLog.ResultRow(rows)
+            buildList { while (rows.next()) (keptCardOf(at) as? Received)?.let(::add) }
+        }.map { it.id }
+        assertEquals("never a card you sent them", listOf("m9", "m13"), sql("f1", 0, 10))
+        assertEquals(listOf("m13"), sql("f1", 1, 5))
+        assertEquals(listOf("m12"), sql("f2", 0, 10))
+        assertTrue(sql("f404", 0, 10).isEmpty())
+        // The fake has no SQL of its own for it: HuddleLog's default body filters, then pages, to the same rows.
+        assertEquals(listOf("m9", "m13"), history.received("f1", 0, 10)!!.map { it.id })
+        assertEquals(listOf("m13"), history.received("f1", 1, 5)!!.map { it.id })
+        assertEquals(listOf("m9"), history.received("f1", 0, 1)!!.map { it.id })
+        history.failing = true
+        assertNull("a history that cannot be read is told apart from none", history.received("f1", 0, 10))
+    }
+
+    @Test
+    fun `several cards are marked opened at once, and nothing else of them changes`() = runBlocking {
+        val history = history(listOf(Received("m30", "f1", 4_000, card), Received("m31", "f2", 4_100, card), Received("m32", "f1", 4_200, card, dismissed = true)))
+        assertTrue(history.opened(listOf("m30", "m32")))
+        val read = history.received(0, 10)!!.associateBy { it.id }
+        assertTrue(read.getValue("m30").opened)
+        assertFalse(read.getValue("m31").opened)
+        assertTrue("still put away", read.getValue("m32").opened && read.getValue("m32").dismissed)
     }
 
     @Test

@@ -553,6 +553,8 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
+ * Sent to you's picking ([cardPicking]): held, [onHold] starts it; while it picks ([onPick] not null) a tap picks the card
+ * and the play button's place shows whether it is picked, [pick] its place in the pick order ([PickMark]).
  */
 @Composable
 internal fun Postcard(
@@ -572,6 +574,9 @@ internal fun Postcard(
     lengthMs: Long = 0,
     file: Pair<FileStage, String>? = null,
     id: String? = null,
+    onHold: (() -> Unit)? = null,
+    onPick: (() -> Unit)? = null,
+    pick: Int? = null,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -584,7 +589,7 @@ internal fun Postcard(
             .clip(shape)
             .background(paper.paper)
             .border(1.dp, paper.line, shape)
-            .clickable(role = Role.Button, onClick = onOpen)
+            .then(if (onHold == null && onPick == null) Modifier.clickable(role = Role.Button, onClick = onOpen) else cardPicking(onHold, onPick, pick, onOpen))
             .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -640,7 +645,7 @@ internal fun Postcard(
                 }
             }
             val playLabel = stringResource(R.string.huddle_play_card, title)
-            Box(
+            if (onPick != null) PickMark(pick) else Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(48.dp)
@@ -662,7 +667,7 @@ internal fun Postcard(
  * page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
-internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit) {
+internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatcher?, tilt: Float, onOpen: () -> Unit, onPlay: () -> Unit, onHold: (() -> Unit)? = null, onPick: (() -> Unit)? = null, pick: Int? = null) {
     val context = LocalContext.current
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val wifiOnly = rememberSettings().huddle.wifiOnly
@@ -685,6 +690,9 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         file = (kept as? Received)?.card?.file?.let { incoming[it.fileId] }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
+        onHold = onHold,
+        onPick = onPick,
+        pick = pick,
     )
 }
 

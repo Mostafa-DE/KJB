@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -219,26 +221,47 @@ private fun CardsPage(onBack: () -> Unit) {
     val huddle = rememberHuddle()
     val state = rememberHuddleState()
     val matcher = rememberCardMatcher()
-    val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
-    val cards = rememberPages(list, written) { from, limit -> huddle.received(from, limit) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
     val player = { nav.show(FullScreen.Player) }
     // Friends here and past friends, whose cards stay: each card under the name you saw them by.
     val names = state?.friends.orEmpty().associate { it.id to it.shownName } + state?.past.orEmpty().associate { it.id to it.name }
-    PageFrame(topBar = { under, backdrop -> BackTopBar(stringResource(R.string.huddle_inbox_title), under, backdrop, onBack = onBack) }) { padding ->
+    // The sender shown and the cards picked (SentToYou.kt); a sender's list is a list of its own, from its top.
+    val sent = rememberSentToYou(names.takeIf { state != null }, matcher)
+    val filter = sent.filter
+    val list = key(filter) { rememberLazyListState() }
+    val cards = key(filter, sent.retry) { rememberPages(list, written) { from, limit -> filter?.let { huddle.received(it, from, limit) } ?: huddle.received(from, limit) } }
+    sent.pagesRead(cards)
+    PageFrame(
+        topBar = { under, backdrop ->
+            if (sent.selecting) {
+                SentToYouSelectionBar(sent, under, backdrop)
+            } else {
+                BackTopBar(stringResource(R.string.huddle_inbox_title), under, backdrop, actions = {
+                    if (sent.canPick) ChromeIconButton(R.drawable.ic_checklist, stringResource(R.string.huddle_select_cards), { sent.startPicking() })
+                }, onBack = onBack)
+            }
+        },
+    ) { padding ->
         // Once Huddle is read; a card whose history was deleted meanwhile goes as the list is read again. The thumb's index
         // is of these same rows.
         val shown = cards.orEmpty().filter { it.friend in names }
+        LaunchedEffect(shown.isNotEmpty()) { if (shown.isNotEmpty()) sent.seen = true }
         IndexedList(rememberListIndex(shown) { IndexKey.Added(it.at) }, list, padding) {
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                if (cards?.isEmpty() == true) {
+                if (sent.headed(shown.size, cards, list)) {
+                    item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(cards)) }
+                }
+                if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, cards, list)) {
+                    item(key = SENT_PAST_KEY, contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
+                }
+                if (filter == null && !sent.emptyWaits(cards) && cards?.isEmpty() == true) {
                     item(key = "empty", contentType = "empty") {
                         EmptyState(EmptyArt.Icon(R.drawable.ic_send), stringResource(R.string.huddle_cards_empty), text = stringResource(R.string.huddle_cards_empty_text))
                     }
@@ -259,6 +282,9 @@ private fun CardsPage(onBack: () -> Unit) {
                                 playNow = true
                                 opened = received.id
                             },
+                            onHold = if (sent.selecting || sent.read.failed) null else ({ sent.startPicking(received.id) }),
+                            onPick = if (sent.selecting) ({ sent.toggle(received.id) }) else null,
+                            pick = sent.pickOf(received.id),
                         )
                     }
                 }
@@ -267,6 +293,7 @@ private fun CardsPage(onBack: () -> Unit) {
     }
     HuddleSheetsHost(sheet, LocalLyrics.current.ledger, player, nav::open) { sheet = it }
     ReceivedHost(opened, player, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = playNow) { opened = null }
+    SentToYouHosts(sent, state, names)
 }
 
 /**
