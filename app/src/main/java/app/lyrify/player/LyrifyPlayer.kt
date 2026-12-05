@@ -174,6 +174,12 @@ class LyrifyPlayer(
     private val beforeSeek: () -> Unit = {},
     /** A controller's move as its Camp's tap ([campIntents], 5.3): true when the Camp took it, the engine left as it is. */
     private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
+    /**
+     * A controller's queue edit as its Camp's ([campIntents], 5.3; u3 fix 2): a remove of the songs [ahead] of the one playing
+     * (0 for it, 1 its next: the host's copy holds no more to come), a move with none. True when the Camp took it, the
+     * queue left as it is.
+     */
+    private val campEdit: (ahead: List<Int>) -> Boolean = { false },
     /** The host's own move waiting for its start in a live Camp ([CampPart.waiting]). */
     private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
@@ -350,16 +356,18 @@ class LyrifyPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    /** A controller's remove (Auto's queue view, say): those songs leave the queue playing. */
+    /** A controller's remove (Auto's queue view, say): those songs leave the queue playing, or the Camp's ([campEdit]). */
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
+        if (campEdit((fromIndex until toIndex).map { it - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
         // Media3 checks the indices against the session's last state, which can be ahead of the engine: none may throw here.
         val uids = engine.loaded.filterIndexedTo(HashSet()) { index, _ -> index in fromIndex until toIndex }
         core.change { book -> book.currentId?.let { book.removeUids(it, uids) } ?: book }
         return Futures.immediateVoidFuture()
     }
 
-    /** A controller's move: the songs move in the queue playing. */
+    /** A controller's move: the songs move in the queue playing; none in the host's copy of its Camp queue ([campEdit]). */
     override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> {
+        if (campEdit(emptyList())) return Futures.immediateVoidFuture()
         val loaded = engine.loaded
         core.change { book -> controllerMove(book, loaded, fromIndex, toIndex, newIndex) }
         return Futures.immediateVoidFuture()

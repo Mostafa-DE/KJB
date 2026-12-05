@@ -219,6 +219,12 @@ class PlaybackService : MediaLibraryService() {
                 // A seek from the Camp's place, as the player's bar makes it ([campSeek]).
                 if (taken) scope.launch { camp.control(action, toMs?.let { campSeek(camp.view.value.state ?: return@launch, camp.serverNow() ?: return@launch, fromMs, it) ?: return@launch }) }
             }
+        }, campEdit = { ahead ->
+            val camp = HuddleGraph.camp(this)
+            campIntents(camp.view.value).also { taken ->
+                // By the Camp queue's rows, the song playing first: its next goes first, so the song playing stays row 0.
+                if (taken) scope.launch { camp.queue().let { rows -> ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } } }
+            }
         }) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }

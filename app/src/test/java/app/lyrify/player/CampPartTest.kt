@@ -1430,6 +1430,34 @@ class CampPartTest {
     }
 
     @Test
+    fun `a controller's remove on a host that follows its Timeline goes to its Camp for the song playing and its next only, and a move changes nothing (5_3, u3 fix 2)`() = runTest {
+        // host-edit-paths.md E3 and E4: the host's copy holds the songs played, the song playing and one next.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val edits = mutableListOf<List<Int>>()
+        var taking = true
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campEdit = { ahead -> taking.also { if (it) edits += ahead } })
+        player.seekTo(1, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        val before = loop.core.book.value
+        player.removeMediaItem(1)
+        player.removeMediaItems(0, 3)
+        player.removeMediaItem(3)
+        player.moveMediaItem(2, 3)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(listOf(0), listOf(0, 1), emptyList(), emptyList()), edits)
+        assertEquals("the copy as it was", before, loop.core.book.value)
+        // Its own music: the song leaves the queue as ever.
+        taking = false
+        player.removeMediaItem(3)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(before.current!!.items.dropLast(1), loop.core.book.value.current!!.items)
+        player.release()
+    }
+
+    @Test
     fun `a controller's moves are the Camp's taps only on a host that follows its Timeline, paused just for itself too, never on its own music or its own queue (5_3, 18_14)`() {
         val timeline = CampView(phase = CampPhase.HOSTING, campId = "c")
         assertTrue(campIntents(timeline))
