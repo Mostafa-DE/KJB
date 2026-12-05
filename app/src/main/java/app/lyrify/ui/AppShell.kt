@@ -357,23 +357,7 @@ fun AppShell(
             // The views a back swipe from a page goes back to dim under it as the page does over a view.
             if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
 
-            // The views over everything, the newest on top. Their back comes before the pages' and after their own.
-            if (state.views.isNotEmpty()) {
-                key(state.views.size) {
-                    PredictiveBackHandler { events ->
-                        swipe.serial.withLock {
-                            val back = backFromView(nav, swipe, reduced)
-                            try {
-                                events.collect { back.follow(it) }
-                            } catch (e: CancellationException) {
-                                withContext(NonCancellable) { back.cancel() }
-                                throw e
-                            }
-                            withContext(NonCancellable) { back.commit() }
-                        }
-                    }
-                }
-            }
+            ViewsBack(nav, swipe, reduced)
             val preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty()
             ViewLayers(state.views, preview, barOnScreen, swipe, reduced, barTop) { view ->
                 when (view) {
@@ -724,6 +708,27 @@ private fun KeptRoot(root: PageLayer, moves: Transition<PageLayer>, swipe: BackS
     }
 }
 
+/** Back over the views, the newest on top: it comes before the pages' and after the views' own. */
+@Composable
+internal fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
+    val views = nav.state.views
+    if (views.isEmpty()) return
+    key(views.size) {
+        PredictiveBackHandler { events ->
+            swipe.serial.withLock {
+                val back = backFromView(nav, swipe, reduced)
+                try {
+                    events.collect { back.follow(it) }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) { back.cancel() }
+                    throw e
+                }
+                withContext(NonCancellable) { back.commit() }
+            }
+        }
+    }
+}
+
 /**
  * The views over everything, the newest on top, each arriving and leaving as [viewMotion] says: the player grows out
  * of the Now bar and goes back into it when the bar is on screen ([barOnScreen]), every other view rises. A view that
@@ -732,7 +737,7 @@ private fun KeptRoot(root: PageLayer, moves: Transition<PageLayer>, swipe: BackS
  * [barTop]: where the Now bar sits, the end of the player's way into it.
  */
 @Composable
-private fun SharedTransitionScope.ViewLayers(
+internal fun SharedTransitionScope.ViewLayers(
     shown: List<FullScreen>,
     preview: List<FullScreen>,
     barOnScreen: Boolean,

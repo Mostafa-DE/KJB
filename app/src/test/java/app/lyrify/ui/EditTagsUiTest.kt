@@ -6,14 +6,16 @@ import android.os.Looper
 import android.provider.Settings.Secure
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -531,15 +533,28 @@ class EditTagsUiTest {
         repository.refresh()
         compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.album(key) == null }
 
-        preview = listOf(view)
-        compose.waitForIdle()
-        compose.runOnUiThread {
-            navNow.back()
-            preview = emptyList()
-        }
-        waitFor { true }
+        startSwipe()
+        endSwipe(commit = true)
 
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
+    }
+
+    /** Round 6 harness probe: a back swipe sent through the activity's dispatcher reaches the shell's own Back. */
+    @Test(timeout = TIMEOUT_MS)
+    fun `a back swipe from History draws the editor under it while the finger is down, and letting go shows it`() {
+        val key = albumKey(lantern)!!
+        val view = FullScreen.EditAlbum(key)
+        open(emptyList(), library = listOf(lantern, tide, porch), view = view, page = Page.Album(key))
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.edit_history)).performClick()
+        waitFor { navNow.state.pages.lastOrNull() == Page.TagHistory }
+        waitFor { compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.edit_close)).fetchSemanticsNodes().isEmpty() }
+
+        startSwipe()
+        assertEquals(Page.TagHistory, navNow.state.pages.lastOrNull())
+        assertTrue(compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.edit_close)).fetchSemanticsNodes().isNotEmpty())
+        endSwipe(commit = true)
+
+        assertEquals(listOf<FullScreen>(view), navNow.state.views)
     }
 
     /** Council u7 r4 (Opus P2-1, the Edit tags twin): the same with the songs gone. */
@@ -553,13 +568,8 @@ class EditTagsUiTest {
         repository.refresh()
         compose.waitUntil(10_000) { (repository.state.value as? LibraryState.Ready)?.library?.resolver?.find(lantern.ref) == null }
 
-        preview = listOf(view)
-        compose.waitForIdle()
-        compose.runOnUiThread {
-            navNow.back()
-            preview = emptyList()
-        }
-        waitFor { true }
+        startSwipe()
+        endSwipe(commit = true)
 
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
@@ -1092,7 +1102,6 @@ class EditTagsUiTest {
 
     // The navigator and messages on screen now: made again on a turn of the phone, as the app's are.
     private lateinit var navNow: Navigator
-    private var preview by mutableStateOf(emptyList<FullScreen>())
     private lateinit var toastsNow: ToastState
 
     /**
@@ -1117,9 +1126,16 @@ class EditTagsUiTest {
             navNow = nav
             toastsNow = toasts
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts) {
-                // A back swipe's preview draws the views it goes back to before Back is taken, as the shell's layers do.
-                (nav.state.views + preview.filterNot { it in nav.state.views }).forEach { shown ->
-                    key(shown) {
+                // The shell's own Back and view layers: a back swipe from a page draws the views it goes back to.
+                val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+                val swipe = remember { BackSwipe() }
+                PagesBack(nav, pages, swipe, reduced = false)
+                val top = nav.state.pages.lastOrNull().takeIf { nav.state.views.isEmpty() }
+                if (top == Page.TagHistory) TagHistoryPage()
+                if (top is Page.Artist) rememberLibraryUi()?.library?.let { ArtistEditHost(it, top.name) }
+                SharedTransitionLayout {
+                    ViewsBack(nav, swipe, reduced = false)
+                    ViewLayers(nav.state.views, (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen = false, swipe, reduced = false, remember { Kept(0f) }) { shown ->
                         when (shown) {
                             is FullScreen.EditTags -> EditTagsView(shown)
                             is FullScreen.EditAlbum -> EditAlbumView(shown)
@@ -1127,9 +1143,6 @@ class EditTagsUiTest {
                         }
                     }
                 }
-                val top = nav.state.pages.lastOrNull().takeIf { nav.state.views.isEmpty() }
-                if (top == Page.TagHistory) TagHistoryPage()
-                if (top is Page.Artist) rememberLibraryUi()?.library?.let { ArtistEditHost(it, top.name) }
                 // A slot of the test's own, newer than the editor's: a message stays on screen until a test reads it,
                 // never timed out while the test clock runs ahead.
                 DisposableEffect(toasts, nav.state.views) {
@@ -1141,6 +1154,25 @@ class EditTagsUiTest {
         }
         if (restoration != null) restoration.setContent(content) else compose.setContent(content)
         waitForFields()
+    }
+
+    /** A back swipe from the left edge as the platform sends one, through the activity's dispatcher: started, then moved halfway. */
+    private fun startSwipe() {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        waitFor { true }
+    }
+
+    /** The swipe [startSwipe] began, let go of ([commit]) or given up. */
+    private fun endSwipe(commit: Boolean) {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            if (commit) back.onBackPressed() else back.dispatchOnBackCancelled()
+        }
+        waitFor { true }
     }
 
     /** A real turn of the phone: the activity is made again and draws [content] from what the old one saved. */
