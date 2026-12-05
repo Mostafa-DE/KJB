@@ -862,11 +862,12 @@ private const val RISE_SHARE = 18
 /** What the bottom chrome shows: a page's selection bar, the Now bar and the dock, or nothing. */
 enum class BottomSlot { SELECTION, BAR_AND_DOCK, NONE }
 
-/** Nothing over the keyboard ([ime]) or where the tab shows no [chrome]; else the selection bar while [selecting], or the Now bar and the dock. */
-fun bottomSlot(selecting: Boolean, chrome: Boolean, ime: Boolean): BottomSlot = when {
-    !chrome || ime -> BottomSlot.NONE
+/** Nothing over the keyboard ([ime]) or a full-screen view ([fullScreen]); else a page's selection bar while [selecting] (even on a Tools page without [chrome]), or the Now bar and the dock where [chrome] shows. */
+fun bottomSlot(selecting: Boolean, chrome: Boolean, ime: Boolean, fullScreen: Boolean = false): BottomSlot = when {
+    fullScreen || ime -> BottomSlot.NONE
     selecting -> BottomSlot.SELECTION
-    else -> BottomSlot.BAR_AND_DOCK
+    chrome -> BottomSlot.BAR_AND_DOCK
+    else -> BottomSlot.NONE
 }
 
 // A finger taking a layer away

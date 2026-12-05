@@ -207,7 +207,7 @@ fun AppShell(
     val bar = nowBarShows(own.now, track, otherPlayback?.playing == true)
     val backup = rememberBackupActions { on -> onSettings { it.copy(backup = it.backup.copy(automatic = on)) } }
     val ime = WindowInsets.isImeVisible
-    val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime)
+    val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, state.views, barOnScreen, reduced)
     val dot = toolsDot(checks, dupes.badge, aiAttention(ai, aiWaiting))
@@ -472,9 +472,12 @@ private fun SharedTransitionScope.BottomChrome(
     dock: @Composable () -> Unit,
 ) {
     val reduced = LocalReducedMotion.current
-    // The selection bar stays drawn while it fades out after selection ends.
+    // The selection bar stays drawn while it fades out after selection ends, and the slot stays on it while hiding so a
+    // Tools page's selection bar exits straight out instead of flashing the dock.
     val lastSelection = remember { Kept(selection) }
     if (selection != null) lastSelection.value = selection
+    val lastSlot = remember { Kept(if (slot == BottomSlot.SELECTION) BottomSlot.SELECTION else BottomSlot.BAR_AND_DOCK) }
+    if (slot != BottomSlot.NONE) lastSlot.value = slot
     val away = if (hidden) 1f else 0f
     // Read while placing and drawing only, so a slide never recomposes the chrome.
     val slide = animateFloatAsState(away, if (reduced) snap() else tween(DOCK_SLIDE_MS, easing = Motion.Standard), label = "dock slide")
@@ -499,7 +502,7 @@ private fun SharedTransitionScope.BottomChrome(
             val container = remember(this) { Container(this@BottomChrome, this, bar = true, barTop) }
             CompositionLocalProvider(LocalContainer provides container) {
                 AnimatedContent(
-                    targetState = slot == BottomSlot.SELECTION,
+                    targetState = lastSlot.value == BottomSlot.SELECTION,
                     transitionSpec = { chromeSwap(reduced) },
                     contentAlignment = Alignment.BottomCenter,
                     label = "bottom chrome",

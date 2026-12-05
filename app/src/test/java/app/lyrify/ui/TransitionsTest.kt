@@ -126,6 +126,8 @@ class TransitionsTest {
     fun `the selection bar takes the Now bar's and the dock's place, and nothing shows over the keyboard or a full screen`() {
         assertEquals(BottomSlot.BAR_AND_DOCK, bottomSlot(selecting = false, chrome = true, ime = false))
         assertEquals(BottomSlot.SELECTION, bottomSlot(selecting = true, chrome = true, ime = false))
+        assertEquals(BottomSlot.SELECTION, bottomSlot(selecting = true, chrome = false, ime = false, fullScreen = false))
+        assertEquals(BottomSlot.NONE, bottomSlot(selecting = true, chrome = false, ime = false, fullScreen = true))
         assertEquals(BottomSlot.NONE, bottomSlot(selecting = true, chrome = true, ime = true))
         assertEquals(BottomSlot.NONE, bottomSlot(selecting = false, chrome = false, ime = false))
     }
