@@ -2063,6 +2063,55 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host's next car pick lets go of the songs still to follow the one before as it starts, while its own first song is read (tl2b council 3 Grok P2)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        val songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+        // The earlier pick's next song read while the later pick's first is.
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = songs
+        host.player.songMs = mapOf(copperMoon.path to 2_000, reedSong.path to 5_000)
+        assertTrue(host.camp.playNow(listOf(tinRoof, copperMoon)))
+        wait(1_000)
+        val later = async { host.camp.playNow(listOf(reedSong)) }
+        wait(8_000)
+        assertTrue(later.await())
+        assertEquals("h-reed", net.states("kit").last().hash)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-copper" })
+        // The earlier pick's first song read only after the later pick began: its songs after it never join.
+        val slow = camped(listOf("kit"))
+        val first = slow["wren"]
+        first.player.songs = songs
+        first.player.songMs = mapOf(tinRoof.path to 3_000, reedSong.path to 5_000)
+        val earlier = async { first.camp.playNow(listOf(tinRoof, copperMoon)) }
+        wait(1_000)
+        val after = async { first.camp.playNow(listOf(reedSong)) }
+        wait(8_000)
+        assertTrue(earlier.await())
+        assertTrue(after.await())
+        assertEquals("h-reed", slow.states("kit").last().hash)
+        assertTrue(first.camp.timeline!!.entries.none { it.hash == "h-copper" })
+    }
+
+    @Test
+    fun `a founding host's car pick reads each song after the first within HASH_STUCK_MS, so a stuck one does not keep the rest out (tl2b council 3 Grok P3, Opus P3-3)`() = runTest {
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val reed = CardSong("Reed", "Rook Ellery", null, 180_000)
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), reedSong.path to CampSong(reed, "h-reed"))
+        host.player.songMs = mapOf(copperMoon.path to 60 * 60_000L)
+        assertTrue(host.camp.playNow(listOf(tinRoof, copperMoon, reedSong)))
+        wait(Camp.HASH_STUCK_MS + 2_000)
+        assertEquals("h-tin", net.states("kit").last().hash)
+        assertEquals("h-reed", net.states("kit").last().next.first().hash)
+        assertTrue(host.camp.timeline!!.entries.none { it.hash == "h-copper" })
+    }
+
+    @Test
     fun `a host playing a podcast with music after it starts its Camp at that music, on its own and its podcast untouched (tl2b council 1 Grok P2 D)`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         val host = net["wren"]

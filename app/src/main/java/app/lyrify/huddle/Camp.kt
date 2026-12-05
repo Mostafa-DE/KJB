@@ -1276,6 +1276,7 @@ class Camp(
     private var reading: Job? = null
     private var feeding: Job? = null
     private var picking: Job? = null
+    private var picks = 0
     private val lineSent = ArrayDeque<Message.CampState>()
 
     private var asked: Timeline.Start? = null
@@ -1900,14 +1901,27 @@ class Camp(
         if (_view.value.phase != CampPhase.HOSTING) return false
         val picked = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val ref = picked.firstOrNull() ?: return false
-        val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = link.huddle().self) ?: return false
+        // The latest pick wins: the songs still to follow an earlier one are let go now, not once this one is read.
+        val pick = lock.withLock {
+            picking?.cancel()
+            ++picks
+        }
+        val self = link.huddle().self
+        val song = withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.copy(by = self) ?: return false
         _view.update { view -> view.copy(copies = mapOf(song.hash to ref) + view.copies, lookedUp = view.lookedUp + song.hash) }
         fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.PlayNow(by, a, listOf(Timeline.Entry(0, song.song, song.hash, song.by, song.favourite))) } }
         // A full Camp takes no new song (18.13): it plays here instead.
         if (lock.withLock { line?.let { line -> line.entries.firstOrNull { it.id == line.named?.entryId }?.hash } } != song.hash) return false
-        // It plays at once; the songs after it follow as they are read, unless another pick or the Camp's end comes first.
-        picking?.cancel()
-        picking = scope.launch { add(picked.drop(1)) }
+        // It plays at once; the songs after it follow as they are read, each within HASH_STUCK_MS as the hasher reads, unless
+        // another pick or the Camp's end comes first.
+        lock.withLock {
+            if (pick == picks) picking = scope.launch {
+                val found = picked.drop(1).mapNotNull { ref -> withTimeoutOrNull(HASH_STUCK_MS) { player.campSong(ref) }?.let { it.copy(by = self) to ref } }
+                if (found.isEmpty()) return@launch
+                _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+                insert(found.map { it.first }, pick)
+            }
+        }
         return true
     }
 
@@ -2796,10 +2810,11 @@ class Camp(
     /**
      * [songs] after the song playing and earlier additions, in their order, on this host's timeline, in one change. On a
      * timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a queue
-     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1).
+     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1). Nothing for a car
+     * [pick] a later one has replaced.
      */
-    private suspend fun insert(songs: List<CampSong>) {
-        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite) }, next = true) }
+    private suspend fun insert(songs: List<CampSong>, pick: Int? = null) {
+        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite) }, next = true).takeIf { pick == null || pick == picks } }
     }
 
     /**
