@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.security.SecureRandom
 import java.util.EnumMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -927,10 +928,8 @@ sealed interface CampSaid {
  * [keep] (null till it answers, once per join, fx14). The host knows each friend its invite went to ([invitedFriends]: by
  * name, or its open Camp's), for Invite a friend (cj1). The Camp's songs this phone looked for among its own, found or not,
  * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7). While a member's own control shows
- * ahead of the host's answer, the host's last [real] state ([timeline]). A Timeline host's Camp [queue]: every song to come
- * from the one its Timeline names on, each with the file it queued or a copy known (tl3); empty for a member. The latest
- * [answer] to this phone's own tap that says why it did nothing (once per tap, 18.26 item 3), and whether a Timeline host's
- * Camp [ranOut] of songs (5.7, tl3).
+ * ahead of the host's answer, the host's last [real] state ([timeline]). The latest [answer] to this phone's own tap that
+ * says why it did nothing (once per tap, 18.26 item 3).
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -954,9 +953,7 @@ data class CampView(
     val invitedFriends: Set<String> = emptySet(),
     val lookedUp: Set<String> = emptySet(),
     val real: Message.CampState? = null,
-    val queue: List<Pair<Timeline.Entry, SongRef?>> = emptyList(),
     val answer: Timeline.Answer? = null,
-    val ranOut: Boolean = false,
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1279,16 +1276,15 @@ class Camp(
     private var line: Timeline? = null
         set(value) {
             field = value
-            lines.value = value
-            _view.update { v ->
-                v.copy(
-                    queue = value?.let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone }.map { it to (refs[it.id] ?: it.hash?.let(v.copies::get)) } }.orEmpty(),
-                    ranOut = value?.mode == Timeline.Mode.RAN_OUT,
-                )
-            }
+            _lines.value = value
         }
-    private val lines = MutableStateFlow<Timeline?>(null)
-    private val refs = HashMap<Long, SongRef>()
+    private val _lines = MutableStateFlow<Timeline?>(null)
+
+    /** This host's Timeline as it changes ([line]): its Camp queue reads it at the shared clock ([queue], [ranOutAt]). */
+    val lines: StateFlow<Timeline?> = _lines.asStateFlow()
+
+    // Read off the lock too, by the Camp queue ([queue]).
+    private val refs = ConcurrentHashMap<Long, SongRef>()
     private var reading: Job? = null
     private var feeding: Job? = null
     private var picking: Job? = null
@@ -1770,6 +1766,28 @@ class Camp(
     }
 
     /**
+     * A Timeline host's Camp queue on [line] at [serverNow] (tl3): every song to come from the one it names on, each with the
+     * file it queued or a copy known; empty for a member. Worked out at each read, so it follows a song's own end with no send.
+     */
+    fun queue(line: Timeline? = lines.value, serverNow: Long? = serverNow()): List<Pair<Timeline.Entry, SongRef?>> =
+        line?.rows(serverNow).orEmpty().map { it to (refs[it.id] ?: it.hash?.let(_view.value.copies::get)) }
+
+    /** Whether a Timeline host's Camp on [line] has run out of songs at [serverNow] (5.7, tl3). */
+    fun ranOutAt(line: Timeline? = lines.value, serverNow: Long? = serverNow()): Boolean = line?.let { serverNow?.let(it::rebased) ?: it }?.mode == Timeline.Mode.RAN_OUT
+
+    /** This Timeline's Camp queue rows at [serverNow] (tl3): from the song it names on, taken-out ones left out. */
+    private fun Timeline.rows(serverNow: Long?): List<Timeline.Entry> = (serverNow?.let { rebased(it) } ?: this).let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone } }
+
+    /** Whether entry [id] is still on the row a Camp queue showed it on at [serverNow] (tl3): the first for the song [now] playing, else one after it. */
+    private fun Timeline.shows(id: Long, now: Boolean, serverNow: Long): Boolean = rows(serverNow).indexOfFirst { it.id == id }.let { at -> if (now) at == 0 else at > 0 }
+
+    /** A Camp queue tap [by] made on a row that no longer shows what it did (tl3): answered STALE, nothing folds. Under [lock]. */
+    private fun stale(by: Timeline.Tapped): Timeline.Command? {
+        answered(Timeline.Answer(by.t, Timeline.Outcome.STALE))
+        return null
+    }
+
+    /**
      * The Camp's songs from the one it names now (a start still to come's, the last one once it ran out), its host's once it
      * ends or hands the Camp over (5.2); from the song it paused on while away paused. Each with the file it queued or a copy
      * known. Under [lock].
@@ -2022,21 +2040,28 @@ class Camp(
     }
 
     /**
-     * The host's tap on its Camp queue's song of entry [entryId] (tl3): it plays now for everyone, held till read when not read
-     * yet. False off a Timeline host, or within [PICK_GAP_MS] of the last one that went.
+     * The host's tap on its Camp queue's song of entry [entryId], a row after the song playing (tl3): it plays now for everyone,
+     * held till read when not read yet; answered STALE once that song came to play or passed. False off a Timeline host, or
+     * within [PICK_GAP_MS] of the last one that went.
      */
     suspend fun pick(entryId: Long): Boolean {
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
-        val done = fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, entryId) } }
+        val done = fold { line, serverNow -> hostTap(line, serverNow).let { (by, a) -> if (line.shows(entryId, now = false, serverNow)) Timeline.Command.Pick(by, a, entryId) else stale(by) } }
         if (!done) lock.withLock { pickedAt = last }
         return done
     }
 
-    /** The host takes its Camp queue's song of entry [entryId] out (tl3), from the start its face shows. False off a Timeline host. */
-    suspend fun remove(entryId: Long): Boolean = fold { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Remove(by, a, entryId, _view.value.state?.face(now)) } }
+    /**
+     * The host takes its Camp queue's song of entry [entryId] out (tl3), from the start its face shows: the song playing on the
+     * row it showed [now] playing, else one after it; answered STALE once it is not. False off a Timeline host.
+     */
+    suspend fun remove(entryId: Long, now: Boolean): Boolean = fold { line, serverNow -> hostTap(line, serverNow).let { (by, a) -> if (line.shows(entryId, now, serverNow)) Timeline.Command.Remove(by, a, entryId, _view.value.state?.face(serverNow)) else stale(by) } }
 
-    /** The host moves its Camp queue's song of entry [entryId] before entry [beforeId], last for null (tl3). False off a Timeline host. */
-    suspend fun move(entryId: Long, beforeId: Long?): Boolean = fold { _, _ -> Timeline.Command.Move(entryId, beforeId) }
+    /**
+     * The host moves its Camp queue's song of entry [entryId] before entry [beforeId], last for null (tl3), both after the song
+     * playing; answered STALE once either is not. False off a Timeline host.
+     */
+    suspend fun move(entryId: Long, beforeId: Long?): Boolean = fold { line, serverNow -> if (line.shows(entryId, now = false, serverNow) && beforeId?.let { line.shows(it, now = false, serverNow) } != false) Timeline.Command.Move(entryId, beforeId) else stale(hostTap(line, serverNow).first) }
 
     /**
      * A control on the Camp's player: the host's own, at once; a member's goes to the host while it may control

@@ -88,6 +88,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campQueueTaps
@@ -262,16 +263,19 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.Queue -> {
             val read = settings ?: return
             val matcher = rememberCardMatcher()
-            val now by rememberNow()
+            // Read at every draw, not only with no clock, so the rows follow the clock between sends.
+            val now = rememberNow().value
+            val line by camp.lines.collectAsStateWithLifecycle()
             // A host's Camp queue (tl3): every song to come from the one its Timeline names (a move's song through its wait),
             // each row with its handle, a tap that plays it now and Take out, in the order a drag shows; its rows by entry id.
             // A member's: the Camp's timeline now, the song playing first.
-            fun hostQueue(of: CampView) = Queue(of.campId.orEmpty(), QueueSource(SourceKind.CAMP, of.campId.orEmpty(), of.hostName.orEmpty()), of.queue.map { (entry, ref) -> QueueItem(entry.id, ref ?: SongRef("")) })
-            val queue = hostQueue(view).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
+            fun hostQueue(of: List<Pair<Timeline.Entry, SongRef?>>) = Queue(view.campId.orEmpty(), QueueSource(SourceKind.CAMP, view.campId.orEmpty(), view.hostName.orEmpty()), of.map { (entry, ref) -> QueueItem(entry.id, ref ?: SongRef("")) })
+            val songs = camp.queue(line, camp.serverNow() ?: now)
+            val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
             val reorder = remember { Reorder() }
             SettleReorder(queue?.items, reorder)
             val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
-            val entries = view.queue.associateBy { it.first.id }
+            val entries = songs.associateBy { it.first.id }
             val rows = if (queue != null) {
                 reorder.shown(queue).mapIndexedNotNull { at, item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = at == 0, ref?.let { ui?.library?.song(it.path) }, item) } }
             } else {
@@ -291,7 +295,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
                     else -> stringResource(R.string.camp_queue_host, host)
                 },
-                end = stringResource(R.string.camp_ran_out_text).takeIf { view.ranOut },
+                end = stringResource(R.string.camp_ran_out_text).takeIf { camp.ranOutAt(line, camp.serverNow() ?: now) },
                 onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
                     {
                         close()
@@ -306,12 +310,12 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.drop(at + 1).count { it.hash == song.hash }) } } }
                     else -> null
                 },
-                onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid) } } },
+                onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid, now = item.uid == rows.firstOrNull()?.item?.uid) } } },
                 // TalkBack's Move up and Move down, in the Camp queue as it is now, under its first song.
-                onMove = queue?.let { { item, by -> hostQueue(camp.view.value).let { of -> of.items.indexOfFirst { it.uid == item.uid }.takeIf { it > 0 }?.let { from -> move(of, from, (from + by).coerceIn(1, of.items.lastIndex)) } } } },
+                onMove = queue?.let { { item, by -> hostQueue(camp.queue()).let { of -> of.items.indexOfFirst { it.uid == item.uid }.takeIf { it > 0 }?.let { from -> move(of, from, (from + by).coerceIn(1, of.items.lastIndex)) } } } },
                 reorder = reorder.takeIf { queue != null },
                 handle = { item, title, row ->
-                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { of -> 1..of.items.lastIndex }, now = { hostQueue(camp.view.value) }, move = ::move, row = row) }
+                    queue?.let { QueueHandle(it, item.uid, title, reorder, connection, MaterialTheme.colorScheme.onSurfaceVariant, { of -> 1..of.items.lastIndex }, now = { hostQueue(camp.queue()) }, move = ::move, row = row) }
                 },
                 onDismiss = close,
             )

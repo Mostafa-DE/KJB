@@ -427,7 +427,24 @@ class ReorderHandleTest {
         assertTrue(line.bottom <= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().top)
     }
 
-    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false) {
+    @Test
+    fun theHostsCampQueueShowsTheSongPlayingByTheSharedClockOnceTheOneItSentEndedOnItsOwn() {
+        // Lantern Moss 1 ended half a second ago, with no send since: Lantern Moss 2 plays, the first row, with no handle.
+        campQueue(host = true, count = 3, positionMs = 600_500)
+        compose.onNodeWithText("Lantern Moss 1").assertDoesNotExist()
+        compose.onNodeWithText("Lantern Moss 2").assertExists()
+        handle("Lantern Moss 2").assertDoesNotExist()
+        handle("Lantern Moss 3").assertExists()
+        assertEquals(listOf(2L, 3L), ids())
+    }
+
+    @Test
+    fun theHostsCampQueueSaysItRanOutOnceItsLastSongEndedOnItsOwn() {
+        campQueue(host = true, count = 1, positionMs = 600_500)
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertExists()
+    }
+
+    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false, positionMs: Long = 0) {
         val card = { at: Int -> CardSong(if (at == 6) LONG else "Lantern Moss $at", "Made-up Band", null, 600_000) }
         val camp = HuddleGraph.camp(compose.activity)
         val serverNow = System.currentTimeMillis()
@@ -439,7 +456,7 @@ class ReorderHandleTest {
                 SystemClock.elapsedRealtimeNanos().let { at -> add(ClockSample(at, serverNow.toDouble(), at + 1_000_000)) }
             }
             Camp::class.java.getDeclaredField("pickedAt").apply { isAccessible = true }.setLong(camp, Long.MIN_VALUE / 2)
-            val line = Timeline.started("s-wren", (1..count).map { Timeline.Entry(it.toLong(), card(it), if (unread && it == 3) null else "h-$it") }, 0, 0, serverNow).let { if (ranOut) it.copy(mode = Timeline.Mode.RAN_OUT) else it }
+            val line = Timeline.started("s-wren", (1..count).map { Timeline.Entry(it.toLong(), card(it), if (unread && it == 3) null else "h-$it") }, 0, positionMs, serverNow).let { if (ranOut) it.copy(mode = Timeline.Mode.RAN_OUT) else it }
             camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", line.at(serverNow, state).wire(null)))
             runBlocking { camp.putLine(line, emptyMap()) }
         } else {
@@ -451,7 +468,7 @@ class ReorderHandleTest {
     }
 
     /** The host's Camp queue as the Camp has it, by entry id. */
-    private fun ids(): List<Long> = HuddleGraph.camp(compose.activity).view.value.queue.map { it.first.id }
+    private fun ids(): List<Long> = HuddleGraph.camp(compose.activity).queue().map { it.first.id }
 
     /** The app's Camp as this phone sees it, set as its own changes set it (CampPlayerLayoutTest's). */
     @Suppress("UNCHECKED_CAST")
@@ -461,9 +478,11 @@ class ReorderHandleTest {
     }
 
     /** The Camp lives on past the test: each one ends out of it, its Timeline gone. */
+    @Suppress("UNCHECKED_CAST")
     @After
     fun outOfTheCamp() {
         Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.set(HuddleGraph.camp(compose.activity), null)
+        (Camp::class.java.getDeclaredField("_lines").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<Timeline?>).value = null
         camp(CampView())
     }
 

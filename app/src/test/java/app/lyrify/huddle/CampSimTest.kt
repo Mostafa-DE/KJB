@@ -528,8 +528,9 @@ class CampSimTest {
             fun takeOut(hash: String) {
                 val v = camp.view.value
                 if (campIntents(v)) {
-                    val entry = v.queue.first { it.first.hash == hash }.first.id
-                    scope.backgroundScope.launch { camp.remove(entry) }
+                    val queue = camp.queue()
+                    val at = queue.indexOfFirst { it.first.hash == hash }
+                    scope.backgroundScope.launch { camp.remove(queue[at].first.id, now = at == 0) }
                     return
                 }
                 val state = v.state ?: return
@@ -549,7 +550,7 @@ class CampSimTest {
                     core.change { it.move(queue.id, from, to) }
                     return
                 }
-                val entries = camp.view.value.queue.map { it.first }
+                val entries = camp.queue().map { it.first }
                 fun entry(at: Int) = queue.items.getOrNull(at)?.let { item -> tuneAt(item.song.path)?.hash }?.let { hash -> entries.firstOrNull { it.hash == hash } }
                 val moved = entry(from) ?: return
                 scope.backgroundScope.launch { camp.move(moved.id, entry(if (to < from) to else to + 1)?.id) }

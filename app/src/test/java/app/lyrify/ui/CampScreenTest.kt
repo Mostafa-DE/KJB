@@ -686,7 +686,7 @@ class CampScreenTest {
 
     @Test
     fun `a host whose Camp ran out of songs says so in its pill, a member past the end waits for its host instead, and Everyone no longer promises a pause (5_7, 14_6, tl3)`() {
-        assertEquals(CampSync.RanOut, campSync(host(ownQueue = false).copy(ranOut = true), me, missing = false))
+        assertEquals(CampSync.RanOut, campSync(host(ownQueue = false), me, missing = false, ranOut = true))
         assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
@@ -699,7 +699,7 @@ class CampScreenTest {
         // Seeks go through campSeek from the Camp's place.
         assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("campSeek(state, camp.serverNow() ?: System.currentTimeMillis(), ui.positionAt(SystemClock.elapsedRealtime()), at)"))
         // The Camp queue is the host's Camp queue while it hosts on its Timeline, paused just for itself too (tl3).
-        assertTrue(sheets.contains("val queue = hostQueue(view).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }"))
+        assertTrue(sheets.contains("val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }"))
         // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))

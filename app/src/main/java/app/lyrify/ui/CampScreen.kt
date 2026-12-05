@@ -229,14 +229,15 @@ fun campControlWords(view: CampView, self: String?): Int {
  * The sync pill for [view]: [missing], the Camp's song playing now is not on this phone yet; [streams], it only streams
  * on a phone almost full ([SongFiles.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
  * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music. A move
- * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1).
+ * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1). A
+ * host's Camp that [ranOut] of songs by the clock now (5.7, tl3).
  */
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null, ranOut: Boolean = false): CampSync = when {
     view.phase == CampPhase.JOINING -> if (view.invites.any { it.campId == view.campId && it.join == CampJoin.ASK }) CampSync.Asking else CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.real != null || serverNow != null && view.state?.startMs?.let { it > serverNow } == true -> CampSync.Starting
-    view.phase == CampPhase.HOSTING -> if (view.ranOut) CampSync.RanOut else campCount(view, huddle)
+    view.phase == CampPhase.HOSTING -> if (ranOut) CampSync.RanOut else campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> if (getting) CampSync.Getting else CampSync.Filling
     missing && !streams -> CampSync.Getting
@@ -554,7 +555,9 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     val huddle = rememberHuddleState() ?: HuddleState()
-    val now by rememberNow()
+    // Read at every draw, not only with no clock, so the pill follows the clock between sends.
+    val now = rememberNow().value
+    val line by camp.lines.collectAsStateWithLifecycle()
     val host = view.hostName.orEmpty()
     val hosting = view.phase == CampPhase.HOSTING
     val place = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }
@@ -563,7 +566,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
-        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow()),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now)),
         who = stringResource(campControlWords(view, huddle.self)),
         hostName = host,
         faces = campFaces(view, huddle),
