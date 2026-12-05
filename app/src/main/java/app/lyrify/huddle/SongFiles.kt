@@ -1730,12 +1730,13 @@ class SongFiles(
 
     /**
      * [entry] looked at and kept, one look at a time: the last to look at the disk is the one kept, never an older look (c5).
-     * Not kept once its row left the book meanwhile ([show] drops its looks): never there for that row coming back (Grok review).
+     * Kept only while its row is still at that path: not once the row left the book ([show] drops its looks) or moved, so a
+     * look at an old path never stands over one at the new (Grok review).
      */
     private fun keepLook(entry: IncomingFile) {
         synchronized(lookLock) {
             val look = stat(entry)
-            if (entry.fileId in _incoming.value) looked[entry.fileId] = look
+            if (_incoming.value[entry.fileId]?.let { it.saved == entry.saved } == true) looked[entry.fileId] = look
         }
     }
 

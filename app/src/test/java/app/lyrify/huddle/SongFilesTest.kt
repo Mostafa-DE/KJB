@@ -1488,6 +1488,42 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a look at a saved song's old path never stands for its new one (c5 look order)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val (kept) = campFiles(server, scope, 93)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val old = File(receiver.root, "saved/Kit Calloway - Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("audio") }
+                val moved = File(receiver.root, "saved/Kit Calloway - Paper Lantern (2).mp3")
+                val row = IncomingFile(kept.fileId, null, lantern, kept.copy(token = null, key = null), FileStage.SAVED, saved = old.path, at = 900)
+                lateinit var files: SongFiles
+                var hold = false
+                // Every look on this thread. The held look is at the old path; before it is kept, the row moves to a path whose
+                // file is gone, and that path is looked at.
+                files = receiver.files(scope, windowRecords = 8, io = Dispatchers.Unconfined, onDisk = { file ->
+                    file.isFile.also {
+                        if (hold && file.path == old.path) {
+                            hold = false
+                            runBlocking {
+                                files.putIncoming(listOf(row.copy(saved = moved.path, at = 901)))
+                                assertNull(files.playableNow(kept.hash))
+                            }
+                        }
+                    }
+                })
+                files.putIncoming(listOf(row))
+                hold = true
+                assertNull(files.playableNow(kept.hash))
+                assertFalse(hold)
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a Camp song this phone holds as a friend's card left on the server, asked first, failed or without room is fetched for the Camp, the card keeping its row (Opus)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
