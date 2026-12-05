@@ -37,6 +37,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Modifier
+import java.util.jar.JarFile
 import kotlin.random.Random
 
 /**
@@ -287,73 +288,82 @@ class QueueWritesTest {
             assertNotEquals(start, core.book.value)
         }
         val classified = mapOf<String, () -> Unit>(
-            "play" to { allow(hosted) { core.switch { it.play(songs, 0, songsTab, currentTime) } } },
-            "playAlong" to { allow(hosted) { core.switch { it.playAlong(songs[0], 0, QueueSource(SourceKind.HUDDLE, "friend:f-auk", "Auk"), currentTime) } } },
-            "shuffle" to { allow(hosted) { core.switch { it.shuffle(songs, songsTab, Random(7), currentTime) } } },
-            "keepMood" to { allow(hosted) { core.switch { it.keepMood(songs[0], songsTab, currentTime) } } },
-            "newQueue" to { allow(hosted) { core.switch { it.newQueue("Car", songs, songsTab, currentTime) } } },
-            "playBook" to { allow(hosted) { core.switch { it.playBook(BookStart(book, BookPlace()), currentTime) } } },
-            "toChapter" to { allow(hosted) { core.switch { it.toChapter(BookNow(book, 0, emptyList(), 0, 0), 0, null, currentTime) } } },
-            "asBook" to { allow(hosted) { core.switch { it.asBook(it.play(songs, 0, songsTab, currentTime), null, BookState(), currentTime) } } },
-            "openedAsBook" to { stays(hosted) { core.switch { it.openedAsBook(shelf, BookState(), { null }, currentTime) } } },
-            "toBookmark" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
-            "jump" to { refuse(hosted) { core.switch { it.jump(copy, 1, currentTime) } } },
-            "playFromStart" to { refuse(hosted) { core.switch { it.playFromStart(copy, currentTime) } } },
-            "toSpot" to { refuse(hosted) { core.switch { it.toSpot(next.song, 30_000, picked, currentTime) } } },
-            "resume" to { refuse(away) { core.switch { it.resume(copy, currentTime) } } },
-            "resumeAsBook" to { refuse(away) { core.switch { it.resumeAsBook(copy, null, BookState(), { null }, currentTime) } } },
-            "playNext" to { refuse(hosted) { core.edit { b -> b.playNext(songs, picked, currentTime)?.let { it.book to it } } } },
-            "addTo" to { refuse(hosted) { core.edit { b -> b.addTo(copy, songs)?.let { it.book to it } } } },
-            "addToCurrent" to { refuse(hosted) { core.edit { b -> b.addToCurrent(songs, picked, currentTime)?.let { it.book to it } } } },
-            "remove" to { refuse(hosted) { core.edit { b -> b.remove(copy, next.uid)?.let { it.book to it } } } },
-            "move" to { refuse(hosted) { core.change { it.move(copy, 1, 0) } } },
-            "putBack" to { refuse(hosted) { core.change { it.putBack(copy, QueueItem(999, songs[0]), 1) } } },
-            "restore" to { refuse(hosted) { core.change { it.restore(copy, listOf(playing)) } } },
-            "removeUids" to { refuse(hosted) { core.change { it.removeUids(copy, listOf(next.uid)) } } },
-            "toggleShuffle" to { refuse(hosted) { core.change { it.toggleShuffle(Random(7)) } } },
-            "cycleShuffle" to { refuse(hosted) { core.change { it.cycleShuffle(Random(7)) } } },
-            "plainShuffle" to { refuse(hosted.toggleShuffle(Random(7)).cycleShuffle(Random(7))) { core.change { it.plainShuffle() } } },
-            "suggest" to { refuse(hosted) { core.change { it.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY) } } },
-            "unsuggest" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
-            "moodOn" to { refuse(hosted) { core.change { it.moodOn() } } },
-            "moodOff" to { refuse(hosted.moodOn()) { core.change { it.moodOff() } } },
-            "moodAhead" to { refuse(hosted) { core.change { it.moodAhead(copy, songs, 1) } } },
-            "forget" to { refuse(hosted) { core.change { it.forget(setOf(next.song.path)) } } },
-            "refresh" to { refuse(hosted) { core.change { b -> b.refresh { ref -> if (ref == next.song) songs[1] else ref } } } },
-            "controllerMove" to { refuse(hosted) { core.change { controllerMove(it, listOf(playing.uid, next.uid), 1, 2, 0) } } },
-            "undelete" to {
+            "QueueBook.play(List, int, QueueSource, long)" to { allow(hosted) { core.switch { it.play(songs, 0, songsTab, currentTime) } } },
+            "QueueBook.playAlong(SongRef, long, QueueSource, long)" to { allow(hosted) { core.switch { it.playAlong(songs[0], 0, QueueSource(SourceKind.HUDDLE, "friend:f-auk", "Auk"), currentTime) } } },
+            "QueueBook.shuffle(List, QueueSource, Random, long)" to { allow(hosted) { core.switch { it.shuffle(songs, songsTab, Random(7), currentTime) } } },
+            "QueueBook.keepMood(SongRef, QueueSource, long)" to { allow(hosted) { core.switch { it.keepMood(songs[0], songsTab, currentTime) } } },
+            "QueueBook.newQueue(String, List, QueueSource, long)" to { allow(hosted) { core.switch { it.newQueue("Car", songs, songsTab, currentTime) } } },
+            "BookPlaybackKt.playBook(QueueBook, BookStart, long)" to { allow(hosted) { core.switch { it.playBook(BookStart(book, BookPlace()), currentTime) } } },
+            "BookPlaybackKt.toChapter(QueueBook, BookNow, int, Library, long)" to { allow(hosted) { core.switch { it.toChapter(BookNow(book, 0, emptyList(), 0, 0), 0, null, currentTime) } } },
+            "BookPlaybackKt.asBook(QueueBook, Switched, Library, BookState, long)" to { allow(hosted) { core.switch { it.asBook(it.play(songs, 0, songsTab, currentTime), null, BookState(), currentTime) } } },
+            "BookPlaybackKt.openedAsBook(QueueBook, Library, BookState, Function1, long)" to { stays(hosted) { core.switch { it.openedAsBook(shelf, BookState(), { null }, currentTime) } } },
+            "BookPlaybackKt.toBookmark(QueueBook, String, long, Library, long)" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
+            "QueueBook.jump(String, int, long)" to { refuse(hosted) { core.switch { it.jump(copy, 1, currentTime) } } },
+            "QueueBook.playFromStart(String, long)" to { refuse(hosted) { core.switch { it.playFromStart(copy, currentTime) } } },
+            "PlaybackExtrasKt.toSpot(QueueBook, SongRef, long, QueueSource, long)" to { refuse(hosted) { core.switch { it.toSpot(next.song, 30_000, picked, currentTime) } } },
+            "QueueBook.resume(String, long)" to { refuse(away) { core.switch { it.resume(copy, currentTime) } } },
+            "BookPlaybackKt.resumeAsBook(QueueBook, String, Library, BookState, Function1, long)" to { refuse(away) { core.switch { it.resumeAsBook(copy, null, BookState(), { null }, currentTime) } } },
+            "QueueBook.playNext(List, QueueSource, long)" to { refuse(hosted) { core.edit { b -> b.playNext(songs, picked, currentTime)?.let { it.book to it } } } },
+            "QueueBook.addTo(String, List)" to { refuse(hosted) { core.edit { b -> b.addTo(copy, songs)?.let { it.book to it } } } },
+            "QueueBook.addToCurrent(List, QueueSource, long)" to { refuse(hosted) { core.edit { b -> b.addToCurrent(songs, picked, currentTime)?.let { it.book to it } } } },
+            "QueueBook.remove(String, long)" to { refuse(hosted) { core.edit { b -> b.remove(copy, next.uid)?.let { it.book to it } } } },
+            "QueueBook.move(String, int, int)" to { refuse(hosted) { core.change { it.move(copy, 1, 0) } } },
+            "QueueBook.putBack(String, QueueItem, int, List)" to { refuse(hosted) { core.change { it.putBack(copy, QueueItem(999, songs[0]), 1) } } },
+            "QueueBook.restore(String, List)" to { refuse(hosted) { core.change { it.restore(copy, listOf(playing)) } } },
+            "QueueBook.removeUids(String, Collection)" to { refuse(hosted) { core.change { it.removeUids(copy, listOf(next.uid)) } } },
+            "QueueBook.toggleShuffle(Random, String)" to { refuse(hosted) { core.change { it.toggleShuffle(Random(7)) } } },
+            "QueueBook.cycleShuffle(Random, String)" to { refuse(hosted) { core.change { it.cycleShuffle(Random(7)) } } },
+            "QueueBook.plainShuffle()" to { refuse(hosted.toggleShuffle(Random(7)).cycleShuffle(Random(7))) { core.change { it.plainShuffle() } } },
+            "QueueBook.suggest(String, List, Suggested)" to { refuse(hosted) { core.change { it.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY) } } },
+            "QueueBook.unsuggest(String, Suggested)" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
+            "QueueBook.moodOn(String)" to { refuse(hosted) { core.change { it.moodOn() } } },
+            "QueueBook.moodOff()" to { refuse(hosted.moodOn()) { core.change { it.moodOff() } } },
+            "QueueBook.moodAhead(String, List, int)" to { refuse(hosted) { core.change { it.moodAhead(copy, songs, 1) } } },
+            "QueueBook.forget(Set)" to { refuse(hosted) { core.change { it.forget(setOf(next.song.path)) } } },
+            "QueueBook.refresh(Function1)" to { refuse(hosted) { core.change { b -> b.refresh { ref -> if (ref == next.song) songs[1] else ref } } } },
+            "LyrifyPlayerKt.controllerMove(QueueBook, List, int, int, int)" to { refuse(hosted) { core.change { controllerMove(it, listOf(playing.uid, next.uid), 1, 2, 0) } } },
+            "QueueBook.undelete(Deleted)" to {
                 from(away)
                 val gone = core.edit { b -> b.deleted(copy)?.let { it.book to it } }!!
                 assertTrue("Undo refused", core.change { it.undelete(gone) })
                 assertEquals(away, core.book.value)
             },
-            "undeleteAll" to {
+            "QueueBook.undeleteAll(Cleared)" to {
                 undo(third, listOf(copy, own))
                 undo(third, third.keepOnly(car.saved.toSet() - own))
             },
-            "campNext" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
-            "adopt" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
-            "campLeft" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
+            "QueueBook.campNext(String, SongRef)" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
+            "QueueBook.adopt(QueueSource, long)" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
+            "QueueBook.campLeft(List, QueueSource, long)" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
             // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).
-            "at" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
-            "place" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
-            "withPlace" to { allow(hosted) { assertTrue(core.change { withPlace(it, PlaybackPlace(copy, next.uid, 30_000, at = currentTime + 1)) }) } },
+            "QueueBook.at(long, long)" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
+            "QueueBook.place(int, long, Long)" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
+            "QueueStoreKt.withPlace(QueueBook, PlaybackPlace)" to { allow(hosted) { assertTrue(core.change { withPlace(it, PlaybackPlace(copy, next.uid, 30_000, at = currentTime + 1)) }) } },
             // Local list care (host-edit-paths.md C8): a name, a pin, Saved, a delete once it is not playing.
-            "rename" to { allow(hosted) { core.change { it.rename(copy, "Wren's night") } } },
-            "pin" to { allow(away) { core.change { it.pin(copy) } } },
-            "unpin" to { allow(away.pin(copy)) { core.change { it.unpin(copy) } } },
-            "keep" to { allow(away) { core.change { it.keep(copy) } } },
-            "delete" to { allow(away) { core.change { it.delete(copy) } } },
-            "deleted" to { allow(away) { core.edit { b -> b.deleted(copy)?.let { it.book to it } } } },
-            "deletedAll" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
+            "QueueBook.rename(String, String)" to { allow(hosted) { core.change { it.rename(copy, "Wren's night") } } },
+            "QueueBook.pin(String)" to { allow(away) { core.change { it.pin(copy) } } },
+            "QueueBook.unpin(String)" to { allow(away.pin(copy)) { core.change { it.unpin(copy) } } },
+            "QueueBook.keep(String)" to { allow(away) { core.change { it.keep(copy) } } },
+            "QueueBook.delete(String)" to { allow(away) { core.change { it.delete(copy) } } },
+            "QueueBook.deleted(String)" to { allow(away) { core.edit { b -> b.deleted(copy)?.let { it.book to it } } } },
+            // A read for the player's screen and its controller, not a write.
+            "PlayerConnectionKt.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
+            "QueueBook.deletedAll(Collection)" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
         )
-        // Every public function that makes a new book of queues: QueueBook's own, and the top-level ones of these files.
-        val books = setOf(QueueBook::class.java, Switched::class.java, Added::class.java, Edited::class.java, Removed::class.java, Deleted::class.java, Cleared::class.java)
-        val files = listOf(QueueBook::class.java) + listOf("app.lyrify.player.PlaybackExtrasKt", "app.lyrify.player.LyrifyPlayerKt", "app.lyrify.player.QueueStoreKt", "app.lyrify.books.BookPlaybackKt").map { Class.forName(it) }
-        val found = files.flatMap { file ->
-            file.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.returnType in books && (file == QueueBook::class.java || it.parameterTypes.firstOrNull() == QueueBook::class.java) }.map { it.name }
-        }.toSet() - "copy"
-        assertEquals("classify each new one in this test: refused, allowed, or the follower's", found.sorted(), classified.keys.sorted())
+        // Every function, public or internal, that makes a new book of queues: QueueBook's own, and the top-level ones of
+        // every file of the app (its *Kt classes) that take a book. Each is named with its parameter types, so a new
+        // overload is a new row.
+        val root = File(QueueBook::class.java.protectionDomain.codeSource.location.toURI())
+        val paths = if (root.isDirectory) root.walkTopDown().map { it.relativeTo(root).invariantSeparatorsPath }.toList() else JarFile(root).use { jar -> jar.entries().toList().map { it.name } }
+        val kts = paths.filter { it.startsWith("app/lyrify/") && it.endsWith("Kt.class") && '$' !in it }.map { Class.forName(it.removeSuffix(".class").replace('/', '.'), false, QueueBook::class.java.classLoader) }
+        val found = (listOf(QueueBook::class.java) + kts).flatMap { file ->
+            file.declaredMethods.filter { method ->
+                !Modifier.isPrivate(method.modifiers) && !method.isSynthetic && !method.name.endsWith("\$default") &&
+                    (method.returnType == QueueBook::class.java || method.returnType.declaredFields.any { it.type == QueueBook::class.java }) &&
+                    (file == QueueBook::class.java || QueueBook::class.java in method.parameterTypes)
+            }.map { method -> "${file.simpleName}.${method.name.substringBefore('$')}(${method.parameterTypes.joinToString { it.simpleName }})" }
+        }.toSet() - "QueueBook.copy(List, String, List, List, long, long, long, List)"
+        assertEquals("classify each new one in this test (refused, allowed, or the follower's): ${(found - classified.keys).sorted()}; gone: ${(classified.keys - found).sorted()}", found.sorted(), classified.keys.sorted())
         val wrong = classified.mapNotNull { (name, check) -> runCatching(check).exceptionOrNull()?.let { "$name: ${it.message}" } }
         assertEquals("", wrong.joinToString("\n"))
     }
@@ -375,8 +385,9 @@ class QueueWritesTest {
 
     @Test
     fun `only CampPart writes the host's copy of its Camp queue past the guard`() {
-        val writers = File("src/main/java").walkTopDown().filter { it.extension == "kt" && "campWrite(" in it.readText() || it.extension == "kt" && "campWrite {" in it.readText() }.map { it.name }.toSet()
-        assertEquals(setOf("CampPart.kt", "PlayerGraph.kt"), writers)
+        val main = File("src/main/java")
+        val writers = main.walkTopDown().filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(main).invariantSeparatorsPath }.toSet()
+        assertEquals(setOf("app/lyrify/player/CampPart.kt", "app/lyrify/player/PlayerGraph.kt"), writers)
     }
 
     private companion object {
