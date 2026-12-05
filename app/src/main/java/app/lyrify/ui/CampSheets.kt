@@ -372,13 +372,15 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
     // A member's: the Camp's timeline now, the song playing first.
     fun hostQueue(of: List<Pair<Timeline.Entry, SongRef?>>) = Queue(view.campId.orEmpty(), QueueSource(SourceKind.CAMP, view.campId.orEmpty(), view.hostName.orEmpty()), of.map { (entry, ref) -> QueueItem(entry.id, ref ?: SongRef("")) })
     val songs = camp.queue(line, camp.serverNow() ?: now)
+    // The song playing by the live line, not a drag's first row: a drag shows the rows it started with.
+    val playing = songs.firstOrNull()?.first?.id
     val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
     val reorder = remember { Reorder() }
     SettleReorder(queue?.items, reorder)
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
-        reorder.shown(queue).mapIndexedNotNull { at, item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = at == 0, ref?.let { ui?.library?.song(it.path) }, item) } }
+        reorder.shown(queue).mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
     } else {
         timeline.mapIndexed { at, next -> campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song) }
     }
@@ -411,7 +413,7 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
             campQueueTaps(view, huddle) -> { at: Int -> timeline[at].let { song -> lifecycle.launch { camp.pick(song.hash, timeline.drop(at + 1).count { it.hash == song.hash }) } } }
             else -> null
         },
-        onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid, now = item.uid == rows.firstOrNull()?.item?.uid) } } },
+        onOut = queue?.let { { item -> lifecycle.launch { camp.remove(item.uid, now = item.uid == playing) } } },
         // TalkBack's Move up and Move down, in the Camp queue as it is now, under its first song.
         onMove = queue?.let { { item, by -> hostQueue(camp.queue()).let { of -> of.items.indexOfFirst { it.uid == item.uid }.takeIf { it > 0 }?.let { from -> move(of, from, (from + by).coerceIn(1, of.items.lastIndex)) } } } },
         reorder = reorder.takeIf { queue != null },

@@ -39,6 +39,7 @@ import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
@@ -77,6 +78,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -380,6 +382,11 @@ class ReorderHandleTest {
         }
         runBlocking { assertTrue(HuddleGraph.camp(compose.activity).pick(2L)) }
         compose.waitForIdle()
+        // Lantern Moss 2 shows as the song playing at once, the drag still held: no handle and no tap that plays it.
+        val plays = { title: String -> compose.onAllNodes(SemanticsMatcher("plays $title") { it.config.getOrNull(SemanticsActions.OnClick)?.label == compose.activity.getString(R.string.camp_play_row, title) }).fetchSemanticsNodes().isNotEmpty() }
+        handle("Lantern Moss 2").assertDoesNotExist()
+        assertFalse("Lantern Moss 2 plays on a tap", plays("Lantern Moss 2"))
+        assertTrue(plays("Lantern Moss 4"))
         // Dragged four rows up, it stops under the song playing now, and lands there: where it was.
         handle("Lantern Moss 3").performTouchInput {
             repeat(40) { moveBy(Offset(0f, -CAMP_ROW.toPx() / 10)) }
@@ -435,6 +442,28 @@ class ReorderHandleTest {
         compose.onNodeWithText("Lantern Moss 5").performClick()
         settle()
         assertEquals(listOf(5L, 6L), ids())
+    }
+
+    @Test
+    fun aCampQueueTakeOutOnASongDraggedAboveTheOneThatCameToPlayTakesThatSongOut() {
+        campQueue(host = true)
+        val takeOut = { title: String -> compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, title)) }
+        // Lantern Moss 4 held and dragged above Lantern Moss 2; meanwhile Lantern Moss 2 comes to play.
+        handle("Lantern Moss 4").performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, -CAMP_ROW.toPx() / 10)) }
+        }
+        runBlocking { assertTrue(HuddleGraph.camp(compose.activity).pick(2L)) }
+        compose.waitForIdle()
+        // The first row shown is Lantern Moss 4, not the song playing: its Take out takes it out, and skips nothing.
+        takeOut("Lantern Moss 4").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf(2L, 3L, 5L, 6L), ids())
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_queue_title)).performTouchInput { up() }
+        // The song playing's Take out plays the next one for everyone.
+        takeOut("Lantern Moss 2").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf(3L, 5L, 6L), ids())
     }
 
     private fun hasContentDescriptionPrefix(prefix: String) = SemanticsMatcher("starts with $prefix") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith(prefix) } }

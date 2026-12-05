@@ -2333,6 +2333,14 @@ class CampTest {
     }
 
     @Test
+    fun `a founding host's Take out on the row it saw next, once that song came to play on its own, is answered STALE and does not skip it (tl3)`() = runTest {
+        val (host, playing) = ownEnd()
+        assertTrue(host.camp.remove(2L, now = false))
+        runCurrent()
+        stale(host, playing)
+    }
+
+    @Test
     fun `a founding host's tap on the row it saw next, once that song came to play on its own, is answered STALE, and one on a row still to come plays it (tl3)`() = runTest {
         val (host, playing) = ownEnd()
         assertTrue(host.camp.pick(2L))
