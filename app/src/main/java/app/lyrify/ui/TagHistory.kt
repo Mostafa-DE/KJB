@@ -42,13 +42,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.LOG_TAG
 import app.lyrify.R
+import app.lyrify.library.CollectionKind
+import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.logFailures
 import app.lyrify.tags.BatchResult
 import app.lyrify.tags.EditKind
 import app.lyrify.tags.EditWords
+import app.lyrify.tags.FavouriteMoves
 import app.lyrify.tags.HistoryRow
 import app.lyrify.tags.SongPlan
 import app.lyrify.tags.TagsGraph
@@ -61,6 +65,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +108,7 @@ fun TagHistoryPage() {
                             val app = context.applicationContext
                             edits.launch {
                                 val result = try {
-                                    undoOrNull(app, row.id)
+                                    undoOrNull(app, row.id, row.kind)
                                 } finally {
                                     undoneAt = ++finished
                                     undoing--
@@ -198,7 +203,7 @@ internal fun startWrite(
     val app = context.applicationContext
     edits.launch {
         val result = try {
-            writeEdit(app, plans, kind, label)
+            writeEdit(app, plans, kind, label) { pairs, before -> if (kind in FOLLOWED) followPages(app, pairs, before) }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.w(LOG_TAG, "tag write failed: ${e.javaClass.simpleName}")
@@ -213,7 +218,7 @@ internal fun startWrite(
                 // History's Undo buttons stay off meanwhile, as for their own.
                 undoing++
                 val undone = try {
-                    undoOrNull(app, entry)
+                    undoOrNull(app, entry, kind)
                 } finally {
                     undoneAt = ++finished
                     undoing--
@@ -236,12 +241,43 @@ private suspend fun showOnScreen(toasts: () -> ToastState, toast: Toast): Boolea
     return withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestToasts }.first { it?.ended == false } }?.show(toast) == true
 }
 
-/** The newest activity's [Navigator], the one made by a turn of the phone waited for ([TURN_WAIT_MS]); null when none came. */
-internal suspend fun awaitNavigator(): Navigator? = withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator }.first { it != null } }
+/**
+ * The album and artist pages [changed] songs leave follow them, as their hearts do ([FavouriteMoves]): [changed] is each
+ * song written, before and after, and [before] the library as it read them before. Each page moves on its own, once the
+ * library has its new name and no longer its old one ([awaitLibrary]), on the newest screen and again on each one a turn
+ * of the phone makes within [TURN_WAIT_MS] while that still holds. On the main thread; nothing waits for it.
+ */
+internal fun followPages(app: Context, changed: List<Pair<Song, Song>>, before: Library) {
+    edits.launch {
+        val nav = withTimeoutOrNull(TURN_WAIT_MS) { snapshotFlow { newestNavigator }.first { it != null } } ?: return@launch
+        val pages = nav.state.stacks.values.flatten().mapNotNullTo(HashSet()) { entry ->
+            when (val page = entry.page) {
+                is Page.Album -> FavouriteCollection(CollectionKind.ALBUM, page.key)
+                is Page.Artist -> FavouriteCollection(CollectionKind.ARTIST, page.name)
+                else -> null
+            }
+        }
+        FavouriteMoves.of(changed, before, pages).forEach { move ->
+            launch {
+                val has = { library: Library, at: FavouriteCollection -> (if (at.kind == CollectionKind.ALBUM) library.album(at.key) else library.artist(at.key)) != null }
+                val settled = { library: Library -> has(library, move.to) && !has(library, move.from) }
+                val page = { at: FavouriteCollection -> if (at.kind == CollectionKind.ALBUM) Page.Album(at.key) else Page.Artist(at.key) }
+                if (!awaitLibrary(app, settled)) return@launch
+                withTimeoutOrNull(TURN_WAIT_MS) {
+                    snapshotFlow { newestNavigator }.filterNotNull().collect { newest ->
+                        // A later Undo may have moved the songs back meanwhile.
+                        val now = (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library
+                        if (now != null && settled(now)) newest.rename(page(move.from), page(move.to))
+                    }
+                }
+            }
+        }
+    }
+}
 
-/** Undoes History entry [entry] ([undoEdit]); null, logged, when it failed unexpectedly. */
-private suspend fun undoOrNull(app: Context, entry: Long): BatchResult? = try {
-    undoEdit(app, entry)
+/** Undoes History entry [entry] of [kind] ([undoEdit]); null, logged, when it failed unexpectedly. */
+private suspend fun undoOrNull(app: Context, entry: Long, kind: EditKind): BatchResult? = try {
+    undoEdit(app, entry) { pairs, before -> if (kind in FOLLOWED) followPages(app, pairs, before) }
 } catch (e: Exception) {
     if (e is CancellationException) throw e
     Log.w(LOG_TAG, "tag undo failed: ${e.javaClass.simpleName}")
@@ -300,5 +336,9 @@ internal suspend fun awaitLibrary(context: Context, ready: (Library) -> Boolean)
 }
 
 private const val LIBRARY_WAIT_MS = 5_000L
+
+/** The edits whose album or artist pages follow them: the renames and merges. A song's own edit never moves a page. */
+private val FOLLOWED = setOf(EditKind.ALBUM, EditKind.ARTIST, EditKind.MERGE)
+
 /** How long a write's end waits for the new screen a turn of the phone makes. */
 internal const val TURN_WAIT_MS = 5_000L

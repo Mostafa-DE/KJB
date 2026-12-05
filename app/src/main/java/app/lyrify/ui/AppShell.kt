@@ -708,13 +708,16 @@ private fun KeptRoot(root: PageLayer, moves: Transition<PageLayer>, swipe: BackS
     }
 }
 
-/** Back over the views, the newest on top: it comes before the pages' and after the views' own. */
+/**
+ * Back over the views, the newest on top: it comes before the pages' and after the views' own. An editor on top takes
+ * its own Back (it asks before typing is lost), so this one is off then.
+ */
 @Composable
 internal fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
     val views = nav.state.views
     if (views.isEmpty()) return
     key(views.size) {
-        PredictiveBackHandler { events ->
+        PredictiveBackHandler(enabled = views.last() !is FullScreen.EditTags && views.last() !is FullScreen.EditAlbum) { events ->
             swipe.serial.withLock {
                 val back = backFromView(nav, swipe, reduced)
                 try {

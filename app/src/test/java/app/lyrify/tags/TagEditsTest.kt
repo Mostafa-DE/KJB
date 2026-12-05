@@ -347,6 +347,18 @@ class TagEditsTest {
         assertEquals(emptyList<SongPlan>(), TagEdits.album(songs, form, CoverEdit.Keep, numberInOrder = false))
     }
 
+    /** u7 design R9, row N3: a song KJB can't change keeps its place, so the songs after it keep theirs. */
+    @Test
+    fun `Number in this order skips a song KJB can't change, keeping every later song's place`() {
+        val (dial, moths, sums) = albumSongs()
+        val wma = moths.copy(ref = SongRef("Music/Switchyard/b.wma", 2))
+        val songs = listOf(dial, wma, sums)
+
+        val plans = TagEdits.album(songs, TagForm.of(songs, TagEdits.ALBUM_FIELDS), CoverEdit.Keep, numberInOrder = true)
+
+        assertEquals(listOf(dial.path to mapOf(TagField.TRACK to "1")), plans.map { it.song.path to it.fields })
+    }
+
     @Test
     fun `Number in this order's preview shows the disc it puts every song on, and the first new numbers`() {
         val songs = albumSongs()
@@ -732,16 +744,6 @@ class TagEditsTest {
     }
 
     // What a write or an Undo says
-
-    @Test
-    fun `a page follows a renamed album or artist only when a song was written`() {
-        val target = SongTarget("/storage/emulated/0/Music/a.mp3", 1)
-
-        assertFalse(BatchResult.SessionsUnknown.wroteAny())
-        assertFalse(BatchResult.NotEnoughSpace.wroteAny())
-        assertFalse(BatchResult.Done(listOf(SongResult(target, SongOutcome.BUSY), SongResult(target, SongOutcome.UNCHANGED)), null).wroteAny())
-        assertTrue(BatchResult.Done(listOf(SongResult(target, SongOutcome.BUSY), SongResult(target, SongOutcome.WRITTEN)), 4).wroteAny())
-    }
 
     @Test
     fun `History lists every edit newest first, undone once all its songs are`() {
