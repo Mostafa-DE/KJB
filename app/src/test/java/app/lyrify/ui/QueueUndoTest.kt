@@ -10,16 +10,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
@@ -28,6 +34,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -148,6 +155,36 @@ class QueueUndoTest {
         compose.waitForIdle()
         undoIt()
         assertEquals(before, book())
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun playNextOnAQueueWhileThisPhoneHostsItsCampGoesToTheCampNotToTheQueuePlaying() {
+        val core = PlayerGraph.core(compose.activity)
+        queue(current = 0, positionMs = 0) { QueuePage(Page.Queues) }
+        // Made up goes to Recent under a queue of its own playing: the host's copy of its Camp queue.
+        compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
+        compose.waitForIdle()
+        val playing = book()
+        camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren"))
+        try {
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.waitForIdle()
+            compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
+            compose.waitForIdle()
+            assertEquals("the queue playing as it was", playing, book())
+            // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the queue's.
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_not_added_songs)).assertExists()
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    /** The app's Camp as this phone sees it (ReorderHandleTest's). */
+    @Suppress("UNCHECKED_CAST")
+    private fun camp(view: CampView) {
+        (Camp::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableStateFlow<CampView>).value = view
+        compose.waitForIdle()
     }
 
     /**

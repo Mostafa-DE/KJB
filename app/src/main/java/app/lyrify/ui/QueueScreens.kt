@@ -132,6 +132,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
+import app.lyrify.player.campIntents
 import app.lyrify.player.queueLabel
 import app.lyrify.player.queueLabels
 import app.lyrify.player.sourceLabel
@@ -363,13 +364,19 @@ private val PickedQueues = Saver<Set<String>?, ArrayList<String>>(save = { it?.l
 
 /**
  * A queue's More on the Queues page (its row swiped to the start): Rename, Pin to the top (Unpin when pinned) and Play
- * next, which puts its songs next in the queue playing, as Play next does for a song or an album. The queue playing has
- * Rename only, and says it is never deleted. What it did is said in the activity's scope ([say]), as the sheet goes.
+ * next, which puts its songs next in the queue playing, as Play next does for a song or an album, or while this phone
+ * hosts its Camp adds them to the Camp (tl3). The queue playing has Rename only, and says it is never deleted. What it
+ * did is said in the activity's scope ([say]), as the sheet goes.
  */
 @Composable
 private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConnection, say: (String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val camp = rememberCamp()
+    val actions = rememberSongActions()
+    val names = rememberNames()
     var renaming by remember { mutableStateOf(false) }
     val playing = queue.id == book.currentId
     val pinned = queue.id in book.pinned
@@ -389,7 +396,11 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
                 }
                 ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
-                    connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
+                    if (campIntents(camp.view.value)) {
+                        lifecycle.launch { toasts.say(resources, actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
+                    } else {
+                        connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
+                    }
                 }
             }
         }
