@@ -742,8 +742,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
     val core = PlayerGraph.core(context)
     if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current)) return connection.markAlone(song, positionMs)
     PlayerExtras.of(context).jumpingTo = song.path
-    core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }
-    connection.play()
+    if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }
 
 // The toasts the service sends

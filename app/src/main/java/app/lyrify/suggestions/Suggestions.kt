@@ -583,7 +583,10 @@ class SuggestionsPart : ServicePart {
                 .collectLatest { (queue, repeat, on) ->
                     if (queue == null) return@collectLatest
                     val waiting = queue.items.drop(queue.index + 1).any { it.suggested == Suggested.AUTOPLAY }
-                    if (waiting && (!on || repeat != Repeat.OFF)) return@collectLatest core.change { it.unsuggest(queue.id, Suggested.AUTOPLAY) }
+                    if (waiting && (!on || repeat != Repeat.OFF)) {
+                        core.change { it.unsuggest(queue.id, Suggested.AUTOPLAY) }
+                        return@collectLatest
+                    }
                     val feeds = suggestions.feed(queue, repeat, on)
                     if (feeds.isNotEmpty()) core.change { book -> feeds.fold(book) { fed, feed -> fed.suggest(feed.queueId, feed.songs, feed.by) } }
                 }

@@ -8,6 +8,7 @@ import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
 import app.lyrify.books.BooksGraph
 import app.lyrify.data.writeWithRetries
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
@@ -77,7 +78,9 @@ class QueueFiles internal constructor(
  * book is stored (`queues.json`, see [keep]), while the place of the queue playing is kept apart ([savePlace],
  * `playback.json`, on every song start and pause and every 10 s while playing) and folded into the book before the next
  * change, so the book is not rewritten every 10 s. Each place carries when it was said; on a restart the newer of the two
- * wins ([withPlace]). Main thread only. A change asked for before the queues are read waits for them.
+ * wins ([withPlace]). Main thread only. A change asked for before the queues are read waits for them. While this phone
+ * hosts a Camp, its copy of the Camp queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any
+ * other write that would edit it, play it or jump in it is refused ([touches]; u3 fix 3).
  */
 class PlayerCore(
     private val storage: QueueStorage,
@@ -85,6 +88,7 @@ class PlayerCore(
     private val wall: () -> Long,
     private val random: Random = Random.Default,
     private val log: (String) -> Unit = {},
+    private val copy: (Queue) -> Boolean = { false },
 ) {
     private val _book = MutableStateFlow(QueueBook())
     val book: StateFlow<QueueBook> = _book.asStateFlow()
@@ -177,6 +181,7 @@ class PlayerCore(
             val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
             // A place said meanwhile is left to be folded in at the next change.
             if (_book.value !== before) continue
+            if (touches(before, after)) return false
             _book.value = after
             if (writeNow()) return true
             if (_book.value === after) _book.value = before
@@ -198,23 +203,44 @@ class PlayerCore(
         combine(_ready, _book) { ready, _ -> ready && _book.value.current?.current == null }.first { it }
     }
 
-    /** [change] applied to the book (the live place folded in first); before the queues are read, once they are. */
-    fun change(change: (QueueBook) -> QueueBook) {
-        whenReady { _book.value = change(folded()) }
+    /**
+     * [change] applied to the book (the live place folded in first); before the queues are read, once they are. False when
+     * it would have edited the host's copy of its Camp queue: the copy stays as it was, the rest of the change applies (a
+     * trashed song still leaves the other queues).
+     */
+    fun change(change: (QueueBook) -> QueueBook): Boolean = whenReady {
+        val before = folded()
+        val after = change(before)
+        if (!touches(before, after)) return@whenReady true.also { _book.value = after }
+        val kept = after.copy(
+            queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
+            jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
+        )
+        if (!touches(before, kept)) _book.value = kept
+        false
     }
 
     /**
      * A change that may move the queue left into Recent; null [change] results change nothing. The user's [move] to the
-     * song it plays is noted ([moved]): a tap on it ([Move.PICK]), or a list or queue started ([Move.START]).
+     * song it plays is noted ([moved]): a tap on it ([Move.PICK]), or a list or queue started ([Move.START]). False when
+     * refused, as it would edit, play or jump in the host's copy of its Camp queue: the caller plays nothing then.
      */
-    fun switch(move: Move = Move.PICK, change: (QueueBook) -> Switched?) {
-        whenReady {
-            val switched = change(folded()) ?: return@whenReady
-            // Before the book: the service follows it at once, so the song may start inside the assignment.
-            switched.book.current?.current?.let { moved(it.uid, move) }
-            _book.value = switched.book
-            if (switched.toRecent) _toRecent.tryEmit(Unit)
-        }
+    fun switch(move: Move = Move.PICK, change: (QueueBook) -> Switched?): Boolean = switched(move, guard = true, change)
+
+    /** The Camp follower's own writes of the host's copy of its Camp queue (CampPart only, u3 fix 3): [switch] unguarded. */
+    fun campWrite(move: Move? = null, change: (QueueBook) -> Switched?) {
+        switched(move, guard = false, change)
+    }
+
+    private fun switched(move: Move?, guard: Boolean, change: (QueueBook) -> Switched?): Boolean = whenReady {
+        val before = folded()
+        val switched = change(before) ?: return@whenReady true
+        if (guard && touches(before, switched.book)) return@whenReady false
+        // Before the book: the service follows it at once, so the song may start inside the assignment.
+        move?.let { switched.book.current?.current?.let { moved(it.uid, move) } }
+        _book.value = switched.book
+        if (switched.toRecent) _toRecent.tryEmit(Unit)
+        true
     }
 
     /** The user's last move to another song ([moved]): the song's uid and how, till a song starts ([takeMove]). */
@@ -231,9 +257,25 @@ class PlayerCore(
     /** [change] applied now, for a result the caller shows (an Undo); null and nothing changed before the queues are read. */
     fun <T> edit(change: (QueueBook) -> Pair<QueueBook, T>?): T? {
         if (!_ready.value) return null
-        val (book, result) = change(folded()) ?: return null
+        val before = folded()
+        val (book, result) = change(before) ?: return null
+        if (touches(before, book)) return null
         _book.value = book
         return result
+    }
+
+    /**
+     * Whether [after] edits the host's copy of its Camp queue ([copy]) that [before] has (its songs, their order, Shuffle,
+     * mood, a copy made or gone while playing), plays it or jumps in it. Its place moving as the player plays (Next and a
+     * song's end included, [QueueBook.at]), a name, a pin, or its delete once it is not playing are not edits.
+     */
+    private fun touches(before: QueueBook, after: QueueBook): Boolean {
+        fun QueueBook.copies() = queues.filter(copy).associate { queue -> queue.id to listOf(queue.items.map { it.uid to it.song }, queue.unshuffled, queue.smart, queue.mood, queue.source) }
+        val was = before.copies()
+        val now = after.copies()
+        val edited = now.any { (id, songs) -> was[id] != songs } || (was.keys - now.keys).any { it == before.currentId }
+        val played = after.current?.let(copy) == true && (after.currentId != before.currentId || after.jumps != before.jumps)
+        return edited || played
     }
 
     /** Songs the phone moved to its trash leave every queue ([QueueBook.forget]); before the queues are read, once they are. */
@@ -290,8 +332,11 @@ class PlayerCore(
         return withPlace(_book.value, place)
     }
 
-    private fun whenReady(run: () -> Unit) {
-        if (_ready.value) run() else scope.launch { _ready.first { it }; run() }
+    /** [run] now, its answer; before the queues are read, once they are, and true meanwhile. */
+    private fun whenReady(run: () -> Boolean): Boolean {
+        if (_ready.value) return run()
+        scope.launch { _ready.first { it }; run() }
+        return true
     }
 }
 
@@ -338,7 +383,7 @@ object PlayerGraph {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val io = Dispatchers.IO.limitedParallelism(1)
         val store = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log), scope, System::currentTimeMillis, log = log).also { created ->
+        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log), scope, System::currentTimeMillis, log = log, copy = { campCopy(HuddleGraph.camp(app).view.value, it) }).also { created ->
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {
                 created.ready.first { it }

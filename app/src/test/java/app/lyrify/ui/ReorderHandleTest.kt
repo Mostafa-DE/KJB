@@ -72,6 +72,7 @@ import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Switched
 import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
@@ -532,7 +533,8 @@ class ReorderHandleTest {
         val own = start.resume(oldId, now = 3).book
         fun state(away: StepOut?, shown: String?) {
             camp(hosting.copy(away = away))
-            compose.runOnUiThread { core.change { if (away == StepOut.OWN) own else start } }
+            // As the Camp's follower moves the host between its copy and its own music.
+            compose.runOnUiThread { core.campWrite { Switched(if (away == StepOut.OWN) own else start, toRecent = false) } }
             page = shown
             settle()
         }

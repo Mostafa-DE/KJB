@@ -621,9 +621,9 @@ class CampPartTest {
      * time. The queues follow the player and the player the queues as the service has them ([QueueBridge], a song start
      * moving the queue's place); the Camp hears what [asked] notes.
      */
-    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap()) {
+    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }) {
         val clock: () -> Long = { test.testScheduler.currentTime }
-        val core = PlayerCore(Unstored, test.backgroundScope, wall = clock)
+        val core = PlayerCore(Unstored, test.backgroundScope, wall = clock, copy = copy)
         val slots = mutableListOf<FakeSlot>()
         val engine: CrossfadeEngine
         val follower = CampFollower { clock() * 1_000_000 }
@@ -1426,6 +1426,38 @@ class CampPartTest {
         player.seekToNext()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, loop.song)
+        player.release()
+    }
+
+    @Test
+    fun `while the host's copy of its Camp queue plays the guard refuses no Next, Previous, seek or song's end (u3 copy guard, condition 1)`() = runTest {
+        // copy-guard-design.md: the session's Next, Previous and seek (notification, media buttons, the car's skip) are the
+        // Camp's taps; the player's own moves in the copy (a song's end, a Next or seek not the Camp's) are place-only.
+        val loop = Loop(this, copy = { it.source == PLAYLIST })
+        loop.core.campWrite { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val taps = mutableListOf<Pair<CampAction, Long?>>()
+        var taking = true
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campTap = { action, at -> taking.also { if (it) taps += action to at } })
+        val copy = loop.core.book.value.current!!
+        player.seekToNext()
+        player.seekToPrevious()
+        player.seekTo(30_000)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 30_000L), taps)
+        assertEquals(copy.items, loop.core.book.value.current!!.items)
+        taking = false
+        player.seekToNext()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("a Next not the Camp's moves the player", 1, loop.song)
+        assertEquals(1, loop.core.book.value.current!!.index)
+        player.seekTo(50_000)
+        shadowOf(Looper.getMainLooper()).idle()
+        loop.run(15_000)
+        assertEquals("the song's end moves it on", 2, loop.song)
+        assertEquals(2, loop.core.book.value.current!!.index)
+        assertEquals(copy.items, loop.core.book.value.current!!.items)
         player.release()
     }
 

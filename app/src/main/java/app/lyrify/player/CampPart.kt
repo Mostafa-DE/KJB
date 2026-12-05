@@ -798,7 +798,7 @@ internal class CampHands(
                     if (step.crossfade && !adopts) engine.fadeNextChange(crossfadeMs())
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
-                    core.switch { book -> ((if (adopts) book.adopt(source, core.now()) else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now()) else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                     // Its time to its first sound (findings fx6-F1 to F3).
                     if (!step.held && !adopts) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
                 }
@@ -818,7 +818,7 @@ internal class CampHands(
         if (step != null && source != null) {
             // The Camp's next song right after the song playing, and no other ([QueueBook.campNext]).
             if (step.play == null) {
-                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.change { book -> book.campNext(ours.id, step.next) ?: book } }
+                core.book.value.let { book -> book.current?.takeIf { it.from(source) && book.campNext(it.id, step.next) != null } }?.let { ours -> core.campWrite { book -> Switched(book.campNext(ours.id, step.next) ?: book, toRecent = false) } }
             }
             engine.campWaits = false
             val onQueueSong = core.book.value.current?.current?.uid == engine.loaded.getOrNull(engine.index)
@@ -1181,7 +1181,7 @@ class CampPart : ServicePart, CampPlayer {
             if (!play || service.playbackEngine.playWhenReady) return@launch
             val lib = ready() ?: return@launch
             val first = songs.firstOrNull { song -> lib.song(song.path)?.let(::music) == true } ?: return@launch
-            core.switch { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, core.now()) } } }
+            core.campWrite(Move.PICK) { book -> book.current?.let { queue -> queue.items.indexOfFirst { it.song.path == first.path }.takeIf { it >= 0 }?.let { book.jump(queue.id, it, core.now()) } } }
             turns?.let { campResume(service.playbackEngine, it, HuddleGraph.camp(service).view.value) { ++moveCount } }
             session.player.play()
         }
@@ -1192,13 +1192,13 @@ class CampPart : ServicePart, CampPlayer {
     }
 
     override fun keep(campId: String, hostName: String, songs: List<SongRef>) {
-        scope?.launch { core.change { it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()) } }
+        scope?.launch { core.campWrite { Switched(it.campLeft(songs, QueueSource(SourceKind.CAMP, campId, hostName), core.now()), toRecent = false) } }
     }
 
     override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) {
         scope?.launch {
             val lib = ready() ?: return@launch
-            core.switch { book ->
+            core.campWrite(Move.PICK) { book ->
                 // Only onto the Camp's song, by its hash as the host's states read it (each song's read once, [hashOf]).
                 book.current?.let { queue -> campRejoinAt(queue, ahead, hash, pausedOn) { item -> lib.song(item.song.path)?.let { song -> synchronized(hashes) { hashes[Triple(song.path, song.sizeBytes, song.modifiedAt)] } } }?.let { queue to it } }?.let { (queue, at) ->
                     // The Camp's own move back to its place: never one of the host's that waits for a start (ss1).

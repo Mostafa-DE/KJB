@@ -232,7 +232,8 @@ class CarBrowse(
                     taken = music.firstOrNull() == play.songs.getOrNull(play.start) && campPick(music)
                     if (!taken) core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
                 }
-                is TreePlay.InQueue -> core.switch { it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now()) }
+                // Refused in the host's copy of its Camp queue: the player stays where it is, as for a pick its Camp took.
+                is TreePlay.InQueue -> taken = !core.switch { it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now()) }
                 is TreePlay.Shuffle -> core.switch(Move.START) { it.shuffle(play.songs, play.source, core.shuffleRandom(), core.now()) }
                 TreePlay.Resume -> Unit
                 null -> {

@@ -1,6 +1,19 @@
 package app.lyrify.player
 
+import app.lyrify.books.BookNow
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BookStart
+import app.lyrify.books.BookState
+import app.lyrify.books.asBook
+import app.lyrify.books.openedAsBook
+import app.lyrify.books.playBook
+import app.lyrify.books.resumeAsBook
+import app.lyrify.books.toBookmark
+import app.lyrify.books.toChapter
+import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,11 +28,15 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.reflect.Modifier
 import kotlin.random.Random
 
 /**
@@ -208,6 +225,139 @@ class QueueWritesTest {
         val again = PlayerCore(files, backgroundScope, wall = { currentTime })
         runCurrent()
         assertEquals(uids[2], again.book.value.current!!.current!!.uid)
+    }
+
+    // The copy guard (u3 fix 3, camp-timeline/copy-guard-design.md): while this phone hosts a Camp, its copy of the Camp
+    // queue is written by the Camp's follower only (PlayerCore.campWrite).
+
+    @Test
+    fun `while this phone hosts a Camp no queue edit but the Camp's follower changes its copy of the Camp queue, and every edit is classified`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime }, copy = { it.from(camp) })
+        runCurrent()
+        val own = core.edit { book -> book.newQueue("Old songs", library.take(4), songsTab, currentTime)!!.book.let { it to it.saved.single() } }!!
+        core.campWrite { it.play(library.subList(10, 12), 0, camp, currentTime) }
+        runCurrent()
+        // Hosting: the copy plays (the song playing and one next); away: the host's own music plays, the copy waits.
+        val hosted = core.book.value
+        val copy = hosted.currentId!!
+        val (playing, next) = hosted.current!!.items
+        core.campWrite { it.resume(own, currentTime) }
+        val away = core.book.value
+        val songs = library.subList(20, 22)
+        val orchard = song("Download/Quiet Orchard.m4b", durationMs = 900_000)
+        val shelf = Library.of(listOf(orchard), Settings())
+        val book = shelf.bookOf(orchard.path)!!
+
+        fun from(start: QueueBook) = core.campWrite { Switched(start, toRecent = false) }
+        // Refused: the book as it was, the door's answer false or null. A uid taken for a song put back is not reused.
+        fun refused(answer: Any?) = assertTrue("answered $answer", answer == false || answer == null)
+        val refuse: (QueueBook, () -> Any?) -> Unit = { start, call ->
+            from(start)
+            refused(call())
+            assertEquals(start, core.book.value.copy(nextUid = start.nextUid))
+        }
+        // Allowed: done, the copy's songs as they were.
+        val allow: (QueueBook, () -> Any?) -> Unit = { start, call ->
+            from(start)
+            call()
+            assertNotEquals(start, core.book.value)
+            assertEquals(start.queue(copy)!!.items, core.book.value.queue(copy)?.items ?: start.queue(copy)!!.items)
+        }
+        // Nothing to do here: an "Opened file" queue is not playing.
+        val stays: (QueueBook, () -> Any?) -> Unit = { start, call ->
+            from(start)
+            call()
+            assertEquals(start, core.book.value)
+        }
+        val follower: (QueueBook, (QueueBook) -> QueueBook) -> Unit = { start, write ->
+            refuse(start) { core.change(write) }
+            core.campWrite { Switched(write(it), toRecent = false) }
+            assertNotEquals(start, core.book.value)
+        }
+        val classified = mapOf<String, () -> Unit>(
+            "play" to { allow(hosted) { core.switch { it.play(songs, 0, songsTab, currentTime) } } },
+            "playAlong" to { allow(hosted) { core.switch { it.playAlong(songs[0], 0, QueueSource(SourceKind.HUDDLE, "friend:f-auk", "Auk"), currentTime) } } },
+            "shuffle" to { allow(hosted) { core.switch { it.shuffle(songs, songsTab, Random(7), currentTime) } } },
+            "keepMood" to { allow(hosted) { core.switch { it.keepMood(songs[0], songsTab, currentTime) } } },
+            "newQueue" to { allow(hosted) { core.switch { it.newQueue("Car", songs, songsTab, currentTime) } } },
+            "playBook" to { allow(hosted) { core.switch { it.playBook(BookStart(book, BookPlace()), currentTime) } } },
+            "toChapter" to { allow(hosted) { core.switch { it.toChapter(BookNow(book, 0, emptyList(), 0, 0), 0, null, currentTime) } } },
+            "asBook" to { allow(hosted) { core.switch { it.asBook(it.play(songs, 0, songsTab, currentTime), null, BookState(), currentTime) } } },
+            "openedAsBook" to { stays(hosted) { core.switch { it.openedAsBook(shelf, BookState(), { null }, currentTime) } } },
+            "toBookmark" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
+            "jump" to { refuse(hosted) { core.switch { it.jump(copy, 1, currentTime) } } },
+            "playFromStart" to { refuse(hosted) { core.switch { it.playFromStart(copy, currentTime) } } },
+            "toSpot" to { refuse(hosted) { core.switch { it.toSpot(next.song, 30_000, picked, currentTime) } } },
+            "resume" to { refuse(away) { core.switch { it.resume(copy, currentTime) } } },
+            "resumeAsBook" to { refuse(away) { core.switch { it.resumeAsBook(copy, null, BookState(), { null }, currentTime) } } },
+            "playNext" to { refuse(hosted) { core.edit { b -> b.playNext(songs, picked, currentTime)?.let { it.book to it } } } },
+            "addTo" to { refuse(hosted) { core.edit { b -> b.addTo(copy, songs)?.let { it.book to it } } } },
+            "addToCurrent" to { refuse(hosted) { core.edit { b -> b.addToCurrent(songs, picked, currentTime)?.let { it.book to it } } } },
+            "remove" to { refuse(hosted) { core.edit { b -> b.remove(copy, next.uid)?.let { it.book to it } } } },
+            "move" to { refuse(hosted) { core.change { it.move(copy, 1, 0) } } },
+            "putBack" to { refuse(hosted) { core.change { it.putBack(copy, QueueItem(999, songs[0]), 1) } } },
+            "restore" to { refuse(hosted) { core.change { it.restore(copy, listOf(playing)) } } },
+            "removeUids" to { refuse(hosted) { core.change { it.removeUids(copy, listOf(next.uid)) } } },
+            "toggleShuffle" to { refuse(hosted) { core.change { it.toggleShuffle(Random(7)) } } },
+            "cycleShuffle" to { refuse(hosted) { core.change { it.cycleShuffle(Random(7)) } } },
+            "plainShuffle" to { refuse(hosted.toggleShuffle(Random(7)).cycleShuffle(Random(7))) { core.change { it.plainShuffle() } } },
+            "suggest" to { refuse(hosted) { core.change { it.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY) } } },
+            "unsuggest" to { refuse(hosted.suggest(copy, listOf(next.uid to songs[0]), Suggested.AUTOPLAY)) { core.change { it.unsuggest(copy, Suggested.AUTOPLAY) } } },
+            "moodOn" to { refuse(hosted) { core.change { it.moodOn() } } },
+            "moodOff" to { refuse(hosted.moodOn()) { core.change { it.moodOff() } } },
+            "moodAhead" to { refuse(hosted) { core.change { it.moodAhead(copy, songs, 1) } } },
+            "forget" to { refuse(hosted) { core.change { it.forget(setOf(next.song.path)) } } },
+            "refresh" to { refuse(hosted) { core.change { b -> b.refresh { ref -> if (ref == next.song) songs[1] else ref } } } },
+            "controllerMove" to { refuse(hosted) { core.change { controllerMove(it, listOf(playing.uid, next.uid), 1, 2, 0) } } },
+            "undelete" to { refuse(away.delete(copy)) { core.change { b -> b.undelete(away.deleted(copy)!!) } } },
+            "undeleteAll" to { refuse(away.delete(copy)) { core.change { b -> b.undeleteAll(away.deletedAll(listOf(copy))!!) } } },
+            "campNext" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
+            "adopt" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
+            "campLeft" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
+            // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).
+            "at" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
+            "place" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
+            "withPlace" to { allow(hosted) { assertTrue(core.change { withPlace(it, PlaybackPlace(copy, next.uid, 30_000, at = currentTime + 1)) }) } },
+            // Local list care (host-edit-paths.md C8): a name, a pin, Saved, a delete once it is not playing.
+            "rename" to { allow(hosted) { core.change { it.rename(copy, "Wren's night") } } },
+            "pin" to { allow(away) { core.change { it.pin(copy) } } },
+            "unpin" to { allow(away.pin(copy)) { core.change { it.unpin(copy) } } },
+            "keep" to { allow(away) { core.change { it.keep(copy) } } },
+            "delete" to { allow(away) { core.change { it.delete(copy) } } },
+            "deleted" to { allow(away) { core.edit { b -> b.deleted(copy)?.let { it.book to it } } } },
+            "deletedAll" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
+        )
+        // Every public function that makes a new book of queues: QueueBook's own, and the top-level ones of these files.
+        val books = setOf(QueueBook::class.java, Switched::class.java, Added::class.java, Edited::class.java, Removed::class.java, Deleted::class.java, Cleared::class.java)
+        val files = listOf(QueueBook::class.java) + listOf("app.lyrify.player.PlaybackExtrasKt", "app.lyrify.player.LyrifyPlayerKt", "app.lyrify.player.QueueStoreKt", "app.lyrify.books.BookPlaybackKt").map { Class.forName(it) }
+        val found = files.flatMap { file ->
+            file.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.returnType in books && (file == QueueBook::class.java || it.parameterTypes.firstOrNull() == QueueBook::class.java) }.map { it.name }
+        }.toSet() - "copy"
+        assertEquals("classify each new one in this test: refused, allowed, or the follower's", found.sorted(), classified.keys.sorted())
+        val wrong = classified.mapNotNull { (name, check) -> runCatching(check).exceptionOrNull()?.let { "$name: ${it.message}" } }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `while this phone hosts a Camp a restore or an import that would change its copy of the Camp queue is not stored`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val files = Files()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime }, copy = { it.from(camp) })
+        runCurrent()
+        core.campWrite { it.play(library.take(2), 0, camp, currentTime) }
+        runCurrent()
+        val hosted = core.book.value
+        assertFalse(core.changeNow(tries = 1) { QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book })
+        assertEquals(hosted, core.book.value)
+        // Not hosting: the same restore goes in.
+        assertTrue(PlayerCore(files, backgroundScope, wall = { currentTime }).let { other -> runCurrent(); other.changeNow(tries = 1) { QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book } })
+    }
+
+    @Test
+    fun `only CampPart writes the host's copy of its Camp queue past the guard`() {
+        val writers = File("src/main/java").walkTopDown().filter { it.extension == "kt" && "campWrite(" in it.readText() || it.extension == "kt" && "campWrite {" in it.readText() }.map { it.name }.toSet()
+        assertEquals(setOf("CampPart.kt", "PlayerGraph.kt"), writers)
     }
 
     private companion object {

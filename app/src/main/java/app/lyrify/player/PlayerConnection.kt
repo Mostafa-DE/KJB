@@ -283,8 +283,7 @@ class PlayerConnection(
             _campPick.value = CampPicked(songs, start, source)
             return
         }
-        switchAsBook { it.play(songs, start, source, core.now()) }
-        send { it.play() }
+        if (switchAsBook { it.play(songs, start, source, core.now()) }) send { it.play() }
     }
 
     /** The tap waiting for the Camp's sheet ([campPick]) plays after all ([play]), or goes (Add to the Camp, Cancel). */
@@ -293,8 +292,7 @@ class PlayerConnection(
         _campPick.value = null
         if (!play) return
         if (pick.own != null) return pick.own.invoke()
-        switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }
-        send { it.play() }
+        if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
     }
 
     /**
@@ -336,7 +334,7 @@ class PlayerConnection(
         }
     }
 
-    override fun addToQueue(songs: List<SongRef>): Undo? = if (core.book.value.currentId?.let(::hostsCopy) == true) null else core.edit { book ->
+    override fun addToQueue(songs: List<SongRef>): Undo? = core.edit { book ->
         book.addToCurrent(songs, picked(), core.now())?.takeIf { it.added > 0 }?.let { added ->
             added.book to Undo { core.change { it.removeUids(added.queueId, added.uids) } }
         }
@@ -395,8 +393,7 @@ class PlayerConnection(
     }
 
     fun playFromStart(queueId: String) = playQueue(queueId, Queue::items) {
-        switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }
-        send { it.play() }
+        if (switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }) send { it.play() }
     }
 
     /**
@@ -404,8 +401,7 @@ class PlayerConnection(
      * only that song, as a Library tap.
      */
     fun jump(queueId: String, index: Int) = playQueue(queueId, { listOfNotNull(it.items.getOrNull(index)) }) {
-        switchAsBook { it.jump(queueId, index, core.now()) }
-        send { it.play() }
+        if (switchAsBook { it.jump(queueId, index, core.now()) }) send { it.play() }
     }
 
     /**
@@ -417,12 +413,10 @@ class PlayerConnection(
         send { it.play() }
     }
 
-    fun move(queueId: String, from: Int, to: Int) {
-        if (!hostsCopy(queueId)) core.change { it.move(queueId, from, to) }
-    }
+    fun move(queueId: String, from: Int, to: Int) = core.change { it.move(queueId, from, to) }
 
     /** Swipe to remove, or "Remove from queue"; Undo puts the song back (not when the queue went with its last song). */
-    fun remove(queueId: String, uid: Long): Undo? = if (hostsCopy(queueId)) null else core.edit { book ->
+    fun remove(queueId: String, uid: Long): Undo? = core.edit { book ->
         book.remove(queueId, uid)?.let { removed ->
             removed.book to if (removed.queueGone) null else Undo { core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) } }
         }
@@ -455,11 +449,10 @@ class PlayerConnection(
 
     /**
      * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.
-     * The user's [move] is noted as [PlayerCore.switch] notes it.
+     * The user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
      */
-    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched) {
+    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
         core.switch(move) { book -> book.asBook(change(book), library(), books.value, core.now()) }
-    }
 
     /** The library as read now, not as [library] last passed it on: a book started right after the read is known. */
     private fun library(): Library? = (repository.state.value as? LibraryState.Ready)?.library
