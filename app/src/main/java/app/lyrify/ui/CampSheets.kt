@@ -291,6 +291,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     view.phase == CampPhase.HOSTING -> stringResource(R.string.camp_queue_you)
                     else -> stringResource(R.string.camp_queue_host, host)
                 },
+                end = stringResource(R.string.camp_ran_out_text).takeIf { view.ranOut },
                 onAdd = if (view.phase == CampPhase.HOSTING || CampPick.ADD in campPicks(view, huddle.self)) {
                     {
                         close()
@@ -637,12 +638,14 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its row)
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
- * song while this phone may add ([onAdd]). A lazy list: a host's Camp queue lists every song to come (tl3).
+ * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3). A lazy list: a
+ * host's Camp queue lists every song to come (tl3).
  */
 @Composable
 internal fun CampQueueSheet(
     rows: List<CampQueueRow>,
     text: String,
+    end: String? = null,
     onAdd: (() -> Unit)?,
     onPlay: ((Int) -> Unit)?,
     onOut: ((QueueItem) -> Unit)?,
@@ -754,6 +757,7 @@ internal fun CampQueueSheet(
                     if (item != null) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
                 }
             }
+            end?.let { words -> item { Text(words, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) } }
         }
     }
 }

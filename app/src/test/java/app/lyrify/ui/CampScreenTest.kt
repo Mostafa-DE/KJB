@@ -22,6 +22,7 @@ import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.Timeline
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueItem
@@ -662,6 +663,34 @@ class CampScreenTest {
         val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
         assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("        CampHost()\n"))
+    }
+
+    @Test
+    fun `a tap the Camp did nothing with says why on the phone that tapped, and one another tap made, already there or cut off by a hand-over says nothing (tl3)`() {
+        val said = mapOf(
+            Timeline.Outcome.STALE to R.string.camp_tap_late,
+            Timeline.Outcome.NOT_NAMED to R.string.camp_tap_late,
+            Timeline.Outcome.REPLACED to R.string.camp_tap_late,
+            Timeline.Outcome.CHAIN to R.string.camp_tap_late,
+            Timeline.Outcome.GONE to R.string.camp_tap_gone,
+            Timeline.Outcome.LAST to R.string.camp_tap_last,
+            Timeline.Outcome.READ_FAILED to R.string.camp_tap_unread,
+            Timeline.Outcome.NOT_ALLOWED to R.string.camp_host_controls,
+        )
+        Timeline.Outcome.entries.forEach { assertEquals("$it", said[it], campAnswerWords(it)) }
+        // Each new answer once, never one standing as the app comes up; in the words the owner approved (tl3-wording.md).
+        assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("view.answer?.takeIf { it != told }?.let { answer -> campAnswerWords(answer.outcome) }"))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf("The song changed before your tap got there.", "That song was taken out of the Camp.", "No more songs in the Camp queue.", "Couldn\\'t play that song.")) assertTrue(words, ">$words<" in strings)
+    }
+
+    @Test
+    fun `a host whose Camp ran out of songs says so in its pill, a member past the end waits for its host instead, and Everyone no longer promises a pause (5_7, 14_6, tl3)`() {
+        assertEquals(CampSync.RanOut, campSync(host(ownQueue = false).copy(ranOut = true), me, missing = false))
+        assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
+        assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, or pick a song.<")) assertTrue(words, words in strings)
     }
 
     @Test

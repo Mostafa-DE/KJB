@@ -90,6 +90,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
@@ -178,8 +179,11 @@ sealed interface CampSync {
 
     data object PausedForEveryone : CampSync
 
-    /** No state for a while: "Waiting for <host>". */
+    /** No state for a while, or the Camp past its end longer than its wait (14.6): "Waiting for <host>". */
     data object Waiting : CampSync
+
+    /** The host's Camp has nothing left to play (5.7, tl3): "No songs left". */
+    data object RanOut : CampSync
 
     data object Weak : CampSync
 
@@ -232,7 +236,7 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.real != null || serverNow != null && view.state?.startMs?.let { it > serverNow } == true -> CampSync.Starting
-    view.phase == CampPhase.HOSTING -> campCount(view, huddle)
+    view.phase == CampPhase.HOSTING -> if (view.ranOut) CampSync.RanOut else campCount(view, huddle)
     view.waiting -> CampSync.Waiting
     view.filling -> if (getting) CampSync.Getting else CampSync.Filling
     missing && !streams -> CampSync.Getting
@@ -407,6 +411,17 @@ internal fun campAddedWords(added: Boolean, count: Int, title: String, resources
     !added -> resources.getString(if (count == 1) R.string.camp_not_added else R.string.camp_not_added_songs)
     count == 1 -> resources.getString(R.string.camp_added, title)
     else -> resources.getQuantityString(R.plurals.camp_added_songs, count, count)
+}
+
+/** What this phone's tap the Camp did nothing with says ([CampView.answer], tl3); null when it says nothing. */
+@StringRes
+fun campAnswerWords(outcome: Timeline.Outcome): Int? = when (outcome) {
+    Timeline.Outcome.STALE, Timeline.Outcome.NOT_NAMED, Timeline.Outcome.REPLACED, Timeline.Outcome.CHAIN -> R.string.camp_tap_late
+    Timeline.Outcome.GONE -> R.string.camp_tap_gone
+    Timeline.Outcome.LAST -> R.string.camp_tap_last
+    Timeline.Outcome.READ_FAILED -> R.string.camp_tap_unread
+    Timeline.Outcome.NOT_ALLOWED -> R.string.camp_host_controls
+    Timeline.Outcome.HELD, Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER -> null
 }
 
 /** What a song tapped in a Camp can do, besides Cancel. */
@@ -672,6 +687,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
         CampSync.PausedHere -> stringResource(R.string.camp_sync_paused_here)
         CampSync.PausedForEveryone -> stringResource(R.string.camp_sync_paused_all)
         CampSync.Waiting -> stringResource(R.string.camp_sync_waiting, hostName)
+        CampSync.RanOut -> stringResource(R.string.camp_sync_ran_out)
         CampSync.Weak -> stringResource(R.string.camp_sync_weak)
         CampSync.Getting -> stringResource(R.string.camp_sync_getting, hostName)
         CampSync.Filling -> stringResource(R.string.camp_sync_filling)
@@ -681,7 +697,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
     val ink = when (sync) {
         is CampSync.Live, CampSync.InSync -> SyncGreen
         CampSync.Starting, CampSync.Joining, CampSync.Asking, CampSync.Getting, CampSync.Filling, CampSync.Weak, CampSync.Streaming, CampSync.Temporary -> SyncAmber
-        CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting -> BrandLilac.copy(alpha = 0.8f)
+        CampSync.PausedHere, CampSync.PausedForEveryone, CampSync.Waiting, CampSync.RanOut -> BrandLilac.copy(alpha = 0.8f)
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1281,6 +1297,13 @@ internal fun CampHost() {
             toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
         }
         was = view.phase
+    }
+    // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up.
+    var told by remember { mutableStateOf(view.answer) }
+    LaunchedEffect(view.answer) {
+        val words = view.answer?.takeIf { it != told }?.let { answer -> campAnswerWords(answer.outcome) }
+        told = view.answer
+        words?.let { toasts.show(Toast(resources.getString(it, view.hostName.orEmpty()), R.drawable.ic_info)) }
     }
     CampAnswerSheets(view)
 }

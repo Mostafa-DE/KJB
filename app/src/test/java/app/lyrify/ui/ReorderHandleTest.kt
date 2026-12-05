@@ -265,6 +265,7 @@ class ReorderHandleTest {
         val results = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(LONG, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertEquals(1, results.single().lineCount)
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertDoesNotExist()
     }
 
     @Test
@@ -289,6 +290,7 @@ class ReorderHandleTest {
         for (title in listOf("Lantern Moss 1", "Lantern Moss 2")) compose.onNodeWithContentDescription(compose.activity.getString(R.string.camp_take_out, title)).assertDoesNotExist()
         val tops = listOf("Lantern Moss 1", "Lantern Moss 3", "Lantern Moss 2", "Lantern Moss 4").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
+        compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertDoesNotExist()
     }
 
     @Test
@@ -417,7 +419,15 @@ class ReorderHandleTest {
      * to [count] (the sixth with a long name, each its entry id), playing from the first, the third not read yet when
      * [unread]; for a member, the Camp's state with the first song playing and the songs at [next] after it.
      */
-    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false) {
+    @Test
+    fun theHostsCampQueueThatRanOutSaysToAddASongUnderItsLastOne() {
+        campQueue(host = true, count = 1, ranOut = true)
+        val line = compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).getUnclippedBoundsInRoot()
+        assertTrue(compose.onNodeWithText("Lantern Moss 1").getUnclippedBoundsInRoot().bottom <= line.top)
+        assertTrue(line.bottom <= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().top)
+    }
+
+    private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false) {
         val card = { at: Int -> CardSong(if (at == 6) LONG else "Lantern Moss $at", "Made-up Band", null, 600_000) }
         val camp = HuddleGraph.camp(compose.activity)
         val serverNow = System.currentTimeMillis()
@@ -429,7 +439,7 @@ class ReorderHandleTest {
                 SystemClock.elapsedRealtimeNanos().let { at -> add(ClockSample(at, serverNow.toDouble(), at + 1_000_000)) }
             }
             Camp::class.java.getDeclaredField("pickedAt").apply { isAccessible = true }.setLong(camp, Long.MIN_VALUE / 2)
-            val line = Timeline.started("s-wren", (1..count).map { Timeline.Entry(it.toLong(), card(it), if (unread && it == 3) null else "h-$it") }, 0, 0, serverNow)
+            val line = Timeline.started("s-wren", (1..count).map { Timeline.Entry(it.toLong(), card(it), if (unread && it == 3) null else "h-$it") }, 0, 0, serverNow).let { if (ranOut) it.copy(mode = Timeline.Mode.RAN_OUT) else it }
             camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", line.at(serverNow, state).wire(null)))
             runBlocking { camp.putLine(line, emptyMap()) }
         } else {
