@@ -1426,6 +1426,9 @@ class Camp(
      */
     @Volatile
     private var preparesMs = 2 * SEEK_LEAD_MS
+
+    @Volatile
+    private var seekPreparesMs = 2 * SEEK_LEAD_MS
     private val deliveries = ArrayDeque<Pair<Long, Long>>()
     private val deliveryMs: Long? get() = deliveries.maxOfOrNull { it.second }
 
@@ -1483,6 +1486,7 @@ class Camp(
      * ([startLead]), but with this phone's own time to its sound (finding fx6-F4).
      */
     private val leadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(preparesMs)
+    private val seekLeadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(seekPreparesMs)
     private var rejoinedAt = Long.MIN_VALUE / 2
 
     /** Hashes looked for (and asked for when missing), by a member. */
@@ -1532,9 +1536,10 @@ class Camp(
      * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
      * none yet, so never away for being quiet); the song they are [getting], by hash, as their last HERE said; whether the
      * host lets them [control][campControls] (cm1); and how long a move takes to reach and start on their phone, as their
-     * last HERE said ([leadMs], ss1; null before one), and when (ms) it said so ([leadAt]).
+     * last HERE said ([leadMs], ss1; null before one) and a seek in the song playing ([seekLeadMs], sync441; null from a
+     * 4.4.0 phone), and when (ms) it said so ([leadAt]).
      */
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val leadAt: Long? = null)
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
@@ -2710,7 +2715,7 @@ class Camp(
                     val member = joined.firstOrNull { it.friendId == friend.id } ?: return
                     // Once a member said HERE, anything from them says they are here; the tick lists what changed.
                     val here = signal.type == CampSignalType.HERE
-                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt) else it }
+                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt) else it }
                     member
                 }
             }
@@ -2868,7 +2873,7 @@ class Camp(
             val line = written() ?: return false
             val serverNow = serverNow() ?: return true
             val command = make(line, serverNow) ?: return true
-            val folded = line.apply(command, serverNow, startLead())
+            val folded = line.apply(command, serverNow, startLead(), startLead(seek = true))
             this.line = folded
             val state = _view.value.state
             val sent = state?.let { base -> folded.at(serverNow, base) }
@@ -2954,24 +2959,28 @@ class Camp(
      * HERE's [Message.CampSignal.leadMs], of the last 2 HEREs' time; one older or none yet, 2 x this phone's clock round
      * trip and its own time from a move to its sound) and a [COALESCE_MS] margin (in2-2: one a little slower than its word
      * came too late; its word is its slowest time to come of its last HERE period, ruling 12), never less than this phone's own, at most [STALL_MS]: one later
-     * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. Under [lock].
+     * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. A [seek] in
+     * the song playing takes each one's seek time, no load's ([Message.CampSignal.seekLeadMs], sync441; a 4.4.0 member's
+     * load time stands in). Under [lock].
      */
-    private fun startLead(): Long {
+    private fun startLead(seek: Boolean = false): Long {
         val now = nowMs()
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
-        val unheard = 2 * (clock.rttMs ?: 0) + preparesMs
+        val own = if (seek) seekPreparesMs else preparesMs
+        val unheard = 2 * (clock.rttMs ?: 0) + own
         val slowest = joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
-            .maxOfOrNull { member -> member.leadMs?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard }?.plus(COALESCE_MS) ?: 0
-        return maxOf(slowest, preparesMs).coerceAtMost(STALL_MS)
+            .maxOfOrNull { member -> (if (seek) member.seekLeadMs ?: member.leadMs else member.leadMs)?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard }?.plus(COALESCE_MS) ?: 0
+        return maxOf(slowest, own).coerceAtMost(STALL_MS)
     }
 
     /**
      * This phone's player takes [ms] from a move to its sound (ss1, player/CampPart.kt: a put-on made ready, then its start,
-     * measured, and "My speaker is late"): a host's start ahead leaves its own player that long at least, and a member
-     * tells its host with its delivery.
+     * measured, and "My speaker is late"), and [seekMs] from a seek in the song playing to it (sync441): a host's start
+     * ahead leaves its own player that long at least, and a member tells its host with its delivery.
      */
-    fun prepares(ms: Long) {
+    fun prepares(ms: Long, seekMs: Long) {
         preparesMs = ms
+        seekPreparesMs = seekMs
     }
 
     /**
@@ -3336,7 +3345,7 @@ class Camp(
         toldLeadMs = leadMs
         val length = heardLength.takeIf { it != toldLength }
         toldLength = heardLength
-        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, length = length)
+        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, seekLeadMs = seekLeadMs, length = length)
     }
 
     /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */

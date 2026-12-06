@@ -1654,6 +1654,9 @@ class CampTest {
         var slowMs = 0L
         val slowTo = HashMap<String, Long>()
 
+        /** A 4.4.0 phone: its HERE names no seek lead (sync441). */
+        var noSeekLead = false
+
         /** How long a post takes once made: written to the network, a cancel no longer takes it back (rt1). */
         var sentMs = 0L
         var ids = 0
@@ -1678,7 +1681,7 @@ class CampTest {
             val gone = (nullAnswers[friendId] ?: 0) > 0
             if (gone) nullAnswers[friendId] = nullAnswers.getValue(friendId) - 1
             delay(slowMs + (slowTo[friendId] ?: 0))
-            val message = make("m${ids++}", at)
+            val message = make("m${ids++}", at).let { if (noSeekLead && it is Message.CampSignal) it.copy(seekLeadMs = null) else it }
             withContext(NonCancellable) { delay(sentMs) }
             if (gone) return null
             if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
@@ -4938,10 +4941,10 @@ class CampTest {
         // came after the start; a coalescing's time more leaves room for it.
         assertEquals(300L + 240 + Camp.COALESCE_MS, lead())
         // Auk's player takes 900 ms: its next HERE says so, and the next move waits for it; past 1.5 s it waits no more.
-        net["auk"].camp.prepares(900)
+        net["auk"].camp.prepares(900, 240)
         wait(31_000)
         assertEquals(300L + 900 + Camp.COALESCE_MS, lead())
-        net["auk"].camp.prepares(2_000)
+        net["auk"].camp.prepares(2_000, 240)
         wait(31_000)
         assertEquals(1_500L, lead())
         // Auk goes quiet just after a HERE (its phone out of reach): its word stands for 2 HEREs' time (30 s each), then a
@@ -4950,13 +4953,38 @@ class CampTest {
         val told = net.heres("auk").size
         while (net.heres("auk").size == told) wait(1_000)
         net["auk"].link.online = false
-        host.camp.prepares(700)
+        host.camp.prepares(700, 240)
         wait(50_000)
         assertEquals(1_500L, lead())
         wait(20_000)
         assertEquals(2 * 40L + 700 + Camp.COALESCE_MS, lead())
         wait(25_000)
         assertEquals(700L, lead())
+    }
+
+    @Test
+    fun `a host's seek starts as far ahead as its members take to seek in the song, a Next as they take to load one, and a 4_4_0 member's load time stands for both (sync441)`() = runTest {
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        host.link.slowMs = 300
+        // Auk's player takes 400 ms to load a song and 120 ms to seek in one, then 120 ms to start.
+        net["auk"].camp.prepares(400 + 120, 120 + 120)
+        wait(31_000)
+        assertEquals(300L + 240, net.heres("auk").last().seekLeadMs)
+        // How far ahead of a tap its move starts, past its state's coalescing.
+        suspend fun lead(tap: suspend () -> Unit): Long {
+            val at = host.camp.serverNow()!!
+            tap()
+            advanceTimeBy(1_000)
+            runCurrent()
+            return net.states("kit").last().startMs!! - at - Camp.COALESCE_MS
+        }
+        assertEquals(300L + 240 + Camp.COALESCE_MS, lead { host.camp.control(CampAction.SEEK, 100_000) })
+        wait(3_000)
+        assertEquals(300L + 520 + Camp.COALESCE_MS, lead { host.camp.control(CampAction.NEXT) })
+        net["auk"].link.noSeekLead = true
+        wait(31_000)
+        assertEquals("a 4.4.0 member waited for by its load time", 300L + 520 + Camp.COALESCE_MS, lead { host.camp.control(CampAction.SEEK, 50_000) })
     }
 
     @Test
@@ -5793,12 +5821,12 @@ class CampTest {
         wait(5_000)
         val told = net.heres("kit").size
         val was = net.heres("kit").last().leadMs!!
-        net["kit"].camp.prepares(240 + 400)
+        net["kit"].camp.prepares(240 + 400, 240)
         wait(1_500)
         assertEquals("one HERE at once", told + 1, net.heres("kit").size)
         assertTrue("its new time in it: ${net.heres("kit").last().leadMs} (was $was)", net.heres("kit").last().leadMs!! >= 240 + 400)
         // Down again, or up by no more than a coalescing: nothing till the next one due.
-        net["kit"].camp.prepares(240 + 500)
+        net["kit"].camp.prepares(240 + 500, 240)
         wait(5_000)
         assertEquals(told + 1, net.heres("kit").size)
     }

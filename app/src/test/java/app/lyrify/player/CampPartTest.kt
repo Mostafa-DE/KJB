@@ -461,7 +461,7 @@ class CampPartTest {
                 override fun filling(on: Boolean) {}
                 override val files: CampFiles get() = error("no files")
                 override suspend fun decoded(hash: String, durationMs: Long) {}
-                override fun prepares(ms: Long) {}
+                override fun prepares(ms: Long, seekMs: Long) {}
             }, follower, real.scope, { 0 }, {}, {}, {}) {}
             // The host's move made, held silent for its start, and ready.
             real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
@@ -722,7 +722,7 @@ class CampPartTest {
 
                 override suspend fun decoded(hash: String, durationMs: Long) {}
 
-                override fun prepares(ms: Long) {}
+                override fun prepares(ms: Long, seekMs: Long) {}
             }
             // The host's own move made as CampPart makes it (ss1).
             val make = { move: HostMove ->
@@ -884,14 +884,16 @@ class CampPartTest {
         }
         val turns = CampTurns(CampFollower { 0 }, files, { _, _, _, _ -> null }, wanted = true)
         val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false, false)
-        // Each turn also tells the Camp this phone's time from a move to its sound, and lets a start's fade go (ss1).
+        // Each turn also tells the Camp this phone's time from a move to its sound, and from a seek in its song (sync441), and
+        // lets a start's fade go (ss1).
         val prepares = CampFollower { 0 }.let { it.leadMs(CampSeek.PREPARE) + it.leadMs(CampSeek.START) }
+        val seekPrepares = CampFollower { 0 }.let { it.leadMs(CampSeek.IN_SONG) + it.leadMs(CampSeek.START) }
         val inStep = turns.turn(view, Loop.SERVER, 0, playing)
         // A member names its song's length to its host too (14.8).
-        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, decoded = songs[0].path to 60_000L, prepares = prepares, cancelFade = true), inStep)
+        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, decoded = songs[0].path to 60_000L, prepares = prepares, seekPrepares = seekPrepares, cancelFade = true), inStep)
         turns.applied(true)
         val paused = turns.turn(view, Loop.SERVER + 500, 0, playing.copy(playWhenReady = false, playing = false, positionMs = 30_500))
-        assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f, prepares = prepares, cancelFade = true, hold = false), paused)
+        assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f, prepares = prepares, seekPrepares = seekPrepares, cancelFade = true, hold = false), paused)
     }
 
     /** The member is in step in song [n] of [state]'s timeline, [lateMs] ahead of it ("My speaker is late"), its music heard. */

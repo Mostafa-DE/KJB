@@ -261,7 +261,7 @@ sealed interface Message {
      * answers a card on request (u6); a HAVE's [fileId] alone; a HERE's [hash], the song
      * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
      * and start on its phone (its states' delivery and its player's put-on time), for how far ahead the host starts its
-     * moves; an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
+     * moves, and its [seekLeadMs] (4.4.1, sync441), the same for a seek in the song playing (its seek time, no put-on); an INVITE's [join], who can join its Camp (4.3, cm1: one of [CampJoin.ASK] or
      * [CampJoin.FREE] is to every friend, not by name; a KJB before passes over it); a PICK's [hash] and [nth], how many
      * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). A member's CONTROL, PICK
      * and REMOVE carry its tap [t], its unanswered tap before it [a], and a CONTROL's or a REMOVE's [face], the start its
@@ -285,6 +285,7 @@ sealed interface Message {
         val nth: Int? = null,
         val songs: List<CampSong> = emptyList(),
         val leadMs: Long? = null,
+        val seekLeadMs: Long? = null,
         val t: Long? = null,
         val a: Long? = null,
         val face: Timeline.Start? = null,
@@ -630,7 +631,7 @@ object Messages {
                     CampSignalType.WANT -> Message.CampSignal(id, at, null, type, song = song ?: return null, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches))
                     CampSignalType.NOT_HERE, CampSignalType.NOT_NOW -> Message.CampSignal(id, at, null, type, song = song ?: return null)
                     CampSignalType.HERE -> Message.CampSignal(
-                        id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 },
+                        id, at, campId, type, hash = hash, leadMs = signal.long(LEAD_KEY)?.takeIf { it >= 0 }, seekLeadMs = signal.long(SEEK_LEAD_KEY)?.takeIf { it >= 0 },
                         length = (signal[HEARD_LENGTH_KEY] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull }
                             ?.takeIf { it.size == 2 }?.let { (song, ms) -> if (song != null && song >= 1 && ms != null && ms >= 1) Timeline.Command.Length(song, ms) else null },
                     )
@@ -811,6 +812,7 @@ object Messages {
                                 if (message.favourite) put(FAVOURITE_KEY, JsonPrimitive(true))
                                 message.nth?.let { put(NTH_KEY, JsonPrimitive(it)) }
                                 message.leadMs?.let { put(LEAD_KEY, JsonPrimitive(it)) }
+                                message.seekLeadMs?.let { put(SEEK_LEAD_KEY, JsonPrimitive(it)) }
                                 message.t?.let { put(TAP_KEY, JsonPrimitive(it)) }
                                 message.a?.let { put(TAP_BEFORE_KEY, JsonPrimitive(it)) }
                                 message.face?.let {
@@ -991,6 +993,7 @@ object Messages {
     private const val ACTION_KEY = "a"
     private const val NTH_KEY = "n"
     private const val LEAD_KEY = "l"
+    private const val SEEK_LEAD_KEY = "ls"
     private const val ENTRY_KEY = "i"
     private const val START_N_KEY = "cn"
     private const val REV_KEY = "rv"

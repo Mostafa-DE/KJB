@@ -1114,6 +1114,18 @@ class CardsTest {
     }
 
     @Test
+    fun `a member's here tells its seek lead as "ls" next to "l", and a 4_4_0 here with "l" alone reads with none (sync441)`() {
+        val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = hashed, leadMs = 420, seekLeadMs = 240)
+        assertEquals(here, Messages.decode(Messages.encode(here)))
+        assertEquals(setOf("c", "y", "h", "l", "ls"), qOf(here).keys)
+        assertEquals(JsonPrimitive(240), qOf(here)["ls"])
+        val older = signal(CampSignalType.HERE, ""","l":420""")!!
+        assertEquals(420L, older.leadMs)
+        assertNull(older.seekLeadMs)
+        assertNull("one that is not a time reads as none", signal(CampSignalType.HERE, ""","l":420,"ls":-5""")!!.seekLeadMs)
+    }
+
+    @Test
     fun `a state, control, pick or here as 4_4 sends them before tl2a reads exactly as before, and a field that does not read is none (tl2a)`() {
         val today = listOf(
             camp,

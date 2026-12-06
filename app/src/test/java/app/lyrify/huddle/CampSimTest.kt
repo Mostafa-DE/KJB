@@ -443,7 +443,7 @@ class CampSimTest {
 
                     override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
-                    override fun prepares(ms: Long) = camp.prepares(ms)
+                    override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
                 }
                 // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it,
                 // a turn woken by the player's event run inside it.

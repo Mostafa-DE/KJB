@@ -338,7 +338,7 @@ enum class PausedBy { CAMP, PHONE, USER }
  * The Camp as CampPart's loop does what a turn asks of it ([CampHands], [CampCall]; [app.lyrify.huddle.Camp], a fake in
  * tests): the player's Play, the user's own Pause, a queue that ran out, a step out, other music filling in for the Camp's
  * song, the Camp's song files, a handed-over host's song as long as its player decoded it (cs2 item 1), and this phone's
- * time from a move to its sound (ss1).
+ * time from a move to its sound (ss1), and from a seek in the song playing to it (sync441).
  */
 interface CampSide {
     suspend fun played()
@@ -353,7 +353,7 @@ interface CampSide {
 
     suspend fun decoded(hash: String, durationMs: Long)
 
-    fun prepares(ms: Long)
+    fun prepares(ms: Long, seekMs: Long)
 }
 
 /**
@@ -399,7 +399,8 @@ data class CampPlayerNow(
  * [CampStep.filling] in, the song left ([CampStep.done]) and [following]. The next turn [wakeMs] on at the latest. A
  * handed-over host's song as long as its player [decoded] it (cs2 item 1).
  *
- * A start ahead (ss1): this phone's time from a move to its sound told to the Camp ([prepares]); what plays fading out over
+ * A start ahead (ss1): this phone's time from a move to its sound told to the Camp ([prepares]), and from a seek in the
+ * song playing ([seekPrepares], sync441); what plays fading out over
  * [fadeOutMs] (one fade, started once), or a fade under way let go ([cancelFade]); the player held for the start, silent
  * under a face that reads playing, or let go ([hold], null leaves it); the host's own move made now ([make]); and a held
  * move's time to be ready measured on the song it goes to ([prepareFor], a path; [make]'s song for the host's own), only
@@ -419,6 +420,7 @@ data class CampMoves(
     val following: Boolean = false,
     val decoded: Pair<String, Long>? = null,
     val prepares: Long? = null,
+    val seekPrepares: Long? = null,
     val fadeOutMs: Long? = null,
     val cancelFade: Boolean = false,
     val hold: Boolean? = null,
@@ -518,6 +520,7 @@ class CampTurns(
         // This phone's time from a move to its sound, for how far ahead its host starts each move (ss1), its speaker's
         // lateness too: a host's on its own queue is let go that much earlier (council round 4, Opus P2).
         val prepares = follower.leadMs(CampSeek.PREPARE) + follower.leadMs(CampSeek.START) + lateMs
+        val seekPrepares = follower.leadMs(CampSeek.IN_SONG) + follower.leadMs(CampSeek.START) + lateMs
         // The user's own Pause, or another queue chosen while following the Camp (Play just for me): the Camp hears it, and
         // this turn leaves the player as the user left it. A pause the player made itself at a song's end is the Camp's;
         // one for another app's sound holds the player till Play. A Pause while the player waited at a song's end, paused
@@ -594,7 +597,7 @@ class CampTurns(
                 step.wakeMs?.let { wakeMs = minOf(wakeMs, it) }
             }
             // Its move made held: silent till its start, the fade over.
-            if (hostMove != null) return CampMoves(wakeMs, calls, pauseAtEnd, if (view.away != null) null else Speed(), cancelDip = true, gain = 0f.takeIf { hold == true }, prepares = prepares, fadeOutMs = fadeOutMs, cancelFade = make != null, hold = hold, make = make)
+            if (hostMove != null) return CampMoves(wakeMs, calls, pauseAtEnd, if (view.away != null) null else Speed(), cancelDip = true, gain = 0f.takeIf { hold == true }, prepares = prepares, seekPrepares = seekPrepares, fadeOutMs = fadeOutMs, cancelFade = make != null, hold = hold, make = make)
             // Back at the Camp's place after a call, or a move let go: heard again, coming up.
             val back = (letGo || wasQuiet && !hostQuiet) && wants && !hushed
             // The host plays its own queue at 1; one away plays at their own speeds. No move of its own waiting: a start
@@ -609,6 +612,7 @@ class CampTurns(
                 gain = if (hushed || hostQuiet) 0f else 1f.takeIf { !back },
                 rampUp = back,
                 prepares = prepares,
+                seekPrepares = seekPrepares,
                 cancelFade = true,
                 hold = false,
                 make = make,
@@ -677,6 +681,7 @@ class CampTurns(
             // it; a member's too, from a complete copy (section 7, 14.8).
             decoded = follower.onSong?.takeIf { (view.phase == CampPhase.HOSTING || at.path?.startsWith(CampFollower.ARRIVING) == false) && at.durationMs > 0 }?.let { it to if (at.ended) at.positionMs else at.durationMs },
             prepares = prepares,
+            seekPrepares = seekPrepares,
             fadeOutMs = step.fadeOutMs,
             cancelFade = step.fadeOutMs == null,
             hold = true.takeIf { step.held },
@@ -760,7 +765,7 @@ internal class CampHands(
             }
         }
         moves.decoded?.let { (hash, durationMs) -> scope.launch { camp.decoded(hash, durationMs) } }
-        moves.prepares?.let(camp::prepares)
+        moves.prepares?.let { camp.prepares(it, moves.seekPrepares ?: it) }
         engine.setPauseAtEndOfItems(moves.pauseAtEnd)
         speed(moves.speed)
         if (moves.cancelDip) dip?.cancel()
@@ -1012,7 +1017,7 @@ class CampPart : ServicePart, CampPlayer {
 
             override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
-            override fun prepares(ms: Long) = camp.prepares(ms)
+            override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
         }
         // The follower, woken off the main thread and stepping ahead of the UI work queued there (mt1).
         val front = CampFront(Handler.createAsync(service.mainLooper), Handler(HandlerThread("camp-wake").apply { start() }.looper)).also { this.front = it }
