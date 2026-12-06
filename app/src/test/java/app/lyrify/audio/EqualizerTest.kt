@@ -155,6 +155,42 @@ class EqualizerTest {
     }
 
     @Test
+    fun `a flush where the song reached, as a speed change drains and flushes, goes on with the bands and the limiter where they were (sync441)`() {
+        // Each Camp speed change flushed the chain mid-song, so the bands started again from silence: a click while a band boosts.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val change = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val reached = song.buildUpon().setPositionOffsetUs(change / 2 * 1_000_000L / Signals.RATE).build()
+        for ((stage, loud) in listOf("the bands" to eq(band(0, 6f)), "the limiter" to eq(preampDb = 12f))) {
+            val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine, stream = song)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            val changed = Signals.run(chain, sine.copyOfRange(0, change), stream = song) + Signals.run(chain, sine.copyOfRange(change, sine.size), stream = reached)
+            assertEquals("$stage: the largest difference from the wave played with no change", 0f, whole.indices.maxOf { abs(whole[it] - changed[it]) }, 0f)
+        }
+    }
+
+    @Test
+    fun `a seek's flush and a Next's still start the bands and the limiter again (sync441)`() {
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val cut = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val after = sine.copyOfRange(cut, sine.size)
+        // The sink's flush at a seek's first buffer names the place sought, not the place reached.
+        val sought = song.buildUpon().setPositionOffsetUs(30_000_000).build()
+        // A Next flushes at 0 first, then the next song's first buffer flushes again.
+        val nextSong = StreamMetadata.Builder().setPeriodUid("next song").build()
+        for ((move, streams) in listOf("a seek" to listOf(sought), "a Next" to listOf(song, nextSong))) {
+            val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = streams.last())
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            Signals.run(chain, sine.copyOfRange(0, cut), stream = song)
+            for (stream in streams.dropLast(1)) Signals.run(chain, FloatArray(0), stream = stream)
+            val moved = Signals.run(chain, after, stream = streams.last())
+            assertEquals("$move: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - moved[it]) }, 0f)
+        }
+    }
+
+    @Test
     fun `a long silence after a tone leaves every filter state at exactly zero, never a denormal`() {
         val processor = EqualizerProcessor { eq(BuiltInPreset.BASS_AND_TREBLE.bandsDb, bassBoostDb = 12f) }
         val tone = Signals.sine(31.0, 0.5f, seconds = 0.5)
