@@ -642,7 +642,6 @@
         <item quantity="one">%d card</item>
         <item quantity="other">%d cards</item>
     </plurals>
-    <string name="huddle_everyone">Everyone</string>
     <string name="huddle_everyone_line">%1$s from %2$s</string>
     <string name="huddle_cards_from_title">Show cards from</string>
     <string name="huddle_cards_from">Show cards from: %1$s</string>

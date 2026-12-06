@@ -441,12 +441,12 @@ internal fun DarkGround(content: @Composable () -> Unit) {
     }
 }
 
-/** "New", on a card not opened yet: a small coral capsule. Read by TalkBack with the card. */
+/** "New" ([text]), on a card not opened yet: a small coral capsule. Read by TalkBack with the card. */
 @Composable
-internal fun NewMark() {
+internal fun NewMark(text: String = stringResource(R.string.huddle_new)) {
     val brand = LocalBrandColors.current
     Text(
-        stringResource(R.string.huddle_new).uppercase(),
+        text.uppercase(),
         style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.9f, fontWeight = FontWeight.Bold, letterSpacing = MaterialTheme.typography.labelSmall.fontSize * 0.05f),
         color = brand.onHighlight,
         maxLines = 1,

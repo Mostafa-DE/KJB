@@ -451,7 +451,7 @@ fun headerFit(maxWidth: Int, fixed: Int, shuffle: PartWidth, play: PartWidth, ch
 
 /** "1,234" over "songs", one TalkBack stop. */
 @Composable
-private fun CountLabel(count: Int, @PluralsRes noun: Int) {
+internal fun CountLabel(count: Int, @PluralsRes noun: Int) {
     val words = pluralStringResource(noun, count)
     val number = formatCount(count)
     Column(Modifier.clearAndSetSemantics { contentDescription = "$number $words" }) {

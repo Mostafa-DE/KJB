@@ -315,36 +315,20 @@ internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher
 
 /** Picked cards in order: up to [SAVED_SONGS_MAX] in the saved state, more in memory only, as a song selection keeps. */
 private val PickedCards: Saver<List<String>?, Any> = run {
-    val large = HeldPicks()
+    val large = InMemory<List<String>>()
     Saver(
         save = { picked -> picked?.let { if (it.size <= SAVED_SONGS_MAX) ArrayList(it) else large.keep(it) } },
         restore = { saved -> if (saved is Long) large.find(saved) else (saved as List<*>).filterIsInstance<String>() },
     )
 }
 
-/** The latest picks too many to save, held in memory under a key the saved state keeps (as SongActions' InMemory). Main thread only. */
-private class HeldPicks {
-    private var held: Pair<Long, List<String>>? = null
-    private var keys = 0L
-
-    fun keep(value: List<String>): Long = (++keys).also { held = it to value }
-
-    fun find(key: Long): List<String>? = held?.takeIf { it.first == key }?.second
-}
-
 /**
  * Whether Sent to you shows its header: with cards, a sender picked, cards that could not be read or whose two reads
- * disagree (its chip, and its Retry under it, stay), or cards seen on this visit, but not once none are left.
+ * disagree (its chip, and its Retry under it, stay), or cards seen on this visit, but not once none are left. Those last
+ * only at the list's top, so a list coming back scrolled after a turn of the phone keeps its place.
  */
 internal fun SentToYouState.headed(rows: Int, cards: List<Received>?, list: LazyListState): Boolean =
-    rows > 0 || emptyWaits(cards) || (atTop(list) && (filter != null || (seen && !(filter == null && cards?.isEmpty() == true))))
-
-/**
- * Whether [list] is at its top: before its rows come, the header is added only then, so a list coming back scrolled
- * after a turn of the phone keeps its place (a lone header would take it to the top). A read that failed shows its Retry
- * whatever the place.
- */
-private fun atTop(list: LazyListState): Boolean = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+    rows > 0 || emptyWaits(cards) || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && (filter != null || (seen && !(filter == null && cards?.isEmpty() == true))))
 
 /** The header's and the past friend's note's keys in Sent to you's list: numbers, never a card's id (text). */
 internal const val SENT_HEADER_KEY: Int = -1
@@ -418,7 +402,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
         fun width(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).maxOfOrNull { it.measure(loose).width } ?: 0
-        val needed = width("count") { HeaderCount(count) } + width("chip", chip) + gap * 3 +
+        val needed = width("count") { CountLabel(count, R.plurals.huddle_noun_cards) } + width("chip", chip) + gap * 3 +
             width("shuffle") { HeaderButton(R.drawable.ic_shuffle, stringResource(R.string.lib_shuffle), true, primary = false, label = false) {} } +
             width("play") { HeaderButton(R.drawable.ic_play_arrow_fill, stringResource(R.string.lib_play), true, primary = true, label = false) {} }
         val beside = needed <= constraints.maxWidth - 2 * ScreenPadding.roundToPx()
@@ -447,22 +431,13 @@ private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
     }
 }
 
-/** The list header's count as [ListHeader] sets it, measured only: its number over its word. */
-@Composable
-private fun HeaderCount(count: Int) {
-    Column {
-        Text(formatCount(count), style = display(19, 22, -0.01).tabular(), maxLines = 1)
-        Text(pluralStringResource(R.plurals.huddle_noun_cards, count), style = MaterialTheme.typography.bodySmall, maxLines = 1)
-    }
-}
-
 /**
  * The sender chip: "Everyone", or the friend [filter]'s face and [name]; a tap opens the sheet of senders. [hidden] keeps
  * its place unseen and silent, doing nothing (while picking).
  */
 @Composable
 private fun SenderChip(filter: String?, name: String?, hidden: Boolean, onOpen: () -> Unit) {
-    val label = if (filter == null || name == null) stringResource(R.string.huddle_everyone) else name
+    val label = if (filter == null || name == null) stringResource(R.string.camp_everyone) else name
     val described = stringResource(R.string.huddle_cards_from, label)
     val gap = MaterialTheme.colorScheme.surfaceContainerHigh
     LyrifyChip(
@@ -533,7 +508,7 @@ internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List
         Column(Modifier.selectableGroup()) {
             val senders = pluralStringResource(R.plurals.huddle_friends, friends.size + past.size, friends.size + past.size)
             val line = total?.let { stringResource(R.string.huddle_everyone_line, pluralStringResource(R.plurals.huddle_cards_count, it, it), senders) }
-            SenderLine(null, stringResource(R.string.huddle_everyone), line, fresh, filter == null) { onPick(null) }
+            SenderLine(null, stringResource(R.string.camp_everyone), line, fresh, filter == null) { onPick(null) }
             shownHere.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
             if (shownGone.isNotEmpty()) {
                 Text(stringResource(R.string.huddle_past_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp).semantics { heading() })
@@ -576,15 +551,7 @@ private fun SenderLine(id: String?, name: String, line: String?, fresh: Int, cho
             Text(name, style = MaterialTheme.typography.bodyLarge, color = if (chosen) brand.onHighlightContainer else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(line, style = MaterialTheme.typography.bodySmall, color = if (chosen) brand.onHighlightContainer else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (fresh > 0) {
-                    Text(
-                        pluralStringResource(R.plurals.huddle_new_count, fresh, fresh).uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = brand.onHighlight,
-                        maxLines = 1,
-                        modifier = Modifier.background(brand.highlight, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
-                    )
-                }
+                if (fresh > 0) NewMark(pluralStringResource(R.plurals.huddle_new_count, fresh, fresh))
             }
         }
         if (chosen) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(22.dp))
