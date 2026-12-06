@@ -377,7 +377,9 @@ class QueueWritesTest {
             (this is ParameterizedType && !Function::class.java.isAssignableFrom(rawType as Class<*>) && actualTypeArguments.any { it.makes() }) || (this is WildcardType && lowerBounds.any { it.makes() })
         val found = classes.flatMap { file ->
             file.declaredMethods.filter { method ->
-                !Modifier.isPrivate(method.modifiers) && !method.isSynthetic && !method.name.endsWith("\$default") && method.name != "copy" &&
+                !Modifier.isPrivate(method.modifiers) && !method.isSynthetic && !method.name.endsWith("\$default") &&
+                    // A data class's own copy only (it has component1); any other copy is classified.
+                    !(method.name == "copy" && file.declaredMethods.any { it.name == "component1" }) &&
                     (method.genericReturnType.makes() || method.genericParameterTypes.lastOrNull()?.let { it is ParameterizedType && it.rawType == Continuation::class.java && it.makes() } == true) &&
                     (file == QueueBook::class.java || QueueBook::class.java in method.parameterTypes)
             }.map { method -> "${file.name.substringAfterLast('.').replace('$', '.')}.${method.name.substringBefore('$')}(${method.parameterTypes.joinToString { it.simpleName }})" }
