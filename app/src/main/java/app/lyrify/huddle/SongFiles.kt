@@ -1375,6 +1375,8 @@ class SongFiles(
     private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
         val part = File(dir, "${entry.fileId}.${entry.file.ext}")
         arrival.keepMap()
+        // A library not read: tried again before the whole part is read for its hash (c5), as below.
+        if (!entry.temporary && entry.saved == null && phone.songs() == null) return FileStep.RETRY
         // Not read to the end now (u6): tried again, its part kept; only another audio than the card's is deleted.
         val hash = phone.hash(part.path, entry.file.size) ?: return FileStep.RETRY
         if (hash != entry.file.hash) {

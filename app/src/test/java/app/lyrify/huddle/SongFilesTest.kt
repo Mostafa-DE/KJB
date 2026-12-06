@@ -212,6 +212,22 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a whole song whose library cannot be read is tried again before its part is read for the hash (c5 r2 P3-7)`() = runTest {
+        val bytes = Random(37).nextBytes(200_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        receiver.phone.unreadable = true
+        assertEquals(FileStep.RETRY, files.receive(fileId))
+        assertEquals(0, receiver.phone.hashes)
+        receiver.phone.unreadable = false
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+    }
+
+    @Test
     fun `a song still uploading whose links do not come once is tried again, never called expired`() = runTest {
         val bytes = Random(18).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
         val server = FakeFiles { 1_000L }
@@ -4766,6 +4782,7 @@ class SongFilesTest {
         var savedIn: File? = null
         var wrongHash = false
         var hashFails = false
+        var hashes = 0
         var saveFails = false
         var room = true
 
@@ -4812,7 +4829,7 @@ class SongFilesTest {
         /** [bytes]' audio: a made-up tag block ("TAG|...|") before it left out, as KJB's hash leaves out tags. */
         private fun audioOf(bytes: ByteArray): ByteArray = if (bytes.size > 4 && String(bytes, 0, 4) == "TAG|") bytes.copyOfRange((4 until bytes.size).first { bytes[it] == '|'.code.toByte() } + 1, bytes.size) else bytes
 
-        override suspend fun hash(path: String, size: Long): String? = if (hashFails) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
+        override suspend fun hash(path: String, size: Long): String? = if (hashFails.also { hashes++ }) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
 
         override suspend fun save(part: File, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails || !access) return null
