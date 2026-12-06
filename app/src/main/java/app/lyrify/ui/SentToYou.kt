@@ -81,55 +81,30 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/*
- * Sent to you's filter by sender and its playing of several cards at once (the page's View all, CardsPage): the sender
- * chip in its list header and the sheet it opens, picking cards as Queues picks queues, and what Play and Shuffle play.
- */
-
-/** A card of a whole read: who sent it, whether it was opened, its songs that play here in card order, and those not in this library. */
 internal data class ReadCard(val id: String, val friend: String, val opened: Boolean, val songs: List<Song>, val missing: List<CardSong> = emptyList())
 
-/**
- * What a whole read was read for: the sender (null: everyone), the cards' writes, the matcher, whose cards are listed and
- * how many times Retry was asked.
- */
 internal data class ReadKey(val filter: String?, val written: Int, val matcher: CardMatcher?, val eligible: Set<String>, val retry: Int)
 
-/** A whole read's result, the newest card first, with the [key] it was read for. */
 internal class CardsRead(val key: ReadKey, val cards: List<ReadCard>)
 
-/**
- * The latest whole read ([result], maybe of other inputs, or none yet), whether it is [ready] (read for the inputs as they
- * are now) and whether the read for them [failed]. Only a ready one is acted on; a stale one of the same sender only shows
- * its count meanwhile.
- */
+/** Only a [ready] read is acted on; a stale one of the same sender only shows its count meanwhile. */
 internal data class CardsReadState(val result: CardsRead?, val ready: Boolean, private val filter: String?, val failed: Boolean = false) {
-    /** The cards a ready read found, else null. */
     val cards: List<ReadCard>? get() = result?.takeIf { ready }?.cards
 
-    /**
-     * The cards a ready read found and matched in this library, else null: what Play and Shuffle act on. Cards and senders
-     * are read without the matcher (null until the library is read), their songs only once it is there.
-     */
+    /** Cards are read before the library is, so Play and Shuffle wait for a read with the matcher. */
     val matched: List<ReadCard>? get() = cards?.takeIf { result?.key?.matcher != null }
 
-    /** The cards to show numbers of: ready, else a stale read of the same sender, else null. */
     val shown: List<ReadCard>? get() = result?.takeIf { ready || it.key.filter == filter }?.cards
 }
 
-/**
- * Every card [filter] sent (null: everyone), kept on the phone, matched in this library by [matcher] off the main thread,
- * of the friends in [eligible] (null until Huddle is read). Read while [enabled], again on every card written, every new
- * matcher and every Retry ([retry]). A read that fails keeps the last result, so nothing is pruned on it, and is said
- * [CardsReadState.failed] until a read works, through a Retry's own read too.
- */
+/** A read that fails keeps the last result, so nothing is pruned on it. */
 @Composable
 internal fun rememberCardsRead(filter: String?, enabled: Boolean, eligible: Set<String>?, matcher: CardMatcher?, retry: Int): CardsReadState {
     val huddle = rememberHuddle()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
     val key = eligible?.let { ReadKey(filter, written, matcher, it, retry) }
     var last by remember { mutableStateOf<CardsRead?>(null) }
-    // The sender whose read failed, until a read of theirs works (a Retry's own read too); another sender's is not theirs.
+    // A failed read is said only for its own sender, until one of theirs works.
     var failed by remember { mutableStateOf<ReadKey?>(null) }
     LaunchedEffect(key, enabled) {
         if (!enabled || key == null) return@LaunchedEffect
@@ -146,8 +121,8 @@ internal fun rememberCardsRead(filter: String?, enabled: Boolean, eligible: Set<
 }
 
 /**
- * [received] as a whole read keeps it: its songs found here play, a Maybe answered yes among them (the matcher keeps the
- * answer); a Maybe not answered yet neither plays nor counts as missing, as its card still asks.
+ * A Maybe answered yes is Found (the matcher keeps the answer); one not answered yet neither plays nor is missing, as
+ * its card still asks.
  */
 internal fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
     val matches = matcher?.let { received.card.songs.map(it::match) }.orEmpty()
@@ -155,9 +130,8 @@ internal fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
 }
 
 /**
- * How many songs of [cards] did not play, each song once: not in this library, and still on their way from the friend as
- * the card's chip says ([haveOf] COMING, by the newest of [incoming]'s files). None while the Camp's sheet asks first
- * ([campAsked]), as it may never play them.
+ * Each song once, COMING as the card's own chip says. Nothing while the Camp's sheet asks first ([campAsked]): it may
+ * be cancelled.
  */
 internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, campAsked: Boolean): Pair<Int, Int> {
     if (campAsked) return 0 to 0
@@ -167,15 +141,9 @@ internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile
     return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }
 
-/** The playable songs of [cards] in their order, each once (the first card that has it). */
 internal fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.songs }.distinctBy { it.path }
 
-/**
- * Plays [cards] in their order through the app's Play or Shuffle, as [source]: the songs found here, each once. Picked
- * cards ([picked], a selection's) that play are marked opened, as opening one's sheet does ([openedOnPlay]); the header's
- * Play and Shuffle leave New as it is. The songs that did not play are said in a message. Both in the activity's
- * scope ([lifecycle]), so they outlive the page.
- */
+/** In the activity's scope ([lifecycle]), so the opened write and the note outlive the page. */
 internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toasts: ToastState, resources: Resources, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean, picked: Boolean) {
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
@@ -195,27 +163,19 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     }
 }
 
-/**
- * The cards of [cards] marked opened when they play: only a selection's ([picked]), and only those with a song that plays
- * and not opened yet; none when the Camp's sheet takes the tap ([campAsked]), which may never play them.
- */
+/** Only a selection's play clears New, and never while the Camp's sheet asks, as it may never play. */
 internal fun openedOnPlay(cards: List<ReadCard>, picked: Boolean, campAsked: Boolean): List<String> =
     if (!picked || campAsked) emptyList() else cards.filter { it.songs.isNotEmpty() && !it.opened }.map { it.id }
 
 /**
- * What Sent to you's cards play as: always a friend's card ([SourceKind.HUDDLE], so Insights counts it as Huddle),
- * "From <name>" when every card that plays is one friend's ([names]), else "From Huddle" ([huddle]). Always under a
- * selection's key, never read as playing along with a friend, so Add to the Camp takes all their songs ([campPickSongs]).
+ * Always the picked-songs key: never read as playing along with a friend, and Add to the Camp takes every song
+ * ([campPickSongs]).
  */
 internal fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, huddle: String): QueueSource {
     val sender = cards.filter { it.songs.isNotEmpty() }.map { it.friend }.distinct().singleOrNull()
     return QueueSource(SourceKind.HUDDLE, pickedSource("").key, sender?.let(names::get) ?: huddle)
 }
 
-/**
- * Sent to you's own state: the sender shown ([filter], null for everyone), the cards picked in order ([picked], null while
- * not picking), whether the sender sheet is open, whether any card was seen on this visit, and the whole reads.
- */
 internal class SentToYouState(
     filter: MutableState<String?>,
     picked: MutableState<List<String>?>,
@@ -228,56 +188,37 @@ internal class SentToYouState(
     var sheet by sheet
     var seen by seen
 
-    /** How many times Retry was asked: the reads and the page's list read again on each (kept, so is the list's place). */
     var retry by retry
 
-    /** The page's list has stayed empty while the sender's ready whole read has cards ([pagesRead]): its read failed. */
     var pagesMissed by mutableStateOf(false)
 
-    /** The whole read of [filter]'s cards. */
     var read by mutableStateOf(CardsReadState(null, false, null))
         internal set
 
-    /** The whole read of everyone's cards: the sheet's numbers. */
     var everyone by mutableStateOf(CardsReadState(null, false, null))
         internal set
 
-    /**
-     * Picking, and shown so: picks restored after a turn of the phone wait, kept, for a read of the sender's with cards (Huddle
-     * read first), so All and the bar always have cards to act on.
-     */
+    /** Picks restored after a turn of the phone wait for a read with cards, so All and the bar have cards to act on. */
     val selecting: Boolean get() = picked != null && read.shown?.isNotEmpty() == true
 
-    /** [id] picked, or no longer. */
     fun toggle(id: String) {
         val now = picked ?: return
         picked = if (id in now) now - id else now + id
     }
 
-    /**
-     * Whether the Select button and touch and hold are offered: a whole read of the sender's has cards (ready, or their last
-     * while it is read again, so they don't blink on each card written). Picking itself starts only on a ready one
-     * ([startPicking]), so All always acts on the cards as they are.
-     */
+    /** Also on the last read while one is read again, so Select doesn't blink on each card written. */
     val canPick: Boolean get() = read.shown?.isNotEmpty() == true && !read.failed
 
-    /** Whether picking can start: only on a ready read with cards, so All always acts on the cards as they are. */
+    /** Only on a ready read, so All acts on the cards as they are. */
     val pickReady: Boolean get() = read.cards?.isNotEmpty() == true && !read.failed
 
-    /** Starts picking, with [id] picked first when given (touch and hold). */
     fun startPicking(id: String? = null) {
         if (pickReady && picked == null) picked = listOfNotNull(id)
     }
 
-    /** Where [id] is in the pick order, from 1; null when not picked. */
     fun pickOf(id: String): Int? = picked?.indexOf(id)?.takeIf { it >= 0 }?.plus(1)
 }
 
-/**
- * Sent to you's state ([SentToYouState]) for the friends whose cards are listed ([names], null until Huddle is read):
- * kept across a turn of the phone. A sender gone with their history, or with no card left, goes back to everyone; cards
- * no longer there leave the selection once a read says so.
- */
 @Composable
 internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher?): SentToYouState {
     val filter = rememberSaveable { mutableStateOf<String?>(null) }
@@ -316,7 +257,7 @@ internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher
     return state
 }
 
-/** Picked cards in order: up to [SAVED_SONGS_MAX] in the saved state, more in memory only, as a song selection keeps. */
+/** Picks past [SAVED_SONGS_MAX] stay in memory only, as a song selection's do. */
 private val PickedCards: Saver<List<String>?, Any> = run {
     val large = InMemory<List<String>>()
     Saver(
@@ -326,39 +267,29 @@ private val PickedCards: Saver<List<String>?, Any> = run {
 }
 
 /**
- * Whether Sent to you shows its header: with cards, a sender picked, cards that could not be read or whose two reads
- * disagree (its chip, and its Retry under it, stay), or cards seen on this visit, but not once none are left. Those last
- * only at the list's top, so a list coming back scrolled after a turn of the phone keeps its place.
+ * The header stays while the cards can't be read or the two reads disagree, so its chip and Retry stay; else it is
+ * added only at the list's top, so a list coming back scrolled after a turn of the phone keeps its place.
  */
 internal fun SentToYouState.headed(rows: Int, cards: List<Received>?, list: LazyListState): Boolean =
     rows > 0 || emptyWaits(cards) || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && (filter != null || (seen && !(filter == null && cards?.isEmpty() == true))))
 
-/** The header's and the past friend's note's keys in Sent to you's list: numbers, never a card's id (text). */
+/** Numbers, never a card's id (text), so they can't clash with a card's key. */
 internal const val SENT_HEADER_KEY: Int = -1
 internal const val SENT_PAST_KEY: Int = -2
 
-/**
- * Whether the cards could not be read: the whole read failed, or the page's list came back empty while the whole read
- * found cards (its read failed). Said with Retry, and the page never says there are no cards meanwhile.
- */
 internal fun SentToYouState.notRead(cards: List<Received>?): Boolean =
     read.failed || (pagesMissed && cards?.isNotEmpty() != true)
 
-/**
- * Whether the page's empty state waits: the cards could not be read, or the page's list is empty while a whole read of
- * the sender's has cards (the two disagree until one of them is read again), so it never says there are none meanwhile.
- */
+/** The page never says there are no cards while the two reads disagree. */
 internal fun SentToYouState.emptyWaits(cards: List<Received>?): Boolean =
     notRead(cards) || (cards?.isEmpty() == true && read.shown?.isNotEmpty() == true)
 
 /**
- * Watches the page's list ([cards]) against the sender's whole read: empty for [PAGE_MISSED_MS] while a whole read of the
- * sender's has cards, its read failed (a local read takes milliseconds, so a new card's own re-read is never mistaken
- * for it). Said until the two agree again, through a Retry's own reads too.
+ * A page read that fails reads as empty, so the list staying empty for [PAGE_MISSED_MS] while the whole read has cards
+ * counts as not read. A local read takes milliseconds, so a new card's own re-read is never taken for it.
  */
 @Composable
 internal fun SentToYouState.pagesRead(cards: List<Received>?) {
-    // Unknown while the list is read again (a Retry's own read): as it was.
     val missing = cards?.let { it.isEmpty() && read.shown?.isNotEmpty() == true }
     LaunchedEffect(missing) {
         if (missing == false) {
@@ -370,14 +301,9 @@ internal fun SentToYouState.pagesRead(cards: List<Received>?) {
     }
 }
 
-/** How long the page's list may stay empty while the whole read has cards before it counts as not read. */
 private const val PAGE_MISSED_MS = 1_000L
 
-/**
- * Sent to you's list header ([ListHeader]): how many cards, Shuffle and Play of the sender's cards, the newest first, and
- * the sender chip. The chip sits beside them when it fits, else on its own row above. While picking, Shuffle and Play
- * are off (the bar's are the ones) and the chip keeps its place, unseen.
- */
+/** The chip sits beside the buttons when it fits, else on its own row above (a large font or a narrow phone). */
 @Composable
 internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String, String>, notRead: Boolean) = Column {
     val context = LocalContext.current
@@ -387,7 +313,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     val filter = state.filter
     val shown = state.read.shown
     val count = shown?.size ?: rows
-    // Shuffle and Play only on a read for things as they are now (a stale one may only count).
+    // A stale read may only count, never play.
     val matched = state.read.matched
     val playable = remember(matched) { matched?.let { songsOf(it).size } ?: 0 }
     val songs = if (state.selecting) 0 else playable
@@ -425,7 +351,6 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     if (notRead) CardsNotRead(Modifier.padding(horizontal = ScreenPadding)) { state.retry++ }
 }
 
-/** The cards could not be read: said, with Retry, until a read works (the header's and the sheet's). */
 @Composable
 private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier.fillMaxWidth()) {
@@ -435,8 +360,8 @@ private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
 }
 
 /**
- * The sender chip: "Everyone", or the friend [filter]'s face and [name]; a tap opens the sheet of senders. [hidden] keeps
- * its place unseen and silent, taking no touch (while picking). Capped in width only [beside] the header's buttons.
+ * [hidden] (while picking) keeps the chip's place, unseen and taking no touch, so the header doesn't jump. Capped in
+ * width only [beside] the buttons, so on its own row a large font doesn't cut it.
  */
 @Composable
 private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: Boolean, onOpen: () -> Unit) {
@@ -468,30 +393,19 @@ private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: 
     }
 }
 
-/** A sender in the sheet: their [name], how many [cards] they sent, how many are [fresh] (not opened), past or not. */
 internal data class SenderRow(val id: String, val name: String, val cards: Int, val fresh: Int)
 
-/** Sender rows shown at first, and added by each Show more, as the merge sheet bounds its rows. */
 private const val SENDERS_SHOWN = 50
 
-/** The sheet's find field shows past this many senders. */
 private const val SENDERS_FIND = 8
 
-/**
- * The senders the sheet lists, from everyone's whole read ([cards]): friends here who sent a card in [order] (the friends
- * row's, [faceOrder]), then [past] friends who did, the one who left last first.
- */
+/** Friends here in the friends row's order, then past friends, the one who left last first. */
 internal fun senderRows(cards: List<ReadCard>, order: List<Pair<String, String>>, past: List<Pair<String, String>>): Pair<List<SenderRow>, List<SenderRow>> {
     val by = cards.groupBy { it.friend }
     fun rows(of: List<Pair<String, String>>) = of.mapNotNull { (id, name) -> by[id]?.let { SenderRow(id, name, it.size, it.count { card -> !card.opened }) } }
     return rows(order) to rows(past)
 }
 
-/**
- * "Show cards from": Everyone, then each friend who sent a card ([friends], the friends row's order), then [past] friends,
- * each with how many cards and how many are new; the one shown ([filter]) ticked. A find field past [SENDERS_FIND] senders;
- * [SENDERS_SHOWN] rows at first, more with Show more. Picking one shows their cards.
- */
 @Composable
 internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List<SenderRow>, past: List<SenderRow>, failed: Boolean, onRetry: () -> Unit, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -527,7 +441,6 @@ internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List
     }
 }
 
-/** A sender's row, as Leave the Camp's pick of a friend: face (or everyone's icon), name, its line and New, ticked when [chosen]. */
 @Composable
 private fun SenderLine(id: String?, name: String, line: String?, fresh: Int, chosen: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -561,10 +474,7 @@ private fun SenderLine(id: String?, name: String, line: String?, fresh: Int, cho
     }
 }
 
-/**
- * The sheet of senders and the selection's bar, for Sent to you ([state]): the sheet lists friends here in the friends
- * row's order ([HuddleState], read once as the page opens) and past friends; the bar plays the picked cards in pick order.
- */
+/** The sender sheet lists friends in the friends row's order, read once as the page opens. */
 @Composable
 internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: Map<String, String>) {
     val context = LocalContext.current
@@ -630,10 +540,6 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
     }
 }
 
-/**
- * Sent to you's top bar while picking: how many cards are picked, Leave, and All, which picks the sender's cards not yet
- * picked, the newest first, after those picked (or, all picked, none).
- */
 @Composable
 internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdrop: GlassBackdrop) {
     val picked = state.picked.orEmpty()
@@ -649,11 +555,6 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
     }
 }
 
-/**
- * A postcard's tap and hold on Sent to you ([Postcard]): held, [onHold] starts picking; while picking ([onPick] not null) a
- * tap picks it or no longer, and TalkBack says whether it is picked ([pick], its place in the pick order); else a tap opens
- * it ([onOpen]).
- */
 @Composable
 internal fun cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, pick: Int?, onOpen: () -> Unit): Modifier {
     val hold = stringResource(R.string.lib_select)
@@ -665,10 +566,7 @@ internal fun cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, pick: Int
     }
 }
 
-/**
- * In a postcard's play button's place while picking: an empty ring, or a coral disc with [pick], the card's place in the
- * pick order. Unseen by TalkBack (the card says it).
- */
+/** Unseen by TalkBack: the card says whether it is picked. */
 @Composable
 internal fun PickMark(pick: Int?) {
     val brand = LocalBrandColors.current

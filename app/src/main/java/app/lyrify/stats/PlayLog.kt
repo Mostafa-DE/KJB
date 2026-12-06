@@ -495,7 +495,6 @@ object PlaysSchema {
     /** The cards friends sent, the newest first: a page. */
     const val RECEIVED: String = "$CARD_COLUMNS WHERE sent = 0 AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
-    /** The cards one friend sent, the newest first: a page, by the friend, how many and from which (Sent to you's filter). */
     const val RECEIVED_FROM: String = "$CARD_COLUMNS WHERE sent = 0 AND friend = ? AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
     /** Every card, both ways, the newest first: a page (a backup, Insights' You and your friends). */

@@ -229,7 +229,7 @@ private fun CardsPage(onBack: () -> Unit) {
     val player = { nav.show(FullScreen.Player) }
     // Friends here and past friends, whose cards stay: each card under the name you saw them by.
     val names = state?.friends.orEmpty().associate { it.id to it.shownName } + state?.past.orEmpty().associate { it.id to it.name }
-    // The sender shown and the cards picked (SentToYou.kt); a sender's list is a list of its own, from its top.
+    // A sender's list is a list of its own, from its top.
     val sent = rememberSentToYou(names.takeIf { state != null }, matcher)
     val filter = sent.filter
     val list = key(filter) { rememberLazyListState() }

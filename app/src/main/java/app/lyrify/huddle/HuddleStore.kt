@@ -755,7 +755,6 @@ interface HuddleLog {
     /** The cards friends sent you, the newest first: [limit] of them from the [from]th. */
     suspend fun received(from: Int, limit: Int): List<Received>?
 
-    /** The cards [friend] sent you, the newest first: [limit] of them from the [from]th (Sent to you's filter). */
     suspend fun received(friend: String, from: Int, limit: Int): List<Received>? =
         received(0, Int.MAX_VALUE)?.filter { it.friend == friend }?.drop(from)?.take(limit)
 
@@ -771,7 +770,6 @@ interface HuddleLog {
     /** The card [id] a friend sent was played or looked at; [dismissed]: put away from the start screen too. */
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
-    /** The cards [ids] friends sent were played, all at once (Sent to you's Play); false when one could not be written. */
     suspend fun opened(ids: List<String>): Boolean = ids.fold(true) { all, id -> opened(id, false) && all }
 
     /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */

@@ -806,7 +806,7 @@ class Huddle(
         moved().opened(receivedId, dismissed).also { if (it) _cardsWritten.update { count -> count + 1 } }
     }
 
-    /** The cards [ids] friends sent were played at once (Sent to you's Play): one write, read again once. */
+    /** One write, so the cards are read again once. */
     suspend fun opened(ids: List<String>): Boolean = withContext(NonCancellable) {
         if (ids.isEmpty()) return@withContext true
         moved().opened(ids).also { if (it) _cardsWritten.update { count -> count + 1 } }
@@ -872,13 +872,9 @@ class Huddle(
     /** Every card friends sent you, the newest first: [limit] from the [from]th (Sent to you's View all). */
     suspend fun received(from: Int, limit: Int): List<Received> = moved().received(from, limit).orEmpty()
 
-    /** The cards the friend [friendId] sent you, the newest first: [limit] from the [from]th (Sent to you filtered by them). */
     suspend fun received(friendId: String, from: Int, limit: Int): List<Received> = moved().received(friendId, from, limit).orEmpty()
 
-    /**
-     * Every card friends sent you, or only those [friendId] sent, the newest first: what Sent to you's Play, Shuffle and
-     * counts read. Null when the history cannot be read, so a failed read is never taken for no cards.
-     */
+    /** Null when the history cannot be read, so a failed read is never taken for no cards. */
     suspend fun everyReceived(friendId: String?): List<Received>? =
         if (friendId == null) moved().received(0, Int.MAX_VALUE) else moved().received(friendId, 0, Int.MAX_VALUE)
 
