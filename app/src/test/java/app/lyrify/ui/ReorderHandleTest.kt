@@ -47,6 +47,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
@@ -70,6 +71,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import app.lyrify.library.arranged
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
@@ -87,6 +89,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -110,6 +113,8 @@ class ReorderHandleTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val source = QueueSource(SourceKind.FOLDER, "made-up", "Made up")
+
+    private val toasts = ToastState()
 
     // A queue's list: the Queue sheet and a queue's own page
 
@@ -682,6 +687,39 @@ class ReorderHandleTest {
     }
 
     @Test
+    fun aSentToYouPlayTheHostAddsOrPlaysNowInItsCampSaysItsNoteAndClearsNewOnce() {
+        // Council r3 on PR #2 (H3, H4): the note follows Add's words as a sentence of its own, and after Play it now alone.
+        val activity = compose.activity
+        val huddle = HuddleGraph.huddle(activity)
+        val cards = listOf(
+            ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))),
+            ReadCard("c2", "f-kit", opened = false, songs = emptyList(), missing = listOf(CardSong("Cedar Moss", "Made-up Band", null, 600_000))),
+        )
+        val note = activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1)
+        campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
+        HuddleGraph.camp(activity).attach(CampPlayerFake)
+        try {
+            for ((pick, said) in listOf(R.string.camp_add to activity.resources.getQuantityString(R.plurals.camp_added_songs, 2, 2) + ". " + note, R.string.camp_play_now to note)) {
+                val written = huddle.cardsWritten.value
+                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(pick))).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(activity.getString(pick)).performClick()
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    toasts.current?.toast?.text == said && huddle.cardsWritten.value == written + 1
+                }
+                val shown = toasts.current
+                compose.mainClock.advanceTimeBy(2_000)
+                settle()
+                assertSame("one toast after ${activity.getString(pick)}", shown, toasts.current)
+                assertEquals("one opened write after ${activity.getString(pick)}", written + 1, huddle.cardsWritten.value)
+            }
+        } finally {
+            HuddleGraph.camp(activity).attach(null)
+        }
+    }
+
+    @Test
     fun playItNowClearsNewOnlyForTheSongsTheCampTakes() {
         // Council r3 on PR #2 (H2): Play it now takes the first CAMP_ADD_MAX songs, so the cards past them keep New.
         val activity = compose.activity
@@ -894,7 +932,6 @@ class ReorderHandleTest {
     @Composable
     private fun Shell(content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-        val toasts = remember { ToastState() }
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics(), LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, content = content)
     }
 
