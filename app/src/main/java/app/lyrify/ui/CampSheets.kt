@@ -1059,7 +1059,7 @@ internal fun CampAnswerSheets(view: CampView) {
                         val added = camp.add(refs)
                         if (added) waiting.ahead?.invoke(taken)
                         // One toast, as a second would replace the first.
-                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), waiting.note?.takeIf { added }).joinToString(" "), R.drawable.ic_playlist_add))
+                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), waiting.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
                     }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
