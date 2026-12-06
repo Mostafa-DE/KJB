@@ -1306,7 +1306,9 @@ class CampSimTest {
         val (sim, added) = ranOut()
         assertTrue("the host never stepped out", !sim["wren"].camp.view.value.let { it.away != null })
         assertTrue("the host hears its song", sim["wren"].span(added + 3_000, added + 15_000).all { it.hash == "h-tin" })
-        assertTrue(offMs(sim["kit"], sim["wren"], added + 5_000, added + 15_000) <= IN_STEP_MS)
+        // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+        sim.run(2_000)
+        assertTrue(offMs(sim["kit"], sim["wren"], added + 12_000, added + 17_000) <= IN_STEP_MS)
     }
 
     // Council round 4: the host's own moves the Camp cannot name, its late speaker, and its Play after its own Pause
@@ -1358,12 +1360,13 @@ class CampSimTest {
         }
         val next = sim.now
         wren.userNext()
-        sim.run(10_000)
+        sim.run(17_000)
         sim.story(next - 500, next + 3_000, "a late speaker's host taps Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
         assertWithHost(starts, first = true)
         for (name in listOf("kit", "auk")) {
-            assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 5_000, next + 10_000)} ms", offMs(sim[name], wren, next + 5_000, next + 10_000) <= IN_STEP_MS)
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+            assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 12_000, next + 17_000)} ms", offMs(sim[name], wren, next + 12_000, next + 17_000) <= IN_STEP_MS)
         }
         sim.assertSecondStart()
     }
@@ -1986,11 +1989,13 @@ class CampSimTest {
     @Test
     fun `the same song queued twice in a row plays twice on every member, its second start the Camp's`() = runTest(timeout = 60.seconds) {
         val (sim, change) = sameTwice()
+        sim.run(7_000)
         for (name in listOf("kit", "auk")) {
             val member = sim[name]
             assertTrue("$name plays the lantern from its start again", member.span(change, change + 3_000).any { it.hash == "h-lantern" && it.positionMs < 2_000 })
             assertEquals("$name heard no song the Camp was not playing (the bell's start early)", 0L, otherSongMs(member, sim["wren"], change - 5_000, change + 10_000))
-            assertTrue("$name in step in the second play: ${offMs(member, sim["wren"], change + 5_000, change + 10_000)} ms", offMs(member, sim["wren"], change + 5_000, change + 10_000) <= IN_STEP_MS)
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+            assertTrue("$name in step in the second play: ${offMs(member, sim["wren"], change + 12_000, change + 17_000)} ms", offMs(member, sim["wren"], change + 12_000, change + 17_000) <= IN_STEP_MS)
             assertTrue(!member.steppedOut(0))
         }
     }

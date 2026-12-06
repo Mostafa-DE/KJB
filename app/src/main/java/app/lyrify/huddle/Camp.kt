@@ -182,20 +182,21 @@ class CampClock {
 
 // Drift (spec 2.4)
 
-/** What the drift loop does about a drift: play at [speed], and seek to [seekTo] first when it is set. */
-data class Drift(val speed: Float, val seekTo: Long? = null)
+/** What the drift loop does about a drift: play at [speed] for [forMs], and seek to [seekTo] first when it is set. */
+data class Drift(val speed: Float, val seekTo: Long? = null, val forMs: Long = 0)
 
 /**
- * What to do about a member's player [d] ms ahead of its aim [aimMs] (behind when negative), playing at [speed]: under
- * 50 ms nothing; 50 to 400 ms 2 percent slower or faster, 4 from 150 ms, a change running on until within 20 ms; over 400
- * ms a seek to the aim plus [leadMs], the time a seek takes to play. Pitch stays.
+ * What to do about a member's player [d] ms ahead of its aim [aimMs] (behind when negative), [d] a median of reads at rest
+ * (a seek's, one read): under [CORRECT_FROM_MS] nothing; to 400 ms 2 percent slower or faster, 4 from 150 ms, for as long
+ * as that takes to close it, then 1 again; over 400 ms a seek to the aim plus [leadMs], the time a seek takes to play. Pitch
+ * stays.
  */
-fun drift(d: Long, speed: Float, aimMs: Long, leadMs: Long): Drift {
+fun drift(d: Long, aimMs: Long, leadMs: Long): Drift {
     val off = abs(d)
     if (off > SEEK_OVER_MS) return Drift(1f, aimMs + leadMs)
-    if (off < SPEED_FROM_MS && (speed == 1f || off < SETTLED_MS)) return Drift(1f)
+    if (off < CORRECT_FROM_MS) return Drift(1f)
     val step = if (off < FASTER_FROM_MS) SLOW_STEP else FAST_STEP
-    return Drift(if (d > 0) 1f - step else 1f + step)
+    return Drift(if (d > 0) 1f - step else 1f + step, forMs = (off / step).roundToLong())
 }
 
 /** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [maxMs]. */
@@ -310,6 +311,17 @@ class CampFollower(private val ticks: () -> Long) {
      * that flaps each step still lets the second read come (cs1 item 14).
      */
     private var slipAt: Long? = null
+
+    /**
+     * Drift is read only at rest (Camp speed 1 for [SPEED_SETTLE_MS], [restSince]): Media3's place reads off by up to a
+     * quarter second for a second or two after each speed change, and a loop reading that hunted (sync441). [reads], the
+     * reads at rest so far, one a [STEP_MS], decided on by their median; [correctUntil], the end of the speed running now,
+     * set by [drift]'s time and never ended by a read.
+     */
+    private var restSince: Long? = null
+    private val reads = ArrayList<Long>()
+    private var readAt: Long = Long.MIN_VALUE / 2
+    private var correctUntil: Long? = null
 
     /** When (ms) the output last moved ([rerouted]). */
     private var reroutedAt: Long = Long.MIN_VALUE / 2
@@ -462,6 +474,8 @@ class CampFollower(private val ticks: () -> Long) {
             checking = false
             measuring = null
             slipAt = null
+            reads.clear()
+            correctUntil = null
         }
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
@@ -478,6 +492,8 @@ class CampFollower(private val ticks: () -> Long) {
             putOn = null
             slipAt = null
             heldFor = null
+            reads.clear()
+            correctUntil = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
@@ -488,6 +504,7 @@ class CampFollower(private val ticks: () -> Long) {
         lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         val now = nowMs()
+        restSince = if (at.speed != 1f) null else restSince ?: now
         // A put-on on its way: the queue's change reaches the player a moment later, and it plays once there (CampPart).
         val putting = copy != null && putOn == place.hash && now - putOnAt < if (copy.path.startsWith(ARRIVING)) ARRIVING_LEAD_MAX_MS else STALL_MS
         if (!state.playing) {
@@ -693,8 +710,14 @@ class CampFollower(private val ticks: () -> Long) {
                 return CampStep(seekTo = aim + leadMs(kind) + DIP_OUT_MS, next = next, done = done, dip = true)
             }
         }
+        // A speed correction over: 1 again, whatever this step does.
+        val corrected = correctUntil?.let { now >= it } == true
+        if (corrected) correctUntil = null
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
-        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done, runsOn = runsOn)
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) {
+            reads.clear()
+            return CampStep(speed = if (corrected) 1f else at.speed, next = next, done = done, runsOn = runsOn)
+        }
         val off = abs(d) > SEEK_OVER_MS
         if (checking) {
             checking = false
@@ -709,12 +732,29 @@ class CampFollower(private val ticks: () -> Long) {
         // A put-on's landing over [SPEED_FROM_MS] off: one dip now ([landing]).
         val landed = landing && abs(d) > SPEED_FROM_MS
         landing = false
-        val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, at.speed, aim, leadMs(kind))
+        val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, aim, leadMs(kind))
         // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
         if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
         if (drift.seekTo == null) {
             slipAt = null
-            return CampStep(speed = drift.speed, next = next, done = done, runsOn = runsOn)
+            // A correction runs its time out unread; off it, reads are taken only at rest, then decided on by their median,
+            // early when a few already agree it is far off (a slip, not a read's noise).
+            if (correctUntil != null) return CampStep(speed = at.speed, next = next, done = done, runsOn = runsOn)
+            if (restSince?.let { now - it >= SPEED_SETTLE_MS } != true) {
+                reads.clear()
+                return CampStep(next = next, done = done, runsOn = runsOn)
+            }
+            if (now - readAt > 2 * STEP_MS) reads.clear()
+            if (reads.isEmpty() || now - readAt >= STEP_MS / 2) {
+                reads += d
+                readAt = now
+            }
+            val median = reads.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
+            if (reads.size < DRIFT_READS && (reads.size < DRIFT_EARLY_READS || abs(median) < FASTER_FROM_MS)) return CampStep(next = next, done = done, runsOn = runsOn)
+            reads.clear()
+            val correct = drift(median, aim, leadMs(kind))
+            if (correct.forMs > 0) correctUntil = now + correct.forMs
+            return CampStep(speed = correct.speed, next = next, done = done, runsOn = runsOn)
         }
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
@@ -735,6 +775,7 @@ class CampFollower(private val ticks: () -> Long) {
     fun rerouted() {
         reroutedAt = nowMs()
         slipAt = null
+        reads.clear()
         checking = false
         // A move playing across it took the route's time too, no seek's; time not read is no calm.
         measuring = null
@@ -780,6 +821,8 @@ class CampFollower(private val ticks: () -> Long) {
         measuring = kind
         slipAt = null
         placeNow = false
+        reads.clear()
+        correctUntil = null
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -797,6 +840,15 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /**
+         * Drift is read only this long after the Camp's speed is back at 1 ([restSince]): in a phone's capture Media3's
+         * place read off by up to 250 ms within the first second of each change. [DRIFT_READS] reads at rest decide, by
+         * their median ([drift]); [DRIFT_EARLY_READS] decide sooner once their median is [FASTER_FROM_MS] off.
+         */
+        const val SPEED_SETTLE_MS: Long = 2_000
+        const val DRIFT_READS: Int = 10
+        const val DRIFT_EARLY_READS: Int = 4
 
         /**
          * No drift is read within this much of the output moving ([rerouted]): Media3 1.11 waits this long for the new
@@ -3719,9 +3771,13 @@ class Camp(
     }
 }
 
-/** Over this, a member seeks; from [SPEED_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; a change settles within [SETTLED_MS]. */
+/**
+ * Over this, a member seeks; from [CORRECT_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; within
+ * [SPEED_FROM_MS] a start or a landing is in step, and the clock within [SETTLED_MS] held steady.
+ */
 private const val SEEK_OVER_MS: Long = 400
 internal const val SPEED_FROM_MS: Long = 50
+private const val CORRECT_FROM_MS: Long = 60
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f

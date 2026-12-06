@@ -227,20 +227,58 @@ class CampTest {
     // Drift
 
     @Test
-    fun `drift under 50 ms is left, 50 to 400 ms changes the speed by 2 or 4 percent, over 400 ms seeks ahead of the aim`() {
-        assertEquals(Drift(1f), drift(49, 1f, AIM, 120))
-        assertEquals(Drift(1f), drift(-49, 1f, AIM, 120))
-        assertEquals(Drift(0.98f), drift(50, 1f, AIM, 120))
-        assertEquals(Drift(1.02f), drift(-50, 1f, AIM, 120))
-        assertEquals(Drift(0.98f), drift(149, 1f, AIM, 120))
-        assertEquals(Drift(0.96f), drift(150, 1f, AIM, 120))
-        assertEquals(Drift(1.04f), drift(-400, 1f, AIM, 120))
-        assertEquals(Drift(1f, AIM + 120), drift(401, 1f, AIM, 120))
-        assertEquals(Drift(1f, AIM + 300), drift(-401, 1.04f, AIM, 300))
-        // A speed change runs on until within 20 ms.
-        assertEquals(Drift(0.98f), drift(30, 0.98f, AIM, 120))
-        assertEquals(Drift(1.02f), drift(-20, 1.02f, AIM, 120))
-        assertEquals(Drift(1f), drift(19, 0.98f, AIM, 120))
+    fun `drift under 60 ms is left, 60 to 400 ms runs 2 or 4 percent slower or faster for as long as closing it takes, over 400 ms seeks ahead of the aim`() {
+        assertEquals(Drift(1f), drift(59, AIM, 120))
+        assertEquals(Drift(1f), drift(-59, AIM, 120))
+        assertEquals(Drift(0.98f, forMs = 3_000), drift(60, AIM, 120))
+        assertEquals(Drift(1.02f, forMs = 3_000), drift(-60, AIM, 120))
+        assertEquals(Drift(0.98f, forMs = 7_450), drift(149, AIM, 120))
+        assertEquals(Drift(0.96f, forMs = 3_750), drift(150, AIM, 120))
+        assertEquals(Drift(1.04f, forMs = 5_000), drift(-200, AIM, 120))
+        assertEquals(Drift(1.04f, forMs = 10_000), drift(-400, AIM, 120))
+        assertEquals(Drift(1f, AIM + 120), drift(401, AIM, 120))
+        assertEquals(Drift(1f, AIM + 300), drift(-401, AIM, 300))
+    }
+
+    /**
+     * A member following [minutes] of one long song, its player's place [startOffMs] off the aim and each read of it off by
+     * up to [jitterMs] either way at random (Media3's place at rest in a phone's capture, sync441): the speeds it played, a
+     * step each, and its place off the aim after each. No step seeks.
+     */
+    private fun noisyFollow(minutes: Int, jitterMs: Long, startOffMs: Long = 0): List<Pair<Float, Long>> {
+        val noise = Random(7)
+        val copies = mapOf("h-lantern" to lanternCopy)
+        val long = lantern.copy(durationMs = 3_600_000)
+        var t = 0L
+        val follower = CampFollower { t * 1_000_000 }
+        var heard = 60_000.0 + startOffMs
+        var speed = 1f
+        return List(minutes * 60_000 / CampFollower.STEP_MS.toInt()) {
+            val read = heard.toLong() + noise.nextLong(-jitterMs, jitterMs + 1)
+            val step = follower.step(state(positionMs = 60_000, song = long, next = emptyList()), SERVER + t, 0, at(lanternCopy.path, read, speed = speed), copies::get) { _, _ -> null }
+            assertNull("no seek at $t", step.seekTo)
+            speed = step.speed
+            t += CampFollower.STEP_MS
+            heard += speed * CampFollower.STEP_MS
+            speed to (heard.toLong() - (60_000 + t))
+        }
+    }
+
+    @Test
+    fun `reads off by up to 60 ms either way leave a steady member at 1 at least 95 percent of the time, changing speed at most twice a minute and only through 1 (sync441)`() {
+        val speeds = noisyFollow(minutes = 10, jitterMs = 60).map { it.first }
+        val changes = (listOf(1f) + speeds).zipWithNext().filter { (a, b) -> a != b }
+        assertTrue("speed changes: ${changes.size}", changes.size <= 20)
+        assertTrue("no direction flipped without a rest at 1: $changes", changes.all { (a, b) -> a == 1f || b == 1f })
+        assertTrue("at 1: ${speeds.count { it == 1f }} of ${speeds.size}", speeds.count { it == 1f } >= speeds.size * 95 / 100)
+    }
+
+    @Test
+    fun `a member 200 ms behind under reads off by up to 30 ms is in step within 15 s by speed alone (sync441)`() {
+        val follow = noisyFollow(minutes = 1, jitterMs = 30, startOffMs = -200)
+        val at15 = follow[(15_000 / CampFollower.STEP_MS).toInt() - 1].second
+        assertTrue("off at 15 s: $at15 ms", abs(at15) <= 40)
+        assertTrue("it went faster, never slower", follow.none { it.first < 1f })
     }
 
     @Test
@@ -345,12 +383,12 @@ class CampTest {
         val lead = follower.leadMs(CampSeek.IN_SONG)
         now = 2_100
         assertEquals(CampStep(seekTo = 62_100 + lead + CampFollower.DIP_OUT_MS, next = bellCopy, dip = true), follower.step(state(positionMs = 60_000), SERVER + 2_100, 0, at(lanternCopy.path, 62_200), copies::get) { _, _ -> null })
-        // Played after it; a second on, 100 ms ahead: a little slower; 500 ms behind: faster at once, and a seek once a step
-        // half a second on still finds it so (cs1 item 5), with the in-song lead.
+        // Played after it; a second on, 100 ms ahead: one read at rest, no speed till enough agree (sync441); 500 ms behind:
+        // faster at once, and a seek once a step half a second on still finds it so (cs1 item 5), with the in-song lead.
         now = 2_300
         follower.ready()
         now = 3_300
-        assertEquals(CampStep(speed = 0.98f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_300, 0, at(lanternCopy.path, 63_400), copies::get) { _, _ -> null })
+        assertEquals(CampStep(next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 3_300, 0, at(lanternCopy.path, 63_400), copies::get) { _, _ -> null })
         now = 4_300
         assertEquals(CampStep(speed = 1.04f, next = bellCopy), follower.step(state(positionMs = 60_000), SERVER + 4_300, 0, at(lanternCopy.path, 63_800, speed = 0.98f), copies::get) { _, _ -> null })
         now = 4_800
@@ -628,8 +666,8 @@ class CampTest {
         now = 100
         follower.ready()
         now = 1_700
-        // On the bell 100 ms behind the timeline (100 ms in): a little faster, never the lantern's landing dip.
-        assertEquals(CampStep(speed = 1.02f), follower.step(state(positionMs = 199_400), SERVER + 1_700, 0, at(bellCopy.path, 0, durationMs = 187_500), copies::get) { _, _ -> null })
+        // On the bell 100 ms behind the timeline (100 ms in): left to the drift's reads at rest, never the lantern's landing dip.
+        assertEquals(CampStep(), follower.step(state(positionMs = 199_400), SERVER + 1_700, 0, at(bellCopy.path, 0, durationMs = 187_500), copies::get) { _, _ -> null })
     }
 
     @Test
