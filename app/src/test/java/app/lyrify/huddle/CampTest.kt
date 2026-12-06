@@ -241,9 +241,10 @@ class CampTest {
     }
 
     /**
-     * A member following [minutes] of one long song, its player's place [startOffMs] off the aim and each read of it off by
-     * up to [jitterMs] either way at random (Media3's place at rest in a phone's capture, sync441): the speeds it played, a
-     * step each, and its place off the aim after each. No step seeks.
+     * A member following [minutes] of one long song, its player's place [startOffMs] off the aim, each read of it off by up
+     * to [jitterMs] either way at random and by the speed's own bias as in a phone's capture (sync441): (1 - speed) x 3.45 s
+     * while at a speed (+138 ms at 0.96), and after each change a part of it fading over 1.5 s (+249 ms at first from 1 to
+     * 0.96). The speeds it played, a step each, and its place off the aim after each. No step seeks.
      */
     private fun noisyFollow(minutes: Int, jitterMs: Long, startOffMs: Long = 0): List<Pair<Float, Long>> {
         val noise = Random(7)
@@ -253,10 +254,17 @@ class CampTest {
         val follower = CampFollower { t * 1_000_000 }
         var heard = 60_000.0 + startOffMs
         var speed = 1f
+        var was = 1f
+        var changedAt = Long.MIN_VALUE / 2
         return List(minutes * 60_000 / CampFollower.STEP_MS.toInt()) {
-            val read = heard.toLong() + noise.nextLong(-jitterMs, jitterMs + 1)
+            val bias = (1 - speed) * 3_450 + (was - speed) * 2_775 * (1 - (t - changedAt) / 1_500.0).coerceAtLeast(0.0)
+            val read = heard.toLong() + bias.toLong() + noise.nextLong(-jitterMs, jitterMs + 1)
             val step = follower.step(state(positionMs = 60_000, song = long, next = emptyList()), SERVER + t, 0, at(lanternCopy.path, read, speed = speed), copies::get) { _, _ -> null }
             assertNull("no seek at $t", step.seekTo)
+            if (step.speed != speed) {
+                was = speed
+                changedAt = t
+            }
             speed = step.speed
             t += CampFollower.STEP_MS
             heard += speed * CampFollower.STEP_MS
@@ -279,6 +287,16 @@ class CampTest {
         val at15 = follow[(15_000 / CampFollower.STEP_MS).toInt() - 1].second
         assertTrue("off at 15 s: $at15 ms", abs(at15) <= 40)
         assertTrue("it went faster, never slower", follow.none { it.first < 1f })
+    }
+
+    @Test
+    fun `a member 300 ms ahead under reads the slowing itself biases over 400 ms runs 4 percent slower for its whole correction, never sought and never faster (sync441)`() {
+        val follow = noisyFollow(minutes = 1, jitterMs = 30, startOffMs = 300)
+        val speeds = follow.map { it.first }
+        assertTrue("it went slower, never faster: $speeds", speeds.none { it > 1f })
+        assertEquals("one run at 0.96, unbroken: $speeds", 1, (listOf(1f) + speeds).zipWithNext().count { (a, b) -> a == 1f && b == 0.96f })
+        val at15 = follow[(15_000 / CampFollower.STEP_MS).toInt() - 1].second
+        assertTrue("off at 15 s: $at15 ms", abs(at15) <= 40)
     }
 
     @Test
