@@ -72,6 +72,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
 import app.lyrify.library.Song
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
@@ -128,12 +129,8 @@ internal fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
     return ReadCard(received.id, received.friend, received.opened, matches.mapNotNull { (it as? Match.Found)?.song }, received.card.songs.filterIndexed { at, _ -> matches.getOrNull(at) == Match.Missing })
 }
 
-/**
- * Each song once, COMING as the card's own chip says. Nothing while the Camp's sheet asks first ([campAsked]): it may
- * be cancelled.
- */
-internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, campAsked: Boolean): Pair<Int, Int> {
-    if (campAsked) return 0 to 0
+/** Each song once, COMING as the card's own chip says. */
+internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
     val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
         .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.stage) == Have.COMING }
     val on = coming.mapTo(HashSet()) { it.second }
@@ -143,28 +140,29 @@ internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile
 internal fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.songs }.distinctBy { it.path }
 
 /** In the activity's scope ([lifecycle]), so the opened write and the note outlive the page. */
-internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toasts: ToastState, resources: Resources, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean, picked: Boolean) {
+internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toasts: ToastState, resources: Resources, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean) {
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
     val playback = Lyrify.playback(context)
-    // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays, and it may never play them.
     val asked = campAsks(HuddleGraph.camp(context).view.value, source)
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
-    val opened = openedOnPlay(cards, picked, asked)
-    val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value, asked)
+    val opened = openedOnPlay(cards)
+    val huddle = HuddleGraph.huddle(context)
+    val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value)
     val note = listOfNotNull(
         resources.getQuantityString(R.plurals.huddle_cards_skipped, skipped, skipped).takeIf { skipped > 0 },
         resources.getQuantityString(R.plurals.huddle_cards_coming, coming, coming).takeIf { coming > 0 },
-    ).joinToString(" ")
+    ).joinToString(" ").ifEmpty { null }
+    // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays: only a play or add it lets through
+    // says the note and clears New, never a Cancel.
+    if (asked) return PlayerGraph.connection(context).campPickAhead(note) { huddle.opened(opened) }
     lifecycle.launch {
-        if (opened.isNotEmpty()) HuddleGraph.huddle(context).opened(opened)
-        if (note.isNotEmpty()) toasts.show(Toast(note, R.drawable.ic_info))
+        huddle.opened(opened)
+        note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
     }
 }
 
-/** Only a selection's play clears New, and never while the Camp's sheet asks, as it may never play. */
-internal fun openedOnPlay(cards: List<ReadCard>, picked: Boolean, campAsked: Boolean): List<String> =
-    if (!picked || campAsked) emptyList() else cards.filter { it.songs.isNotEmpty() && !it.opened }.map { it.id }
+internal fun openedOnPlay(cards: List<ReadCard>): List<String> = cards.filter { it.songs.isNotEmpty() && !it.opened }.map { it.id }
 
 /**
  * Always the picked-songs key: never read as playing along with a friend, and Add to the Camp takes every song
@@ -318,7 +316,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     val songs = if (state.selecting) 0 else playable
     val play = { shuffle: Boolean ->
         state.read.matched?.let { cards ->
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle, picked = false)
+            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle)
         }
         Unit
     }
@@ -517,7 +515,7 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
             val by = ready.associateBy { it.id }
             val cards = picked.mapNotNull(by::get)
             state.picked = null
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle, picked = true)
+            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle)
         }
         Unit
     }

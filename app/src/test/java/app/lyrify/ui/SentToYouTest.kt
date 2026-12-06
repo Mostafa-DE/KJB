@@ -43,25 +43,13 @@ class SentToYouTest {
         mapOf("f-$at" to IncomingFile("f-$at", friend, song, file.copy(fileId = "f-$at"), stage, at = at))
 
     @Test
-    fun `the header's Play and Shuffle leave every card's New as it is`() {
-        assertTrue(openedOnPlay(listOf(wrenNew, wrenOpened, aukNew), picked = false, campAsked = false).isEmpty())
+    fun `the header's Play and Shuffle, like a selection's play, mark the unopened cards that play opened, never one with nothing here`() {
+        assertEquals(listOf("c1", "c4"), openedOnPlay(listOf(wrenNew, wrenOpened, wrenMissing, aukNew)))
     }
 
     @Test
-    fun `a selection's play marks its unopened cards that play opened, never one with nothing here`() {
-        assertEquals(listOf("c1", "c4"), openedOnPlay(listOf(wrenNew, wrenOpened, wrenMissing, aukNew), picked = true, campAsked = false))
-    }
-
-    @Test
-    fun `a selection's play the Camp's sheet takes marks nothing, as it may never play`() {
-        assertTrue(openedOnPlay(listOf(wrenNew, aukNew), picked = true, campAsked = true).isEmpty())
-    }
-
-    @Test
-    fun `in a Camp Play and Shuffle alike ask the Camp's sheet first, so a selection's play marks nothing`() {
-        val source = cardsSource(listOf(wrenNew, aukNew), names, "Huddle")
-        assertTrue(campAsks(CampView(CampPhase.LISTENING), source))
-        assertTrue(openedOnPlay(listOf(wrenNew, aukNew), picked = true, campAsked = campAsks(CampView(CampPhase.LISTENING), source)).isEmpty())
+    fun `in a Camp Play and Shuffle alike ask the Camp's sheet first`() {
+        assertTrue(campAsks(CampView(CampPhase.LISTENING), cardsSource(listOf(wrenNew, aukNew), names, "Huddle")))
     }
 
     @Test
@@ -115,38 +103,31 @@ class SentToYouTest {
     @Test
     fun `a song whose file is waiting, coming in or held is on its way, never skipped, alone or with a song that plays`() {
         for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.HELD)) {
-            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage), campAsked = false))
-            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage), campAsked = false))
+            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage)))
+            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)))
         }
     }
 
     @Test
     fun `a song saved but not yet listed, or with a copy of theirs still to get, is not here yet like its card says, never skipped`() {
         for (stage in listOf(FileStage.SAVED, FileStage.OTHER_COPY)) {
-            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage), campAsked = false))
-            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage), campAsked = false))
+            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage)))
+            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)))
         }
     }
 
     @Test
     fun `a song not here with no file, or one that could not come, is skipped`() {
-        assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap(), campAsked = false))
-        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED), campAsked = false))
-        assertEquals("another friend's file is not theirs", 1 to 0, cardsNote(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING), campAsked = false))
-        assertEquals("the newest file says", 1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2), campAsked = false))
+        assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap()))
+        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED)))
+        assertEquals("another friend's file is not theirs", 1 to 0, cardsNote(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING)))
+        assertEquals("the newest file says", 1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2)))
     }
 
     @Test
     fun `a song on two cards is counted once, and skipped and on its way are said apart`() {
-        assertEquals(2 to 0, cardsNote(listOf(aukNew, aukMissing), emptyMap(), campAsked = false))
-        assertEquals(2 to 1, cardsNote(listOf(wrenMissing, aukNew, aukMissing), arriving("wren", ember, FileStage.RECEIVING), campAsked = false))
-    }
-
-    @Test
-    fun `a play the Camp's sheet asks about says nothing and keeps New, as it may be cancelled`() {
-        val cards = listOf(wrenNew, wrenMissing, aukMissing)
-        assertEquals(0 to 0, cardsNote(cards, arriving("wren", ember, FileStage.WAITING), campAsked = true))
-        assertTrue(openedOnPlay(cards, picked = true, campAsked = true).isEmpty())
+        assertEquals(2 to 0, cardsNote(listOf(aukNew, aukMissing), emptyMap()))
+        assertEquals(2 to 1, cardsNote(listOf(wrenMissing, aukNew, aukMissing), arriving("wren", ember, FileStage.RECEIVING)))
     }
 
     @Test

@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
+import android.content.ComponentName
 import android.os.Looper
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
@@ -101,6 +102,7 @@ import app.lyrify.data.LedgerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampControl
@@ -115,6 +117,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -667,6 +670,52 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(activity.getString(R.string.camp_let_in)) and hasClickAction()).assertExists()
         compose.onNode(hasText(activity.getString(R.string.camp_not_now)) and hasClickAction()).assertExists()
         camp(CampView())
+    }
+
+    @Test
+    fun aSentToYouPlayInACampSaysWhatWasLeftOutAndClearsNewOnlyOnceTheSheetLetsItPlay() {
+        // Council r2 on PR #2 (G1, G4): Cancel says nothing and keeps New; Play just for me says the note and clears New.
+        val activity = compose.activity
+        // Play just for me asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        val connection = PlayerGraph.connection(activity)
+        val huddle = HuddleGraph.huddle(activity)
+        val cards = listOf(
+            ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/$TITLE"), song("Music/Made up/$NEXT"))),
+            ReadCard("c2", "f-kit", opened = false, songs = emptyList(), missing = listOf(lantern)),
+        )
+        val note = activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1)
+        val justMe = activity.getString(R.string.camp_just_me)
+        fun play() {
+            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(justMe)).fetchSemanticsNodes().isNotEmpty() }
+        }
+        try {
+            camp(member.copy(keep = true))
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            val written = huddle.cardsWritten.value
+            play()
+            assertEquals(note, connection.campPick.value?.note)
+            compose.onNodeWithText(activity.getString(R.string.remove_cancel)).performClick()
+            compose.waitForIdle()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(connection.campPick.value)
+            assertNull(toasts.current)
+            assertEquals(written, huddle.cardsWritten.value)
+            play()
+            compose.onNodeWithText(justMe).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current?.toast?.text == note && huddle.cardsWritten.value == written + 1
+            }
+        } finally {
+            camp(CampView())
+        }
     }
 
     @Test
