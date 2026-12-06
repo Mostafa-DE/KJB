@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -84,6 +85,7 @@ import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -508,6 +510,37 @@ class ReorderHandleTest {
     fun theHostsCampQueueSaysItRanOutOnceItsLastSongEndedOnItsOwn() {
         campQueue(host = true, count = 1, positionMs = 600_500)
         compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertExists()
+    }
+
+    @Test
+    fun aTapsAnswerTheViewHeldWhileTheAppWasAwayIsNotSaidWhenItComesBackAndAFreshOneIs() {
+        campQueue(host = true) { CampHost() }
+        val camp = HuddleGraph.camp(compose.activity)
+        val hosting = camp.view.value
+        val now = camp.serverNow()!!
+        // Answered two minutes ago, shown only now that the app is back: nothing is said.
+        camp(hosting.copy(answer = Timeline.Answer(now - 120_000, Timeline.Outcome.GONE)))
+        settle()
+        assertEquals(null, toasts.current)
+        // Answered just now: said.
+        camp(hosting.copy(answer = Timeline.Answer(now, Timeline.Outcome.LAST)))
+        compose.waitUntil { toasts.current != null }
+        assertEquals(compose.activity.getString(R.string.camp_tap_last, "Wren"), toasts.current?.toast?.text)
+    }
+
+    @Test
+    fun theCampQueueInAPageSaysItsMessagesInThePagesPlaceNotOverAddASong() {
+        // The host's copy's page and the Queue panel show the Camp queue in place (u3-23): no slot of its own over its button.
+        campQueue(host = true) {
+            Box(Modifier.fillMaxSize()) {
+                ToastSlot(Modifier.align(Alignment.BottomCenter))
+                CampQueue(onClose = {}, window = false)
+            }
+        }
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren")) } }
+        compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        val toast = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
+        assertTrue(toast.top >= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().bottom)
     }
 
     @Test

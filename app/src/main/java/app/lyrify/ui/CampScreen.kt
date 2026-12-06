@@ -1302,10 +1302,11 @@ internal fun CampHost() {
         }
         was = view.phase
     }
-    // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up.
+    // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up, nor one
+    // the view held while the app was away and that is old by the time it shows.
     var told by remember { mutableStateOf(view.answer) }
     LaunchedEffect(view.answer) {
-        val words = view.answer?.takeIf { it != told }?.let { answer -> campAnswerWords(answer.outcome) }
+        val words = view.answer?.takeIf { it != told && camp.serverNow()?.let { now -> now - it.t <= ANSWER_SAID_MS } != false }?.let { answer -> campAnswerWords(answer.outcome) }
         told = view.answer
         words?.let { toasts.show(Toast(resources.getString(it, view.hostName.orEmpty()), R.drawable.ic_info)) }
     }
@@ -1367,6 +1368,9 @@ internal val REACTION_ART: List<Int> = listOf(
     R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
+
+/** How old a tap's answer may be and still be said: past a held tap's song read ([Camp.HASH_STUCK_MS]) and a few sends. */
+private const val ANSWER_SAID_MS: Long = 30_000
 
 /** How long an invite shows on Library's card (spec 5). */
 private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L

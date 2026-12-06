@@ -694,8 +694,9 @@ class CampScreenTest {
             Timeline.Outcome.NOT_ALLOWED to R.string.camp_host_controls,
         )
         Timeline.Outcome.entries.forEach { assertEquals("$it", said[it], campAnswerWords(it)) }
-        // Each new answer once, never one standing as the app comes up; in the words the owner approved (tl3-wording.md).
-        assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("view.answer?.takeIf { it != told }?.let { answer -> campAnswerWords(answer.outcome) }"))
+        // Each new answer once, never one standing as the app comes up nor one old by the time it shows (ReorderHandleTest);
+        // in the words the owner approved (tl3-wording.md).
+        assertTrue(File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().contains("view.answer?.takeIf { it != told && camp.serverNow()?.let { now -> now - it.t <= ANSWER_SAID_MS } != false }?.let { answer -> campAnswerWords(answer.outcome) }"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf("The song changed before your tap got there.", "That song was taken out of the Camp.", "No more songs in the Camp queue.", "Couldn\\'t play that song.")) assertTrue(words, ">$words<" in strings)
     }

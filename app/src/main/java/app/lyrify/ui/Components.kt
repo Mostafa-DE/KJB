@@ -367,9 +367,9 @@ fun LyrifySheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!window || LocalSheetFlow.current) {
-        Column { SheetBody(footer, spacing, padding, scroll, list, content) }
+        Column { SheetBody(footer, spacing, padding, scroll, list, toasts = window, content) }
     } else {
-        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, toasts = true, content) }
     }
 }
 
@@ -456,11 +456,12 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 }
 
 /**
- * A sheet's scrolling content, its toast slot and its pinned footer. A drag down from anywhere on them closes the sheet
- * once the content is scrolled to its top ([dragDownCloses]), not only from the strip above (phone test 2026-11-11).
+ * A sheet's scrolling content, its toast slot ([toasts]; a sheet put in a page leaves its messages to the page's) and its
+ * pinned footer. A drag down from anywhere on them closes the sheet once the content is scrolled to its top
+ * ([dragDownCloses]), not only from the strip above (phone test 2026-11-11).
  */
 @Composable
-private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
     Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
@@ -468,7 +469,7 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
             Modifier.weight(1f, fill = false).then(if (list == null) Modifier.verticalScroll(scroll) else Modifier).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
-        ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
+        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
         if (footer != null) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
         }
