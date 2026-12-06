@@ -509,6 +509,9 @@ class CampFollower(private val ticks: () -> Long) {
         // A put-on on its way: the queue's change reaches the player a moment later, and it plays once there (CampPart).
         val putting = copy != null && putOn == place.hash && now - putOnAt < if (copy.path.startsWith(ARRIVING)) ARRIVING_LEAD_MAX_MS else STALL_MS
         if (!state.playing) {
+            // A correction is for the music as it played: a pause ends it, and a Play reads afresh (sync441 r2).
+            reads.clear()
+            correctUntil = null
             return when {
                 copy == null -> CampStep(playing = false, done = done)
                 !onIt && putting -> CampStep(playing = false, done = done)

@@ -329,13 +329,13 @@ class CampTest {
      * A member 200 ms ahead, its reads at rest slowing it 4 percent at 3.5 s for 5 s: the follower, and a step of it at a
      * time (ms) with its player as it is then.
      */
-    private fun slowed(): Pair<CampFollower, (Long, CampAt) -> CampStep> {
+    private fun slowed(timeline: (Long) -> Message.CampState = { state(positionMs = 60_000) }): Pair<CampFollower, (Long, CampAt) -> CampStep> {
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy)
         val step = { t: Long, at: CampAt ->
             now = t
-            follower.step(state(positionMs = 60_000), SERVER + t, 0, at, copies::get) { _, _ -> null }
+            follower.step(timeline(t), SERVER + t, 0, at, copies::get) { _, _ -> null }
         }
         for (t in 0L..3_000L step CampFollower.STEP_MS) step(t, at(lanternCopy.path, 60_200 + t))
         assertEquals(CampStep(speed = 0.96f), step(3_500, at(lanternCopy.path, 63_700)))
@@ -373,6 +373,26 @@ class CampTest {
         val (_, step) = slowed()
         assertEquals(CampStep(), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f, buffering = true)))
         assertEquals(CampStep(), step(5_000, at(lanternCopy.path, 65_160)))
+    }
+
+    @Test
+    fun `a pause for everyone ends a speed correction, so a Play before its end plays at 1, a pause that seeks the player too (sync441 r2)`() {
+        // Opus r2, Grok r2: the pause kept the correction's end, and a Play before then ran the old speed again.
+        // Paused 160 ms behind the player, which stays there; 660 ms behind, which seeks it there.
+        for ((pausedAt, sought) in listOf(64_500L to null, 64_000L to 64_000L)) {
+            val (follower, step) = slowed { t ->
+                when {
+                    t < 4_500 -> state(positionMs = 60_000)
+                    t < 5_000 -> state(positionMs = pausedAt, serverMs = SERVER + 4_500, seq = 2, playing = false)
+                    else -> state(positionMs = pausedAt, serverMs = SERVER + 5_000, seq = 3)
+                }
+            }
+            assertEquals("paused at $pausedAt", CampStep(seekTo = sought, playing = false), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f)))
+            val held = sought ?: 64_660
+            assertEquals("played from $pausedAt", CampStep(), step(5_000, at(lanternCopy.path, held, playing = false)))
+            follower.ready()
+            assertEquals("at 1 after the settle, from $pausedAt", CampStep(), step(6_500, at(lanternCopy.path, held + 1_500)))
+        }
     }
 
     @Test
