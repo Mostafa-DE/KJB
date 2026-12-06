@@ -362,7 +362,7 @@ class LyrifyPlayer(
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         if (campEdit((fromIndex until toIndex).map { it - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
         // The songs at the indices Media3 checked, in the session's last state: the engine may have moved on since.
-        val uids = (fromIndex until minOf(toIndex, mediaItemCount)).mapNotNullTo(HashSet()) { getMediaItemAt(it).mediaId.toLongOrNull() }
+        val uids = (fromIndex until toIndex).mapNotNullTo(HashSet()) { getMediaItemAt(it).mediaId.toLongOrNull() }
         core.change { book -> book.currentId?.let { book.removeUids(it, uids) } ?: book }
         return Futures.immediateVoidFuture()
     }
