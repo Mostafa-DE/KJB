@@ -3569,7 +3569,7 @@ class Camp(
     /**
      * The clock sampled as at a join (ck1): [JOIN_SAMPLES] [SAMPLE_GAP_MS] apart, then rounds of [LATER_SAMPLES]
      * [SAMPLES_EVERY_MS] apart; the wait doubles after each round the clock held steady (a sample kept, the clock moved
-     * under [SETTLED_MS], what the follower takes as in step, nothing doubted) up to [SAMPLES_EVERY_MAX_MS], and is back to
+     * under [SETTLED_MS], nothing doubted) up to [SAMPLES_EVERY_MAX_MS], and is back to
      * [SAMPLES_EVERY_MS] after one that did not. Under [lock].
      */
     private fun sampleClock(): Job = scope.launch {

@@ -324,7 +324,7 @@ class NowCover(val jpeg: ByteArray) {
  * "h", "w", "f"), "y" who controls or the signal's type, "d" members add, "u" the host sends songs, "k" members keep them
  * (fx14), "m" members ("n" name, "e" state, "w" who, "o" getting the song, 4.3), "z" ended, "a" a control's action, "f" an
  * add's favourite (4.3), "n" how many of a pick's song come after it (4.3, pk1), "x" a state's or a member's reactions ("i" id, "e" emoji, "r" time, "w" who; 4.3, kind "react"
- * for a member's), "l" a HERE's lead (4.4, ss1), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went);
+ * for a member's), "l" a HERE's lead (4.4, ss1), "ls" a HERE's seek lead (4.4.1, sync441), "st" when a state's move starts on every phone (4.4, ss1; "r" stays when it went);
  * from a Timeline host (4.4, tl2a) "i" the song's entry id (each next song's too), "cn" its start number, "rv" the rev and "ka" the
  * member's last answer ("t" its tap, "e" the outcome); a member's tap "t", the tap before it "tb", the face "fi" with its "cn", a
  * pick's or a remove's entry "i", a HERE's "dl" [entry id, length heard].

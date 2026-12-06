@@ -5375,16 +5375,16 @@ class CampTest {
         val (seekAt, seek) = sent { kit.camp.control(CampAction.SEEK, 100_000) }
         assertEquals(100_000L, seek.positionMs)
         assertEquals(seekAt, seek.serverMs)
-        assertTrue(seek.startMs!! > seek.serverMs)
         val (nextAt, next) = sent { kit.camp.control(CampAction.NEXT) }
         assertEquals("h-bell", next.hash)
         assertEquals(nextAt, next.serverMs)
-        assertTrue(next.startMs!! > next.serverMs)
         wait(3_000)
         val (pickAt, pick) = sent { assertTrue(kit.camp.pick("h-ferry", 0)) }
         assertEquals("h-ferry", pick.hash)
         assertEquals(pickAt, pick.serverMs)
-        assertTrue(pick.startMs!! > pick.serverMs)
+        // Each its lead ahead of its send: a member not heard yet waited for, this phone's own time to play a move at least
+        // (2 x 120 ms till timed).
+        for (state in listOf(seek, next, pick)) assertTrue("${state.startMs!! - state.serverMs} ms ahead", state.startMs!! - state.serverMs >= 2 * 120)
         // A song added after it: the ferry plays on, no start.
         wait(3_000)
         kit.player.songs = mapOf("/storage/emulated/0/Music/Tin Roof.mp3" to CampSong(ferry.copy(title = "Tin Roof"), "h-tin"))
