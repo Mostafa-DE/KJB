@@ -2328,6 +2328,33 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song whose Camp ended is not ready for the next Camp, though its records are here and the end waits (c5 r11 P3-3)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val go = CompletableDeferred<Unit>()
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val song = campFiles(server, scope, 88).single()
+                val files = Side("receiver", server, listOf(juniper)).files(scope, windowRecords = 8)
+                // Every record came; it lands as the Camp ends, so the end waits for it.
+                val landing = CompletableDeferred<Unit>()
+                server.beforeAck = {
+                    landing.complete(Unit)
+                    go.await()
+                }
+                files.fetch(song, CampFetch.TEMPORARY)
+                landing.await()
+                assertTrue(files.ready(song.hash, 0, 0))
+                files.ended()
+                assertFalse(files.ready(song.hash, 0, 0))
+            }
+        } finally {
+            go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `Ask to send it again on a friend's card a Camp holds asks that friend (c5 r11, Opus P3-5)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
