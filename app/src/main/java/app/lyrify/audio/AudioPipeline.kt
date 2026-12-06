@@ -102,7 +102,8 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
     override fun onFlush(streamMetadata: StreamMetadata) {
         val next = streamMetadata.periodUid
         val reached = frames > 0 && abs(offsetUs + frames * 1_000_000 / sampleRate - streamMetadata.positionOffsetUs) <= CONTINUES_WITHIN_US
-        val joined = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount && next != null && (next != period || reached)
+        // A new song with no frame since the last flush is a Next's second flush (Media3 1.11.1), no join (sync441 r2).
+        val joined = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount && next != null && frames > 0 && (next != period || reached)
         period = next
         offsetUs = streamMetadata.positionOffsetUs
         frames = 0

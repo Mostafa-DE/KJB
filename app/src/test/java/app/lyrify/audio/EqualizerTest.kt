@@ -212,6 +212,27 @@ class EqualizerTest {
     }
 
     @Test
+    fun `a Next within a song's first 100 ms starts the bands and the limiter again, and a gapless join from as short a song goes on with them (sync441 r2)`() {
+        // Grok r2: the Next's flush at 0 read as where the song reached, and the next song's flush, no frame between, as a join.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val nextSong = StreamMetadata.Builder().setPeriodUid("next song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val early = 2 * 1_024 * 2
+        val after = sine.copyOfRange(early, sine.size)
+        val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = nextSong)
+        val skipped = audioChain({ loud }, { SongLevels.NONE })
+        Signals.run(skipped, sine.copyOfRange(0, early), stream = song)
+        Signals.run(skipped, FloatArray(0), stream = song)
+        val next = Signals.run(skipped, after, stream = nextSong)
+        assertEquals("a Next: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - next[it]) }, 0f)
+        val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine, stream = song)
+        val gapless = audioChain({ loud }, { SongLevels.NONE })
+        val joined = Signals.run(gapless, sine.copyOfRange(0, early), stream = song) + Signals.run(gapless, after, stream = nextSong)
+        assertEquals("a gapless join: the largest difference from the wave played with no join", 0f, whole.indices.maxOf { abs(whole[it] - joined[it]) }, 0f)
+    }
+
+    @Test
     fun `a long silence after a tone leaves every filter state at exactly zero, never a denormal`() {
         val processor = EqualizerProcessor { eq(BuiltInPreset.BASS_AND_TREBLE.bandsDb, bassBoostDb = 12f) }
         val tone = Signals.sine(31.0, 0.5f, seconds = 0.5)
