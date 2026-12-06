@@ -146,8 +146,11 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
     val playback = Lyrify.playback(context)
-    val asked = campAsks(HuddleGraph.camp(context).view.value, source)
+    val connection = PlayerGraph.connection(context)
+    val before = connection.campPick.value
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
+    // What the connection did, not a second look at the Camp, which may change in between: a tap held for its sheet is a new pick.
+    val asked = connection.campPick.value.let { it != null && it !== before }
     val huddle = HuddleGraph.huddle(context)
     val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value)
     val note = listOfNotNull(
@@ -156,7 +159,7 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     ).joinToString(" ").ifEmpty { null }
     // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays: only a play or add it lets through
     // says the note and clears New, never a Cancel.
-    if (asked) return PlayerGraph.connection(context).campPickAhead(note) { went -> huddle.opened(openedOnPlay(cards, went)) }
+    if (asked) return connection.campPickAhead(note) { went -> huddle.opened(openedOnPlay(cards, went)) }
     lifecycle.launch {
         huddle.opened(openedOnPlay(cards, songs.map { it.ref }))
         note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }

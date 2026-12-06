@@ -1056,12 +1056,13 @@ internal fun CampAnswerSheets(view: CampView) {
             limit?.let { campAddLimitWords(it, host) },
             onPick = { chosen ->
                 if (chosen == CampPick.ADD) {
-                    connection.picked(play = false)
+                    // The pick as it is now: its note and ahead may have come after this sheet was composed.
+                    val gone = connection.picked(play = false)
                     scope.launch {
                         val added = camp.add(refs)
-                        if (added) waiting.ahead?.invoke(taken)
+                        if (added) gone?.ahead?.invoke(taken)
                         // One toast, as a second would replace the first.
-                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), waiting.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
+                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), gone?.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
                     }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
@@ -1073,12 +1074,12 @@ internal fun CampAnswerSheets(view: CampView) {
                         }
                     }
                 } else {
-                    connection.picked(play = false)
+                    val gone = connection.picked(play = false)
                     scope.launch {
                         if (camp.playNow(refs)) {
                             nav.show(FullScreen.Player)
-                            waiting.ahead?.invoke(taken)
-                            waiting.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                            gone?.ahead?.invoke(taken)
+                            gone?.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         } else {
                             toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))
                         }
