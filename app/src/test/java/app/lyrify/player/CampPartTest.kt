@@ -1490,6 +1490,41 @@ class CampPartTest {
     }
 
     @Test
+    fun `the session's own answer to a pick the Camp took leaves the player where it is, with no seek`() = runTest {
+        // A car's pick the Camp took is answered with the songs as they are, no index and no place (tl2b): a seek to the
+        // same place would flush the buffers, a gap on the host.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {})
+        shadowOf(Looper.getMainLooper()).idle()
+        val calls = loop.slots.sumOf { it.calls.size }
+        player.setMediaItems(loop.core.book.value.current!!.items.map { MediaItem.Builder().setMediaId("${it.uid}").build() })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<String>(), loop.slots.flatMap { it.calls }.drop(calls).filter { it.startsWith("seek") })
+        player.release()
+    }
+
+    @Test
+    fun `a controller's remove takes the songs at the indices of the session's state, after a change too`() = runTest {
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campEdit = { false })
+        shadowOf(Looper.getMainLooper()).idle()
+        val items = loop.core.book.value.current!!.items
+        loop.core.change { it.removeUids(it.currentId!!, setOf(items[1].uid)) }
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        player.removeMediaItems(1, 9)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(items[0]), loop.core.book.value.current!!.items)
+        player.release()
+    }
+
+    @Test
     fun `a controller's moves are the Camp's taps only on a host that follows its Timeline, paused just for itself too, never on its own music or its own queue (5_3, 18_14)`() {
         val timeline = CampView(phase = CampPhase.HOSTING, campId = "c")
         assertTrue(campIntents(timeline))
