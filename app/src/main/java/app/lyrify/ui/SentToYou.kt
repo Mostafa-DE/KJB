@@ -360,8 +360,8 @@ private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
 }
 
 /**
- * [hidden] (while picking) keeps the chip's place, unseen and taking no touch, so the header doesn't jump. Capped in
- * width only [beside] the buttons, so on its own row a large font doesn't cut it.
+ * [hidden] (while picking) keeps the chip's place, unseen, a tap doing nothing and a drag still scrolling, so the header
+ * doesn't jump. Capped in width only [beside] the buttons, so on its own row a large font doesn't cut it.
  */
 @Composable
 private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: Boolean, onOpen: () -> Unit) {
@@ -376,7 +376,7 @@ private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: 
             .then(if (beside) Modifier.widthIn(max = 136.dp) else Modifier)
             .then(
                 if (hidden) {
-                    Modifier.alpha(0f).clearAndSetSemantics {}.inertUnless { false }
+                    Modifier.alpha(0f).clearAndSetSemantics {}
                 } else {
                     Modifier.clearAndSetSemantics {
                         contentDescription = described
