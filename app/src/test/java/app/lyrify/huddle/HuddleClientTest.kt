@@ -188,7 +188,7 @@ class HuddleClientTest {
             Answer(429, """{"error":"rate_limited"}""", retryAfter = "9999999"),
             Answer(201, """{"id":"2"}"""),
         )
-        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.PLAY, "ZGF0YQ"))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
         assertEquals("another endpoint is asked at once", emptyMap<String, List<Posted>>(), huddle.inbox(listOf(box)))
         now += 119_000
         assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
@@ -211,6 +211,16 @@ class HuddleClientTest {
         assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.PLAY, "ZGF0YQ"))
         assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.NOW, "ZGF0YQ"))
         assertEquals("a now while it waits: no call", 3, opened.size)
+    }
+
+    @Test
+    fun `a 429 on a play (its own day's cap of bytes) holds back plays only, never a card or a profile`() = runTest {
+        val huddle = client(Answer(429, """{"error":"rate_limited"}""", retryAfter = "600"), Answer(201, """{"id":"1"}"""), Answer(201, """{"id":"2"}"""))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.PLAY, "ZGF0YQ"))
+        assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.PROFILE, "ZGF0YQ"))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.PLAY, "ZGF0YQ"))
+        assertEquals("a play while it waits: no call", 3, opened.size)
     }
 
     @Test
@@ -318,12 +328,17 @@ class HuddleClientTest {
     }
 
     @Test
-    fun `a mailbox drop answered 401, 403, the server's 404 or 410 is refused for good, a 408, a 429 or the edge's 404 is no answer`() = runTest {
-        // Council c2 round 3 (Claude): those four were no answer, so a drop a proxy or a moved route refuses was asked every
-        // sync. A 404 without the server's not_found never reached it (Railway's edge, as for an accept): asked again (Grok).
-        val huddle = client(Answer(401), Answer(403), Answer(404, """{"error":"not_found"}"""), Answer(410), Answer(408), Answer(429), Answer(404))
+    fun `a mailbox drop the server answered 401, 403, 404 or 410 is refused for good, a 408, a 429 or those without its error is no answer`() = runTest {
+        // Council c2 round 3 (Claude): the server's no was asked every sync. A 404 without the server's not_found never reached
+        // it (Railway's edge, as for an accept, Grok), nor did a 401/403/410 with no error of its own (a captive portal's
+        // page, c2 r4): asked again, or the friend's boxes stay till they expire.
+        val error = """{"error":"forbidden"}"""
+        val huddle = client(
+            Answer(401, error), Answer(403, error), Answer(404, """{"error":"not_found"}"""), Answer(410, error),
+            Answer(408), Answer(429), Answer(404), Answer(401, "<html>Sign in</html>"), Answer(403), Answer(410),
+        )
         listOf(401, 403, 404, 410).forEach { code -> assertEquals("$code", PostAnswer.REFUSED, huddle.dropBoxes(listOf(box))) }
-        listOf(408, 429, 404).forEach { code -> assertEquals("$code", PostAnswer.NO_ANSWER, huddle.dropBoxes(listOf(box))) }
+        listOf(408, 429, 404, 401, 403, 410).forEach { code -> assertEquals("$code", PostAnswer.NO_ANSWER, huddle.dropBoxes(listOf(box))) }
     }
 
     @Test
