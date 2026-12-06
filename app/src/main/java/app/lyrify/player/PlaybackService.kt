@@ -208,7 +208,7 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { core.repeat.value }, coverVersion = CoverVersions::of) {
+        bridge = QueueBridge(engine, repeat = ::repeatPlayed, coverVersion = CoverVersions::of) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
@@ -269,12 +269,8 @@ class PlaybackService : MediaLibraryService() {
                     player.changed()
                 }
         }
-        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says. Nor does a live
-        // Camp's queue (CampPart): its songs follow the Camp.
         scope.launch {
-            combine(core.repeat, core.book.map { inBook(it.current) to (it.current?.source?.kind == SourceKind.CAMP) }.distinctUntilChanged(), CampPart.live) { repeat, (book, campQueue), live ->
-                if (book || campQueue && live) Repeat.OFF else repeat
-            }
+            combine(core.repeat, core.book.map { inBook(it.current) to (it.current?.source?.kind == SourceKind.CAMP) }.distinctUntilChanged(), CampPart.live) { _, _, _ -> repeatPlayed() }
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song
@@ -368,6 +364,12 @@ class PlaybackService : MediaLibraryService() {
      * again. Null when the song has none, or its read failed or took too long (the session answered the default cover).
      */
     internal fun sessionCover(uri: Uri): ListenableFuture<Bitmap?> = thumbnails.own(uri)
+
+    /**
+     * The Repeat the player plays, the bridge's too. A book never repeats (books/BookPlayback.kt): its queue plays to its
+     * end whatever Repeat says. Nor does a live Camp's queue (CampPart): its songs follow the Camp.
+     */
+    private fun repeatPlayed(): Repeat = core.book.value.current.let { if (inBook(it) || it?.source?.kind == SourceKind.CAMP && CampPart.live.value) Repeat.OFF else core.repeat.value }
 
     /** The speed of the book playing; null while music plays. */
     private fun bookSpeed(): Speed? = playingBook(core.book.value.current, library.value)?.let { BooksGraph.store(this).state.value.speedOf(it.book) }

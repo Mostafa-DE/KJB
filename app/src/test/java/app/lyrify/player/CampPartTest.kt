@@ -1494,6 +1494,14 @@ class CampPartTest {
     }
 
     @Test
+    fun `the queue bridge stops on the last song's removal under the Repeat the player plays`() {
+        // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never comes.
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("QueueBridge(engine, repeat = ::repeatPlayed,"))
+        assertTrue(service.contains("CampPart.live) { _, _, _ -> repeatPlayed() } .collect { engine.setRepeat(it); player.changed() }"))
+    }
+
+    @Test
     fun `the session's own answer to a pick the Camp took leaves the player where it is, with no seek`() = runTest {
         // A car's pick the Camp took is answered with the songs as they are, no index and no place (tl2b): a seek to the
         // same place would flush the buffers, a gap on the host.
