@@ -1494,11 +1494,12 @@ class CampPartTest {
     }
 
     @Test
-    fun `the queue bridge stops on the last song's removal under the Repeat the player plays`() {
-        // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never comes.
+    fun `the queue bridge and the player hear the same Repeat`() {
+        // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
+        // comes. The rule itself: QueueBridgeTest (repeatPlayed).
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
-        assertTrue(service.contains("QueueBridge(engine, repeat = ::repeatPlayed,"))
-        assertTrue(service.contains("CampPart.live) { _, _, _ -> repeatPlayed() } .collect { engine.setRepeat(it); player.changed() }"))
+        assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.live.value) },"))
+        assertTrue(service.contains("core.repeat, CampPart.live, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
     }
 
     @Test
