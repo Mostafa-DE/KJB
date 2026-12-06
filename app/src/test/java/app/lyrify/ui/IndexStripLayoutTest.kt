@@ -830,6 +830,12 @@ class IndexStripLayoutTest {
             }
             val last = compose.onNodeWithText("Made-up note 060", substring = true).getBoundsInRoot()
             assertTrue(compose.onNodeWithText(notRead, substring = true).getBoundsInRoot().top >= last.bottom)
+            // The row is not a card: TalkBack's jump lands a card at the top, and the thumb says that card's month.
+            jump(0.5f)
+            assertSaysTheTopRow("Made-up note", 0.5f, exact = true) { cardMonth(it) }
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
             field.set(huddle, log)
             // A tap once the thumb has faded, as it takes the touches at the screen's edge while it shows.
             compose.mainClock.advanceTimeBy(2_000)
@@ -1062,10 +1068,10 @@ class IndexStripLayoutTest {
 
     /**
      * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
-     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there;
-     * [month] of that number.
+     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there
+     * (not when [exact]); [month] of that number.
      */
-    private fun assertSaysTheTopRow(prefix: String, at: Float, month: (Int) -> String) {
+    private fun assertSaysTheTopRow(prefix: String, at: Float, exact: Boolean = false, month: (Int) -> String) {
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         val number = Regex("$prefix (\\d+)")
         val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
@@ -1073,7 +1079,7 @@ class IndexStripLayoutTest {
             .minBy { it.boundsInRoot.top }
             .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
             .groupValues[1].toInt()
-        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || says == month(top - 1))
+        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || (!exact && says == month(top - 1)))
     }
 
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */

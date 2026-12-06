@@ -250,7 +250,7 @@ private fun CardsPage(onBack: () -> Unit) {
         // is of these same rows.
         val shown = cards.orEmpty().filter { it.friend in names }
         LaunchedEffect(shown.isNotEmpty()) { if (shown.isNotEmpty()) sent.seen = true }
-        IndexedList(rememberListIndex(shown) { IndexKey.Added(it.at) }, list, padding) {
+        IndexedList(rememberListIndex(shown) { IndexKey.Added(it.at) }, list, padding, after = if (pages.failed && shown.isNotEmpty()) 1 else 0) {
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
