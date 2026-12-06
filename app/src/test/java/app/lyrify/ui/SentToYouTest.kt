@@ -13,27 +13,27 @@ class SentToYouTest {
     private val lantern = song("Music/Harbour Glass/01 Paper Lantern.mp3")
     private val bell = song("Music/Harbour Glass/02 Brass Bell.mp3")
     private val tide = song("Music/Slow Tide/01 Slow Tide.mp3")
-    private val names = mapOf("wren" to "Wren", "milo" to "Milo")
+    private val names = mapOf("wren" to "Wren", "auk" to "Auk")
 
     private val wrenNew = ReadCard("c1", "wren", opened = false, songs = listOf(lantern, bell), skipped = 0)
     private val wrenOpened = ReadCard("c2", "wren", opened = true, songs = listOf(tide), skipped = 0)
     private val wrenMissing = ReadCard("c3", "wren", opened = false, songs = emptyList(), skipped = 1)
-    private val miloNew = ReadCard("c4", "milo", opened = false, songs = listOf(tide), skipped = 1)
-    private val miloMissing = ReadCard("c5", "milo", opened = false, songs = emptyList(), skipped = 2)
+    private val aukNew = ReadCard("c4", "auk", opened = false, songs = listOf(tide), skipped = 1)
+    private val aukMissing = ReadCard("c5", "auk", opened = false, songs = emptyList(), skipped = 2)
 
     @Test
     fun `the header's Play and Shuffle leave every card's New as it is`() {
-        assertTrue(openedOnPlay(listOf(wrenNew, wrenOpened, miloNew), picked = false, campAsked = false).isEmpty())
+        assertTrue(openedOnPlay(listOf(wrenNew, wrenOpened, aukNew), picked = false, campAsked = false).isEmpty())
     }
 
     @Test
     fun `a selection's play marks its unopened cards that play opened, never one with nothing here`() {
-        assertEquals(listOf("c1", "c4"), openedOnPlay(listOf(wrenNew, wrenOpened, wrenMissing, miloNew), picked = true, campAsked = false))
+        assertEquals(listOf("c1", "c4"), openedOnPlay(listOf(wrenNew, wrenOpened, wrenMissing, aukNew), picked = true, campAsked = false))
     }
 
     @Test
     fun `a selection's play the Camp's sheet takes marks nothing, as it may never play`() {
-        assertTrue(openedOnPlay(listOf(wrenNew, miloNew), picked = true, campAsked = true).isEmpty())
+        assertTrue(openedOnPlay(listOf(wrenNew, aukNew), picked = true, campAsked = true).isEmpty())
     }
 
     @Test
@@ -45,9 +45,9 @@ class SentToYouTest {
 
     @Test
     fun `cards of several friends play from Huddle, counting only the cards that play`() {
-        assertEquals("Huddle", cardsSource(listOf(wrenNew, miloNew), names, "Huddle", filter = null, picked = true).name)
-        assertEquals("a card with nothing here plays nothing", "Wren", cardsSource(listOf(wrenNew, miloMissing), names, "Huddle", filter = null, picked = true).name)
-        assertEquals(SourceKind.HUDDLE, cardsSource(listOf(wrenNew, miloNew), names, "Huddle", filter = null, picked = false).kind)
+        assertEquals("Huddle", cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = true).name)
+        assertEquals("a card with nothing here plays nothing", "Wren", cardsSource(listOf(wrenNew, aukMissing), names, "Huddle", filter = null, picked = true).name)
+        assertEquals(SourceKind.HUDDLE, cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = false).kind)
     }
 
     @Test
@@ -60,7 +60,7 @@ class SentToYouTest {
     @Test
     fun `everyone's and a selection's play still give the Camp all their songs, a friend's filter its first`() {
         val refs = listOf(lantern.ref, bell.ref, tide.ref)
-        val everyone = cardsSource(listOf(wrenNew, miloNew), names, "Huddle", filter = null, picked = false)
+        val everyone = cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = false)
         val selection = cardsSource(listOf(wrenNew), names, "Huddle", filter = "wren", picked = true)
         val friend = cardsSource(listOf(wrenNew), names, "Huddle", filter = "wren", picked = false)
         assertEquals(pickedSource("").key, everyone.key)
@@ -71,6 +71,6 @@ class SentToYouTest {
 
     @Test
     fun `the songs play in card order, each once`() {
-        assertEquals(listOf(lantern, bell, tide), songsOf(listOf(wrenNew, wrenOpened, miloNew)))
+        assertEquals(listOf(lantern, bell, tide), songsOf(listOf(wrenNew, wrenOpened, aukNew)))
     }
 }
