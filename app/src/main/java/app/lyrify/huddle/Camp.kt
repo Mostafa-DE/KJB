@@ -2377,29 +2377,34 @@ class Camp(
      * goes in another right after it.
      */
     suspend fun changed(player: Boolean = true) {
-        lock.withLock {
-            if (_view.value.phase != CampPhase.HOSTING) return
-            again = true
-            if (player) {
-                moved = true
-                if (movedAt == null) movedAt = nowMs()
-            }
-            if (pending != null) return
-            pending = scope.launch {
-                val self = coroutineContext.job
-                try {
-                    do {
-                        delay(COALESCE_MS)
-                        val change = lock.withLock {
-                            again = false
-                            moved.also { moved = false }
-                        }
-                        sendState(change = change)
-                    } while (lock.withLock { again || run { pending = null; false } })
-                } finally {
-                    // Ended by a throw (a read of the player cut short): the next change goes all the same (council round 4).
-                    withContext(NonCancellable) { lock.withLock { if (pending === self) pending = null } }
-                }
+        lock.withLock { change(player) }
+    }
+
+    /** [changed] under [lock]; a host's tap folded with none on its way goes [atOnce], its start no coalescing's later (sync441). */
+    private fun change(player: Boolean, atOnce: Boolean = false) {
+        if (_view.value.phase != CampPhase.HOSTING) return
+        again = true
+        if (player) {
+            moved = true
+            if (movedAt == null) movedAt = nowMs()
+        }
+        if (pending != null) return
+        pending = scope.launch {
+            val self = coroutineContext.job
+            try {
+                var wait = if (atOnce) 0 else COALESCE_MS
+                do {
+                    delay(wait)
+                    wait = COALESCE_MS
+                    val change = lock.withLock {
+                        again = false
+                        moved.also { moved = false }
+                    }
+                    sendState(change = change)
+                } while (lock.withLock { again || run { pending = null; false } })
+            } finally {
+                // Ended by a throw (a read of the player cut short): the next change goes all the same (council round 4).
+                withContext(NonCancellable) { lock.withLock { if (pending === self) pending = null } }
             }
         }
     }
@@ -2866,14 +2871,17 @@ class Camp(
 
     /**
      * The command [make] makes of this host's Timeline at the server's time now, folded (tl2a, section 3) and shown here at
-     * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. Nothing for none. False on its own queue.
+     * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. The host's own tap with no state
+     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue.
      */
     private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
-        val batched = lock.withLock {
+        val going = lock.withLock {
             val line = written() ?: return false
             val serverNow = serverNow() ?: return true
             val command = make(line, serverNow) ?: return true
-            val folded = line.apply(command, serverNow, startLead(), startLead(seek = true))
+            // A member's taps stay coalesced: two Nexts from it in one coalescing start one song (tl2a council 1).
+            val atOnce = command is Timeline.Command.Tapping && command.by.phone == line.host && pending == null
+            val folded = line.apply(command, serverNow, startLead() - (if (atOnce) COALESCE_MS else 0), startLead(seek = true) - (if (atOnce) COALESCE_MS else 0))
             this.line = folded
             val state = _view.value.state
             val sent = state?.let { base -> folded.at(serverNow, base) }
@@ -2891,9 +2899,10 @@ class Camp(
                     changed()
                 }
             }
-            within > COALESCE_MS
+            if (atOnce) change(player = true, atOnce = true)
+            atOnce || within > COALESCE_MS
         }
-        if (!batched) changed()
+        if (!going) changed()
         return true
     }
 

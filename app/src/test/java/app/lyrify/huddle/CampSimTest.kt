@@ -1349,6 +1349,21 @@ class CampSimTest {
     }
 
     @Test
+    fun `a host's fast double Next, each sent at once, plays no phone the song between, and the one after starts on every phone together (sync441)`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
+        val wren = sim["wren"]
+        sim.run(3_000)
+        val tap = sim.now
+        wren.userNext()
+        sim.run(100)
+        wren.userNext()
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 3_000, "the host's fast double Next")
+        assertTrue("no phone plays the bell", !sim.anyPlayed("h-bell", tap, tap + 10_000))
+        sim.assertTogether("h-ferry", tap, first = true)
+    }
+
+    @Test
     fun `a host whose speaker is late is heard in step with its members, and its Next starts with theirs (council round 4, Opus P2)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Opus P2): the host's own "My speaker is late" counted for nothing on its own queue, so its members
         // played that much ahead of what its speaker played.

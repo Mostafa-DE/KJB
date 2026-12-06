@@ -4971,13 +4971,13 @@ class CampTest {
         net["auk"].camp.prepares(400 + 120, 120 + 120)
         wait(31_000)
         assertEquals(300L + 240, net.heres("auk").last().seekLeadMs)
-        // How far ahead of a tap its move starts, past its state's coalescing.
+        // How far ahead of a tap its move starts: its state goes at once, with no coalescing in its start (sync441).
         suspend fun lead(tap: suspend () -> Unit): Long {
             val at = host.camp.serverNow()!!
             tap()
             advanceTimeBy(1_000)
             runCurrent()
-            return net.states("kit").last().startMs!! - at - Camp.COALESCE_MS
+            return net.states("kit").last().startMs!! - at
         }
         assertEquals(300L + 240 + Camp.COALESCE_MS, lead { host.camp.control(CampAction.SEEK, 100_000) })
         wait(3_000)
@@ -4985,6 +4985,23 @@ class CampTest {
         net["auk"].link.noSeekLead = true
         wait(31_000)
         assertEquals("a 4.4.0 member waited for by its load time", 300L + 520 + Camp.COALESCE_MS, lead { host.camp.control(CampAction.SEEK, 50_000) })
+    }
+
+    @Test
+    fun `a host's tap goes to its members at once, its start its lead from the tap with no coalescing in it (sync441)`() = runTest {
+        val net = camped(v43 = setOf("wren", "kit", "auk"))
+        val host = net["wren"]
+        wait(31_000)
+        val lead = listOf("kit", "auk").maxOf { net.heres(it).last().leadMs!! } + Camp.COALESCE_MS
+        val before = net.states("kit").size
+        val at = host.camp.serverNow()!!
+        host.camp.control(CampAction.NEXT)
+        runCurrent()
+        assertEquals("at once", before + 1, net.states("kit").size)
+        val next = net.states("kit").last()
+        assertEquals("h-bell", next.hash)
+        assertEquals(at, next.serverMs)
+        assertEquals(lead, next.startMs!! - at)
     }
 
     @Test
@@ -5185,11 +5202,12 @@ class CampTest {
         host.link.slowMs = 300
         wait(31_000)
         assertEquals(300L + 240, net.heres("kit").last().leadMs)
-        // The move starts 540 + 150 ms after its send and takes 600 ms: it comes 90 ms before its start, under Kit's 240.
+        // The move starts 540 + 150 ms after its send, at once (sync441), and takes 600 ms: it comes 90 ms before its start,
+        // under Kit's 240.
         host.link.slowMs = 600
         val told = net.heres("kit").size
         host.camp.control(CampAction.NEXT)
-        advanceTimeBy(Camp.COALESCE_MS + 10)
+        advanceTimeBy(10)
         runCurrent()
         // Grok review: another state naming the same start, on its way slower still, tells nothing more of that start.
         host.link.slowMs = 700
@@ -5220,7 +5238,8 @@ class CampTest {
         wait(2_000)
         val kit = net["kit"]
         assertEquals(CampPhase.HOSTING, kit.view.phase)
-        // Each one stamped as it is made, its start past the state's coalescing (Fable review: it was sent after its start).
+        // Each one stamped as it is made and sent at once (sync441), its start ahead of its send (Fable review: it was sent
+        // after its start); an addition goes within a coalescing.
         suspend fun sent(move: suspend () -> Unit): Pair<Long, Message.CampState> {
             val at = kit.camp.serverNow()!!
             move()
@@ -5230,15 +5249,17 @@ class CampTest {
         }
         val (seekAt, seek) = sent { kit.camp.control(CampAction.SEEK, 100_000) }
         assertEquals(100_000L, seek.positionMs)
-        assertEquals(seekAt + Camp.COALESCE_MS, seek.serverMs)
-        assertTrue(seek.startMs!! > seekAt + Camp.COALESCE_MS)
+        assertEquals(seekAt, seek.serverMs)
+        assertTrue(seek.startMs!! > seek.serverMs)
         val (nextAt, next) = sent { kit.camp.control(CampAction.NEXT) }
         assertEquals("h-bell", next.hash)
-        assertTrue(next.startMs!! > nextAt + Camp.COALESCE_MS)
+        assertEquals(nextAt, next.serverMs)
+        assertTrue(next.startMs!! > next.serverMs)
         wait(3_000)
         val (pickAt, pick) = sent { assertTrue(kit.camp.pick("h-ferry", 0)) }
         assertEquals("h-ferry", pick.hash)
-        assertTrue(pick.startMs!! > pickAt + Camp.COALESCE_MS)
+        assertEquals(pickAt, pick.serverMs)
+        assertTrue(pick.startMs!! > pick.serverMs)
         // A song added after it: the ferry plays on, no start.
         wait(3_000)
         kit.player.songs = mapOf("/storage/emulated/0/Music/Tin Roof.mp3" to CampSong(ferry.copy(title = "Tin Roof"), "h-tin"))
