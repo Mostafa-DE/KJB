@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
 import app.lyrify.library.song
 import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueSource
@@ -34,6 +36,13 @@ class SentToYouTest {
     @Test
     fun `a selection's play the Camp's sheet takes marks nothing, as it may never play`() {
         assertTrue(openedOnPlay(listOf(wrenNew, aukNew), picked = true, campAsked = true).isEmpty())
+    }
+
+    @Test
+    fun `in a Camp Play and Shuffle alike ask the Camp's sheet first, so a selection's play marks nothing`() {
+        val source = cardsSource(listOf(wrenNew, aukNew), names, "Huddle")
+        assertTrue(campAsks(CampView(CampPhase.LISTENING), source))
+        assertTrue(openedOnPlay(listOf(wrenNew, aukNew), picked = true, campAsked = campAsks(CampView(CampPhase.LISTENING), source)).isEmpty())
     }
 
     @Test

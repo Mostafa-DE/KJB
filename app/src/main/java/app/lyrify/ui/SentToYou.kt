@@ -162,8 +162,8 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
     val playback = Lyrify.playback(context)
-    // Play waits for the Camp's sheet while this phone's Camp plays (PlayerConnection.play); Shuffle never asks.
-    val asked = !shuffle && campAsks(HuddleGraph.camp(context).view.value, source)
+    // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays, and it may never play them.
+    val asked = campAsks(HuddleGraph.camp(context).view.value, source)
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
     val opened = openedOnPlay(cards, picked, asked)
     val skipped = cards.sumOf { it.skipped }
