@@ -71,6 +71,7 @@ import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
@@ -146,7 +147,6 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     val playback = Lyrify.playback(context)
     val asked = campAsks(HuddleGraph.camp(context).view.value, source)
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
-    val opened = openedOnPlay(cards)
     val huddle = HuddleGraph.huddle(context)
     val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value)
     val note = listOfNotNull(
@@ -155,14 +155,18 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     ).joinToString(" ").ifEmpty { null }
     // Play and Shuffle both wait for the Camp's sheet while this phone's Camp plays: only a play or add it lets through
     // says the note and clears New, never a Cancel.
-    if (asked) return PlayerGraph.connection(context).campPickAhead(note) { huddle.opened(opened) }
+    if (asked) return PlayerGraph.connection(context).campPickAhead(note) { went -> huddle.opened(openedOnPlay(cards, went)) }
     lifecycle.launch {
-        huddle.opened(opened)
+        huddle.opened(openedOnPlay(cards, songs.map { it.ref }))
         note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
     }
 }
 
-internal fun openedOnPlay(cards: List<ReadCard>): List<String> = cards.filter { it.songs.isNotEmpty() && !it.opened }.map { it.id }
+/** The unopened cards with a song among those that [went]: the Camp takes only the first [app.lyrify.huddle.Messages.CAMP_ADD_MAX]. */
+internal fun openedOnPlay(cards: List<ReadCard>, went: List<SongRef>): List<String> {
+    val paths = went.mapTo(HashSet()) { it.path }
+    return cards.filter { card -> !card.opened && card.songs.any { it.path in paths } }.map { it.id }
+}
 
 /**
  * Always the picked-songs key: never read as playing along with a friend, and Add to the Camp takes every song

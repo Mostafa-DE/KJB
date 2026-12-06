@@ -1028,7 +1028,7 @@ internal fun CampAnswerSheets(view: CampView) {
                 // In the sheets' scope: the pick let go ends this effect.
                 connection.picked(play = true)?.let { played ->
                     scope.launch {
-                        played.ahead?.invoke()
+                        played.ahead?.invoke(played.songs)
                         played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                     }
                 }
@@ -1038,6 +1038,8 @@ internal fun CampAnswerSheets(view: CampView) {
         // A selection's Play brings all its songs (ma1), a list's tap its one.
         val refs = campPickSongs(waiting)
         val ref = refs.firstOrNull() ?: return@let
+        // What Add and Play it now take of them (Camp.add, Camp.playNow); Play just for me plays them all.
+        val taken = refs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val library = rememberLibraryUi()?.library
         val song = library?.song(ref.path)
         val title = song?.title ?: ref.path.substringAfterLast('/')
@@ -1055,7 +1057,7 @@ internal fun CampAnswerSheets(view: CampView) {
                     connection.picked(play = false)
                     scope.launch {
                         val added = camp.add(refs)
-                        if (added) waiting.ahead?.invoke()
+                        if (added) waiting.ahead?.invoke(taken)
                         // One toast, as a second would replace the first.
                         toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), waiting.note?.takeIf { added }).joinToString(" "), R.drawable.ic_playlist_add))
                     }
@@ -1064,7 +1066,7 @@ internal fun CampAnswerSheets(view: CampView) {
                     scope.launch {
                         camp.stepOut(StepOut.OWN)
                         connection.picked(play = true)?.let { played ->
-                            played.ahead?.invoke()
+                            played.ahead?.invoke(played.songs)
                             played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         }
                     }
@@ -1073,7 +1075,7 @@ internal fun CampAnswerSheets(view: CampView) {
                     scope.launch {
                         if (camp.playNow(refs)) {
                             nav.show(FullScreen.Player)
-                            waiting.ahead?.invoke()
+                            waiting.ahead?.invoke(taken)
                             waiting.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         } else {
                             toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))

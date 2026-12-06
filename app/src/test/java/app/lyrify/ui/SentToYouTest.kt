@@ -10,6 +10,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
 import app.lyrify.library.song
@@ -44,7 +45,15 @@ class SentToYouTest {
 
     @Test
     fun `the header's Play and Shuffle, like a selection's play, mark the unopened cards that play opened, never one with nothing here`() {
-        assertEquals(listOf("c1", "c4"), openedOnPlay(listOf(wrenNew, wrenOpened, wrenMissing, aukNew)))
+        val cards = listOf(wrenNew, wrenOpened, wrenMissing, aukNew)
+        assertEquals(listOf("c1", "c4"), openedOnPlay(cards, songsOf(cards).map { it.ref }))
+    }
+
+    @Test
+    fun `of 12 cards played into a Camp, the 2 past the songs it takes keep New`() {
+        val cards = (1..12).map { ReadCard("c$it", "wren", opened = false, songs = listOf(song("Music/Made up/Song $it.mp3"))) }
+        val taken = songsOf(cards).map { it.ref }.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
+        assertEquals((1..10).map { "c$it" }, openedOnPlay(cards, taken))
     }
 
     @Test

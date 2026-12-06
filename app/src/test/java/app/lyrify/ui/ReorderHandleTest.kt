@@ -50,14 +50,19 @@ import androidx.compose.ui.unit.width
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampClock
+import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.Library
@@ -674,6 +679,47 @@ class ReorderHandleTest {
         val wrong = rows.mapNotNull { (row, check) -> runCatching(check).exceptionOrNull()?.let { "$row: ${it.message}" } }
         connection.picked(play = false)
         assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun playItNowClearsNewOnlyForTheSongsTheCampTakes() {
+        // Council r3 on PR #2 (H2): Play it now takes the first CAMP_ADD_MAX songs, so the cards past them keep New.
+        val activity = compose.activity
+        val connection = PlayerGraph.connection(activity)
+        val refs = (1..12).map { SongRef("/storage/emulated/0/Music/Made up/Moss $it.mp3") }
+        campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
+        HuddleGraph.camp(activity).attach(CampPlayerFake)
+        try {
+            val went = mutableListOf<List<SongRef>>()
+            compose.runOnIdle {
+                connection.play(refs, 0, pickedSource("Wren"))
+                connection.campPickAhead(null) { went += it }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_play_now))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.camp_play_now)).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                went.isNotEmpty()
+            }
+            assertEquals(listOf(refs.take(Messages.CAMP_ADD_MAX)), went)
+        } finally {
+            HuddleGraph.camp(activity).attach(null)
+        }
+    }
+
+    /** The host's player as a Camp reads it: every song its own, read at once; nothing plays. */
+    private object CampPlayerFake : CampPlayer {
+        override suspend fun playing(): CampNow? = null
+        override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+        override suspend fun campSong(song: SongRef): CampSong = CampSong(CardSong(song.path.substringAfterLast('/').substringBeforeLast('.'), "Made-up Band", null, 600_000), "h-${song.path.hashCode()}")
+        override fun control(action: CampAction, positionMs: Long?) = Unit
+        override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+        override fun endWith(songs: List<SongRef>) = Unit
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+        override fun waitingMove(): Pair<Long, Long?>? = null
+        override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+        override fun pick(hash: String, nth: Int) = Unit
+        override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
     }
 
     private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false, positionMs: Long = 0, content: @Composable () -> Unit = { CampSheetsHost(CampSheet.Queue) {} }) {
