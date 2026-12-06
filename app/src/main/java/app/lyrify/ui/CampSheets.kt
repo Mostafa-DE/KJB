@@ -380,7 +380,8 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
-        reorder.shown(queue).mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
+        // The song playing first, even under a song a drag put above it before it came to play.
+        reorder.shown(queue).sortedByDescending { it.uid == playing }.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
     } else {
         timeline.mapIndexed { at, next -> campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song) }
     }
@@ -664,8 +665,9 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its row)
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
- * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3). A lazy list: a
- * host's Camp queue lists every song to come (tl3). With no [window], it shows in place ([LyrifySheet]).
+ * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3), which then shows
+ * ended: no gold, no bars. A lazy list: a host's Camp queue lists every song to come (tl3). With no [window], it shows in
+ * place ([LyrifySheet]).
  */
 @Composable
 internal fun CampQueueSheet(
@@ -723,7 +725,7 @@ internal fun CampQueueSheet(
                             shape = RoundedCornerShape(16.dp)
                         }
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (row.now) lerp(colors.surfaceContainerHigh, HuddleGold, 0.14f) else LocalChromeColors.current.sheet)
+                        .background(if (row.now && end == null) lerp(colors.surfaceContainerHigh, HuddleGold, 0.14f) else LocalChromeColors.current.sheet)
                         .semantics {
                             if (item != null && !row.now && onMove != null) {
                                 customActions = listOfNotNull(
@@ -756,7 +758,7 @@ internal fun CampQueueSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.clearAndSetSemantics {}) {
                             FriendArt(row.local, friendColor(row.song.title), 44.dp, RoundedCornerShape(10.dp))
-                            if (row.now) Equaliser(BrandLilac, Modifier.size(16.dp, 14.dp))
+                            if (row.now && end == null) Equaliser(BrandLilac, Modifier.size(16.dp, 14.dp))
                         }
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                             Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)

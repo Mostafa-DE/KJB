@@ -469,7 +469,9 @@ class ReorderHandleTest {
         }
         runBlocking { assertTrue(HuddleGraph.camp(compose.activity).pick(2L)) }
         compose.waitForIdle()
-        // The first row shown is Lantern Moss 4, not the song playing: its Take out takes it out, and skips nothing.
+        // The song playing is the first row drawn, the held song under it (u3-21).
+        assertTrue(compose.onNodeWithText("Lantern Moss 2").getUnclippedBoundsInRoot().top < compose.onNodeWithText("Lantern Moss 4").getUnclippedBoundsInRoot().top)
+        // Lantern Moss 4's Take out takes it out, and skips nothing.
         takeOut("Lantern Moss 4").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(listOf(2L, 3L, 5L, 6L), ids())

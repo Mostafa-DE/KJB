@@ -1760,6 +1760,20 @@ class CampPlayerLayoutTest {
         compose.runOnIdle { assertEquals(listOf(2, 1), played) }
     }
 
+    @Test
+    fun theLastSongOfACampQueueThatRanOutDrawsAsAnEndedRowWithNoGoldAndNoBars() {
+        // u3-13: the host's Camp ran out, its only row the song that ended; it is no longer playing.
+        var playing by mutableStateOf(true)
+        compose.setContent {
+            Shell(1f) {
+                CampQueueSheet(listOf(CampQueueRow(lantern, null, now = playing, local = null)), "", end = compose.activity.getString(R.string.camp_ran_out_text), onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        val ended = compose.onRoot().captureToImage().asAndroidBitmap()
+        playing = false
+        assertTrue("drawn as the song playing", ended.sameAs(compose.onRoot().captureToImage().asAndroidBitmap()))
+    }
+
     /**
      * The Camp's reactions as the player lays them out (PlayerScreen.kt): the react button on a [side] dp [cover], the
      * picker it opens under it, over 220 dp of the song's details.
