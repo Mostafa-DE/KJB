@@ -1,0 +1,102 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.RecapDedication
+import app.lyrify.huddle.RecapSong
+import app.lyrify.huddle.YOU
+import app.lyrify.library.Library
+import app.lyrify.library.Song
+import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import app.lyrify.stats.FriendName
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The Camp recap screen (KJB 4.5, the owner's approved mockup): its title by who hosted, a section only when the Camp
+ * had something for it, and Save Camp songs as a playlist with the songs this phone holds. Made-up names.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class CampRecapTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val wren = FriendName("f-wren", "Wren", false)
+    private val auk = FriendName("f-auk", "Auk", false)
+    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+    private val bell = CardSong("Brass Bell", "Rook Vale", null, 180_000)
+    private val here = song("Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern")
+    private val library = Library.of(listOf(here), Settings())
+    private val quiet = CampRecap(
+        "c-1", T0, T0 + 600_000, hosted = false,
+        friends = mapOf(wren.id to 600_000L, auk.id to 300_000L),
+        songs = listOf(RecapSong("h-lantern", lantern, T0, 200_000), RecapSong("h-bell", bell, T0 + 200_000, 180_000)),
+    )
+
+    @Test
+    fun aQuietCampShowsItsCampAndHidesTheSectionsItHasNothingFor() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("A Camp with Wren and Auk").assertExists()
+        compose.onNodeWithText("3 people").assertExists()
+        compose.onNodeWithText("joined: You, Wren, and Auk").assertExists()
+        for (hidden in listOf("Most loved song", "Dedications", "Top reactions", "Comings and goings", "See in Insights")) {
+            compose.onNodeWithText(hidden).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.").assertExists()
+    }
+
+    @Test
+    fun aCampYouHostedShowsItsMostLovedSongDedicationsReactionsAndComingsAndGoings() {
+        val recap = quiet.copy(
+            hosted = true,
+            sent = mapOf("🔥" to 3),
+            received = mapOf("🤘" to 2, "🔥" to 1),
+            loved = mapOf("h-lantern" to 4),
+            dedications = listOf(RecapDedication(wren.id, YOU, "h-lantern", "this solo is yours")),
+            joins = 2,
+            breaks = 1,
+            newHost = auk.id,
+        )
+        compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, setOf(here.ref), onClose = {}, onSave = { _, _ -> }, onInsights = {}) } }
+        compose.onNodeWithText("Your Camp with Wren and Auk").assertExists()
+        compose.onNodeWithText("4 reactions").assertExists()
+        compose.onNodeWithText("in your Favourites").assertExists()
+        compose.onNodeWithText("Wren to You").assertExists()
+        compose.onNodeWithText("this solo is yours").assertExists()
+        compose.onNodeWithText("Top reactions").assertExists()
+        compose.onNodeWithText("You passed the mic to Auk 🎤").assertExists()
+        compose.onNodeWithText("2 joins · 1 drink break").assertExists()
+        compose.onNodeWithText("See in Insights").assertExists()
+    }
+
+    @Test
+    fun saveCampSongsGivesTheSongsThisPhoneHoldsOnceAndCountsTheRest() {
+        val replayed = quiet.copy(songs = quiet.songs + RecapSong("h-lantern", lantern, T0 + 380_000, 200_000))
+        var saved: Pair<List<Song>, Int>? = null
+        compose.setContent { LyrifyTheme { CampRecapScreen(replayed, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { songs, missing -> saved = songs to missing }, onInsights = null) } }
+        compose.onNodeWithText("Save Camp songs as a playlist").performScrollTo().performClick()
+        assertEquals(listOf(here) to 1, saved)
+        assertEquals(listOf(here) to 1, recapSongsHere(replayed, library))
+    }
+
+    @Test
+    fun aJoinedCampIsTitledByItsHostWhileTheyAreAFriend() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(host = auk.id), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Auk's Camp").assertExists()
+    }
+
+    private companion object {
+        const val T0 = 1_764_000_000_000L
+    }
+}

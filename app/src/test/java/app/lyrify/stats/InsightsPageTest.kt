@@ -2,10 +2,13 @@ package app.lyrify.stats
 
 import app.lyrify.audio.OutputKind
 import app.lyrify.huddle.CampHistory
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.KeptReaction
+import app.lyrify.huddle.RecapSong
+import app.lyrify.huddle.campRecapsOf
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.Song
@@ -1035,6 +1038,75 @@ class InsightsPageTest {
 
         assertNull(page(plays(kite, 12, nov(5)), sources = sources).cards.camp)
         assertNull(page(plays(kite, 12, nov(5))).cards.camp)
+    }
+
+    // Camp recaps (KJB 4.5): a Camp ended is folded into one recap, its raw rows deleted
+
+    private val auk = FriendName("f-auk", "Auk", past = false)
+
+    private fun played(song: Song, at: Long, heardMs: Long) = RecapSong("h-${song.title}", inCamp(song, 0).song, at, heardMs)
+
+    @Test
+    fun `Camp counts the same from Camps' recaps as from their raw rows, a friend no longer listed left out either way`() {
+        val raw = PageSources(friends = listOf(wren, ouzel, kit, rook), camps = camps)
+        val folded = raw.copy(camps = CampHistory(recaps = campRecapsOf(camps)))
+
+        assertEquals(shown(page(emptyList(), sources = raw).cards.camp), shown(page(emptyList(), sources = folded).cards.camp))
+        assertEquals(shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = raw).cards.camp), shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = folded).cards.camp))
+        assertEquals(listOf("c4", "c3", "c2", "c1"), shown(page(emptyList(), sources = folded).cards.camp).recaps.map { it.campId })
+    }
+
+    @Test
+    fun `a Camp rejoined after its recap counts once, whole, in the period it first started, its times added`() {
+        val recap = CampRecap(
+            "r1", oct(30), oct(30) + HOUR, hosted = false, host = wren.id, togetherMs = HOUR, friends = mapOf(wren.id to HOUR),
+            sent = mapOf("🔥" to 2), songs = listOf(played(harbour, oct(30), harbour.durationMs)),
+        )
+        // Rejoined in November, still going: its raw rows, the recap kept.
+        val rejoin = CampVisit("r1", nov(2), hosted = false, endedAt = null, lastSeen = nov(2) + HOUR, togetherMs = HOUR, friends = mapOf(auk.id to HOUR))
+        val sources = PageSources(
+            friends = listOf(wren, auk),
+            camps = CampHistory(visits = listOf(rejoin), reactions = reactions("🔥", 1, nov(2), camp = "r1"), songs = listOf(inCamp(copper, nov(2), "r1")), recaps = listOf(recap)),
+        )
+
+        val october = shown(recap(emptyList(), YearMonth.of(2026, 10), sources = sources).cards.camp)
+        assertEquals(0 to 1, october.hosted to october.joined)
+        assertEquals(2 * HOUR, october.togetherMs)
+        assertEquals(listOf(Top(auk, 1, HOUR, null), Top(wren, 1, HOUR, null)), october.friends)
+        assertEquals(3, october.sent)
+        assertEquals(listOf(copper.title, harbour.title), october.songs.map { it.song.title })
+        // Still going: no recap to open yet.
+        assertEquals(emptyList<CampRecap>(), october.recaps)
+        // November counts none of it.
+        assertNull(page(emptyList(), sources = sources).cards.camp)
+    }
+
+    @Test
+    fun `after a rejoin the song still playing is one play capped by its length, and one played again past its length two`() {
+        val still = CampRecap("s1", nov(3), nov(3) + 2 * MINUTE, hosted = true, songs = listOf(played(harbour, nov(3), 2 * MINUTE)))
+        val again = CampRecap("s2", nov(4), nov(4) + 2 * MINUTE, hosted = true, songs = listOf(played(harbour, nov(4), 2 * MINUTE)))
+        val rejoins = listOf(
+            // Back at 3:00, inside Paper Harbour's 3:20: the same play, its 2 min and 7 min since capped at 3:20.
+            CampVisit("s1", nov(3) + 3 * MINUTE, hosted = true, endedAt = nov(3) + 10 * MINUTE, lastSeen = nov(3) + 10 * MINUTE),
+            // Back at 5:00, past it: played again, for a minute.
+            CampVisit("s2", nov(4) + 5 * MINUTE, hosted = true, endedAt = nov(4) + 6 * MINUTE, lastSeen = nov(4) + 6 * MINUTE),
+        )
+        val songs = listOf(inCamp(harbour, nov(3) + 3 * MINUTE, "s1"), inCamp(harbour, nov(4) + 5 * MINUTE, "s2"))
+        val sources = PageSources(camps = CampHistory(visits = rejoins, songs = songs, recaps = listOf(still, again)))
+
+        val card = shown(page(emptyList(), sources = sources).cards.camp)
+
+        assertEquals(2 to 0, card.hosted to card.joined)
+        assertEquals(listOf(CampPlayed(inCamp(harbour, 0).song, 3, harbour.durationMs + 3 * MINUTE, harbour)), card.songs)
+        assertEquals(listOf("s2", "s1"), card.recaps.map { it.campId })
+    }
+
+    @Test
+    fun `a recap counts in the period it started, by its start`() {
+        val sources = PageSources(camps = CampHistory(recaps = listOf(CampRecap("p1", oct(31, "23:30"), nov(1, "01:00"), hosted = true), CampRecap("p2", nov(1, "00:10"), nov(1, "01:00"), hosted = false))))
+
+        assertEquals(1 to 0, shown(recap(emptyList(), YearMonth.of(2026, 10), sources = sources).cards.camp).let { it.hosted to it.joined })
+        assertEquals(0 to 1, shown(page(emptyList(), sources = sources).cards.camp).let { it.hosted to it.joined })
     }
 
     // Nothing to show

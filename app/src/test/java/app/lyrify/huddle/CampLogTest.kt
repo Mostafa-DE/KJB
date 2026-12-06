@@ -1,6 +1,8 @@
 package app.lyrify.huddle
 
+import app.lyrify.library.SongRef
 import app.lyrify.stats.JdbcPlayLog
+import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -148,6 +150,259 @@ class CampLogTest {
         assertEquals(listOf(CampVisit("c-bad", 5, hosted = false, endedAt = null, lastSeen = 4, togetherMs = 0, friends = mapOf("f-Kit" to 0L))), read?.visits)
         assertEquals(emptyList<KeptReaction>(), read?.reactions)
         assertEquals(listOf(KeptCampSong("c-bad", 7, "h", CardSong("Paper Lantern", null, null, 0))), read?.songs)
+    }
+
+    // The recap (KJB 4.5)
+
+    private val wren = friend("Wren")
+    private val auk = friend("Auk")
+
+    private fun moment(kind: String, friend: String?, at: Long = T0, code: String? = null, note: String? = null, hash: String? = null, campId: String = CAMP) =
+        KeptMoment(campId, at, kind, friend, code, note, hash)
+
+    /** Wren and Auk's Camp, hosted here for 10 minutes: three songs, four reactions, a stranger in it and its moments. */
+    private val rows = CampHistory(
+        visits = listOf(CampVisit(CAMP, T0, hosted = true, endedAt = T0 + 600_000, lastSeen = T0 + 600_000, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L, auk.id to 300_000L), others = 1)),
+        reactions = listOf(
+            KeptReaction("r1", CAMP, T0 + 1, "🔥", sent = true, friend = null, hash = "h-lantern"),
+            KeptReaction("r2", CAMP, T0 + 2, "🔥", sent = true, friend = null, hash = "h-lantern"),
+            KeptReaction("r3", CAMP, T0 + 70_000, "❤️", sent = false, friend = wren.id, hash = "h-bell"),
+            KeptReaction("r4", CAMP, T0 + 70_001, "😂", sent = false, friend = null, hash = null),
+        ),
+        songs = listOf(KeptCampSong(CAMP, T0 + 300_000, "h-lantern", lantern), KeptCampSong(CAMP, T0, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 60_000, "h-bell", bell)),
+        moments = listOf(
+            moment("joined", auk.id),
+            moment("dedicated", YOU, code = wren.id, note = "this solo is yours 🎸", hash = "h-bell"),
+            moment("thanked", wren.id, hash = "h-bell"),
+            moment("dedicated", null, code = auk.id, hash = "h-lantern"),
+            moment("break", wren.id),
+            moment("lost", null),
+            moment("celebrated", wren.id, code = "cheers"),
+            moment("left", auk.id, code = "rock"),
+            moment("left", null, code = "peace"),
+            moment("new_host", auk.id),
+            moment("closed", YOU, code = "goodnight"),
+        ),
+    )
+
+    private val recap = CampRecap(
+        CAMP, T0, T0 + 600_000, hosted = true, host = null, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L, auk.id to 300_000L), others = 1,
+        sent = mapOf("🔥" to 2), received = mapOf("❤️" to 1, "😂" to 1), loved = mapOf("h-lantern" to 2, "h-bell" to 1),
+        // Each until the next song or the Camp's end, never more than the song: a minute, then the bell and the lantern whole.
+        songs = listOf(RecapSong("h-lantern", lantern, T0, 60_000), RecapSong("h-bell", bell, T0 + 60_000, bell.durationMs), RecapSong("h-lantern", lantern, T0 + 300_000, lantern.durationMs)),
+        dedications = listOf(RecapDedication(YOU, wren.id, "h-bell", "this solo is yours 🎸", thanked = true)),
+        otherDedications = 1,
+        goodbyes = listOf(RecapGoodbye(auk.id, "rock")),
+        joins = 1, breaks = 1, lost = 1, celebrations = 1, newHost = auk.id, closing = "goodnight",
+    )
+
+    @Test
+    fun `a Camp's raw rows make its recap, each Insights figure and each moment kept, a stranger's goodbye and dedication counted only`() {
+        assertEquals(listOf(recap), campRecapsOf(rows))
+    }
+
+    @Test
+    fun `a recap with the rows of a rejoin adds them up, the song still playing one play capped by its length, a replay after it its own`() {
+        val before = CampRecap(CAMP, T0, T0 + 120_000, hosted = false, host = wren.id, togetherMs = 120_000, friends = mapOf(wren.id to 120_000L), others = 2, sent = mapOf("🔥" to 1), songs = listOf(RecapSong("h-lantern", lantern, T0, 120_000)))
+        // Back at 2:30, Paper Lantern (3:21) still playing: one play, 2:00 and the 4:10 since capped at its length.
+        val rejoin = CampHistory(
+            visits = listOf(CampVisit(CAMP, T0 + 150_000, hosted = false, endedAt = T0 + 400_000, lastSeen = T0 + 400_000, togetherMs = 250_000, friends = mapOf(wren.id to 250_000L, auk.id to 100_000L), others = 1)),
+            reactions = listOf(KeptReaction("r9", CAMP, T0 + 160_000, "🔥", sent = true, friend = null, hash = "h-lantern")),
+            songs = listOf(KeptCampSong(CAMP, T0 + 150_000, "h-lantern", lantern)),
+        )
+        assertEquals(
+            before.copy(
+                endedAt = T0 + 400_000, togetherMs = 370_000, friends = mapOf(wren.id to 370_000L, auk.id to 100_000L), sent = mapOf("🔥" to 2), loved = mapOf("h-lantern" to 1),
+                songs = listOf(RecapSong("h-lantern", lantern, T0, lantern.durationMs)),
+            ),
+            before + rejoin,
+        )
+        // Back at 3:30, past the lantern's end: played again, its own play.
+        val replay = rejoin.copy(visits = rejoin.visits.map { it.copy(startedAt = T0 + 210_000) }, reactions = emptyList(), songs = listOf(KeptCampSong(CAMP, T0 + 210_000, "h-lantern", lantern)))
+        assertEquals(listOf(RecapSong("h-lantern", lantern, T0, 120_000), RecapSong("h-lantern", lantern, T0 + 210_000, 190_000)), (before + replay).songs)
+    }
+
+    @Test
+    fun `each Camp is one recap, its recap with its later rows, and moments of a Camp neither kept nor folded are left out`() {
+        val folded = recap.copy(closing = null)
+        val other = CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, host = auk.id)
+        val history = CampHistory(visits = listOf(other), moments = listOf(moment("closed", YOU, at = T0 + 700_000, code = "goodnight"), moment("closed", wren.id, code = "show", campId = "c-3")), recaps = listOf(folded))
+
+        assertEquals(listOf(recap, CampRecap("c-2", T0 + HOUR, T0 + 2 * HOUR, hosted = false, host = auk.id)), campRecapsOf(history))
+    }
+
+    @Test
+    fun `a recap is kept as JSON and read back whole, keys it does not know passed over, one that cannot be read dropped`() = runBlocking {
+        val db = log().db
+        db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap))
+        db.update("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('c-new', 5, 6, 0, '{\"campId\":\"c-new\",\"startedAt\":5,\"endedAt\":6,\"hosted\":false,\"mood\":\"loud\"}')")
+        db.update("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('c-bad', 7, 8, 0, 'not a recap')")
+
+        val read = db.query(PlaysSchema.CAMP_RECAPS, "0") { rows ->
+            val at = JdbcPlayLog.ResultRow(rows)
+            buildList { while (rows.next()) campRecapOf(at)?.let(::add) }
+        }
+
+        assertEquals(listOf(CampRecap("c-new", 5, 6, hosted = false), recap), read)
+    }
+
+    // The sweep (KJB 4.5): each Camp ended is folded into its recap, its raw rows deleted
+
+    /** How many raw rows [log] keeps of the Camp [campId], in all its tables. */
+    private fun raw(log: JdbcHuddleLog, campId: String = CAMP): Int =
+        listOf("camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments").sumOf { table -> log.db.query("SELECT count(*) FROM $table WHERE camp_id = ?", campId) { it.next(); it.getInt(1) } }
+
+    /** Keeps [rows], Wren and Auk's Camp: what [watchCamp] wrote of it, and its moments. */
+    private suspend fun keep(log: JdbcHuddleLog, rows: CampHistory) {
+        rows.visits.forEach { assertTrue(log.keepCamp(it)) }
+        rows.reactions.forEach { assertTrue(log.keepReaction(it)) }
+        rows.songs.forEach { assertTrue(log.keepCampSong(it)) }
+        rows.moments.forEach { assertTrue(log.keepMoment(it)) }
+    }
+
+    @Test
+    fun `three Camps ended fold into three recaps and leave no raw row, read back whole`() = runBlocking {
+        val log = log()
+        keep(log, rows)
+        keep(log, CampHistory(listOf(CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, host = auk.id))))
+        keep(log, CampHistory(listOf(CampVisit("c-3", T0 + 3 * HOUR, hosted = true, endedAt = T0 + 4 * HOUR, lastSeen = T0 + 4 * HOUR))))
+
+        assertTrue(log.foldCamps(emptySet()))
+
+        assertEquals(0, listOf(CAMP, "c-2", "c-3").sumOf { raw(log, it) })
+        assertEquals(recap, log.recapOf(CAMP))
+        assertEquals(listOf(CAMP, "c-2", "c-3"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(CampHistory(), log.campsSince(0))
+    }
+
+    @Test
+    fun `a fold that fails on one Camp leaves plays_db usable and the others folded, and folds it on the next sweep`() = runBlocking {
+        val log = log()
+        listOf("c-a", "c-b", "c-c").forEachIndexed { i, id -> keep(log, CampHistory(listOf(CampVisit(id, T0 + i * HOUR, hosted = true, endedAt = T0 + i * HOUR + 60_000, lastSeen = T0 + i * HOUR + 60_000)))) }
+        // A full or damaged file: the second Camp's recap cannot be written.
+        log.db.update("CREATE TRIGGER no_room BEFORE INSERT ON camp_recaps WHEN NEW.camp_id = 'c-b' BEGIN SELECT RAISE(ABORT, 'no room'); END")
+
+        assertEquals(false, log.foldCamps(emptySet()))
+
+        assertEquals(listOf("c-a", "c-c"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(listOf("c-b"), log.campsSince(0)?.visits?.map { it.campId })
+        // Plays and the Camp log are still written.
+        assertTrue(log.db.put(LoggedPlay(SongRef("/storage/emulated/0/Music/KJB test/Orbit Song.mp3"), T0, 60_000, counted = true)))
+        assertTrue(log.keepCamp(CampVisit("c-d", T0 + 5 * HOUR, hosted = false, endedAt = null, lastSeen = T0 + 5 * HOUR)))
+
+        log.db.update("DROP TRIGGER no_room")
+        assertTrue(log.foldCamps(setOf("c-d")))
+
+        assertEquals(listOf("c-a", "c-b", "c-c"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(0, raw(log, "c-b"))
+    }
+
+    @Test
+    fun `a closing line kept after its Camp was folded goes into its recap at the next sweep, and moments of no Camp are deleted`() = runBlocking {
+        val log = log()
+        keep(log, rows.copy(moments = rows.moments.filter { it.kind != "closed" }))
+        assertTrue(log.foldCamps(emptySet()))
+        assertTrue(log.keepMoment(moment("closed", YOU, at = T0 + 700_000, code = "goodnight")))
+        assertTrue(log.keepMoment(moment("closed", wren.id, code = "show", campId = "c-gone")))
+
+        assertTrue(log.foldCamps(emptySet()))
+
+        assertEquals(recap, log.recapOf(CAMP))
+        assertEquals(0, raw(log) + raw(log, "c-gone"))
+        assertNull(log.recapOf("c-gone"))
+    }
+
+    @Test
+    fun `a Camp left and rejoined folds into one recap, the song playing across the rejoin one play`() = runBlocking {
+        val log = log()
+        keep(log, CampHistory(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 120_000, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(wren.id to 120_000L), host = wren.id)), songs = listOf(KeptCampSong(CAMP, T0, "h-lantern", lantern))))
+        assertTrue(log.foldCamps(emptySet()))
+        keep(log, CampHistory(listOf(CampVisit(CAMP, T0 + 150_000, hosted = false, endedAt = T0 + 400_000, lastSeen = T0 + 400_000, togetherMs = 250_000, friends = mapOf(wren.id to 250_000L), host = wren.id)), songs = listOf(KeptCampSong(CAMP, T0 + 150_000, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 300_000, "h-bell", bell))))
+        // Insights reads the recap of a Camp rejoined in its window, though it started before.
+        assertEquals(listOf(CAMP), log.recapsSince(T0 + 150_000)?.map { it.campId })
+
+        assertTrue(log.foldCamps(emptySet()))
+
+        assertEquals(
+            CampRecap(
+                CAMP, T0, T0 + 400_000, hosted = false, host = wren.id, togetherMs = 370_000, friends = mapOf(wren.id to 370_000L),
+                songs = listOf(RecapSong("h-lantern", lantern, T0, lantern.durationMs), RecapSong("h-bell", bell, T0 + 300_000, 100_000)),
+            ),
+            log.recapOf(CAMP),
+        )
+        assertEquals(emptyList<CampRecap>(), log.recapsSince(T0 + 1))
+    }
+
+    @Test
+    fun `a sweep leaves the Camp this phone is in alone, even with no visit row`() = runBlocking {
+        val log = log()
+        keep(log, rows.copy(visits = emptyList()))
+
+        assertTrue(log.foldCamps(setOf(CAMP)))
+
+        assertEquals(rows.reactions.size + rows.songs.size + rows.moments.size, raw(log))
+    }
+
+    @Test
+    fun `a Camp a crash left going is folded as the watch starts`() = runTest {
+        val log = log()
+        log.keepCamp(CampVisit("c-old", T0 - HOUR, hosted = true, endedAt = null, lastSeen = T0 - HOUR + 60_000))
+
+        val watched = watched(log)
+
+        assertEquals(CampRecap("c-old", T0 - HOUR, T0 - HOUR + 60_000, hosted = true), watched.log.recapOf("c-old"))
+        assertEquals(0, raw(log, "c-old"))
+    }
+
+    @Test
+    fun `a Camp left or ended is folded though the view keeps its id, and a closing line after it shows in its recap before the next sweep`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        after(60_000)
+        watched.views.value = listening(phase = CampPhase.ENDED)
+        runCurrent()
+        assertEquals(0, raw(watched.log))
+        watched.log.keepMoment(moment("closed", kit.id, at = T0 + 61_000, code = "encore"))
+
+        assertEquals("encore", watched.log.recapOf(CAMP)?.closing)
+        after(FOLD_AGAIN_MS)
+        assertEquals(0, raw(watched.log))
+        assertEquals("encore", watched.log.recapOf(CAMP)?.closing)
+    }
+
+    @Test
+    fun `a Camp still joining keeps its moments through a sweep, and through one queued before the look that finds it`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        after(60_000)
+        // Off to another Camp: the first is swept as this one joins, its first moment written already.
+        watched.log.keepMoment(moment("joined", auk.id, at = T0 + 60_000, campId = "c-next"))
+        watched.views.value = CampView(CampPhase.JOINING, "c-next")
+        runCurrent()
+        assertEquals(0, raw(watched.log))
+        assertEquals(1, raw(watched.log, "c-next"))
+        // The sweep 10 s on comes before the look at the Camp now listened to.
+        watched.log.keepMoment(moment("joined", wren.id, at = T0 + 65_000, campId = "c-next"))
+        advanceTimeBy(FOLD_AGAIN_MS)
+        watched.views.value = CampView(CampPhase.LISTENING, "c-next", hostId = kit.id, hostName = kit.name, state = state())
+        runCurrent()
+
+        assertEquals(2, watched.log.recapOf("c-next")?.joins)
+    }
+
+    @Test
+    fun `a song playing at a leave and still at the rejoin is logged again, so its recap has it once with both times`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        after(60_000)
+        watched.views.value = listening(phase = CampPhase.LEFT)
+        after(30_000)
+        watched.views.value = listening()
+        after(60_000)
+        watched.views.value = listening(phase = CampPhase.ENDED)
+        runCurrent()
+
+        assertEquals(listOf(RecapSong("h-lantern", lantern, T0, 120_000)), watched.log.recapOf(CAMP)?.songs)
     }
 
     // A look at the Camp

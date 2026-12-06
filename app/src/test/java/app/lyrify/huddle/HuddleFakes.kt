@@ -238,6 +238,14 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
         read(PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
     )
 
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = false
+
+    override suspend fun foldCamps(skip: Set<String>): Boolean = false
+
+    override suspend fun recapOf(campId: String): CampRecap? = null
+
+    override suspend fun recapsSince(from: Long): List<CampRecap>? = null
+
     override fun close() = db.close()
 
     private fun write(work: () -> Unit): Boolean {

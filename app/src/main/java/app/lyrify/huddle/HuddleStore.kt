@@ -898,6 +898,14 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
         read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
     )
 
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = false
+
+    override suspend fun foldCamps(skip: Set<String>): Boolean = false
+
+    override suspend fun recapOf(campId: String): CampRecap? = null
+
+    override suspend fun recapsSince(from: Long): List<CampRecap>? = null
+
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
     private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {
         try {

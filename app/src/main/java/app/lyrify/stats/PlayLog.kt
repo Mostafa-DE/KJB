@@ -544,6 +544,12 @@ object PlaysSchema {
     /** The songs Camps played from a time on (inclusive), the oldest first ([keptCampSongOf]). */
     const val CAMP_SONGS: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE at >= CAST(? AS INTEGER) ORDER BY at, camp_id"
 
+    /** A Camp's recap, written over the one it had. Its values: [campRecapArgs]. */
+    const val CAMP_RECAP: String = "INSERT OR REPLACE INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES (?, ?, ?, ?, ?)"
+
+    /** The recaps of the Camps started from a time on (inclusive), the oldest first ([campRecapOf]). */
+    const val CAMP_RECAPS: String = "SELECT recap FROM camp_recaps WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, camp_id"
+
     const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
 
     const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"

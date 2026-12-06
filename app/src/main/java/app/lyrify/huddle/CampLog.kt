@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 // The Camp log (KJB 4.4, ci1): what Insights' Camp card counts, kept in plays.db beside Huddle's history ([PlaysSchema]
 // version 10) and written by watching the Camp from outside (Camp.view and Camp.reactions, as the Camp screen reads
@@ -31,6 +32,8 @@ data class CampVisit(
     val lastSeen: Long,
     val togetherMs: Long = 0,
     val friends: Map<String, Long> = emptyMap(),
+    val host: String? = null,
+    val others: Int = 0,
 )
 
 /**
@@ -43,8 +46,80 @@ data class KeptReaction(val id: String, val campId: String, val at: Long, val em
 /** A [song] (its audio's [hash]) the Camp [campId] played with this phone in it, from [at]. */
 data class KeptCampSong(val campId: String, val at: Long, val hash: String, val song: CardSong)
 
-/** The Camp log from a time on: the Camps started, the reactions and the songs played, each the oldest first. */
-data class CampHistory(val visits: List<CampVisit> = emptyList(), val reactions: List<KeptReaction> = emptyList(), val songs: List<KeptCampSong> = emptyList())
+/**
+ * A moment of the Camp [campId] (KJB 4.5), at [at]: its [kind] ([CampRecap]'s words), who it was ([friend]: a friend id,
+ * [YOU] for this phone, none for a member who is no friend of yours), its [code] (a goodbye, a celebration, a closing
+ * line, or a dedication's other side, told as [friend] is), a dedication's [note] and the [hash] of its song.
+ */
+data class KeptMoment(val campId: String, val at: Long, val kind: String, val friend: String?, val code: String? = null, val note: String? = null, val hash: String? = null)
+
+/** The Camp log from a time on: the Camps started, the reactions, the songs played and the moments, each the oldest first, and the [recaps] of Camps folded. */
+data class CampHistory(
+    val visits: List<CampVisit> = emptyList(),
+    val reactions: List<KeptReaction> = emptyList(),
+    val songs: List<KeptCampSong> = emptyList(),
+    val moments: List<KeptMoment> = emptyList(),
+    val recaps: List<CampRecap> = emptyList(),
+)
+
+/** A song a Camp played with this phone in it: its audio's [hash], the [song] as the Camp told it, from [at], for [heardMs] (until the next song or the Camp's end, never more than its length). */
+@Serializable
+data class RecapSong(val hash: String, val song: CardSong, val at: Long, val heardMs: Long)
+
+/** A dedication [from] one to another ([to]), each a friend id or [YOU], of the song [hash], with its [note], and whether it was [thanked]. */
+@Serializable
+data class RecapDedication(val from: String, val to: String, val hash: String?, val note: String?, val thanked: Boolean = false)
+
+/** A friend's goodbye: their [friend] id and the [bye] they left with. */
+@Serializable
+data class RecapGoodbye(val friend: String, val bye: String)
+
+/**
+ * All a Camp leaves once it ends (KJB 4.5): its raw rows folded into one ([plus]), kept as JSON in `camp_recaps`. Each
+ * Insights Camp card input as [CampVisit] and the rows have it: when it [startedAt] and [endedAt] here (none while it goes
+ * on), whether this phone [hosted] it, its [host] (a friend id), the time together and each friend's, the [others] in it
+ * who are no friend; the reactions [sent] and [received] per emoji, and per song ([loved], by hash); the [songs] in their
+ * order; the [dedications] between you and friends (one with a stranger counted only, [otherDedications]); the
+ * [goodbyes], [joins], drink [breaks], [lost] connections and [celebrations]; who you passed the mic to ([newHost]); and the
+ * [closing] line.
+ */
+@Serializable
+data class CampRecap(
+    val campId: String,
+    val startedAt: Long,
+    val endedAt: Long?,
+    val hosted: Boolean,
+    val host: String? = null,
+    val togetherMs: Long = 0,
+    val friends: Map<String, Long> = emptyMap(),
+    val others: Int = 0,
+    val sent: Map<String, Int> = emptyMap(),
+    val received: Map<String, Int> = emptyMap(),
+    val loved: Map<String, Int> = emptyMap(),
+    val songs: List<RecapSong> = emptyList(),
+    val dedications: List<RecapDedication> = emptyList(),
+    val otherDedications: Int = 0,
+    val goodbyes: List<RecapGoodbye> = emptyList(),
+    val joins: Int = 0,
+    val breaks: Int = 0,
+    val lost: Int = 0,
+    val celebrations: Int = 0,
+    val newHost: String? = null,
+    val closing: String? = null,
+) {
+    /**
+     * This recap with [rows], the raw rows of the same Camp kept after it (a rejoin, a moment that came late). Their first
+     * song is this recap's last going on when it is the same song started before that one's start plus its length: one play,
+     * its times added up to its length.
+     */
+    operator fun plus(rows: CampHistory): CampRecap = this
+}
+
+/** Each Camp of [history] once, as one recap: its recap with its raw rows ([CampRecap.plus]), or its raw rows alone; moments of no Camp kept are left out. */
+internal fun campRecapsOf(history: CampHistory): List<CampRecap> = emptyList()
+
+/** [KeptMoment.friend] for this phone itself. */
+const val YOU: String = "you"
 
 /** The Camp log in plays.db ([SqlHuddleLog], Huddle's history's own helper). Never throws: a write that fails is false, a read that fails null. */
 interface CampLog {
@@ -62,6 +137,22 @@ interface CampLog {
 
     /** The Camps started from [from] (wall-clock millis, inclusive), and the reactions and songs from then. */
     suspend fun campsSince(from: Long): CampHistory?
+
+    /** Keeps [moment] (KJB 4.5) for its Camp's recap. */
+    suspend fun keepMoment(moment: KeptMoment): Boolean
+
+    /**
+     * Folds each Camp with raw rows and none going on, but those of [skip] (the Camp this phone is in), into its recap
+     * ([CampRecap.plus]) and deletes its raw rows, one Camp at a time; moments of a Camp with neither are deleted. False
+     * when a Camp could not be folded: its rows stay for the next sweep.
+     */
+    suspend fun foldCamps(skip: Set<String>): Boolean
+
+    /** The Camp [campId]'s recap with its raw rows not folded yet; none for a Camp with neither, null when it cannot be read. */
+    suspend fun recapOf(campId: String): CampRecap?
+
+    /** The recaps of the Camps started from [from], and of each Camp with raw rows started from then (a rejoin), the oldest first. */
+    suspend fun recapsSince(from: Long): List<CampRecap>?
 }
 
 /** [visit]'s values in [PlaysSchema.CAMP_VISIT]'s order. */
@@ -75,6 +166,12 @@ internal fun keptReactionArgs(reaction: KeptReaction): Array<Any?> =
 /** [song]'s values in [PlaysSchema.CAMP_SONG]'s order. */
 internal fun keptCampSongArgs(song: KeptCampSong): Array<Any?> =
     arrayOf(song.campId, song.at, song.hash, song.song.title, song.song.artist, song.song.album, song.song.durationMs)
+
+/** [recap]'s values in [PlaysSchema.CAMP_RECAP]'s order, the recap itself as JSON. */
+internal fun campRecapArgs(recap: CampRecap): Array<Any?> = emptyArray()
+
+/** A recap as a row of [PlaysSchema.CAMP_RECAPS] has it, read leniently: keys it does not know are passed over, one that cannot be read is dropped. */
+internal fun campRecapOf(row: PlayRow): CampRecap? = null
 
 /**
  * A Camp as a row of [PlaysSchema.CAMP_VISITS] has it, with the one friend of that row, read leniently: one without its id
@@ -196,6 +293,9 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
         }
     }
 }
+
+/** A sweep runs again this long after a Camp ends here, for a closing line that comes after the end. */
+internal const val FOLD_AGAIN_MS: Long = 10_000
 
 /** While in a Camp the log looks at it this often: a crash or a kill loses at most this much of it. */
 internal const val LOOK_MS: Long = 60_000
