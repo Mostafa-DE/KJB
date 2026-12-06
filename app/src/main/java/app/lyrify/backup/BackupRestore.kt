@@ -487,7 +487,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             val queued = stores.updateQueues { now -> mergeQueues(now, prepared.book).also { before = now } }
             val repeat = prepared.repeat?.takeIf { before?.currentId == null }
             val written = queued && (repeat == null || stores.replaceRepeat(repeat))
-            if (queued && !written) before?.let { book -> stores.updateQueues { book } }
+            // Taken back, its ids and uids stay given: a uid is never handed out twice (the Camp copy's guard reads it).
+            if (queued && !written) before?.let { book -> stores.updateQueues { now -> book.copy(nextId = maxOf(book.nextId, now.nextId), nextUid = maxOf(book.nextUid, now.nextUid)) } }
             counted(written, prepared.book.queues.size)
         }
         // The plays as the summary counted them before the log kept skips: the skips come back, uncounted.
