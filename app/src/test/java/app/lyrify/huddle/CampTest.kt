@@ -833,6 +833,112 @@ class CampTest {
     }
 
     @Test
+    fun `a seek in a streamed song playing waits for its start by the time a seek takes, never an arrive's, so it fades and holds with a phone on its own copy (sync441 r2)`() {
+        // Grok r2: a phone on a streamed copy took the arrive's lead for a seek in it, its wait went below 0, and it dipped
+        // at once and played the new place while the others held.
+        var now = 0L
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val wren = CampFollower { now * 1_000_000 }
+        val auk = CampFollower { now * 1_000_000 }
+        val pairs = listOf(wren to stream, auk to lanternCopy)
+        for ((follower, copy) in pairs) follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), mapOf("h-lantern" to copy)::get) { _, _ -> null }
+        now = 100
+        auk.ready()
+        // Wren's stream took 2 s to play.
+        now = 2_000
+        wren.ready()
+        assertTrue("an arrive's lead past the seek's wait", wren.leadMs(CampSeek.ARRIVING) > 690 - wren.leadMs(CampSeek.START))
+        val seek = state(positionMs = 90_000, serverMs = SERVER + 3_000, seq = 2, startMs = SERVER + 3_690)
+        for ((follower, copy) in pairs) {
+            val copies = mapOf("h-lantern" to copy, "h-bell" to bellCopy)
+            fun step(at: CampAt) = follower.step(seek, SERVER + now, 0, at, copies::get) { _, _ -> null }
+            val start = follower.leadMs(CampSeek.START)
+            val inSong = follower.leadMs(CampSeek.IN_SONG)
+            val fade = 690 - start - inSong
+            now = 3_000
+            assertEquals(copy.path, CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(at(copy.path, 63_000)))
+            now = 3_000 + fade
+            assertEquals(copy.path, CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = inSong, held = true), step(at(copy.path, 63_000 + fade)))
+            now = 3_690 - start
+            assertEquals(copy.path, CampStep(next = bellCopy), step(at(copy.path, 90_000, playing = false)))
+        }
+    }
+
+    @Test
+    fun `a Next onto a streamed song fades out over its arrive's time, puts it on held and plays it at the start, as one on its own copy does over a load's (sync441 r2)`() {
+        var now = 0L
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val bellStream = SongRef("kjbfile://" + "g".repeat(22))
+        val wren = CampFollower { now * 1_000_000 }
+        val auk = CampFollower { now * 1_000_000 }
+        val wrenCopies = mapOf("h-lantern" to stream, "h-bell" to bellStream)
+        val aukCopies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        val phones = listOf(Triple(wren, wrenCopies, CampSeek.ARRIVING), Triple(auk, aukCopies, CampSeek.PREPARE))
+        for ((follower, copies) in phones) follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        auk.ready()
+        now = 2_000
+        wren.ready()
+        val skip = state(positionMs = 0, serverMs = SERVER + 3_000, seq = 2, song = bell, next = emptyList(), startMs = SERVER + 4_500).copy(hash = "h-bell")
+        for ((follower, copies, kind) in phones) {
+            fun step(at: CampAt) = follower.step(skip, SERVER + now, 0, at, copies::get) { _, _ -> null }
+            val start = follower.leadMs(CampSeek.START)
+            val fade = 1_500 - start - follower.leadMs(kind)
+            val lanternOn = copies.getValue("h-lantern").path
+            val bellOn = copies.getValue("h-bell")
+            now = 3_000
+            assertEquals(lanternOn, CampStep(wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(at(lanternOn, 63_000)))
+            now = 3_000 + fade
+            assertEquals(lanternOn, CampStep(play = bellOn, seekTo = 0, playing = false, wakeMs = follower.leadMs(kind), held = true), step(at(lanternOn, 63_000 + fade)))
+            now = 4_500 - start
+            assertEquals(lanternOn, CampStep(), step(at(bellOn.path, 0, playing = false)))
+        }
+    }
+
+    @Test
+    fun `paused for everyone on a streamed song, a member waits at the Camp's place, and Resume holds it there and plays it at the start, as on its own copy (sync441 r2)`() {
+        for (copy in listOf(SongRef("kjbfile://" + "f".repeat(22)), lanternCopy)) {
+            var now = 0L
+            val follower = CampFollower { now * 1_000_000 }
+            val copies = mapOf("h-lantern" to copy, "h-bell" to bellCopy)
+            val paused = state(positionMs = 60_000, playing = false)
+            assertEquals(copy.path, CampStep(play = copy, seekTo = 60_000, playing = false), follower.step(paused, SERVER + 9_000, 0, at(null, 0), copies::get) { _, _ -> null })
+            assertEquals(copy.path, CampStep(playing = false), follower.step(paused, SERVER + 9_000, 0, at(copy.path, 60_000, playing = false), copies::get) { _, _ -> null })
+            now = 1_000
+            val resumed = state(positionMs = 60_000, serverMs = SERVER + 10_000, seq = 2, startMs = SERVER + 10_500)
+            val go = 500 - follower.leadMs(CampSeek.START)
+            assertEquals(copy.path, CampStep(playing = false, next = bellCopy, wakeMs = go, held = true), follower.step(resumed, SERVER + 10_000, 0, at(copy.path, 60_000, playing = false), copies::get) { _, _ -> null })
+            now = 1_000 + go
+            assertEquals(copy.path, CampStep(next = bellCopy), follower.step(resumed, SERVER + 10_000 + go, 0, at(copy.path, 60_000, playing = false), copies::get) { _, _ -> null })
+        }
+    }
+
+    @Test
+    fun `a seek ahead in a streamed song not here at the new place yet leaves what plays playing, unfaded, and once it can play there it fades out and comes in held for the start (sync441 r2)`() {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val stream = SongRef("kjbfile://" + "f".repeat(22))
+        val copies = mapOf("h-lantern" to stream, "h-bell" to bellCopy)
+        var readyThere = false
+        val asked = mutableListOf<Long>()
+        fun step(state: Message.CampState, serverMs: Long) = follower.step(state, SERVER + serverMs, 0, at(ferryCopy.path, 30_000 + serverMs), copies::get, { _, fromMs, _ -> asked += fromMs; readyThere }) { _, _ -> fillerSong }
+        assertEquals(CampStep(filling = true), step(state(positionMs = 60_000), 0))
+        // The host's seek to 2:30, a second and a half ahead: not here there either, the ferry plays on.
+        now = 1_000
+        val seek = state(positionMs = 150_000, serverMs = SERVER + 1_000, seq = 2, startMs = SERVER + 2_500)
+        assertEquals(CampStep(filling = true), step(seek, 1_000))
+        assertEquals(150_000L, asked.last())
+        // There now, before the start: the ferry fades out over the wait and the stream is put on held at 2:30.
+        readyThere = true
+        val start = follower.leadMs(CampSeek.START)
+        val arrive = follower.leadMs(CampSeek.ARRIVING)
+        val fade = 1_500 - start - arrive
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(seek, 1_000))
+        now = 1_000 + fade
+        assertEquals(CampStep(play = stream, seekTo = 150_000, playing = false, next = bellCopy, wakeMs = arrive, held = true), step(seek, 1_000 + fade))
+    }
+
+    @Test
     fun `a start ahead on a phone already silent, its music at its end or held by a call, fades nothing and is put on held at once (ss1)`() {
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         val ahead = state(positionMs = 0, startMs = SERVER + 1_000)
