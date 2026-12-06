@@ -782,7 +782,8 @@ class CampFollower(private val ticks: () -> Long) {
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
         val since = slipAt ?: now.also { slipAt = it }
-        if (!landed && now - since < STEP_MS) return CampStep(speed = catchUp, next = next, done = done)
+        // During a correction its speed holds till then: one read just past 400 ms never flips it (Opus r3).
+        if (!landed && now - since < STEP_MS) return CampStep(speed = if (correctUntil != null) correcting else catchUp, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
