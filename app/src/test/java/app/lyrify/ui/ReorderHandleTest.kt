@@ -692,8 +692,8 @@ class ReorderHandleTest {
         val activity = compose.activity
         val huddle = HuddleGraph.huddle(activity)
         val cards = listOf(
-            ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))),
-            ReadCard("c2", "f-kit", opened = false, songs = emptyList(), missing = listOf(CardSong("Cedar Moss", "Made-up Band", null, 600_000))),
+            ReadCard("c1", "f-wren", opened = false, songs = listOf(song("Music/Made up/Amber Moss.mp3"), song("Music/Made up/Birch Moss.mp3"))),
+            ReadCard("c2", "f-wren", opened = false, songs = emptyList(), missing = listOf(CardSong("Cedar Moss", "Made-up Band", null, 600_000))),
         )
         val note = activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1)
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
@@ -701,7 +701,7 @@ class ReorderHandleTest {
         try {
             for ((pick, said) in listOf(R.string.camp_add to activity.resources.getQuantityString(R.plurals.camp_added_songs, 2, 2) + ". " + note, R.string.camp_play_now to note)) {
                 val written = huddle.cardsWritten.value
-                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(pick))).fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithText(activity.getString(pick)).performClick()
                 compose.waitUntil(10_000) {
