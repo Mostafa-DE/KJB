@@ -33,8 +33,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -43,8 +45,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -79,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -772,6 +777,34 @@ class IndexStripLayoutTest {
             assertSaysTheTopRow("Made-up note", at) { cardMonth(it) }
         }
         compose.onNodeWithText("Made-up note 001", substring = true).assertExists()
+    }
+
+    @Test
+    fun sentToYouPicksTellTalkBackOnlySelectedAndADragOnTheChipHiddenWhilePickingStillScrolls() {
+        history(cards = (1..30).map { card(it, juniper.id) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        awaitRow("Made-up note 001")
+        val activity = compose.activity
+        val words = activity.getString(R.string.huddle_cards_from, activity.getString(R.string.camp_everyone))
+        // The header measures a chip of its own too, never placed.
+        val chip = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.center
+        fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
+        assertNull("not picking: a button, no selected", row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        val select = hasContentDescription(activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(select).performClick()
+        row(1).performClick()
+        compose.waitForIdle()
+        listOf(1 to true, 2 to false).forEach { (n, picked) ->
+            val config = row(n).fetchSemanticsNode().config
+            assertEquals("card $n", picked, config.getOrNull(SemanticsProperties.Selected))
+            assertNull("card $n says selected alone", config.getOrNull(SemanticsProperties.StateDescription))
+        }
+        compose.onNodeWithContentDescription(words).assertDoesNotExist()
+        val top = row(1).getBoundsInRoot().top
+        compose.onRoot().performTouchInput { swipe(chip, chip - Offset(0f, 600f)) }
+        compose.waitForIdle()
+        assertTrue("the list scrolled under the hidden chip", compose.onAllNodes(hasText("Made-up note 001", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty() || row(1).getBoundsInRoot().top < top)
     }
 
     @Test

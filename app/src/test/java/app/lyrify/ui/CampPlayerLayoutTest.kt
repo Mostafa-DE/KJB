@@ -675,7 +675,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aSentToYouPlayInACampSaysWhatWasLeftOutAndClearsNewOnlyOnceTheSheetLetsItPlay() {
-        // Council r2 on PR #2 (G1, G4): Cancel says nothing and keeps New; Play just for me says the note and clears New.
+        // Cancel says nothing and keeps New; Play just for me says the note and clears New.
         cardsPlayed(member.copy(keep = true)) { play, note ->
             val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
             play()
@@ -696,7 +696,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aSentToYouPlayLeftWaitingWhenThisPhoneIsOutOfTheCampPlaysAndSaysItsNoteOnce() {
-        // Council r3 on PR #2 (H1): the sheet's own play once this phone is out of the Camp, the way Play just for me's step
+        // The sheet's own play once this phone is out of the Camp, the way Play just for me's step
         // out may go, outlives the sheet it closes.
         cardsPlayed(member.copy(keep = true)) { play, note ->
             val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
@@ -710,7 +710,6 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aSentToYouPlayOutOfACampClearsNewAndSaysItsNoteAtOnce() {
-        // Council r3 on PR #2 (H4).
         cardsPlayed(CampView()) { play, note ->
             val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
             play()
@@ -1614,7 +1613,7 @@ class CampPlayerLayoutTest {
     }
 
     /**
-     * Sent to you's cards played with this phone in [view]'s Camp (PR #2): Kit's card of two songs here and one of a song
+     * Sent to you's cards played with this phone in [view]'s Camp: Kit's card of two songs here and one of a song
      * not here, which [check]'s note says. [check] plays them ([play]) over the Camp's sheets; the Camp ends after.
      */
     private fun cardsPlayed(view: CampView, check: (play: () -> Unit, note: String) -> Unit) {

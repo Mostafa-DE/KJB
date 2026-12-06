@@ -420,9 +420,13 @@ class CampScreenTest {
         assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))
         // A Timeline host's Play it now goes to the Camp (tl3), its false said as an add that could not be.
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
-        assertTrue(sheets.contains("if (camp.playNow(refs)) {\n                            nav.show(FullScreen.Player)"))
-        assertTrue(sheets.contains("} else {\n                            toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))"))
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(
+            sheets.contains(
+                "if (camp.playNow(refs)) { nav.show(FullScreen.Player) gone?.ahead?.invoke(taken) gone?.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) } } " +
+                    "else { toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department)) }",
+            ),
+        )
         assertEquals(listOf(CampPick.JUST_ME), campPicks(member(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(membersAdd = true)), null))
         assertEquals(listOf(CampPick.ADD, CampPick.JUST_ME), campPicks(member(state = state(control = CampControl.EVERYONE)), null))

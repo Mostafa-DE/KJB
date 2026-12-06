@@ -60,11 +60,16 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
+import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleLog
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.library.Library
@@ -509,6 +514,14 @@ class ReorderHandleTest {
     }
 
     @Test
+    fun aMembersCampQueueShowsTheSongPlayingByTheClockOnceTheOneTheHostSentEndedOnItsOwn() {
+        campQueue(host = false, positionMs = 600_500)
+        compose.onNodeWithText("Lantern Moss 1").assertDoesNotExist()
+        val playing = compose.onNodeWithText("Lantern Moss 2").getUnclippedBoundsInRoot()
+        assertTrue(playing.top < compose.onNodeWithText("Lantern Moss 3").getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
     fun theHostsCampQueueSaysItRanOutOnceItsLastSongEndedOnItsOwn() {
         campQueue(host = true, count = 1, positionMs = 600_500)
         compose.onNodeWithText(compose.activity.getString(R.string.camp_ran_out_text)).assertExists()
@@ -723,7 +736,7 @@ class ReorderHandleTest {
 
     @Test
     fun aSentToYouPlayTheHostAddsOrPlaysNowInItsCampSaysItsNoteAndClearsNewOnce() {
-        // Council r3 on PR #2 (H3, H4): the note follows Add's words as a sentence of its own, and after Play it now alone.
+        // The note follows Add's words as a sentence of its own, and after Play it now alone.
         val activity = compose.activity
         val huddle = HuddleGraph.huddle(activity)
         val cards = listOf(
@@ -756,27 +769,27 @@ class ReorderHandleTest {
 
     @Test
     fun playItNowClearsNewOnlyForTheSongsTheCampTakes() {
-        // Council r3 on PR #2 (H2): Play it now takes the first CAMP_ADD_MAX songs, so the cards past them keep New.
+        // Play it now takes the first CAMP_ADD_MAX songs, so the cards past them keep New: twelve of Wren's cards, a song each.
         val activity = compose.activity
-        val connection = PlayerGraph.connection(activity)
-        val refs = (1..12).map { SongRef("/storage/emulated/0/Music/Made up/Moss $it.mp3") }
+        val huddle = HuddleGraph.huddle(activity)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(huddle) as HuddleLog
+        val cards = (1..12).map { ReadCard("c-moss-$it", "f-wren", opened = false, songs = listOf(song("Music/Made up/Moss $it.mp3"))) }
+        runBlocking { assertTrue(history.keep(cards.mapIndexed { at, card -> Received(card.id, card.friend, 1_000L - at, Card(CardKind.SONG, listOf(CardSong("Moss ${at + 1}", "Made-up Band", null, 600_000)))) }, playsFrom = 0)) }
         campQueue(host = true) { CampAnswerSheets(rememberCampView()) }
         HuddleGraph.camp(activity).attach(CampPlayerFake)
         try {
-            val went = mutableListOf<List<SongRef>>()
-            compose.runOnIdle {
-                connection.play(refs, 0, pickedSource("Wren"))
-                connection.campPickAhead(null) { went += it }
-            }
+            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle"), shuffle = false) }
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_play_now))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(activity.getString(R.string.camp_play_now)).performClick()
+            val opened = { runBlocking { huddle.received("f-wren", 0, 20) }.orEmpty().filter { it.opened }.map { it.id } }
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
-                went.isNotEmpty()
+                opened().isNotEmpty()
             }
-            assertEquals(listOf(refs.take(Messages.CAMP_ADD_MAX)), went)
+            assertEquals(cards.take(Messages.CAMP_ADD_MAX).map { it.id }.toSet(), opened().toSet())
         } finally {
             HuddleGraph.camp(activity).attach(null)
+            runBlocking { history.forget("f-wren") }
         }
     }
 
@@ -811,7 +824,7 @@ class ReorderHandleTest {
             camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", line.at(serverNow, state).wire(null)))
             runBlocking { camp.putLine(line, emptyMap()) }
         } else {
-            camp(CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state))
+            camp(CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state.copy(positionMs = positionMs)))
         }
         compose.setContent { Shell(content) }
         compose.waitForIdle()
