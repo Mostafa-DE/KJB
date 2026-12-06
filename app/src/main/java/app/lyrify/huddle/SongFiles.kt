@@ -71,6 +71,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -2025,7 +2026,11 @@ class SongFiles(
         val aside = File(book.path + ".new")
         return try {
             book.parentFile?.mkdirs()
-            aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+            // On storage before the move: a power cut after it must not leave an empty file.
+            FileOutputStream(aside).use { out ->
+                out.write(JSON.encodeToString(FileBook.serializer(), next).encodeToByteArray())
+                out.fd.sync()
+            }
             Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             true
         } catch (e: IOException) {
