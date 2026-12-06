@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicInteger
@@ -171,11 +172,15 @@ class HuddlePush(
         huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { untilAddressed() }
     }
 
-    /** [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS]. */
+    /**
+     * [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS], or at once when the
+     * friends or the address change: a friend who goes must not keep a live address for the rest of a wait.
+     */
     private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
         while (!address(whileKept)) {
-            delay(wait)
+            val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
+            withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
     }

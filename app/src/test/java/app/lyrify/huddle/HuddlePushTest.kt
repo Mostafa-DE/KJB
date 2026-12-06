@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -311,6 +312,31 @@ class HuddlePushTest {
         assertEquals(address(2), wren.state.now.push)
         robbet.huddle.sync()
         assertEquals(address(2), robbet.state.now.friends.single().push)
+    }
+
+    @Test
+    fun `a friend who goes while the keeper waits to tell the address has it changed at once, not after the wait`() = runTest {
+        // c2 claude-r5: the keeper's wait (up to an hour) held its collect, so the friend gone kept a live address till then.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robbet = phone("Robbet")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robbet)
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        // The server is down: Firebase's new address cannot be told, so the keeper tries again, waiting longer each time.
+        server.online = false
+        wren.tokens.current = address(7)
+        wren.push.inFront()
+        advanceTimeBy(3 * 60 * 60_000L)
+        assertEquals(address(7), wren.state.now.push)
+        assertEquals(1, wren.tokens.deletes)
+
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        runCurrent()
+        assertEquals("the address Juniper knows is deleted at once", 2, wren.tokens.deletes)
+        assertNotEquals(address(7), wren.state.now.push)
     }
 
     @Test
