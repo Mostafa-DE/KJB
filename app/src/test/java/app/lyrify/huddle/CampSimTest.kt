@@ -1306,8 +1306,9 @@ class CampSimTest {
         val (sim, added) = ranOut()
         assertTrue("the host never stepped out", !sim["wren"].camp.view.value.let { it.away != null })
         assertTrue("the host hears its song", sim["wren"].span(added + 3_000, added + 15_000).all { it.hash == "h-tin" })
-        // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+        // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
         sim.run(2_000)
+        assertTrue("near in step before: ${offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000)} ms", offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000) <= NEAR_STEP_MS)
         assertTrue(offMs(sim["kit"], sim["wren"], added + 12_000, added + 17_000) <= IN_STEP_MS)
     }
 
@@ -1380,7 +1381,8 @@ class CampSimTest {
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
         assertWithHost(starts, first = true)
         for (name in listOf("kit", "auk")) {
-            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
+            assertTrue("$name near in step before: ${offMs(sim[name], wren, next + 5_000, next + 12_000)} ms", offMs(sim[name], wren, next + 5_000, next + 12_000) <= NEAR_STEP_MS)
             assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 12_000, next + 17_000)} ms", offMs(sim[name], wren, next + 12_000, next + 17_000) <= IN_STEP_MS)
         }
         sim.assertSecondStart()
@@ -2009,7 +2011,8 @@ class CampSimTest {
             val member = sim[name]
             assertTrue("$name plays the lantern from its start again", member.span(change, change + 3_000).any { it.hash == "h-lantern" && it.positionMs < 2_000 })
             assertEquals("$name heard no song the Camp was not playing (the bell's start early)", 0L, otherSongMs(member, sim["wren"], change - 5_000, change + 10_000))
-            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on (sync441).
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
+            assertTrue("$name near in step before: ${offMs(member, sim["wren"], change + 5_000, change + 12_000)} ms", offMs(member, sim["wren"], change + 5_000, change + 12_000) <= NEAR_STEP_MS)
             assertTrue("$name in step in the second play: ${offMs(member, sim["wren"], change + 12_000, change + 17_000)} ms", offMs(member, sim["wren"], change + 12_000, change + 17_000) <= IN_STEP_MS)
             assertTrue(!member.steppedOut(0))
         }
@@ -2066,6 +2069,9 @@ class CampSimTest {
 
         /** In step: the drift loop leaves under 50 ms, and the clock's own error ((up - down) / 2 on each phone, 15 ms here) on top. */
         const val IN_STEP_MS: Long = 80
+
+        /** How far off a start's landing may be while it is read at rest and closed by speed (sync441: 91 to 99 ms seen). */
+        const val NEAR_STEP_MS: Long = 120
 
         /** A place moved over this between two sounds is a jump heard. */
         const val JUMP_MS: Long = 30

@@ -304,6 +304,18 @@ class CampTest {
     }
 
     @Test
+    fun `a member 100 ms off either way runs 2 percent slower or faster for the whole 5 s that closes it, unbroken, then 1 (sync441)`() {
+        for ((offMs, speed) in listOf(100L to 0.98f, -100L to 1.02f)) {
+            val follow = noisyFollow(minutes = 1, jitterMs = 0, startOffMs = offMs)
+            val speeds = follow.map { it.first }
+            val from = speeds.indexOf(speed)
+            assertEquals("$offMs ms: $speeds", List(10) { speed } + 1f, speeds.subList(from, from + 11))
+            assertEquals("$offMs ms, that run alone: $speeds", 10, speeds.count { it != 1f })
+            assertTrue("$offMs ms, in step after it: ${follow[from + 10].second} ms", abs(follow[from + 10].second) <= 10)
+        }
+    }
+
+    @Test
     fun `a member 300 ms ahead under reads the slowing itself biases over 400 ms runs 4 percent slower for its whole correction, never sought and never faster (sync441)`() {
         val follow = noisyFollow(minutes = 1, jitterMs = 30, startOffMs = 300)
         val speeds = follow.map { it.first }
