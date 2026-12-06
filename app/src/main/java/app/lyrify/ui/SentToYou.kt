@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -182,7 +183,7 @@ internal class SentToYouState(
     picked: MutableState<List<String>?>,
     sheet: MutableState<Boolean>,
     seen: MutableState<Boolean>,
-    retry: MutableState<Int>,
+    retry: MutableIntState,
 ) {
     var filter by filter
     var picked by picked
@@ -226,7 +227,7 @@ internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher
     val picked = rememberSaveable(stateSaver = PickedCards) { mutableStateOf<List<String>?>(null) }
     val sheet = rememberSaveable { mutableStateOf(false) }
     val seen = rememberSaveable { mutableStateOf(false) }
-    val retry = rememberSaveable { mutableStateOf(0) }
+    val retry = rememberSaveable { mutableIntStateOf(0) }
     val state = remember { SentToYouState(filter, picked, sheet, seen, retry) }
     val eligible = names?.keys
     val read = rememberCardsRead(state.filter, true, eligible, matcher, state.retry)
@@ -290,7 +291,7 @@ internal fun SentToYouState.emptyWaits(cards: List<Received>?): Boolean =
  * counts as not read. A local read takes milliseconds, so a new card's own re-read is never taken for it.
  */
 @Composable
-internal fun SentToYouState.pagesRead(cards: List<Received>?) {
+internal fun SentToYouState.PagesRead(cards: List<Received>?) {
     val missing = cards?.let { it.isEmpty() && read.shown?.isNotEmpty() == true }
     LaunchedEffect(missing) {
         if (missing == false) {
@@ -557,9 +558,9 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
 }
 
 @Composable
-internal fun cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, pick: Int?, onOpen: () -> Unit): Modifier {
+internal fun Modifier.cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, pick: Int?, onOpen: () -> Unit): Modifier {
     val hold = stringResource(R.string.lib_select)
-    val tap = Modifier.combinedClickable(role = if (onPick == null) Role.Button else null, onLongClickLabel = if (onHold != null) hold else null, onLongClick = onHold, onClick = onPick ?: onOpen)
+    val tap = combinedClickable(role = if (onPick == null) Role.Button else null, onLongClickLabel = if (onHold != null) hold else null, onLongClick = onHold, onClick = onPick ?: onOpen)
     return if (onPick == null) tap else tap.semantics { selected = pick != null }
 }
 

@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.huddle.CampPhase
@@ -141,7 +142,7 @@ class SentToYouTest {
 
     @Test
     fun `picking starts only on a ready read with cards, never on one still read again or failed`() {
-        val state = SentToYouState(mutableStateOf(null), mutableStateOf(null), mutableStateOf(false), mutableStateOf(false), mutableStateOf(0))
+        val state = SentToYouState(mutableStateOf(null), mutableStateOf(null), mutableStateOf(false), mutableStateOf(false), mutableIntStateOf(0))
         val read = CardsRead(ReadKey(null, 0, null, setOf("wren"), 0), listOf(wrenNew))
         state.read = CardsReadState(read, ready = false, filter = null)
         assertTrue("its last read still counts and offers Select", state.canPick)

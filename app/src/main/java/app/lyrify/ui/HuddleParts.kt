@@ -595,7 +595,7 @@ internal fun Postcard(
             .clip(shape)
             .background(paper.paper)
             .border(1.dp, paper.line, shape)
-            .then(if (onHold == null && onPick == null) Modifier.clickable(role = Role.Button, onClick = onOpen) else cardPicking(onHold, onPick, pick, onOpen))
+            .then(if (onHold == null && onPick == null) Modifier.clickable(role = Role.Button, onClick = onOpen) else Modifier.cardPicking(onHold, onPick, pick, onOpen))
             .padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

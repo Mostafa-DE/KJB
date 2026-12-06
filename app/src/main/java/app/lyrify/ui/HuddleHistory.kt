@@ -234,7 +234,7 @@ private fun CardsPage(onBack: () -> Unit) {
     val filter = sent.filter
     val list = key(filter) { rememberLazyListState() }
     val cards = key(filter, sent.retry) { rememberPages(list, written, { it.id }) { from, limit -> filter?.let { huddle.received(it, from, limit) } ?: huddle.received(from, limit) } }
-    sent.pagesRead(cards)
+    sent.PagesRead(cards)
     PageFrame(
         topBar = { under, backdrop ->
             if (sent.selecting) {
