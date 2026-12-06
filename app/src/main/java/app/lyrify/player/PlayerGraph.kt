@@ -121,15 +121,18 @@ class PlayerCore(
 
     init {
         scope.launch {
-            val read = try {
-                storage.load()
+            var read: Pair<QueueBook, Repeat>? = null
+            var failure: Exception? = null
+            try {
+                // A read a busy disk fails is tried again, as a ledger write is; one this version cannot read is not.
+                writeWithRetries({ failure = it }) { read = storage.load() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
-                log("queues not read: ${e.javaClass.simpleName}")
-                null
+                failure = e
             }
+            // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
+            if (read == null) log("queues not read: ${failure?.javaClass?.simpleName}")
             stored = read != null
             read?.let { (book, repeat) ->
                 _book.value = book

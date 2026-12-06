@@ -731,6 +731,26 @@ class QueueStoreTest {
         assertEquals(0, saved)
     }
 
+    @Test
+    fun `queues whose read a busy disk fails once are read again, and the run keeps them`() = runTest {
+        var reads = 0
+        val files = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = if (reads++ == 0) throw IOException("busy") else book() to Repeat.ALL
+
+            override suspend fun saveBook(book: QueueBook): Boolean = true
+
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }
+        val logs = mutableListOf<String>()
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime }, log = { logs += it })
+        core.ready.first { it }
+
+        assertTrue(core.stored)
+        assertEquals(book(), core.book.value)
+        assertEquals(Repeat.ALL, core.repeat.value)
+        assertEquals(emptyList<String>(), logs)
+    }
+
     /** `queues.json` on disk whose first read fails, as a busy or failing disk does; the writes after it reach the file. */
     private class FailingRead(private val disk: DataStore<QueueBook>) : DataStore<QueueBook> by disk {
         var writes = 0
@@ -751,7 +771,8 @@ class QueueStoreTest {
         val before = file.readText()
         val places = File(folder.root, "playback.json")
         val core = PlayerCore(QueueFiles(disk, PlaceFile(places), StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { currentTime }, log = { logs += it })
-        runCurrent()
+        // Its read tried again first.
+        core.ready.first { it }
 
         core.switch { it.play(album, 0, albumSource, currentTime) }
         runCurrent()
