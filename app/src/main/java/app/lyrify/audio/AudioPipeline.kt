@@ -153,7 +153,8 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
 
         /**
          * A flush this near where the song reached goes on with it: the sink's place for it leaves out a song's trimmed
-         * encoder delay and padding, tens of ms.
+         * encoder delay and padding, tens of ms. A seek never does, however near: Media3's sink flushes it at 0, lets its
+         * AudioTrack go, and flushes again at the place sought before any frame (1.11.1).
          */
         const val CONTINUES_WITHIN_US: Long = 100_000
 

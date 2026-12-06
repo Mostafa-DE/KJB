@@ -191,6 +191,27 @@ class EqualizerTest {
     }
 
     @Test
+    fun `an 80 ms scrub and a seek to the start within its first 100 ms still start the bands and the limiter again, flushed as the sink flushes a seek (sync441)`() {
+        // Media3 1.11.1's sink flushes a seek at 0 and lets its AudioTrack go, then flushes again at the place sought on the
+        // first buffer, no frame between (DefaultAudioSink flush(), handleBuffer): that flush never goes on with the song.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val cut = 24 * 1_024 * 2
+        val early = 2 * 1_024 * 2
+        for ((move, played, soughtUs) in listOf(Triple("an 80 ms scrub", cut, cut / 2 * 1_000_000L / Signals.RATE + 80_000), Triple("a seek to the start", early, 0L))) {
+            val sought = song.buildUpon().setPositionOffsetUs(soughtUs).build()
+            val after = sine.copyOfRange(played, sine.size)
+            val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = sought)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            Signals.run(chain, sine.copyOfRange(0, played), stream = song)
+            Signals.run(chain, FloatArray(0), stream = song)
+            val moved = Signals.run(chain, after, stream = sought)
+            assertEquals("$move: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - moved[it]) }, 0f)
+        }
+    }
+
+    @Test
     fun `a long silence after a tone leaves every filter state at exactly zero, never a denormal`() {
         val processor = EqualizerProcessor { eq(BuiltInPreset.BASS_AND_TREBLE.bandsDb, bassBoostDb = 12f) }
         val tone = Signals.sine(31.0, 0.5f, seconds = 0.5)
