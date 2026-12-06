@@ -431,7 +431,7 @@ class CampTest {
     private val ferryCopy = SongRef("/storage/emulated/0/Music/Night Ferry.mp3")
 
     @Test
-    fun `a start ahead fades what plays out over the wait, then puts its song on held, silent, and plays it a start's lead before the start (ss1)`() {
+    fun `a start ahead fades what plays out within 300 ms, silent for the rest of the wait, then puts its song on held, silent, and plays it a start's lead before the start (ss1, sync441)`() {
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
@@ -442,10 +442,10 @@ class CampTest {
         val start = follower.leadMs(CampSeek.START)
         val prepare = follower.leadMs(CampSeek.PREPARE)
         val fade = 1_000 - start - prepare
-        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), step(at(ferryCopy.path, 30_000)))
-        // Woken in the fade (the player stirred): it fades on.
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(at(ferryCopy.path, 30_000)))
+        // Woken in the wait (the player stirred): silent on.
         now = 300
-        assertEquals(CampStep(next = bellCopy, wakeMs = fade - 300, fadeOutMs = fade - 300), step(at(ferryCopy.path, 30_300)))
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade - 300, fadeOutMs = minOf(fade - 300, CampFollower.TAP_FADE_MS)), step(at(ferryCopy.path, 30_300)))
         // Faded out: the lantern on, held at its start, a slow load's time before the start's.
         now = fade
         assertEquals(CampStep(play = lanternCopy, seekTo = 0, playing = false, next = bellCopy, wakeMs = prepare, held = true), step(at(ferryCopy.path, 30_000 + fade)))

@@ -223,12 +223,12 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's own move fades out what plays till its time to be ready, is made then, held, and plays a start's lead before its start (ss1)`() {
+    fun `the host's own move fades out what plays within 300 ms, silent till its time to be ready, is made then, held, and plays a start's lead before its start (ss1, sync441)`() {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
         fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, false, 100, 200, 120, lateMs)
-        assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
+        assertEquals(CampStep(fadeOutMs = CampFollower.TAP_FADE_MS, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
         // Woken past its start, not made yet: made held first, silent (Grok review), then let go at the live place below.
@@ -249,7 +249,7 @@ class CampPartTest {
         assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, false, 100, 200, 120, 0))
         // The host's own "My speaker is late", 50 ms (council round 4, Opus P2): everything that much earlier, so it is heard at
         // its start; let go late, that much further on.
-        assertEquals(CampStep(fadeOutMs = 1_650, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
+        assertEquals(CampStep(fadeOutMs = CampFollower.TAP_FADE_MS, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_650, lateMs = 50))
         assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
         assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))

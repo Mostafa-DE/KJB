@@ -201,7 +201,7 @@ data class HostMove(val number: Long, val uid: Long, val positionMs: Long, val m
 /**
  * What the host's own player does now about its own [move] waiting for its start (ss1), in a [CampStep]'s words: the move
  * starts at [startsAt] on the Camp's clock ([app.lyrify.huddle.Camp.startOf]), now [serverNow]. What plays fades out
- * ([CampStep.fadeOutMs]) till the move's time to be ready ([prepareLeadMs], [CampSeek.PREPARE]) before a start's lead
+ * within [CampFollower.TAP_FADE_MS] ([CampStep.fadeOutMs]), silent till the move's time to be ready ([prepareLeadMs], [CampSeek.PREPARE]) before a start's lead
  * ([startLeadMs], [CampSeek.START]) before the start; then, silent, the move is made ([CampStep.seekTo]), held for its start
  * ([CampStep.held]); a start's lead before the start it plays (the step plays, nothing else). Its song at its [ended]
  * first: made at once, held. Without the Camp's clock, or as the Camp no longer [goes] (paused for everyone, the host's
@@ -224,7 +224,7 @@ fun campHostStep(move: HostMove, startsAt: Long?, serverNow: Long?, goes: Boolea
     return when {
         move.made && loading && go > -CampFollower.PREPARE_LOOK_MS -> CampStep(playing = false, held = true, wakeMs = if (go > 0) go else DIP_LOOK_MS)
         go < -SPEED_FROM_MS && move.made -> CampStep(seekTo = move.positionMs + serverNow - startsAt + inSongLeadMs + startLeadMs + lateMs)
-        !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = ready, wakeMs = ready)
+        !move.made && ready > 0 && !ended -> CampStep(fadeOutMs = minOf(ready, CampFollower.TAP_FADE_MS), wakeMs = ready)
         !move.made -> CampStep(seekTo = move.positionMs, playing = false, held = true, wakeMs = go.coerceAtLeast(0))
         go > 0 -> CampStep(playing = false, held = true, wakeMs = go)
         else -> CampStep()

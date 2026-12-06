@@ -534,7 +534,7 @@ class CampFollower(private val ticks: () -> Long) {
         val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
         val arriving = copy.path.startsWith(ARRIVING)
         // A start ahead (ss1, the owner's option C): the host's move starts at the state's start on every phone, its place
-        // the place then. What plays fades out over the wait ([CampStep.fadeOutMs]); silent, the song is put on (or sought)
+        // the place then. What plays fades out within [TAP_FADE_MS] ([CampStep.fadeOutMs]); silent, the song is put on (or sought)
         // at the place and held there ([CampStep.held]) early enough for a slow one to be ready ([CampSeek.PREPARE]), and it
         // plays a start's lead before the start ([CampSeek.START]), "My speaker is late" sooner still, so its first notes
         // sound at the start, none cut. Too near for that: a song put on joins as the timeline is now (its place less the
@@ -567,7 +567,7 @@ class CampFollower(private val ticks: () -> Long) {
                 // silenced at once); not once this phone put it on held for the start itself.
                 prepareMs > 0 && (at.playing || at.buffering) && heldFor == null -> {
                     fadedFor = start
-                    return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = prepareMs)
+                    return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = minOf(prepareMs, TAP_FADE_MS))
                 }
                 // Its song on its way: the player's move wakes the next step, at the start's time at the latest.
                 !onIt && putting -> return CampStep(playing = false, next = next, done = done, wakeMs = goMs.takeIf { it > 0 }, held = true)
@@ -840,6 +840,9 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /** A start ahead fades what plays out over this at most, silent for the rest of its wait: a tap is heard at once (sync441). */
+        const val TAP_FADE_MS: Long = 300
 
         /**
          * Drift is read only this long after the Camp's speed is back at 1 ([restSince]): in a phone's capture Media3's
