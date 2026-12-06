@@ -742,10 +742,12 @@ class CampFollower(private val ticks: () -> Long) {
         val landed = landing && abs(d) > SPEED_FROM_MS
         landing = false
         val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, aim, leadMs(kind))
-        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
-        if (drift.seekTo != null && misses >= MISSES_MAX) {
+        val catchUp = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP
+        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead, on
+        // till within [CORRECT_FROM_MS], never left at 1 for a settle and reads (sync441 r2).
+        if (misses >= MISSES_MAX && (drift.seekTo != null || at.speed == catchUp && abs(d) >= CORRECT_FROM_MS)) {
             correctUntil = null
-            return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+            return CampStep(speed = catchUp, next = next, done = done)
         }
         // A correction runs its time out at its own speed, unread: its change biases the reads, so one over [SEEK_OVER_MS]
         // neither seeks nor turns it. A put-on's landing still dips.
@@ -776,7 +778,7 @@ class CampFollower(private val ticks: () -> Long) {
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
         val since = slipAt ?: now.also { slipAt = it }
-        if (!landed && now - since < STEP_MS) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        if (!landed && now - since < STEP_MS) return CampStep(speed = catchUp, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true

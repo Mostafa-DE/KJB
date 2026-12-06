@@ -1252,13 +1252,13 @@ class CampTest {
     }
 
     @Test
-    fun `catch-up seeks that miss back off 1, 2 and 4 s from when the song plays, and after 3 in a song the member follows by speed`() {
+    fun `catch-up seeks that miss back off 1, 2 and 4 s from when the song plays, and after 3 in a song the member follows by speed till within 60 ms`() {
         // Audit issue 1: on a song still arriving each seek lands late, and KJB 4.2 sought again each second, for ever. Each
         // seek waits for a step half a second on that still finds the player off (cs1 item 5).
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
         val copies = mapOf("h-lantern" to lanternCopy)
-        fun step(serverMs: Long, positionMs: Long) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs), copies::get) { _, _ -> null }
+        fun step(serverMs: Long, positionMs: Long, speed: Float = 1f) = follower.step(state(positionMs = 60_000), SERVER + serverMs, 0, at(lanternCopy.path, positionMs, speed = speed), copies::get) { _, _ -> null }
         assertNotNull(follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }.play)
         now = 100
         follower.ready()
@@ -1295,9 +1295,15 @@ class CampTest {
         assertEquals("it catches up by speed", 1.04f, speed.speed)
         now = 15_000
         assertNull(step(15_000, 73_000).seekTo)
-        // In step again for 20 s: seeks are back.
+        // Under 400 ms off it keeps catching up by speed till within 60 ms, never left behind at 1 for a settle and reads
+        // (Grok r2).
         now = 16_600
-        step(16_600, 76_600)
+        assertEquals("300 ms behind", 1.04f, step(16_600, 76_300, speed = 1.04f).speed)
+        now = 17_100
+        assertEquals("80 ms behind", 1.04f, step(17_100, 77_020, speed = 1.04f).speed)
+        now = 17_600
+        assertEquals("40 ms behind", 1f, step(17_600, 77_560, speed = 1.04f).speed)
+        // In step again for 20 s: seeks are back.
         now = 36_700
         step(36_700, 96_700)
         now = 37_000
