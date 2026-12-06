@@ -244,9 +244,10 @@ class CampTest {
      * A member following [minutes] of one long song, its player's place [startOffMs] off the aim, each read of it off by up
      * to [jitterMs] either way at random and by the speed's own bias as in a phone's capture (sync441): (1 - speed) x 3.45 s
      * while at a speed (+138 ms at 0.96), and after each change a part of it fading over 1.5 s (+249 ms at first from 1 to
-     * 0.96). The speeds it played, a step each, and its place off the aim after each. No step seeks.
+     * 0.96). [slipMs] behind every 2 minutes (an underrun). The speeds it played, a step each, and its place off the aim
+     * after each. No step seeks.
      */
-    private fun noisyFollow(minutes: Int, jitterMs: Long, startOffMs: Long = 0): List<Pair<Float, Long>> {
+    private fun noisyFollow(minutes: Int, jitterMs: Long, startOffMs: Long = 0, slipMs: Long = 0): List<Pair<Float, Long>> {
         val noise = Random(7)
         val copies = mapOf("h-lantern" to lanternCopy)
         val long = lantern.copy(durationMs = 3_600_000)
@@ -257,6 +258,7 @@ class CampTest {
         var was = 1f
         var changedAt = Long.MIN_VALUE / 2
         return List(minutes * 60_000 / CampFollower.STEP_MS.toInt()) {
+            if (t > 0 && t % 120_000 == 0L) heard -= slipMs
             val bias = (1 - speed) * 3_450 + (was - speed) * 2_775 * (1 - (t - changedAt) / 1_500.0).coerceAtLeast(0.0)
             val read = heard.toLong() + bias.toLong() + noise.nextLong(-jitterMs, jitterMs + 1)
             val step = follower.step(state(positionMs = 60_000, song = long, next = emptyList()), SERVER + t, 0, at(lanternCopy.path, read, speed = speed), copies::get) { _, _ -> null }
@@ -279,6 +281,18 @@ class CampTest {
         assertTrue("speed changes: ${changes.size}", changes.size <= 20)
         assertTrue("no direction flipped without a rest at 1: $changes", changes.all { (a, b) -> a == 1f || b == 1f })
         assertTrue("at 1: ${speeds.count { it == 1f }} of ${speeds.size}", speeds.count { it == 1f } >= speeds.size * 95 / 100)
+    }
+
+    @Test
+    fun `a 200 ms underrun every 2 minutes under reads off by up to 60 ms and by each speed change is closed by speed each time, in step before the next (sync441)`() {
+        val follow = noisyFollow(minutes = 10, jitterMs = 60, slipMs = 200)
+        val speeds = follow.map { it.first }
+        val changes = (listOf(1f) + speeds).zipWithNext().filter { (a, b) -> a != b }
+        val beforeEach = (1..5).map { follow[it * 240 - 1].second }
+        assertTrue("at most two corrections an underrun: $changes", changes.size <= 4 * 4)
+        assertTrue("no direction flipped without a rest at 1: $changes", changes.all { (a, b) -> a == 1f || b == 1f })
+        assertTrue("at 1: ${speeds.count { it == 1f }} of ${speeds.size}", speeds.count { it == 1f } >= speeds.size * 90 / 100)
+        assertTrue("off before each underrun and at the end: $beforeEach", beforeEach.all { abs(it) <= 40 })
     }
 
     @Test
@@ -330,6 +344,16 @@ class CampTest {
         val (_, step) = slowed()
         assertEquals(CampStep(), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f, suppressed = true)))
         assertEquals(CampStep(), step(5_000, at(lanternCopy.path, 65_160)))
+    }
+
+    @Test
+    fun `reads in the 2 s after a correction's speed is back at 1 are off by the change itself and are never decided on (sync441)`() {
+        val (_, step) = slowed()
+        for (t in 4_500L..8_000L step CampFollower.STEP_MS) step(t, at(lanternCopy.path, 60_000 + t + 200 - (t - 3_500) * 4 / 100, speed = 0.96f))
+        assertEquals("the correction over, in step", CampStep(), step(8_500, at(lanternCopy.path, 68_500, speed = 0.96f)))
+        // Its first reads at 1 read 200 ms ahead for 1.5 s, as a change can (a phone's capture: up to 249 ms).
+        for (t in 9_000L..10_500L step CampFollower.STEP_MS) assertEquals("a read off by the change at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t + 200)))
+        for (t in 11_000L..16_000L step CampFollower.STEP_MS) assertEquals("a read at rest at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t)))
     }
 
     @Test
