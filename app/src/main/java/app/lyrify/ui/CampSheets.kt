@@ -1025,9 +1025,12 @@ internal fun CampAnswerSheets(view: CampView) {
     pick?.let { waiting ->
         if (!campPlayer(view)) {
             LaunchedEffect(waiting) {
+                // In the sheets' scope: the pick let go ends this effect.
                 connection.picked(play = true)?.let { played ->
-                    played.ahead?.invoke()
-                    played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                    scope.launch {
+                        played.ahead?.invoke()
+                        played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                    }
                 }
             }
             return@let
