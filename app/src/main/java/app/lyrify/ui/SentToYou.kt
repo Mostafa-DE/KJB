@@ -276,6 +276,7 @@ internal fun SentToYouState.headed(rows: Int, pages: Pages<Received>, list: Lazy
 /** Numbers, never a card's id (text), so they can't clash with a card's key. */
 internal const val SENT_HEADER_KEY: Int = -1
 internal const val SENT_PAST_KEY: Int = -2
+internal const val SENT_NOT_READ_KEY: Int = -3
 
 internal fun SentToYouState.notRead(pages: Pages<Received>): Boolean = read.failed || pages.failed
 
@@ -332,7 +333,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
 }
 
 @Composable
-private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
+internal fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier.fillMaxWidth()) {
         Fact(R.drawable.ic_error, stringResource(R.string.huddle_cards_not_read), Modifier.weight(1f))
         LyrifyButton(stringResource(R.string.retry_failed), onRetry, kind = ButtonKind.GHOST, compact = true)

@@ -808,6 +808,43 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
+        // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
+        // far above.
+        history(cards = (1..70).map { card(it, juniper.id) })
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val field = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }
+        val log = field.get(huddle) as HuddleLog
+        field.set(huddle, object : HuddleLog by log {
+            override suspend fun received(from: Int, limit: Int): List<Received>? = if (from > 0) null else log.received(from, limit)
+        })
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+            awaitRow("Made-up note 001")
+            val notRead = compose.activity.getString(R.string.huddle_cards_not_read)
+            compose.waitUntil(5_000) {
+                jump(1f)
+                compose.onRoot().performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                compose.onAllNodesWithText(notRead, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            val last = compose.onNodeWithText("Made-up note 060", substring = true).getBoundsInRoot()
+            assertTrue(compose.onNodeWithText(notRead, substring = true).getBoundsInRoot().top >= last.bottom)
+            field.set(huddle, log)
+            // A tap once the thumb has faded, as it takes the touches at the screen's edge while it shows.
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onNodeWithText(compose.activity.getString(R.string.retry_failed)).performClick()
+            compose.waitUntil(5_000) {
+                compose.onRoot().performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                compose.onAllNodesWithText("Made-up note 070", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            field.set(huddle, log)
+        }
+    }
+
+    @Test
     fun sentToYouHasTheDateThumbOverTheCardsItShowsAndItsWordsFollowTheTopCard() {
         // Two friends' cards, one a month back each, and six of someone who is no friend any more, which the page leaves out.
         val cards = (1..60).map { card(it, if (it % 2 == 0) juniper.id else rook.id) }

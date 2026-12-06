@@ -289,6 +289,10 @@ private fun CardsPage(onBack: () -> Unit) {
                         )
                     }
                 }
+                // A later page that failed is said where the list stops too: the header's may be far above.
+                if (pages.failed && shown.isNotEmpty()) {
+                    item(key = SENT_NOT_READ_KEY, contentType = "not read") { CardsNotRead(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) { sent.retry++ } }
+                }
             }
         }
     }
