@@ -262,6 +262,20 @@ class TimelineTest {
     }
 
     @Test
+    fun `a seek in the song playing and a Previous back to its start are stamped on the seek lead, a move to another song on the load lead (sync441)`() {
+        fun Timeline.seekLed(action: CampAction, serverNow: Long, positionMs: Long? = null) =
+            apply(Command.Tap(by(), null, action, seq, rebased(serverNow).named?.start, positionMs ?: rebased(serverNow).namedMs(serverNow)), serverNow, LEAD, seekLead = 100)
+        assertEquals(Place(1, 1, 8_000, 5_250), camp().seekLed(CampAction.SEEK, 5_000, 8_000).pending)
+        assertEquals(Place(1, 2, 0, 5_250), camp().seekLed(CampAction.PREVIOUS, 5_000).pending)
+        assertEquals(Place(1, 3, 0, 20_450), camp().seekLed(CampAction.PREVIOUS, 20_000).pending)
+        assertEquals(Place(2, 3, 0, 22_251), camp().seekLed(CampAction.PREVIOUS, 22_001).pending)
+        assertEquals(Place(2, 2, 0, 5_450), camp().seekLed(CampAction.NEXT, 5_000).pending)
+        // A seek of a start waiting: in its song, the seek lead; a start of another song waiting, its load lead.
+        assertEquals(Place(1, 1, 9_000, 5_350), camp().seekLed(CampAction.SEEK, 5_000, 8_000).seekLed(CampAction.SEEK, 5_100, 9_000).pending)
+        assertEquals(Place(2, 2, 8_000, 5_550), camp().tap(CampAction.NEXT, 5_000).seekLed(CampAction.SEEK, 5_100, 8_000).pending)
+    }
+
+    @Test
     fun `run out on a song removed, Previous plays the last song still in the Camp again and Next is LAST, never GONE (17_3 nit 12, 18_21 item 4, council r5 Opus F4)`() {
         // Ember playing is removed: the Camp runs out pinned on the removed Ember's end.
         val out = camp().rebased(81_000).remove(5, 81_000).sent()

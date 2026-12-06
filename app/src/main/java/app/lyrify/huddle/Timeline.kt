@@ -173,18 +173,18 @@ data class Timeline(
 
     /**
      * This timeline with [command] folded at the server's time [serverNow] (section 3), a start stamped [lead] past
-     * COALESCE_MS: moved on to [serverNow] first ([rebased]), then changed, then [settled]. A tap is folded once (a resend is
+     * COALESCE_MS, [seekLead] for a seek in the song playing (a tap's seek, or a Previous back to its start, sync441): moved on to [serverNow] first ([rebased]), then changed, then [settled]. A tap is folded once (a resend is
      * answered as before, 18.2), its phone's taps in order, so one at or below the phone's last logged counter is a resend
      * even once the log dropped its record, or a tap that came after a later one and was never folded: either changes nothing
      * and leaves no record (18.21 item 3); any other is logged with its outcome. [rev] rises when the place, the order, a hash, a length or the
      * mode changed. Once ENDED nothing changes.
      */
-    fun apply(command: Command, serverNow: Long, lead: Long): Timeline {
+    fun apply(command: Command, serverNow: Long, lead: Long, seekLead: Long = lead): Timeline {
         if (mode == Mode.ENDED || command is Command.Tapping && taps.any { it.by.phone == command.by.phone && it.by.t >= command.by.t }) return this
         val now = rebased(serverNow)
         val stamp = serverNow + Camp.COALESCE_MS + lead
         val changed = when (command) {
-            is Command.Tapping -> now.tapped(command, serverNow, stamp)
+            is Command.Tapping -> now.tapped(command, serverNow, stamp, serverNow + Camp.COALESCE_MS + seekLead)
             is Command.Add -> now.added(command.songs, command.next).let { (added, first) ->
                 // Run out with nothing held, the room plays on from the first added (section 3): a read one is walked to from the song
                 // that ended, a walk from run out (18.23 item 4); an unread one, or any with no song before, is a start, held as any cold start (18.19 item 4).
@@ -318,7 +318,7 @@ data class Timeline(
     private val Entry.outcome: Outcome get() = if (hash == null) Outcome.HELD else Outcome.APPLIED
 
     /** Tap [command] folded (17.3, 18.2-18.5, 18.9): its base, then the checks in their order; its outcome logged with it. */
-    private fun tapped(command: Command.Tapping, serverNow: Long, stamp: Long): Timeline {
+    private fun tapped(command: Command.Tapping, serverNow: Long, stamp: Long, seekStamp: Long): Timeline {
         val named = named
         val namedAt = namedMs(serverNow)
         fun Timeline.logged(outcome: Outcome, base: Start? = named?.start, baseMs: Long = namedAt, target: Start? = null, targetMs: Long = 0, move: Boolean = false, toward: Long? = null) =
@@ -365,7 +365,7 @@ data class Timeline(
             is Command.Skip -> {
                 winner(command.by.phone, command.asked, seq)?.let { return logged(Outcome.DUPLICATE, command.asked, 0, it.target, it.targetMs) }
                 if (command.asked != (pending ?: current)?.start) return logged(Outcome.STALE, command.asked, 0, toward = live(command.asked.entryId)?.let { solo(it, CampAction.NEXT, 0) }?.id)
-                tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp)
+                tapped(Command.Tap(command.by, null, CampAction.NEXT, seq, command.asked, 0), serverNow, stamp, seekStamp)
             }
             is Command.Tap -> {
                 // A tap made before its phone's tap [Command.Tapping.a] was answered goes on from that tap's record (18.2): where it,
@@ -411,7 +411,7 @@ data class Timeline(
                     // a song added and held there is named to seek; the ended one never replays (18.15).
                     if (base != named?.start || base.entryId != command.c?.entryId || mode == Mode.RAN_OUT && held == null) return no(Outcome.NOT_NAMED)
                     val x = entry.bar(command.positionMs)
-                    return seeked(x, serverNow, stamp).logged(Outcome.APPLIED, base, baseMs, base, x)
+                    return seeked(x, serverNow, stamp, seekStamp).logged(Outcome.APPLIED, base, baseMs, base, x)
                 }
                 // P1, before any staleness (18.16).
                 winner(command.by.phone, base, command.o)?.let { return logged(Outcome.DUPLICATE, base, baseMs, it.target, it.targetMs) }
@@ -422,7 +422,7 @@ data class Timeline(
                 val to = solo ?: return no(Outcome.LAST)
                 // Where the room already is, walked there from this tap's base (P4): a tap chained on this one goes on from there (18.16).
                 reached(command.by.phone, base, to.id)?.let { return logged(Outcome.ALREADY_THERE, base, baseMs, it, 0, toward = to.id) }
-                movedTo(to, 0, serverNow, stamp).logged(to.outcome, base, baseMs, Start(to.id, starts + 1), move = true)
+                movedTo(to, 0, serverNow, if (named == current && to.id == current?.entryId) seekStamp else stamp).logged(to.outcome, base, baseMs, Start(to.id, starts + 1), move = true)
             }
         }
     }
@@ -447,14 +447,17 @@ data class Timeline(
         }
     }
 
-    /** The named place at [positionMs], its start kept (18.1): a held one still held, a running or waiting one stamped. */
-    private fun seeked(positionMs: Long, serverNow: Long, stamp: Long): Timeline {
+    /**
+     * The named place at [positionMs], its start kept (18.1): a held one still held, a running or waiting one stamped, at
+     * [seekStamp] in the song playing.
+     */
+    private fun seeked(positionMs: Long, serverNow: Long, stamp: Long, seekStamp: Long): Timeline {
         val held = held
         val pending = pending
         return when {
             held != null -> copy(held = held.copy(positionMs = positionMs))
-            pending != null -> copy(pending = pending.copy(positionMs = positionMs, atMs = stamp))
-            else -> copy(pending = current?.copy(positionMs = positionMs, atMs = stamp))
+            pending != null -> copy(pending = pending.copy(positionMs = positionMs, atMs = if (pending.entryId == current?.entryId) seekStamp else stamp))
+            else -> copy(pending = current?.copy(positionMs = positionMs, atMs = seekStamp))
         }
     }
 
