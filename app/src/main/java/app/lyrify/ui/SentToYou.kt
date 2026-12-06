@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,7 +80,6 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -181,12 +181,15 @@ internal fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, hudd
     return QueueSource(SourceKind.HUDDLE, pickedSource("").key, sender?.let(names::get) ?: huddle)
 }
 
+/** Made at each composition with that composition's [read] and [everyone] (the reads of every card, a sender's sheet's too). */
 internal class SentToYouState(
     filter: MutableState<String?>,
     picked: MutableState<List<String>?>,
     sheet: MutableState<Boolean>,
     seen: MutableState<Boolean>,
     retry: MutableIntState,
+    val read: CardsReadState,
+    val everyone: CardsReadState,
 ) {
     var filter by filter
     var picked by picked
@@ -195,16 +198,8 @@ internal class SentToYouState(
 
     var retry by retry
 
-    var pagesMissed by mutableStateOf(false)
-
-    var read by mutableStateOf(CardsReadState(null, false, null))
-        internal set
-
-    var everyone by mutableStateOf(CardsReadState(null, false, null))
-        internal set
-
-    /** Picks restored after a turn of the phone wait for a read with cards, so All and the bar have cards to act on. */
-    val selecting: Boolean get() = picked != null && read.shown?.isNotEmpty() == true
+    /** Picks restored after a turn of the phone keep the bar while the cards are read again; All and Play wait for that read. */
+    val selecting: Boolean get() = picked != null
 
     fun toggle(id: String) {
         val now = picked ?: return
@@ -221,7 +216,9 @@ internal class SentToYouState(
         if (pickReady && picked == null) picked = listOfNotNull(id)
     }
 
-    fun pickOf(id: String): Int? = picked?.indexOf(id)?.takeIf { it >= 0 }?.plus(1)
+    private val places by derivedStateOf { this.picked?.withIndex()?.associate { (at, id) -> id to at + 1 } }
+
+    fun pickOf(id: String): Int? = places?.get(id)
 }
 
 @Composable
@@ -231,12 +228,10 @@ internal fun rememberSentToYou(names: Map<String, String>?, matcher: CardMatcher
     val sheet = rememberSaveable { mutableStateOf(false) }
     val seen = rememberSaveable { mutableStateOf(false) }
     val retry = rememberSaveable { mutableIntStateOf(0) }
-    val state = remember { SentToYouState(filter, picked, sheet, seen, retry) }
     val eligible = names?.keys
-    val read = rememberCardsRead(state.filter, true, eligible, matcher, state.retry)
-    val everyone = rememberCardsRead(null, state.sheet && state.filter != null, eligible, matcher, state.retry)
-    state.read = read
-    state.everyone = if (state.filter == null) read else everyone
+    val read = rememberCardsRead(filter.value, true, eligible, matcher, retry.intValue)
+    val everyone = rememberCardsRead(null, sheet.value && filter.value != null, eligible, matcher, retry.intValue)
+    val state = SentToYouState(filter, picked, sheet, seen, retry, read, if (filter.value == null) read else everyone)
     LaunchedEffect(names, state.filter) {
         if (names != null && state.filter?.let { it !in names } == true) {
             // Gone with their history: back to everyone, and picking (of their cards) ends.
@@ -275,38 +270,18 @@ private val PickedCards: Saver<List<String>?, Any> = run {
  * The header stays while the cards can't be read or the two reads disagree, so its chip and Retry stay; else it is
  * added only at the list's top, so a list coming back scrolled after a turn of the phone keeps its place.
  */
-internal fun SentToYouState.headed(rows: Int, cards: List<Received>?, list: LazyListState): Boolean =
-    rows > 0 || emptyWaits(cards) || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && (filter != null || (seen && !(filter == null && cards?.isEmpty() == true))))
+internal fun SentToYouState.headed(rows: Int, pages: Pages<Received>, list: LazyListState): Boolean =
+    rows > 0 || emptyWaits(pages) || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && (filter != null || (seen && !(filter == null && pages.rows?.isEmpty() == true))))
 
 /** Numbers, never a card's id (text), so they can't clash with a card's key. */
 internal const val SENT_HEADER_KEY: Int = -1
 internal const val SENT_PAST_KEY: Int = -2
 
-internal fun SentToYouState.notRead(cards: List<Received>?): Boolean =
-    read.failed || (pagesMissed && cards?.isNotEmpty() != true)
+internal fun SentToYouState.notRead(pages: Pages<Received>): Boolean = read.failed || pages.failed
 
 /** The page never says there are no cards while the two reads disagree. */
-internal fun SentToYouState.emptyWaits(cards: List<Received>?): Boolean =
-    notRead(cards) || (cards?.isEmpty() == true && read.shown?.isNotEmpty() == true)
-
-/**
- * A page read that fails reads as empty, so the list staying empty for [PAGE_MISSED_MS] while the whole read has cards
- * counts as not read. A local read takes milliseconds, so a new card's own re-read is never taken for it.
- */
-@Composable
-internal fun SentToYouState.PagesRead(cards: List<Received>?) {
-    val missing = cards?.let { it.isEmpty() && read.shown?.isNotEmpty() == true }
-    LaunchedEffect(missing) {
-        if (missing == false) {
-            pagesMissed = false
-        } else if (missing == true && !pagesMissed) {
-            delay(PAGE_MISSED_MS)
-            pagesMissed = true
-        }
-    }
-}
-
-private const val PAGE_MISSED_MS = 1_000L
+internal fun SentToYouState.emptyWaits(pages: Pages<Received>): Boolean =
+    notRead(pages) || (pages.rows?.isEmpty() == true && read.shown?.isNotEmpty() == true)
 
 /** The chip sits beside the buttons when it fits, else on its own row above (a large font or a narrow phone). */
 @Composable
@@ -400,8 +375,6 @@ private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: 
 
 internal data class SenderRow(val id: String, val name: String, val cards: Int, val fresh: Int)
 
-private const val SENDERS_SHOWN = 50
-
 private const val SENDERS_FIND = 8
 
 /** Friends here in the friends row's order, then past friends, the one who left last first. */
@@ -414,13 +387,10 @@ internal fun senderRows(cards: List<ReadCard>, order: List<Pair<String, String>>
 @Composable
 internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List<SenderRow>, past: List<SenderRow>, failed: Boolean, onRetry: () -> Unit, onPick: (String?) -> Unit, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    var limit by rememberSaveable(query) { mutableIntStateOf(SENDERS_SHOWN) }
     val find = TrackNames.normalize(query)
     fun matching(rows: List<SenderRow>) = if (find.isEmpty()) rows else rows.filter { TrackNames.normalize(it.name).contains(find) }
     val here = matching(friends)
     val gone = matching(past)
-    val shownHere = here.take(limit)
-    val shownGone = gone.take((limit - shownHere.size).coerceAtLeast(0))
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
         Text(stringResource(R.string.huddle_cards_from_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         if (failed) CardsNotRead(onRetry = onRetry)
@@ -431,17 +401,14 @@ internal fun SenderSheet(filter: String?, total: Int?, fresh: Int, friends: List
             val senders = pluralStringResource(R.plurals.huddle_friends, friends.size + past.size, friends.size + past.size)
             val line = total?.let { stringResource(R.string.huddle_everyone_line, pluralStringResource(R.plurals.huddle_cards_count, it, it), senders) }
             SenderLine(null, stringResource(R.string.camp_everyone), line, fresh, filter == null) { onPick(null) }
-            shownHere.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
-            if (shownGone.isNotEmpty()) {
+            here.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
+            if (gone.isNotEmpty()) {
                 Text(stringResource(R.string.huddle_past_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp).semantics { heading() })
-                shownGone.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
+                gone.forEach { row -> SenderLine(row.id, row.name, pluralStringResource(R.plurals.huddle_cards_count, row.cards, row.cards), row.fresh, filter == row.id) { onPick(row.id) } }
             }
         }
         if (here.isEmpty() && gone.isEmpty() && find.isNotEmpty()) {
             Text(stringResource(R.string.songs_no_match), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-        }
-        if (here.size + gone.size > limit) {
-            LyrifyButton(stringResource(R.string.huddle_show_more), { limit += SENDERS_SHOWN }, Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
         }
     }
 }
@@ -552,8 +519,8 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
     val ready = state.read.shown
     val pickedIds = remember(picked) { picked.toHashSet() }
     val all = ready != null && ready.isNotEmpty() && ready.all { it.id in pickedIds }
-    val matched = state.read.matched
-    val songs = remember(picked, matched) { matched?.associateBy { it.id }?.let { by -> songsOf(picked.mapNotNull(by::get)).size } ?: 0 }
+    // On the last read while one is read again too, so the Camp's cap line doesn't blink.
+    val songs = remember(picked, ready) { ready?.associateBy { it.id }?.let { by -> songsOf(picked.mapNotNull(by::get)).size } ?: 0 }
     val cap = campSelectedCap(songs, campAdds(rememberCampView(), rememberHuddleState()?.self))
     SelectionTopBar(picked.size, all, under, backdrop, cap, onLeave = { state.picked = null }) {
         if (ready != null) state.picked = if (all) emptyList() else picked + ready.map { it.id }.filterNot { it in pickedIds }

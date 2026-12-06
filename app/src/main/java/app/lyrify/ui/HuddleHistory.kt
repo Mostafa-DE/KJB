@@ -101,7 +101,7 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
     val matcher = rememberCardMatcher()
     val list = rememberLazyListState()
     val written by huddle.cardsWritten.collectAsStateWithLifecycle()
-    val cards = rememberPages(list, written, { it.id }) { from, limit -> huddle.thread(friendId, from, limit) }
+    val cards = rememberPages(list, written, { it.id }) { from, limit -> huddle.thread(friendId, from, limit) }.rows
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var playNow by rememberSaveable { mutableStateOf(false) }
@@ -233,8 +233,8 @@ private fun CardsPage(onBack: () -> Unit) {
     val sent = rememberSentToYou(names.takeIf { state != null }, matcher)
     val filter = sent.filter
     val list = key(filter) { rememberLazyListState() }
-    val cards = key(filter, sent.retry) { rememberPages(list, written, { it.id }) { from, limit -> filter?.let { huddle.received(it, from, limit) } ?: huddle.received(from, limit) } }
-    sent.PagesRead(cards)
+    val pages = key(filter) { rememberPages(list, written, { it.id }, sent.retry) { from, limit -> if (filter != null) huddle.received(filter, from, limit) else huddle.received(from, limit) } }
+    val cards = pages.rows
     PageFrame(
         topBar = { under, backdrop ->
             if (sent.selecting) {
@@ -256,13 +256,13 @@ private fun CardsPage(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                if (sent.headed(shown.size, cards, list)) {
-                    item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(cards)) }
+                if (sent.headed(shown.size, pages, list)) {
+                    item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(pages)) }
                 }
-                if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, cards, list)) {
+                if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, pages, list)) {
                     item(key = SENT_PAST_KEY, contentType = "past") { Fact(R.drawable.ic_person_off, stringResource(R.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                 }
-                if (filter == null && !sent.emptyWaits(cards) && cards?.isEmpty() == true) {
+                if (filter == null && !sent.emptyWaits(pages) && cards?.isEmpty() == true) {
                     item(key = "empty", contentType = "empty") {
                         EmptyState(EmptyArt.Icon(R.drawable.ic_send), stringResource(R.string.huddle_cards_empty), text = stringResource(R.string.huddle_cards_empty_text))
                     }
@@ -315,7 +315,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val list = rememberLazyListState()
     val today = rememberToday()
     val written by huddle.playsWritten.collectAsStateWithLifecycle()
-    val plays = rememberPages(list, written, { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { from, limit -> huddle.friendPlays(friendId, from, limit) }
+    val plays = rememberPages(list, written, { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { from, limit -> huddle.friendPlays(friendId, from, limit) }.rows
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
@@ -474,30 +474,40 @@ private fun PastPage(onBack: () -> Unit) {
     }
 }
 
+/** The rows read so far (null until the first page is read), and whether a read failed: [rows] stay as they were. */
+internal class Pages<T>(val rows: List<T>?, val failed: Boolean = false)
+
 /**
  * [read]'s rows in pages of [PAGE] as [list] scrolls (the next once it comes within half a page of the rows read), read
- * again from the top as [written] changes, as many as were read before, so a card or a play coming in never shortens the
- * list under the user, and as many again after a turn of the phone; null until the first page is read. A row read twice
- * (one kept at the top between two pages moves the next page down by one) shows once: the lists' keys must not repeat.
+ * again from the top as [written] or [retry] changes, as many as were read before, so a card or a play coming in never
+ * shortens the list under the user, and as many again after a turn of the phone. A row read twice (one kept at the top
+ * between two pages moves the next page down by one) shows once: the lists' keys must not repeat. A null read is a failed
+ * one: the pages stop there until [written] or [retry] changes.
  */
 @Composable
-private fun <T> rememberPages(list: LazyListState, written: Int, key: (T) -> Any, read: suspend (from: Int, limit: Int) -> List<T>): List<T>? {
+private fun <T> rememberPages(list: LazyListState, written: Int, key: (T) -> Any, retry: Int = 0, read: suspend (from: Int, limit: Int) -> List<T>?): Pages<T> {
     // How many rows were read, kept across a turn of the phone: read again at once, the list comes back where it was.
     var reached by rememberSaveable { mutableIntStateOf(0) }
-    return produceState<List<T>?>(null, written) {
-        val asked = maxOf(PAGE, value?.size ?: reached)
-        var rows = read(0, asked)
-        value = rows
+    return produceState(Pages<T>(null), written, retry) {
+        val asked = maxOf(PAGE, value.rows?.size ?: reached)
+        var rows = read(0, asked) ?: run {
+            value = Pages(value.rows, failed = true)
+            return@produceState
+        }
+        value = Pages(rows)
         reached = rows.size
         // A read short of what it asked for reached the end.
         var more = rows.size == asked
         while (more) {
             val shown = rows.size
             snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.first { it >= shown - PAGE / 2 }
-            val page = read(shown, PAGE)
+            val page = read(shown, PAGE) ?: run {
+                value = Pages(rows, failed = true)
+                return@produceState
+            }
             // One row per key the list keys it by (c5): a row read again, changed meanwhile, is not a second.
             rows = withContext(Dispatchers.Default) { (rows + page).distinctBy(key) }
-            value = rows
+            value = Pages(rows)
             reached = rows.size
             more = page.size == PAGE
         }

@@ -646,7 +646,6 @@
     <string name="huddle_cards_from_title">Show cards from</string>
     <string name="huddle_cards_from">Show cards from: %1$s</string>
     <string name="huddle_find_friend">Find a friend</string>
-    <string name="huddle_show_more">Show more</string>
     <string name="huddle_select_cards">Select cards</string>
     <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
     <plurals name="huddle_cards_skipped">

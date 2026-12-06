@@ -547,9 +547,9 @@ class HuddleSocketTest {
         assertEquals("ack", ack.text("t"))
         peer.say("""{"t":"acked","r":${ack.long("r")},"deleted":1}""")
         withTimeout(5_000) {
-            while (wren.received(0, 10).isEmpty()) delay(20)
+            while (wren.received(0, 10).isNullOrEmpty()) delay(20)
         }
-        assertEquals(listOf(card), wren.received(0, 10).map { it.card })
+        assertEquals(listOf(card), wren.received(0, 10)!!.map { it.card })
         assertEquals("no HTTP read while the socket is open", fetches, http.fetches)
         front.cancel()
     }

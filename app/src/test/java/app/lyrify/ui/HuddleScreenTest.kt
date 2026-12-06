@@ -680,7 +680,9 @@ class HuddleScreenTest {
         // sorted out off the main thread.
         // After a turn of the phone as many rows as were read come back at once, so the list is where it was.
         assertTrue(history.contains("var reached by rememberSaveable { mutableIntStateOf(0) }"))
-        assertTrue(history.contains("val asked = maxOf(PAGE, value?.size ?: reached)"))
+        assertTrue(history.contains("val asked = maxOf(PAGE, value.rows?.size ?: reached)"))
+        // Retry reads again as many as were read, so the list stays where it was: retry keys the read, not the page.
+        assertTrue(history.contains("key(filter) { rememberPages(list, written, { it.id }, sent.retry) {"))
         val peek = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun PeekSheet(").substringBefore("internal fun RowScope.PeekTile(")
         assertTrue(peek.contains("playIt(context, "))
         // A friend's card on the Huddle page: Play, the same way, playing or paused (fx13).

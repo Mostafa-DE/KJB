@@ -202,6 +202,8 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
 
     override suspend fun received(from: Int, limit: Int): List<Received>? = read(PlaysSchema.RECEIVED, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
 
+    override suspend fun received(friend: String, from: Int, limit: Int): List<Received>? = read(PlaysSchema.RECEIVED_FROM, friend, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
+
     override suspend fun cards(from: Int, limit: Int): List<KeptCard>? = read(PlaysSchema.CARDS, limit.toString(), from.toString(), row = ::keptCardOf)
 
     override suspend fun plays(friend: String?, from: Int, limit: Int): List<FriendPlay>? = if (friend == null) {
@@ -213,6 +215,8 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     override suspend fun playsSince(from: Long): List<FriendPlay>? = read(PlaysSchema.FRIEND_PLAYS_SINCE, from.toString(), row = ::friendPlayOf)
 
     override suspend fun opened(id: String, dismissed: Boolean): Boolean = write { db.update(PlaysSchema.CARD_OPENED, if (dismissed) 1L else 0L, id) }
+
+    override suspend fun opened(ids: List<String>): Boolean = write { ids.forEach { db.update(PlaysSchema.CARD_OPENED, 0L, it) } }
 
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)
