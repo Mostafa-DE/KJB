@@ -363,9 +363,10 @@ class CampTest {
         val (_, step) = slowed()
         for (t in 4_500L..8_000L step CampFollower.STEP_MS) step(t, at(lanternCopy.path, 60_000 + t + 200 - (t - 3_500) * 4 / 100, speed = 0.96f))
         assertEquals("the correction over, in step", CampStep(), step(8_500, at(lanternCopy.path, 68_500, speed = 0.96f)))
-        // Its first reads at 1 read 200 ms ahead for 1.5 s, as a change can (a phone's capture: up to 249 ms).
-        for (t in 9_000L..10_500L step CampFollower.STEP_MS) assertEquals("a read off by the change at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t + 200)))
-        for (t in 11_000L..16_000L step CampFollower.STEP_MS) assertEquals("a read at rest at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t)))
+        // Its first reads at 1 read 200 ms ahead for 2 s, as a change can (a phone's capture: up to 249 ms), so a settle any
+        // shorter decides on them.
+        for (t in 9_000L..11_000L step CampFollower.STEP_MS) assertEquals("a read off by the change at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t + 200)))
+        for (t in 11_500L..16_000L step CampFollower.STEP_MS) assertEquals("a read at rest at $t", CampStep(), step(t, at(lanternCopy.path, 60_000 + t)))
     }
 
     @Test
