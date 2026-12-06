@@ -150,6 +150,11 @@ class QueuesTest {
         val again = own.campLeft(folder, camp, now = 4)
         assertEquals(own.recent, again.recent)
         assertEquals(listOf("Rips 2", "Rips 3", "Rips 4", "Rips 1"), paths(again.queue(own.recent.first())))
+        // One the user saved, out of Recent, stays as they kept it: the songs go to a new one in Recent.
+        val saved = again.keep(own.recent.first())
+        val apart = saved.campLeft(folder.take(1), camp, now = 5)
+        assertEquals(saved.queue(own.recent.first()), apart.queue(own.recent.first()))
+        assertEquals(listOf("Rips 1"), paths(apart.queue(apart.recent.first())))
     }
 
     @Test
