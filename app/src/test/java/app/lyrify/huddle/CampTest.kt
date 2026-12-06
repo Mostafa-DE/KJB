@@ -299,6 +299,46 @@ class CampTest {
         assertTrue("off at 15 s: $at15 ms", abs(at15) <= 40)
     }
 
+    /**
+     * A member 200 ms ahead, its reads at rest slowing it 4 percent at 3.5 s for 5 s: the follower, and a step of it at a
+     * time (ms) with its player as it is then.
+     */
+    private fun slowed(): Pair<CampFollower, (Long, CampAt) -> CampStep> {
+        var now = 0L
+        val follower = CampFollower { now * 1_000_000 }
+        val copies = mapOf("h-lantern" to lanternCopy)
+        val step = { t: Long, at: CampAt ->
+            now = t
+            follower.step(state(positionMs = 60_000), SERVER + t, 0, at, copies::get) { _, _ -> null }
+        }
+        for (t in 0L..3_000L step CampFollower.STEP_MS) step(t, at(lanternCopy.path, 60_200 + t))
+        assertEquals(CampStep(speed = 0.96f), step(3_500, at(lanternCopy.path, 63_700)))
+        assertEquals(CampStep(speed = 0.96f), step(4_000, at(lanternCopy.path, 64_180, speed = 0.96f)))
+        return follower to step
+    }
+
+    @Test
+    fun `the output moving ends a speed correction, at 1 at once, never run on after the route settles (sync441)`() {
+        val (follower, step) = slowed()
+        follower.rerouted()
+        assertEquals(CampStep(), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f)))
+        assertEquals(CampStep(), step(4_500 + CampFollower.ROUTE_SETTLE_MS, at(lanternCopy.path, 66_660)))
+    }
+
+    @Test
+    fun `a hold by the phone ends a speed correction, at 1 at once, never run on after it (sync441)`() {
+        val (_, step) = slowed()
+        assertEquals(CampStep(), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f, suppressed = true)))
+        assertEquals(CampStep(), step(5_000, at(lanternCopy.path, 65_160)))
+    }
+
+    @Test
+    fun `buffering ends a speed correction, at 1 at once, never run on after it (sync441)`() {
+        val (_, step) = slowed()
+        assertEquals(CampStep(), step(4_500, at(lanternCopy.path, 64_660, speed = 0.96f, buffering = true)))
+        assertEquals(CampStep(), step(5_000, at(lanternCopy.path, 65_160)))
+    }
+
     @Test
     fun `the seek lead starts at 120 ms and moves three tenths toward each seek's time, within 0 to 600 ms`() {
         assertEquals(120L, CampFollower { 0 }.leadMs(CampSeek.IN_SONG))

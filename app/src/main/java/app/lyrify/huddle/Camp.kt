@@ -690,10 +690,14 @@ class CampFollower(private val ticks: () -> Long) {
             return CampStep(play = copy, seekTo = (aim + leadMs(kind)).coerceAtLeast(0), next = next, done = done, crossfade = over)
         }
         fillingFor = null
-        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
+        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time, and
+        // a speed correction is for the place as it played (sync441).
         if (at.suppressed) {
             measuring = null
-            return CampStep(speed = at.speed, next = next, done = done)
+            reads.clear()
+            val corrected = correctUntil != null
+            correctUntil = null
+            return CampStep(speed = if (corrected) 1f else at.speed, next = next, done = done)
         }
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val d = at.positionMs - aim
@@ -712,8 +716,8 @@ class CampFollower(private val ticks: () -> Long) {
                 return CampStep(seekTo = aim + leadMs(kind) + DIP_OUT_MS, next = next, done = done, dip = true)
             }
         }
-        // A speed correction over: 1 again, whatever this step does.
-        val corrected = correctUntil?.let { now >= it } == true
+        // A speed correction over, or ended by buffering (sync441): 1 again, whatever this step does.
+        val corrected = correctUntil?.let { now >= it || at.buffering } == true
         if (corrected) correctUntil = null
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
         if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) {
@@ -786,6 +790,8 @@ class CampFollower(private val ticks: () -> Long) {
         reroutedAt = nowMs()
         slipAt = null
         reads.clear()
+        // A speed correction was for the place on the route before: over now, 1 at the next step (sync441).
+        correctUntil = correctUntil?.let { nowMs() }
         checking = false
         // A move playing across it took the route's time too, no seek's; time not read is no calm.
         measuring = null
