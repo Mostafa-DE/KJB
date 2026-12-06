@@ -150,7 +150,7 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     val before = connection.campPick.value
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
     // What the connection did, not a second look at the Camp, which may change in between: a tap held for its sheet is a new pick.
-    val asked = connection.campPick.value.let { it != null && it !== before }
+    val asked = connection.campPick.value.let { it != null && it.tap !== before?.tap }
     val huddle = HuddleGraph.huddle(context)
     val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value)
     val note = listOfNotNull(

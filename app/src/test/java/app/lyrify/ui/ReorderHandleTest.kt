@@ -96,6 +96,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -809,6 +810,24 @@ class ReorderHandleTest {
         } finally {
             HuddleGraph.camp(activity).attach(null)
             runBlocking { history.forget("f-wren") }
+        }
+    }
+
+    @Test
+    fun aCardPlayHeldForTheCampsSheetIsANewPickEvenWhenAnEqualOneWaits() {
+        // Two equal taps in a row (P-52): the second is held for the sheet too, so New and the note wait for its answer.
+        val activity = compose.activity
+        val connection = PlayerGraph.connection(activity)
+        val cards = listOf(ReadCard("c-moss-1", "f-wren", opened = false, songs = listOf(song("Music/Made up/Moss 1.mp3"))))
+        val source = cardsSource(cards, mapOf("f-wren" to "Wren"), "Huddle")
+        campQueue(host = true) {}
+        compose.runOnIdle {
+            connection.play(songsOf(cards).map { it.ref }, 0, source)
+            val first = connection.campPick.value
+            playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, source, shuffle = false)
+            assertNotSame(first, connection.campPick.value)
+            assertTrue("held for the sheet", connection.campPick.value?.ahead != null)
+            connection.picked(play = false)
         }
     }
 
