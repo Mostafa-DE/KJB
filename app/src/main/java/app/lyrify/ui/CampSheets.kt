@@ -349,11 +349,11 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
 
 /**
  * The Camp queue ([CampQueueSheet]) in its sheet, or where the host's copy of it would show ([window] false: the Queue
- * sheet, the copy's page; u3 fix 2), so the host sees and edits the Camp's own queue there. [onClose] goes as Add a song
- * opens the Library.
+ * sheet, the copy's page; u3 fix 2), so the host sees and edits the Camp's own queue there; the page says its messages in
+ * its own slot ([toasts] false). [onClose] goes as Add a song opens the Library.
  */
 @Composable
-internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
+internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = true) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val camp = rememberCamp()
@@ -423,6 +423,7 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true) {
         },
         onDismiss = onClose,
         window = window,
+        toasts = toasts,
     )
 }
 
@@ -667,7 +668,7 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
  * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3), which then shows
  * ended: no gold, no bars. A lazy list: a host's Camp queue lists every song to come (tl3). With no [window], it shows in
- * place ([LyrifySheet]).
+ * place ([LyrifySheet]), with no [toasts] its messages in the page's slot.
  */
 @Composable
 internal fun CampQueueSheet(
@@ -682,6 +683,7 @@ internal fun CampQueueSheet(
     handle: @Composable (item: QueueItem, title: String, row: () -> Float) -> Unit,
     onDismiss: () -> Unit,
     window: Boolean = true,
+    toasts: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val resources = LocalResources.current
@@ -693,6 +695,7 @@ internal fun CampQueueSheet(
         padding = 12.dp,
         list = list,
         window = window,
+        toasts = toasts,
         footer = if (onAdd != null) {
             { LyrifyButton(stringResource(R.string.camp_add_song), onClick = onAdd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_playlist_add) }
         } else {

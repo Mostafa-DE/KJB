@@ -545,17 +545,36 @@ class ReorderHandleTest {
 
     @Test
     fun theCampQueueInAPageSaysItsMessagesInThePagesPlaceNotOverAddASong() {
-        // The host's copy's page and the Queue panel show the Camp queue in place (u3-23): no slot of its own over its button.
+        // The host's copy's page shows the Camp queue in place (u3-23): no slot of its own over its button.
         campQueue(host = true) {
             Box(Modifier.fillMaxSize()) {
                 ToastSlot(Modifier.align(Alignment.BottomCenter))
-                CampQueue(onClose = {}, window = false)
+                CampQueue(onClose = {}, window = false, toasts = false)
             }
         }
         compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren")) } }
         compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
         val toast = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
         assertTrue(toast.top >= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().bottom)
+    }
+
+    @Test
+    fun theCampQueueInThePlayersQueuePanelSaysItsMessagesInItsOwnSlotOverAddASong() {
+        // The player's Queue panel shows the host's copy as the Camp queue (P-23): its messages over its foot, as the
+        // panel's own version says them, never in the player's slot.
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread { core.change { QueueBook().play((1..2).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $it.mp3") }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 1).book } }
+        campQueue(host = true) {
+            Box(Modifier.fillMaxSize()) {
+                ToastSlot(Modifier.align(Alignment.BottomCenter))
+                QueueSheet(onClose = {})
+            }
+        }
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Wren's song out")) } }
+        compose.waitUntil { compose.onAllNodesWithText("Wren's song out").fetchSemanticsNodes().isNotEmpty() }
+        val toast = compose.onNodeWithText("Wren's song out").getUnclippedBoundsInRoot()
+        assertTrue(toast.bottom <= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().top)
     }
 
     @Test
