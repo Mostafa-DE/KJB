@@ -3036,6 +3036,24 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song the upload cannot read any more (its permission lost mid-run) is tried again, never a crash of the job (c5 P3-3)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(36).nextBytes(2 * Messages.FILE_PART_BYTES.toInt()))
+        sender.files(backgroundScope).send(song, listOf(wren.id))
+        val fileId = server.files.keys.single()
+        val file = File(song.path)
+        assertTrue(file.setReadable(false))
+        try {
+            assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+            assertTrue(server.puts.isEmpty())
+        } finally {
+            file.setReadable(true)
+        }
+        assertEquals(FileStep.DONE, sender.files(backgroundScope).upload(fileId))
+    }
+
+    @Test
     fun `a part to be sealed again from other bytes, the song changed in place with its size and time kept, is never sent and the upload fails`() = runTest(timeout = 30.seconds) {
         // Finding 10: each record's nonce is its index under the file's one key, so a part sealed again from other bytes
         // reuses those nonces. A part whose answer was lost is sealed again at the next run, from the disk.

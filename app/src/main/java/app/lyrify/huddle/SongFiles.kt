@@ -1026,7 +1026,13 @@ class SongFiles(
                     urls.map { (part, url) ->
                         async {
                             parallel.withPermit {
-                                val (digest, body) = sealPart(file, key, sent.size, part)
+                                // A song shrunk or no longer readable mid-run: the next run's size check sorts it out.
+                                val (digest, body) = try {
+                                    sealPart(file, key, sent.size, part)
+                                } catch (e: IOException) {
+                                    log("song file: a part could not be read (${e.javaClass.simpleName})")
+                                    return@withPermit null
+                                }
                                 // The part's bytes as first sealed, kept before it goes (fx17): only those ever go under its nonces.
                                 val first = change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId && part !in it.sealed) it.copy(sealed = it.sealed + (part to digest)) else it }) }?.sent?.firstOrNull { it.fileId == fileId }?.sealed?.get(part)
                                 when (first) {
