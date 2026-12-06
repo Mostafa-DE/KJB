@@ -693,20 +693,49 @@ class CampTest {
         follower.ready()
         now = 3_000
         val start = follower.leadMs(CampSeek.START)
-        val prepare = follower.leadMs(CampSeek.PREPARE)
+        val inSong = follower.leadMs(CampSeek.IN_SONG)
         // The host's seek to 1:30, a second ahead; this phone plays the lantern at 1:03, its speaker 180 ms late.
         val seek = state(positionMs = 90_000, serverMs = SERVER + 3_000, seq = 2, startMs = SERVER + 4_000)
         fun step(at: CampAt) = follower.step(seek, SERVER + now, 180, at, copies::get) { _, _ -> null }
-        val fade = 1_000 - start - 180 - prepare
-        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = fade), step(at(lanternCopy.path, 63_000)))
+        val fade = 1_000 - start - 180 - inSong
+        assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(at(lanternCopy.path, 63_000)))
         // Faded out: sought to 1:30 itself (not 1:30.18: the speaker's lateness starts it sooner, nothing cut), held.
         now = 3_000 + fade
-        assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = prepare, held = true), step(at(lanternCopy.path, 63_000 + fade)))
+        assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = inSong, held = true), step(at(lanternCopy.path, 63_000 + fade)))
         now = 3_000 + fade + 50
-        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = prepare - 50, held = true), step(at(lanternCopy.path, 90_000, playing = false)))
+        assertEquals(CampStep(playing = false, next = bellCopy, wakeMs = inSong - 50, held = true), step(at(lanternCopy.path, 90_000, playing = false)))
         // 180 ms and a start's lead before the start, it plays 1:30.
         now = 4_000 - 180 - start
         assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 90_000, playing = false)))
+    }
+
+    @Test
+    fun `a seek in the song playing waits for its start by the time a seek takes, so a phone with no load timed yet fades and holds with one whose load is timed (sync441)`() {
+        var now = 0L
+        val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
+        // Wren's load not timed yet (the most a load takes), Auk's timed at 120 ms; both play the lantern at 1:03.
+        val wren = CampFollower { now * 1_000_000 }
+        val auk = CampFollower { now * 1_000_000 }
+        for (follower in listOf(wren, auk)) follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
+        now = 100
+        wren.ready()
+        auk.ready()
+        auk.prepared(120)
+        // The host's seek to 1:30, 690 ms ahead: a seek's start, its members' time to seek in the song.
+        now = 3_000
+        val seek = state(positionMs = 90_000, serverMs = SERVER + 3_000, seq = 2, startMs = SERVER + 3_690)
+        val start = wren.leadMs(CampSeek.START)
+        val inSong = wren.leadMs(CampSeek.IN_SONG)
+        val fade = 690 - start - inSong
+        for (follower in listOf(wren, auk)) {
+            fun step(at: CampAt) = follower.step(seek, SERVER + now, 0, at, copies::get) { _, _ -> null }
+            now = 3_000
+            assertEquals(CampStep(next = bellCopy, wakeMs = fade, fadeOutMs = CampFollower.TAP_FADE_MS), step(at(lanternCopy.path, 63_000)))
+            now = 3_000 + fade
+            assertEquals(CampStep(seekTo = 90_000, playing = false, next = bellCopy, wakeMs = inSong, held = true), step(at(lanternCopy.path, 63_000 + fade)))
+            now = 3_690 - start
+            assertEquals(CampStep(next = bellCopy), step(at(lanternCopy.path, 90_000, playing = false)))
+        }
     }
 
     @Test
@@ -794,11 +823,13 @@ class CampTest {
         follower.step(state(positionMs = 60_000), SERVER, 0, at(null, 0), copies::get) { _, _ -> null }
         now = 100
         follower.ready()
-        // A slow phone: its moves take near a second to be ready, more than the wait, so nothing fades.
-        repeat(5) { follower.prepared(1_000) }
+        // A slow phone: its starts take half a second to sound, so a seek in its song has no time left to fade (sync441: a
+        // seek's time to be ready is a seek's, no load's).
+        follower.started()
+        follower.sounded(CampSeek.START, 0, 500)
         now = 2_000
         val go = 600 - follower.leadMs(CampSeek.START)
-        assertTrue("no time to fade", go - follower.leadMs(CampSeek.PREPARE) <= 0)
+        assertTrue("no time to fade", go - follower.leadMs(CampSeek.IN_SONG) <= 0)
         val back = state(positionMs = 0, serverMs = SERVER + 1_990, seq = 2, startMs = SERVER + 2_600)
         assertEquals(CampStep(seekTo = 0, playing = false, next = bellCopy, wakeMs = go, held = true), follower.step(back, SERVER + 2_000, 0, at(lanternCopy.path, 62_000), copies::get) { _, _ -> null })
     }

@@ -535,7 +535,8 @@ class CampFollower(private val ticks: () -> Long) {
         val arriving = copy.path.startsWith(ARRIVING)
         // A start ahead (ss1, the owner's option C): the host's move starts at the state's start on every phone, its place
         // the place then. What plays fades out within [TAP_FADE_MS] ([CampStep.fadeOutMs]); silent, the song is put on (or sought)
-        // at the place and held there ([CampStep.held]) early enough for a slow one to be ready ([CampSeek.PREPARE]), and it
+        // at the place and held there ([CampStep.held]) early enough for a slow one to be ready ([CampSeek.PREPARE]; a seek in
+        // the song playing loads nothing, [CampSeek.IN_SONG], as the host's start counts it, sync441), and it
         // plays a start's lead before the start ([CampSeek.START]), "My speaker is late" sooner still, so its first notes
         // sound at the start, none cut. Too near for that: a song put on joins as the timeline is now (its place less the
         // time to the start), and a seek in the song playing goes as a dip that lands at the start.
@@ -544,7 +545,7 @@ class CampFollower(private val ticks: () -> Long) {
         if (ahead > 0) {
             val target = place.positionMs
             val goMs = ahead - leadMs(CampSeek.START) - lateMs
-            val prepareMs = goMs - leadMs(if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
+            val prepareMs = goMs - leadMs(if (arriving) CampSeek.ARRIVING else if (onIt) CampSeek.IN_SONG else CampSeek.PREPARE)
             fillingFor = null
             when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
