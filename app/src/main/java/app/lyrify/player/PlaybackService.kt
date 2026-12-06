@@ -222,8 +222,12 @@ class PlaybackService : MediaLibraryService() {
         }, campEdit = { ahead ->
             val camp = HuddleGraph.camp(this)
             campIntents(camp.view.value).also { taken ->
-                // By the Camp queue's rows, the song playing first: its next goes first, so the song playing stays row 0.
-                if (taken) scope.launch { camp.queue().let { rows -> ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } } }
+                // By the Camp queue's rows as the controller saw them, read now (a song's end before the launch runs would
+                // shift them), the song playing first: its next goes first, so the song playing stays row 0.
+                if (taken) {
+                    val rows = camp.queue()
+                    scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
+                }
             }
         }) { CampPart.waiting.value }
         engine.addListener(Follower())

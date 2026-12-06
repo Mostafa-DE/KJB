@@ -72,6 +72,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.time.Duration
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
@@ -1481,6 +1482,9 @@ class CampPartTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(listOf(0), listOf(0, 1), emptyList(), emptyList()), edits)
         assertEquals("the copy as it was", before, loop.core.book.value)
+        // The service reads the Camp queue's rows as the remove comes, not once its launch runs (a song's end between).
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("if (taken) { val rows = camp.queue() scope.launch { ahead.sortedDescending()"))
         // Its own music: the song leaves the queue as ever.
         taking = false
         player.removeMediaItem(3)
