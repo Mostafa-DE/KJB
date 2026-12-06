@@ -1024,12 +1024,22 @@ internal fun CampAnswerSheets(view: CampView) {
     }
     pick?.let { waiting ->
         if (!campPlayer(view)) {
-            LaunchedEffect(waiting) { connection.picked(play = true) }
+            LaunchedEffect(waiting) {
+                // In the sheets' scope: the pick let go ends this effect.
+                connection.picked(play = true)?.let { played ->
+                    scope.launch {
+                        played.ahead?.invoke(played.songs)
+                        played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                    }
+                }
+            }
             return@let
         }
         // A selection's Play brings all its songs (ma1), a list's tap its one.
         val refs = campPickSongs(waiting)
         val ref = refs.firstOrNull() ?: return@let
+        // What Add and Play it now take of them (Camp.add, Camp.playNow); Play just for me plays them all.
+        val taken = refs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val library = rememberLibraryUi()?.library
         val song = library?.song(ref.path)
         val title = song?.title ?: ref.path.substringAfterLast('/')
@@ -1045,17 +1055,31 @@ internal fun CampAnswerSheets(view: CampView) {
             onPick = { chosen ->
                 if (chosen == CampPick.ADD) {
                     connection.picked(play = false)
-                    scope.launch { toasts.show(Toast(campAddedWords(camp.add(refs), refs.size, title, resources), R.drawable.ic_playlist_add)) }
+                    scope.launch {
+                        val added = camp.add(refs)
+                        if (added) waiting.ahead?.invoke(taken)
+                        // One toast, as a second would replace the first.
+                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), waiting.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
+                    }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
                     scope.launch {
                         camp.stepOut(StepOut.OWN)
-                        connection.picked(play = true)
+                        connection.picked(play = true)?.let { played ->
+                            played.ahead?.invoke(played.songs)
+                            played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                        }
                     }
                 } else {
                     connection.picked(play = false)
                     scope.launch {
-                        if (camp.playNow(refs)) nav.show(FullScreen.Player) else toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))
+                        if (camp.playNow(refs)) {
+                            nav.show(FullScreen.Player)
+                            waiting.ahead?.invoke(taken)
+                            waiting.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                        } else {
+                            toasts.show(Toast(campAddedWords(false, refs.size, title, resources), R.drawable.ic_local_fire_department))
+                        }
                     }
                 }
             },

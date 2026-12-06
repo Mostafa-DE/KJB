@@ -755,6 +755,9 @@ interface HuddleLog {
     /** The cards friends sent you, the newest first: [limit] of them from the [from]th. */
     suspend fun received(from: Int, limit: Int): List<Received>?
 
+    suspend fun received(friend: String, from: Int, limit: Int): List<Received>? =
+        received(0, Int.MAX_VALUE)?.filter { it.friend == friend }?.drop(from)?.take(limit)
+
     /** Every card, both ways, the newest first: [limit] of them from the [from]th (a backup). */
     suspend fun cards(from: Int, limit: Int): List<KeptCard>?
 
@@ -766,6 +769,8 @@ interface HuddleLog {
 
     /** The card [id] a friend sent was played or looked at; [dismissed]: put away from the start screen too. */
     suspend fun opened(id: String, dismissed: Boolean): Boolean
+
+    suspend fun opened(ids: List<String>): Boolean = ids.fold(true) { all, id -> opened(id, false) && all }
 
     /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */
     suspend fun forget(friend: String): Boolean
@@ -852,6 +857,9 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun received(from: Int, limit: Int): List<Received>? =
         read("cards", PlaysSchema.RECEIVED, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
 
+    override suspend fun received(friend: String, from: Int, limit: Int): List<Received>? =
+        read("cards", PlaysSchema.RECEIVED_FROM, friend, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
+
     override suspend fun cards(from: Int, limit: Int): List<KeptCard>? = read("cards", PlaysSchema.CARDS, limit.toString(), from.toString(), row = ::keptCardOf)
 
     override suspend fun plays(friend: String?, from: Int, limit: Int): List<FriendPlay>? = if (friend == null) {
@@ -863,6 +871,8 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun playsSince(from: Long): List<FriendPlay>? = read("plays", PlaysSchema.FRIEND_PLAYS_SINCE, from.toString(), row = ::friendPlayOf)
 
     override suspend fun opened(id: String, dismissed: Boolean): Boolean = write("opened") { execSQL(PlaysSchema.CARD_OPENED, arrayOf<Any?>(if (dismissed) 1L else 0L, id)) }
+
+    override suspend fun opened(ids: List<String>): Boolean = write("opened") { ids.forEach { execSQL(PlaysSchema.CARD_OPENED, arrayOf<Any?>(0L, it)) } }
 
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))

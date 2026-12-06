@@ -316,7 +316,7 @@ const val SAVED_SONGS_MAX: Int = 500
  * A page's state too large for the saved state, held in memory under a key the saved state keeps instead, so a turn of
  * the phone finds it again. Only the latest one of each kind is held, and none after the process dies. Main thread only.
  */
-private class InMemory<T : Any> {
+internal class InMemory<T : Any> {
     private var held: Pair<Long, T>? = null
     private var keys = 0L
 

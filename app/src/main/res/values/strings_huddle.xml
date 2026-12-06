@@ -632,4 +632,29 @@
     <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>
     <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
     <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
+
+    <!-- Sent to you: filter by sender, and play several cards at once. -->
+    <plurals name="huddle_noun_cards">
+        <item quantity="one">card</item>
+        <item quantity="other">cards</item>
+    </plurals>
+    <plurals name="huddle_cards_count">
+        <item quantity="one">%d card</item>
+        <item quantity="other">%d cards</item>
+    </plurals>
+    <string name="huddle_everyone_line">%1$s from %2$s</string>
+    <string name="huddle_cards_from_title">Show cards from</string>
+    <string name="huddle_cards_from">Show cards from: %1$s</string>
+    <string name="huddle_find_friend">Find a friend</string>
+    <string name="huddle_show_more">Show more</string>
+    <string name="huddle_select_cards">Select cards</string>
+    <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
+    <plurals name="huddle_cards_skipped">
+        <item quantity="one">1 song isn\'t in your library, so it was skipped.</item>
+        <item quantity="other">%d songs aren\'t in your library, so they were skipped.</item>
+    </plurals>
+    <plurals name="huddle_cards_coming">
+        <item quantity="one">1 song isn\'t here yet. Its card shows why.</item>
+        <item quantity="other">%d songs aren\'t here yet. Their cards show why.</item>
+    </plurals>
 </resources>

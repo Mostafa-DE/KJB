@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
+import android.content.ComponentName
 import android.os.Looper
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
@@ -101,6 +102,7 @@ import app.lyrify.data.LedgerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampControl
@@ -115,6 +117,8 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
+import app.lyrify.huddle.StepOut
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -667,6 +671,51 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(activity.getString(R.string.camp_let_in)) and hasClickAction()).assertExists()
         compose.onNode(hasText(activity.getString(R.string.camp_not_now)) and hasClickAction()).assertExists()
         camp(CampView())
+    }
+
+    @Test
+    fun aSentToYouPlayInACampSaysWhatWasLeftOutAndClearsNewOnlyOnceTheSheetLetsItPlay() {
+        // Council r2 on PR #2 (G1, G4): Cancel says nothing and keeps New; Play just for me says the note and clears New.
+        cardsPlayed(member.copy(keep = true)) { play, note ->
+            val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
+            play()
+            sheetShows()
+            assertEquals(note, PlayerGraph.connection(compose.activity).campPick.value?.note)
+            compose.onNodeWithText(compose.activity.getString(R.string.remove_cancel)).performClick()
+            compose.waitForIdle()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(PlayerGraph.connection(compose.activity).campPick.value)
+            assertNull(toasts.current)
+            assertEquals(written, HuddleGraph.huddle(compose.activity).cardsWritten.value)
+            play()
+            sheetShows()
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_just_me)).performClick()
+            saidAndOpenedOnce(note, written)
+        }
+    }
+
+    @Test
+    fun aSentToYouPlayLeftWaitingWhenThisPhoneIsOutOfTheCampPlaysAndSaysItsNoteOnce() {
+        // Council r3 on PR #2 (H1): the sheet's own play once this phone is out of the Camp, the way Play just for me's step
+        // out may go, outlives the sheet it closes.
+        cardsPlayed(member.copy(keep = true)) { play, note ->
+            val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
+            play()
+            sheetShows()
+            camp(member.copy(keep = true, phase = CampPhase.STEPPED_OUT, away = StepOut.OWN))
+            saidAndOpenedOnce(note, written)
+            assertNull(PlayerGraph.connection(compose.activity).campPick.value)
+        }
+    }
+
+    @Test
+    fun aSentToYouPlayOutOfACampClearsNewAndSaysItsNoteAtOnce() {
+        // Council r3 on PR #2 (H4).
+        cardsPlayed(CampView()) { play, note ->
+            val written = HuddleGraph.huddle(compose.activity).cardsWritten.value
+            play()
+            saidAndOpenedOnce(note, written)
+        }
     }
 
     @Test
@@ -1562,6 +1611,50 @@ class CampPlayerLayoutTest {
         compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
         compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
         compose.waitForIdle()
+    }
+
+    /**
+     * Sent to you's cards played with this phone in [view]'s Camp (PR #2): Kit's card of two songs here and one of a song
+     * not here, which [check]'s note says. [check] plays them ([play]) over the Camp's sheets; the Camp ends after.
+     */
+    private fun cardsPlayed(view: CampView, check: (play: () -> Unit, note: String) -> Unit) {
+        val activity = compose.activity
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        val cards = listOf(
+            ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/$TITLE"), song("Music/Made up/$NEXT"))),
+            ReadCard("c2", "f-kit", opened = false, songs = emptyList(), missing = listOf(lantern)),
+        )
+        try {
+            camp(view)
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            val play = { compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) } }
+            check(play, activity.resources.getQuantityString(R.plurals.huddle_cards_skipped, 1, 1))
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    private fun sheetShows() = compose.waitUntil(10_000) { compose.onAllNodes(hasText(compose.activity.getString(R.string.camp_just_me))).fetchSemanticsNodes().isNotEmpty() }
+
+    /** [note] shows and New's write lands, each once: after a settle, no second of either. */
+    private fun saidAndOpenedOnce(note: String, written: Int) {
+        val huddle = HuddleGraph.huddle(compose.activity)
+        compose.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text == note && huddle.cardsWritten.value == written + 1
+        }
+        val shown = toasts.current
+        compose.mainClock.advanceTimeBy(2_000)
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()
+        assertSame("one toast", shown, toasts.current)
+        assertEquals("one opened write", written + 1, huddle.cardsWritten.value)
     }
 
     /** The app's Camp as this phone sees it, set as its own changes set it: the Camp lives on past the test, so it ends out of one. */

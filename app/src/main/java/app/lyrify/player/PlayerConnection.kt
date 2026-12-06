@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.concurrent.ExecutionException
@@ -93,9 +94,10 @@ data class PlayerUi(
 /**
  * A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source].
  * [own] plays it just here when it is not a play of [songs] (a Shuffle, another queue, a mood, a friend's song); the Camp
- * then takes all [songs], in their order.
+ * then takes all [songs], in their order. [note] is said and [ahead] runs with the songs that went only once the sheet lets
+ * it play or add, never on Cancel ([PlayerConnection.campPickAhead]).
  */
-data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null)
+data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null)
 
 /**
  * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
@@ -286,14 +288,20 @@ class PlayerConnection(
         if (switchAsBook { it.play(songs, start, source, core.now()) }) send { it.play() }
     }
 
-    /** The tap waiting for the Camp's sheet ([campPick]) plays after all ([play]), or goes (Add to the Camp, Cancel). */
-    fun picked(play: Boolean) {
-        val pick = _campPick.value ?: return
+    /**
+     * The tap waiting for the Camp's sheet ([campPick]) plays after all ([play]), or goes (Add to the Camp, Cancel). The
+     * tap it let go, so only one of two answers racing acts on it; null when none waited.
+     */
+    fun picked(play: Boolean): CampPicked? {
+        val pick = _campPick.value ?: return null
         _campPick.value = null
-        if (!play) return
-        if (pick.own != null) return pick.own.invoke()
-        if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
+        if (!play) return pick
+        if (pick.own != null) pick.own.invoke() else if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
+        return pick
     }
+
+    /** The tap just made to wait for the Camp's sheet ([campPick]) says [note] and runs [ahead] once it goes ahead. */
+    fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = _campPick.update { it?.copy(note = note, ahead = ahead) }
 
     /**
      * A book's queue ([source], books/BookPlayback.kt) from part [start] at [positionMs]: "Continue" and a tap on a book.
