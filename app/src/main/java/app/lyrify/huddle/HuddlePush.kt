@@ -210,7 +210,7 @@ class HuddlePush(
             return@withLock false
         }
         // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here.
-        huddle.flush().also { told -> if (!told) log("huddle push: wake-up address not told (no_answer), tried again later") }
+        huddle.flush().also { told -> if (!told) log("huddle push: wake-up address not told (no_answer or refused), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {

@@ -433,6 +433,26 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a new address a friend's full mailbox refused is told again by the keeper once the mailbox takes it`() = runTest {
+        // c2 claude-r5: a refused profile counted as told, so the keeper stopped and the address went only at the next sync.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        server.refusing = setOf("send")
+        wren.tokens.current = address(7)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(address(7), wren.state.now.push)
+        server.refusing = emptySet()
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
+    }
+
+    @Test
     fun `a new address huddle json cannot keep while none is kept never starts a loop that deletes address after address`() = runTest {
         // Council c2 round 3 (Claude): with no address kept, each retry of a new one deleted it, so Firebase made another,
         // which started one more retry, never cancelled.

@@ -101,6 +101,7 @@ class FakeServer : HuddleServer {
         requests += "send"
         sendDelays[box]?.let { delay(it) }
         if (!online || "send" in silent) return PostAnswer.NO_ANSWER
+        if ("send" in refusing) return PostAnswer.REFUSED
         val next = ++seq
         val posted = boxes.getOrPut(box) { ArrayList() }
         if (kind == Kind.NOW || kind == Kind.CAMP) posted.removeAll { kinds[it.seq] == kind }
