@@ -1627,11 +1627,12 @@ class SongFiles(
 
     /**
      * Sends [ask]'s song to its friend (a RESEND's: a grant of the file while it lasts, else a new one; a want's: this
-     * phone's copy as the card names it); the ask goes.
+     * phone's copy as the card names it); the ask goes. Null when it was answered already, so nothing is said.
      */
-    suspend fun sendAgain(ask: ResendAsk): Boolean = answering.getOrPut(ask) { Mutex() }.withLock {
-        // A second tap, or the notification's Send, while the first went: that one answered it (u6). A book not read: tried as before.
-        if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock true
+    suspend fun sendAgain(ask: ResendAsk): Boolean? = answering.getOrPut(ask) { Mutex() }.withLock {
+        // A second tap, or the notification's Send or Not now, while the first went: that one answered it (u6). A book not
+        // read: tried as before.
+        if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock null
         val to = friends.friends().filter { it.id == ask.friendId }.map(::asker)
         val answer = if (ask.fileId == null) {
             phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null, askers = mapOf(ask.friendId to ask.song)) }
@@ -1684,7 +1685,7 @@ class SongFiles(
      */
     fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit): Job = scope.launch {
         val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song }
-        done(ask == null || if (send) sendAgain(ask) else dismiss(ask))
+        done(ask == null || if (send) sendAgain(ask) != false else dismiss(ask))
     }
 
     /**

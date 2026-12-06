@@ -635,7 +635,7 @@ class SongFilesTest {
         val ask = asked.asks.value.single()
         assertEquals(wren.id, ask.friendId)
         assertEquals(true, asked.canSend(ask))
-        assertTrue(asked.sendAgain(ask))
+        assertEquals(true, asked.sendAgain(ask))
         assertTrue(asked.asks.value.isEmpty())
         assertEquals("a new file, as the old one ended", 2, server.calls.count { it == "create" })
     }
@@ -742,7 +742,7 @@ class SongFilesTest {
         // Ask me before sending: Send is the same, the file sent a moment ago granted again.
         owner.phone.askFirst = true
         files.received(older, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = lantern))
-        assertTrue(files.sendAgain(files.asks.value.single()))
+        assertEquals(true, files.sendAgain(files.asks.value.single()))
         assertEquals(listOf(fileId, fileId), owner.friends.cards.map { it.second.file?.fileId })
     }
 
@@ -763,7 +763,7 @@ class SongFilesTest {
         // Read again: Send sends it.
         owner.phone.unreadable = false
         assertEquals(true, files.canSend(ask))
-        assertTrue(files.sendAgain(ask))
+        assertEquals(true, files.sendAgain(ask))
         assertEquals(listOf("create"), server.calls)
     }
 
@@ -847,7 +847,7 @@ class SongFilesTest {
         files.received(wren, want.copy(id = "w2"))
         assertEquals(1, files.asks.value.size)
         assertEquals(true, files.canSend(ask))
-        assertTrue(files.sendAgain(ask))
+        assertEquals(true, files.sendAgain(ask))
         assertTrue(files.asks.value.isEmpty())
         assertEquals(listOf("create"), server.calls)
 
@@ -3951,8 +3951,8 @@ class SongFilesTest {
         delay(500)
         go.complete(Unit)
 
-        assertTrue(tap.await())
-        assertTrue("the second tap: sent already", again.await())
+        assertEquals(true, tap.await())
+        assertNull("the second tap: answered already, so nothing is said", again.await())
         notification.join()
         assertEquals(listOf("create"), server.calls)
         assertEquals(listOf(true), answered)
@@ -4014,11 +4014,25 @@ class SongFilesTest {
         delay(500)
         go.complete(Unit)
 
-        assertTrue(send.await())
+        assertEquals(true, send.await())
         assertTrue(notNow.await())
         assertTrue("no Not now after the song went", owner.friends.posts.isEmpty())
         assertTrue(files.asks.value.isEmpty())
         scope.cancel()
+    }
+
+    @Test
+    fun `Send in KJB after the notification's Not now answered the ask sends nothing and says nothing (u6fix r1)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val owner = Side("owner", server, listOf(wren))
+        owner.phone.askFirst = true
+        owner.phone.library += owner.song(Random(47).nextBytes(110_000))
+        val files = owner.files(backgroundScope)
+        files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+        val ask = files.asks.value.single()
+        assertTrue(files.dismiss(ask))
+        assertNull(files.sendAgain(ask))
+        assertTrue(server.calls.isEmpty())
     }
 
     @Test
