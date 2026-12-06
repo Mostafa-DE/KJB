@@ -54,7 +54,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -558,12 +557,8 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
 @Composable
 internal fun cardPicking(onHold: (() -> Unit)?, onPick: (() -> Unit)?, pick: Int?, onOpen: () -> Unit): Modifier {
     val hold = stringResource(R.string.lib_select)
-    val state = if (pick != null) stringResource(R.string.huddle_picked, pick) else stringResource(R.string.huddle_not_picked)
     val tap = Modifier.combinedClickable(role = if (onPick == null) Role.Button else null, onLongClickLabel = if (onHold != null) hold else null, onLongClick = onHold, onClick = onPick ?: onOpen)
-    return if (onPick == null) tap else tap.semantics {
-        selected = pick != null
-        stateDescription = state
-    }
+    return if (onPick == null) tap else tap.semantics { selected = pick != null }
 }
 
 /** Unseen by TalkBack: the card says whether it is picked. */

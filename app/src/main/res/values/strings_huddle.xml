@@ -648,8 +648,6 @@
     <string name="huddle_find_friend">Find a friend</string>
     <string name="huddle_show_more">Show more</string>
     <string name="huddle_select_cards">Select cards</string>
-    <string name="huddle_picked">Picked %1$d</string>
-    <string name="huddle_not_picked">Not picked</string>
     <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
     <plurals name="huddle_cards_skipped">
         <item quantity="one">1 song isn\'t in your library, so it was skipped.</item>
