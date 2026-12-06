@@ -349,6 +349,8 @@ class LyrifyPlayer(
         sync()
         val uids = mediaItems.map { it.mediaId.toLongOrNull() }
         if (uids.isNotEmpty() && uids == engine.loaded) {
+            // No index and no place: the session's answer to a pick the Camp took. A seek to the same place would gap.
+            if (startIndex == C.INDEX_UNSET && startPositionMs == C.TIME_UNSET) return Futures.immediateVoidFuture()
             val index = if (startIndex == C.INDEX_UNSET) engine.index else startIndex
             val position = if (startPositionMs == C.TIME_UNSET) engine.positionMs.takeIf { index == engine.index } ?: 0 else startPositionMs
             engine.seek(index, position)
@@ -359,8 +361,8 @@ class LyrifyPlayer(
     /** A controller's remove (Auto's queue view, say): those songs leave the queue playing, or the Camp's ([campEdit]). */
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         if (campEdit((fromIndex until toIndex).map { it - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
-        // Media3 checks the indices against the session's last state, which can be ahead of the engine: none may throw here.
-        val uids = engine.loaded.filterIndexedTo(HashSet()) { index, _ -> index in fromIndex until toIndex }
+        // The songs at the indices Media3 checked, in the session's last state: the engine may have moved on since.
+        val uids = (fromIndex until toIndex).mapNotNullTo(HashSet()) { getMediaItemAt(it).mediaId.toLongOrNull() }
         core.change { book -> book.currentId?.let { book.removeUids(it, uids) } ?: book }
         return Futures.immediateVoidFuture()
     }

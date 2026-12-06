@@ -20,6 +20,8 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -142,17 +144,38 @@ class SentToYouTest {
 
     @Test
     fun `picking starts only on a ready read with cards, never on one still read again or failed`() {
-        val state = SentToYouState(mutableStateOf(null), mutableStateOf(null), mutableStateOf(false), mutableStateOf(false), mutableIntStateOf(0))
+        val picked = mutableStateOf<List<String>?>(null)
+        fun state(read: CardsReadState) = SentToYouState(mutableStateOf(null), picked, mutableStateOf(false), mutableStateOf(false), mutableIntStateOf(0), read, read)
         val read = CardsRead(ReadKey(null, 0, null, setOf("wren"), 0), listOf(wrenNew))
-        state.read = CardsReadState(read, ready = false, filter = null)
-        assertTrue("its last read still counts and offers Select", state.canPick)
-        state.startPicking("c1")
-        assertTrue(!state.pickReady && state.picked == null)
-        state.read = CardsReadState(read, ready = true, filter = null, failed = true)
-        state.startPicking("c1")
-        assertTrue(!state.pickReady && state.picked == null)
-        state.read = CardsReadState(read, ready = true, filter = null)
-        state.startPicking("c1")
-        assertEquals(listOf("c1"), state.picked)
+        val again = state(CardsReadState(read, ready = false, filter = null))
+        assertTrue("its last read still counts and offers Select", again.canPick)
+        again.startPicking("c1")
+        assertTrue(!again.pickReady && picked.value == null)
+        val failed = state(CardsReadState(read, ready = true, filter = null, failed = true))
+        failed.startPicking("c1")
+        assertTrue(!failed.pickReady && picked.value == null)
+        val ready = state(CardsReadState(read, ready = true, filter = null))
+        ready.startPicking("c1")
+        assertEquals(listOf("c1"), picked.value)
+        assertEquals(1, ready.pickOf("c1"))
+        assertNull(ready.pickOf("c2"))
+    }
+
+    @Test
+    fun `a page of cards that cannot be read says so with Retry, at once, and never that there are no cards`() {
+        val read = CardsReadState(CardsRead(ReadKey(null, 0, null, setOf("wren"), 0), listOf(wrenNew)), ready = true, filter = null)
+        val state = SentToYouState(mutableStateOf(null), mutableStateOf(null), mutableStateOf(false), mutableStateOf(false), mutableIntStateOf(0), read, read)
+        val failed = Pages<Received>(null, failed = true)
+        assertTrue(state.notRead(failed))
+        assertTrue("the header and its Retry stay", state.emptyWaits(failed))
+        assertTrue("the rows read before stay under it", state.notRead(Pages(listOf(Received("c1", "wren", 1_000, Card(CardKind.SONG, listOf(ember)))), failed = true)))
+        assertFalse(state.notRead(Pages(emptyList())))
+    }
+
+    @Test
+    fun `picks restored after a turn of the phone keep the selection bar while the cards are read again`() {
+        val state = SentToYouState(mutableStateOf(null), mutableStateOf(listOf("c2", "c1")), mutableStateOf(false), mutableStateOf(false), mutableIntStateOf(0), CardsReadState(null, false, null), CardsReadState(null, false, null))
+        assertTrue(state.selecting)
+        assertEquals(2, state.pickOf("c1"))
     }
 }

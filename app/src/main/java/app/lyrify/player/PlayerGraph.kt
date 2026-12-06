@@ -121,15 +121,18 @@ class PlayerCore(
 
     init {
         scope.launch {
-            val read = try {
-                storage.load()
+            var read: Pair<QueueBook, Repeat>? = null
+            var failure: Exception? = null
+            try {
+                // A read a busy disk fails is tried again, as a ledger write is; one this version cannot read is not.
+                writeWithRetries({ failure = it }) { read = storage.load() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
-                log("queues not read: ${e.javaClass.simpleName}")
-                null
+                failure = e
             }
+            // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
+            if (read == null) log("queues not read: ${failure?.javaClass?.simpleName}")
             stored = read != null
             read?.let { (book, repeat) ->
                 _book.value = book
@@ -177,7 +180,7 @@ class PlayerCore(
         var attempt = 0
         while (true) {
             // The live place folded in first, so the merge keeps the queue playing where it is.
-            val before = folded().also { _book.value = it }
+            val before = folded().also(::put)
             val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
             // A place said meanwhile is left to be folded in at the next change.
             if (_book.value !== before) continue
@@ -211,12 +214,12 @@ class PlayerCore(
     fun change(change: (QueueBook) -> QueueBook): Boolean = whenReady {
         val before = folded()
         val after = change(before)
-        if (!touches(before, after)) return@whenReady true.also { _book.value = after }
+        if (!touches(before, after)) return@whenReady true.also { put(after) }
         val kept = after.copy(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
-        )
-        if (!touches(before, kept)) _book.value = kept
+        ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
+        if (!touches(before, kept)) put(kept)
         false
     }
 
@@ -238,7 +241,7 @@ class PlayerCore(
         if (guard && touches(before, switched.book)) return@whenReady false
         // Before the book: the service follows it at once, so the song may start inside the assignment.
         move?.let { switched.book.current?.current?.let { moved(it.uid, move) } }
-        _book.value = switched.book
+        put(switched.book)
         if (switched.toRecent) _toRecent.tryEmit(Unit)
         true
     }
@@ -260,7 +263,7 @@ class PlayerCore(
         val before = folded()
         val (book, result) = change(before) ?: return null
         if (touches(before, book)) return null
-        _book.value = book
+        put(book)
         return result
     }
 
@@ -327,12 +330,17 @@ class PlayerCore(
         return PlaybackPlace(queueId, uid, positionMs, _repeat.value, at = wall()).also { live.value = it }
     }
 
-    /** The book with the live place in it (the player's own first), as the next change sees it. */
+    /** The book with the live place in it (the player's own first), as the next change sees it; kept live till [put]. */
     private fun folded(): QueueBook {
         player?.invoke()?.let { savePlace(it.uid, it.positionMs) }
         val place = live.value ?: return _book.value
-        live.value = null
         return withPlace(_book.value, place)
+    }
+
+    /** [book], made from [folded], is the book now; live is let go first, so a place said as it lands stays for the next. */
+    private fun put(book: QueueBook) {
+        live.value = null
+        _book.value = book
     }
 
     /** [run] now, its answer; before the queues are read, once they are, and true meanwhile. */

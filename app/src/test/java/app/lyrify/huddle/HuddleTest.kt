@@ -58,7 +58,7 @@ class HuddleTest {
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
-    private suspend fun Huddle.cards(): List<Received> = received(0, 100)
+    private suspend fun Huddle.cards(): List<Received> = received(0, 100)!!
 
     /** Made-up friends [ids] as huddle.json holds them: Suggestions read the plays of friends still here. */
     private fun friendsOf(vararg ids: String): List<Friend> = ids.map { Friend(it, "Friend $it", "out-$it", "in-$it", "ok", "ik", "join-$it", addedAt = 0) }
@@ -2080,7 +2080,7 @@ class HuddleTest {
         wren.sync()
         juniper.sync()
         assertEquals(listOf(song), wren.cards().map { it.card })
-        assertEquals(101, juniper.received(0, 200).size)
+        assertEquals(101, juniper.received(0, 200)!!.size)
         assertEquals("all 101 sent and the one received", 102, wren.thread(juniperOnWren.id, 0, 200).size)
     }
 
@@ -2145,7 +2145,7 @@ class HuddleTest {
         val plays = listOf(FriendPlay("f1", now - 10, bell), FriendPlay("f1", now - 20, lantern))
         val history = history().apply { failing = true }
         val (wren, wrenState) = phone(storage = MemoryHuddle(HuddleState(name = "Wren", inbox = inbox, plays = plays)), history = history)
-        assertTrue(wren.cards().isEmpty())
+        assertNull("a history that cannot be read is told apart from none", wren.received(0, 100))
         assertEquals(inbox, wrenState.now.inbox)
         assertEquals(plays, wrenState.now.plays)
         history.failing = false
@@ -2216,7 +2216,7 @@ class HuddleTest {
         assertEquals(listOf(cards[0]), wren.thread(juniperOnWren.id, 2, 2).map { it.card })
         assertEquals(listOf(true, false, true), wren.thread(juniperOnWren.id, 0, 10).map { it is Received })
         assertEquals(listOf(cards[3], cards[2], cards[0]), wren.cards().map { it.card })
-        assertEquals(listOf(cards[2]), wren.received(1, 1).map { it.card })
+        assertEquals(listOf(cards[2]), wren.received(1, 1)!!.map { it.card })
     }
 
     @Test

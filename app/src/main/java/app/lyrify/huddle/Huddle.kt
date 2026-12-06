@@ -251,7 +251,7 @@ class Huddle(
      * The newest cards friends sent ([INBOX_MAX]), read again as cards are kept or opened: the page's Sent to you, its
      * badges and the start screen's card.
      */
-    val inbox: Flow<List<Received>> = cardsWritten.map { received(0, INBOX_MAX) }
+    val inbox: Flow<List<Received>> = cardsWritten.map { received(0, INBOX_MAX).orEmpty() }
 
     /** Whether what huddle.json kept before the history ([moved]) is in it. */
     @Volatile
@@ -869,10 +869,10 @@ class Huddle(
     /** The cards between you and the friend [friendId], both ways, the newest first: [limit] from the [from]th ("You and <name>"). */
     suspend fun thread(friendId: String, from: Int, limit: Int): List<KeptCard> = moved().thread(friendId, from, limit).orEmpty()
 
-    /** Every card friends sent you, the newest first: [limit] from the [from]th (Sent to you's View all). */
-    suspend fun received(from: Int, limit: Int): List<Received> = moved().received(from, limit).orEmpty()
+    /** Every card friends sent you, the newest first: [limit] from the [from]th (Sent to you's View all); null when the history cannot be read. */
+    suspend fun received(from: Int, limit: Int): List<Received>? = moved().received(from, limit)
 
-    suspend fun received(friendId: String, from: Int, limit: Int): List<Received> = moved().received(friendId, from, limit).orEmpty()
+    suspend fun received(friendId: String, from: Int, limit: Int): List<Received>? = moved().received(friendId, from, limit)
 
     /** Null when the history cannot be read, so a failed read is never taken for no cards. */
     suspend fun everyReceived(friendId: String?): List<Received>? =

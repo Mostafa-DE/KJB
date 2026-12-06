@@ -518,7 +518,10 @@ class CampSimTest {
              * host following its Timeline, a tap on that song's row of the Camp's queue.
              */
             fun userPick(index: Int) {
-                if (campIntents(camp.view.value)) scope.backgroundScope.launch { camp.pick(own[index].hash, 0) } else engine.seek(index, 0)
+                if (!campIntents(camp.view.value)) return engine.seek(index, 0)
+                // As the Camp queue sheet's row tap: by the entry of the row below the song playing.
+                val entry = camp.queue().drop(1).first { it.first.hash == own[index].hash }.first.id
+                scope.backgroundScope.launch { camp.pick(entry) }
             }
 
             /**

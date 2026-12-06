@@ -72,6 +72,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.time.Duration
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
@@ -1483,11 +1484,58 @@ class CampPartTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(listOf(0), listOf(0, 1), emptyList(), emptyList()), edits)
         assertEquals("the copy as it was", before, loop.core.book.value)
+        // The service reads the Camp queue's rows as the remove comes, not once its launch runs (a song's end between).
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("if (taken) { val rows = camp.queue() scope.launch { ahead.sortedDescending()"))
         // Its own music: the song leaves the queue as ever.
         taking = false
         player.removeMediaItem(3)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before.current!!.items.dropLast(1), loop.core.book.value.current!!.items)
+        player.release()
+    }
+
+    @Test
+    fun `the queue bridge and the player hear the same Repeat`() {
+        // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
+        // comes. The rule itself: QueueBridgeTest (repeatPlayed).
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.live.value) },"))
+        assertTrue(service.contains("core.repeat, CampPart.live, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+    }
+
+    @Test
+    fun `the session's own answer to a pick the Camp took leaves the player where it is, with no seek`() = runTest {
+        // A car's pick the Camp took is answered with the songs as they are, no index and no place (tl2b): a seek to the
+        // same place would flush the buffers, a gap on the host.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {})
+        shadowOf(Looper.getMainLooper()).idle()
+        val calls = loop.slots.sumOf { it.calls.size }
+        player.setMediaItems(loop.core.book.value.current!!.items.map { MediaItem.Builder().setMediaId("${it.uid}").build() })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<String>(), loop.slots.flatMap { it.calls }.drop(calls).filter { it.startsWith("seek") })
+        player.release()
+    }
+
+    @Test
+    fun `a controller's remove takes the songs at the indices of the session's state, after a change too`() = runTest {
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campEdit = { false })
+        shadowOf(Looper.getMainLooper()).idle()
+        val items = loop.core.book.value.current!!.items
+        loop.core.change { it.removeUids(it.currentId!!, setOf(items[1].uid)) }
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        player.removeMediaItems(1, 9)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(items[0]), loop.core.book.value.current!!.items)
         player.release()
     }
 

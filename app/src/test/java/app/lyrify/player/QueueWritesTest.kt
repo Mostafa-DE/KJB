@@ -1,5 +1,7 @@
 package app.lyrify.player
 
+import app.lyrify.backup.ImportPlan
+import app.lyrify.backup.PlacedQueue
 import app.lyrify.backup.RestorePlan
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
@@ -31,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,7 +41,11 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.reflect.Modifier
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+import java.lang.reflect.WildcardType
 import java.util.jar.JarFile
+import kotlin.coroutines.Continuation
 import kotlin.random.Random
 
 /**
@@ -353,20 +360,30 @@ class QueueWritesTest {
             // A read for the player's screen and its controller, not a write.
             "PlayerConnectionKt.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
             "QueueBook.deletedAll(Collection)" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
+            // A restore of a backup without this Camp's copy, and an import's queues put in and taken back.
+            "RestorePlan.Companion.mergeQueues(QueueBook, QueueBook)" to { allow(hosted) { core.change { RestorePlan.mergeQueues(it, QueueBook().play(songs, 0, songsTab, currentTime).book) } } },
+            "ImportPlan.Companion.mergeQueues(QueueBook, List, long)" to { allow(hosted) { core.change { ImportPlan.mergeQueues(it, listOf(PlacedQueue("Car", songs, 0, 0)), currentTime).first } } },
+            "ImportPlan.Companion.unqueue(QueueBook, Map)" to { allow(hosted) { core.change { b -> ImportPlan.unqueue(b, mapOf(own to b.queue(own)!!.items.take(1).map { it.uid })) } } },
         )
-        // Every function, public or internal, that makes a new book of queues: QueueBook's own, and the top-level ones of
-        // every file of the app (its *Kt classes) that take a book. Each is named with its parameter types, so a new
-        // overload is a new row.
+        // Every function, public or internal, that makes a new book of queues: QueueBook's own, and every one of the app's
+        // classes and objects (a file's top level, a companion) that takes a book, suspend ones too, whatever it returns it
+        // in (Switched, a Pair), but not a change to make later (a QueueChange goes through the guard) nor a data class's
+        // copy. Each is named with its parameter types, so a new overload is a new row.
         val root = File(QueueBook::class.java.protectionDomain.codeSource.location.toURI())
         val paths = if (root.isDirectory) root.walkTopDown().map { it.relativeTo(root).invariantSeparatorsPath }.toList() else JarFile(root).use { jar -> jar.entries().toList().map { it.name } }
-        val kts = paths.filter { it.startsWith("app/lyrify/") && it.endsWith("Kt.class") && '$' !in it }.map { Class.forName(it.removeSuffix(".class").replace('/', '.'), false, QueueBook::class.java.classLoader) }
-        val found = (listOf(QueueBook::class.java) + kts).flatMap { file ->
+        val classes = paths.filter { it.startsWith("app/lyrify/") && it.endsWith(".class") && !Regex("\\$(\\d|.*lambda)").containsMatchIn(it) }
+            .map { Class.forName(it.removeSuffix(".class").replace('/', '.'), false, QueueBook::class.java.classLoader) }
+        fun Type.makes(): Boolean = this == QueueBook::class.java || (this as? Class<*>)?.declaredFields?.any { it.type == QueueBook::class.java } == true ||
+            (this is ParameterizedType && !Function::class.java.isAssignableFrom(rawType as Class<*>) && actualTypeArguments.any { it.makes() }) || (this is WildcardType && lowerBounds.any { it.makes() })
+        val found = classes.flatMap { file ->
             file.declaredMethods.filter { method ->
                 !Modifier.isPrivate(method.modifiers) && !method.isSynthetic && !method.name.endsWith("\$default") &&
-                    (method.returnType == QueueBook::class.java || method.returnType.declaredFields.any { it.type == QueueBook::class.java }) &&
+                    // A data class's own copy only (it has component1); any other copy is classified.
+                    !(method.name == "copy" && file.declaredMethods.any { it.name == "component1" }) &&
+                    (method.genericReturnType.makes() || method.genericParameterTypes.lastOrNull()?.let { it is ParameterizedType && it.rawType == Continuation::class.java && it.makes() } == true) &&
                     (file == QueueBook::class.java || QueueBook::class.java in method.parameterTypes)
-            }.map { method -> "${file.simpleName}.${method.name.substringBefore('$')}(${method.parameterTypes.joinToString { it.simpleName }})" }
-        }.toSet() - "QueueBook.copy(List, String, List, List, long, long, long, List)"
+            }.map { method -> "${file.name.substringAfterLast('.').replace('$', '.')}.${method.name.substringBefore('$')}(${method.parameterTypes.joinToString { it.simpleName }})" }
+        }.toSet()
         assertEquals("classify each new one in this test (refused, allowed, or the follower's): ${(found - classified.keys).sorted()}; gone: ${(classified.keys - found).sorted()}", found.sorted(), classified.keys.sorted())
         val wrong = classified.mapNotNull { (name, check) -> runCatching(check).exceptionOrNull()?.let { "$name: ${it.message}" } }
         assertEquals("", wrong.joinToString("\n"))
@@ -387,22 +404,65 @@ class QueueWritesTest {
         val backup = QueueBook().play(library.subList(40, 43), 0, camp, currentTime).book.let { it.play(library.subList(5, 8), 0, songsTab, currentTime).book }
         assertFalse("a second copy restored", core.changeNow(tries = 1) { RestorePlan.mergeQueues(it, backup) })
         assertEquals(hosted, core.book.value)
+        // A restore of a backup without this Camp's copy, and an import's queues put in and taken back, go in.
+        assertTrue(core.changeNow(tries = 1) { RestorePlan.mergeQueues(it, QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book) })
+        var made = emptyMap<String, List<Long>>()
+        assertTrue(core.changeNow(tries = 1) { book -> ImportPlan.mergeQueues(book, listOf(PlacedQueue("Car", library.subList(50, 53), 0, 0)), currentTime).also { made = it.second }.first })
+        assertTrue(core.book.value.queues.any { it.name == "Car" })
+        assertTrue(core.changeNow(tries = 1) { ImportPlan.unqueue(it, made) })
+        assertTrue(core.book.value.queues.none { it.name == "Car" })
+        assertEquals(hosted.current, core.book.value.current)
         // Away on its own music: the copy not playing is not made again with other songs.
         core.campWrite { it.play(library.subList(10, 12), 0, songsTab, currentTime) }
         runCurrent()
         val away = core.book.value
         val copy = away.queues.single { it.from(camp) }
+        // Its delete, the rest of that change, goes in.
         assertFalse("the copy made again", core.change { it.delete(copy.id).let { b -> b.copy(queues = b.queues + copy.copy(id = "q9", items = library.subList(40, 42).mapIndexed { i, song -> QueueItem(b.nextUid + i, song) }), nextUid = b.nextUid + 2) } })
-        assertEquals(away, core.book.value)
+        assertEquals(away.delete(copy.id).copy(nextUid = away.nextUid + 2), core.book.value)
         // Not hosting: the same restore goes in.
         assertTrue(PlayerCore(files, backgroundScope, wall = { currentTime }).let { other -> runCurrent(); other.changeNow(tries = 1) { QueueBook().play(library.subList(5, 8), 0, songsTab, currentTime).book } })
     }
 
     @Test
+    fun `a write refused while this phone hosts a Camp keeps the player's place for the next one`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime }, copy = { it.from(camp) })
+        runCurrent()
+        core.campWrite { it.play(library.take(2), 0, camp, currentTime) }
+        runCurrent()
+        val copy = core.book.value.current!!
+        core.savePlace(copy.items[0].uid, 42_000)
+        assertFalse(core.switch { it.jump(copy.id, 1, currentTime) })
+        assertNull(core.edit { b -> b.addTo(copy.id, library.subList(5, 6))?.let { it.book to it } })
+        assertEquals(42_000L, core.place.value?.positionMs)
+        // A change refused in part puts in the rest, the place with it.
+        assertFalse(core.change { it.move(copy.id, 1, 0) })
+        assertEquals(42_000L, core.book.value.current!!.positionMs)
+    }
+
+    @Test
+    fun `a change that would also make a second copy of the Camp queue applies all but that copy`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime }, copy = { it.from(camp) })
+        runCurrent()
+        val own = core.edit { book -> book.newQueue("Old songs", library.take(4), songsTab, currentTime)!!.book.let { it to it.saved.single() } }!!
+        core.campWrite { it.play(library.subList(10, 12), 0, camp, currentTime) }
+        runCurrent()
+        val copy = core.book.value.current!!
+        assertFalse(core.change { b -> b.rename(own, "Car").let { it.copy(queues = it.queues + copy.copy(id = "q9", items = library.subList(40, 42).mapIndexed { i, song -> QueueItem(it.nextUid + i, song) }), nextUid = it.nextUid + 2) } })
+        assertEquals("Car", core.book.value.queue(own)!!.name)
+        assertNull(core.book.value.queue("q9"))
+        assertEquals(copy, core.book.value.current)
+    }
+
+    @Test
     fun `only CampPart writes the host's copy of its Camp queue past the guard`() {
-        val main = File("src/main/java")
-        val writers = main.walkTopDown().filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(main).invariantSeparatorsPath }.toSet()
-        assertEquals(setOf("app/lyrify/player/CampPart.kt", "app/lyrify/player/PlayerGraph.kt"), writers)
+        // Every source set the app is built from (debug's tools too), not the tests.
+        val src = File("src")
+        val writers = src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") }
+            .filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
+        assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "main/java/app/lyrify/player/PlayerGraph.kt"), writers)
     }
 
     private companion object {

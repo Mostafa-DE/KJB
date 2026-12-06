@@ -352,7 +352,8 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
  * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Content that is a
  * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
- * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page).
+ * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page or the Queue
+ * panel). With no [toasts], its messages go to the page's slot.
  */
 @Composable
 fun LyrifySheet(
@@ -364,12 +365,13 @@ fun LyrifySheet(
     dismissible: Boolean = true,
     list: LazyListState? = null,
     window: Boolean = true,
+    toasts: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!window || LocalSheetFlow.current) {
-        Column { SheetBody(footer, spacing, padding, scroll, list, content) }
+        Column { SheetBody(footer, spacing, padding, scroll, list, toasts, content) }
     } else {
-        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, content) }
+        SheetWindow(onDismiss, dismissible) { SheetBody(footer, spacing, padding, scroll, list, toasts, content) }
     }
 }
 
@@ -456,11 +458,12 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 }
 
 /**
- * A sheet's scrolling content, its toast slot and its pinned footer. A drag down from anywhere on them closes the sheet
- * once the content is scrolled to its top ([dragDownCloses]), not only from the strip above (phone test 2026-11-11).
+ * A sheet's scrolling content, its toast slot ([toasts]) and its pinned footer. A drag down from anywhere on them closes
+ * the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the strip above (phone test
+ * 2026-11-11).
  */
 @Composable
-private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, content: @Composable ColumnScope.() -> Unit) {
+private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
     Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
@@ -468,7 +471,7 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
             Modifier.weight(1f, fill = false).then(if (list == null) Modifier.verticalScroll(scroll) else Modifier).padding(start = padding, end = padding, top = 2.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
-        ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
+        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = 8.dp))
         if (footer != null) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
         }

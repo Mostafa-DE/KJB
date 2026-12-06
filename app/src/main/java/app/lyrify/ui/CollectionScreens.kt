@@ -453,14 +453,14 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
     }
 }
 
-/** Play next for a "⋯" sheet's songs; its toast runs on the page's scope, so it outlives the sheet. */
+/** Play next for a "⋯" sheet's songs, in the activity's scope as SongSheetsHost's: while hosting the add goes to the Camp, the page gone or not. */
 @Composable
 private fun rememberPlayNext(): (List<Song>) -> Unit {
     val toasts = LocalToasts.current
     val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    val lasting = LocalLifecycleOwner.current.lifecycleScope
     val actions = rememberSongActions()
-    return { songs -> scope.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
+    return { songs -> lasting.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
 }
 
 /** An artist's albums, the newest first, as a row of cards that scrolls sideways inside the page. */

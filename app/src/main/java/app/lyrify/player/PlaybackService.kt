@@ -49,7 +49,6 @@ import app.lyrify.auto.ControllerAccess
 import app.lyrify.books.BookPart
 import app.lyrify.books.BookPlayFilter
 import app.lyrify.books.BooksGraph
-import app.lyrify.books.inBook
 import app.lyrify.books.isBookPart
 import app.lyrify.books.openedIntoBook
 import app.lyrify.books.playIsBook
@@ -208,7 +207,7 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { core.repeat.value }, coverVersion = CoverVersions::of) {
+        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.live.value) }, coverVersion = CoverVersions::of) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
@@ -222,8 +221,12 @@ class PlaybackService : MediaLibraryService() {
         }, campEdit = { ahead ->
             val camp = HuddleGraph.camp(this)
             campIntents(camp.view.value).also { taken ->
-                // By the Camp queue's rows, the song playing first: its next goes first, so the song playing stays row 0.
-                if (taken) scope.launch { camp.queue().let { rows -> ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } } }
+                // By the Camp queue's rows as the controller saw them, read now (a song's end before the launch runs would
+                // shift them), the song playing first: its next goes first, so the song playing stays row 0.
+                if (taken) {
+                    val rows = camp.queue()
+                    scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
+                }
             }
         }) { CampPart.waiting.value }
         engine.addListener(Follower())
@@ -265,12 +268,8 @@ class PlaybackService : MediaLibraryService() {
                     player.changed()
                 }
         }
-        // A book never repeats (books/BookPlayback.kt): its queue plays to its end whatever Repeat says. Nor does a live
-        // Camp's queue (CampPart): its songs follow the Camp.
         scope.launch {
-            combine(core.repeat, core.book.map { inBook(it.current) to (it.current?.source?.kind == SourceKind.CAMP) }.distinctUntilChanged(), CampPart.live) { repeat, (book, campQueue), live ->
-                if (book || campQueue && live) Repeat.OFF else repeat
-            }
+            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, CampPart.live, ::repeatPlayed)
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song
