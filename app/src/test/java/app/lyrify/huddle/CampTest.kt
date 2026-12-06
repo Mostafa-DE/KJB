@@ -397,6 +397,18 @@ class CampTest {
     }
 
     @Test
+    fun `a slip over 400 ms against the bias a correction's speed reads is sought at once, and one with it runs the correction out (sync441 r2)`() {
+        // Opus r2: a real slip waited for the correction's end, up to 10 s. Slowing reads ahead, so a read 500 ms behind is
+        // no bias of it.
+        val (_, behind) = slowed()
+        assertEquals(CampStep(speed = 1.04f), behind(4_500, at(lanternCopy.path, 64_000, speed = 0.96f)))
+        assertEquals(CampStep(seekTo = 65_000 + 120 + CampFollower.DIP_OUT_MS, dip = true), behind(5_000, at(lanternCopy.path, 64_520, speed = 1.04f)))
+        val (_, ahead) = slowed()
+        assertEquals(CampStep(speed = 0.96f), ahead(4_500, at(lanternCopy.path, 65_000, speed = 0.96f)))
+        assertEquals(CampStep(speed = 0.96f), ahead(5_000, at(lanternCopy.path, 65_480, speed = 0.96f)))
+    }
+
+    @Test
     fun `the seek lead starts at 120 ms and moves three tenths toward each seek's time, within 0 to 600 ms`() {
         assertEquals(120L, CampFollower { 0 }.leadMs(CampSeek.IN_SONG))
         assertEquals(180L, seekLead(120, 320))

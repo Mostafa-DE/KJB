@@ -750,8 +750,12 @@ class CampFollower(private val ticks: () -> Long) {
             return CampStep(speed = catchUp, next = next, done = done)
         }
         // A correction runs its time out at its own speed, unread: its change biases the reads, so one over [SEEK_OVER_MS]
-        // neither seeks nor turns it. A put-on's landing still dips.
-        if (correctUntil != null && !landed) return CampStep(speed = correcting, next = next, done = done, runsOn = runsOn)
+        // neither seeks nor turns it. One off the other way (slower reads ahead) is a slip, sought as one (sync441 r2). A
+        // put-on's landing still dips.
+        if (correctUntil != null && !landed && (if (correcting < 1f) d >= -SEEK_OVER_MS else d <= SEEK_OVER_MS)) {
+            slipAt = null
+            return CampStep(speed = correcting, next = next, done = done, runsOn = runsOn)
+        }
         if (drift.seekTo == null) {
             slipAt = null
             // Reads are taken only at rest, then decided on by their median, early when a few already agree it is far off (a
