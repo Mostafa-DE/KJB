@@ -656,7 +656,7 @@
         <item quantity="other">%d songs aren\'t in your library, so they were skipped.</item>
     </plurals>
     <plurals name="huddle_cards_coming">
-        <item quantity="one">1 song is still on its way. Play it once it lands.</item>
-        <item quantity="other">%d songs are still on their way. Play them once they land.</item>
+        <item quantity="one">1 song isn\'t here yet. Its card shows why.</item>
+        <item quantity="other">%d songs aren\'t here yet. Their cards show why.</item>
     </plurals>
 </resources>

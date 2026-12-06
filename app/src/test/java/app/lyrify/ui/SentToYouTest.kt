@@ -121,6 +121,14 @@ class SentToYouTest {
     }
 
     @Test
+    fun `a song saved but not yet listed, or with a copy of theirs still to get, is not here yet like its card says, never skipped`() {
+        for (stage in listOf(FileStage.SAVED, FileStage.OTHER_COPY)) {
+            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage), campAsked = false))
+            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage), campAsked = false))
+        }
+    }
+
+    @Test
     fun `a song not here with no file, or one that could not come, is skipped`() {
         assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap(), campAsked = false))
         assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED), campAsked = false))
