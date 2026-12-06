@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.mutableStateOf
 import app.lyrify.downloads.CardAnswer
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -138,5 +139,21 @@ class SentToYouTest {
         val cards = listOf(wrenNew, wrenMissing, aukMissing)
         assertEquals(0 to 0, cardsNote(cards, arriving("wren", ember, FileStage.WAITING), campAsked = true))
         assertTrue(openedOnPlay(cards, picked = true, campAsked = true).isEmpty())
+    }
+
+    @Test
+    fun `picking starts only on a ready read with cards, never on one still read again or failed`() {
+        val state = SentToYouState(mutableStateOf(null), mutableStateOf(null), mutableStateOf(false), mutableStateOf(false), mutableStateOf(0))
+        val read = CardsRead(ReadKey(null, 0, null, setOf("wren"), 0), listOf(wrenNew))
+        state.read = CardsReadState(read, ready = false, filter = null)
+        assertTrue("its last read still counts and offers Select", state.canPick)
+        state.startPicking("c1")
+        assertTrue(!state.pickReady && state.picked == null)
+        state.read = CardsReadState(read, ready = true, filter = null, failed = true)
+        state.startPicking("c1")
+        assertTrue(!state.pickReady && state.picked == null)
+        state.read = CardsReadState(read, ready = true, filter = null)
+        state.startPicking("c1")
+        assertEquals(listOf("c1"), state.picked)
     }
 }

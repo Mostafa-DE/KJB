@@ -261,9 +261,12 @@ internal class SentToYouState(
      */
     val canPick: Boolean get() = read.shown?.isNotEmpty() == true && !read.failed
 
+    /** Whether picking can start: only on a ready read with cards, so All always acts on the cards as they are. */
+    val pickReady: Boolean get() = read.cards?.isNotEmpty() == true && !read.failed
+
     /** Starts picking, with [id] picked first when given (touch and hold). */
     fun startPicking(id: String? = null) {
-        if (read.cards?.isNotEmpty() == true && picked == null) picked = listOfNotNull(id)
+        if (pickReady && picked == null) picked = listOfNotNull(id)
     }
 
     /** Where [id] is in the pick order, from 1; null when not picked. */

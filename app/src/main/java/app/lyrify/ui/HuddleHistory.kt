@@ -241,7 +241,7 @@ private fun CardsPage(onBack: () -> Unit) {
                 SentToYouSelectionBar(sent, under, backdrop)
             } else {
                 BackTopBar(stringResource(R.string.huddle_inbox_title), under, backdrop, actions = {
-                    if (sent.canPick) ChromeIconButton(R.drawable.ic_checklist, stringResource(R.string.huddle_select_cards), { sent.startPicking() })
+                    if (sent.canPick) ChromeIconButton(R.drawable.ic_checklist, stringResource(R.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
                 }, onBack = onBack)
             }
         },
@@ -283,7 +283,7 @@ private fun CardsPage(onBack: () -> Unit) {
                                 playNow = true
                                 opened = received.id
                             },
-                            onHold = if (sent.selecting || sent.read.failed) null else ({ sent.startPicking(received.id) }),
+                            onHold = if (sent.selecting || !sent.pickReady) null else ({ sent.startPicking(received.id) }),
                             onPick = if (sent.selecting) ({ sent.toggle(received.id) }) else null,
                             pick = sent.pickOf(received.id),
                         )
