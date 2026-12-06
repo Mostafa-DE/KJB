@@ -397,15 +397,15 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
         }
         Unit
     }
-    val chip = @Composable { SenderChip(filter, filter?.let(names::get), hidden = state.selecting || (filter != null && filter !in names)) { state.sheet = true } }
+    val chip = @Composable { beside: Boolean -> SenderChip(filter, filter?.let(names::get), hidden = state.selecting || (filter != null && filter !in names), beside) { state.sheet = true } }
     val header = @Composable { beside: Boolean ->
-        ListHeader(count, R.plurals.huddle_noun_cards, onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip() })
+        ListHeader(count, R.plurals.huddle_noun_cards, onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
     }
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
         fun width(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).maxOfOrNull { it.measure(loose).width } ?: 0
-        val needed = width("count") { CountLabel(count, R.plurals.huddle_noun_cards) } + width("chip", chip) + gap * 3 +
+        val needed = width("count") { CountLabel(count, R.plurals.huddle_noun_cards) } + width("chip") { chip(true) } + gap * 3 +
             width("shuffle") { HeaderButton(R.drawable.ic_shuffle, stringResource(R.string.lib_shuffle), true, primary = false, label = false) {} } +
             width("play") { HeaderButton(R.drawable.ic_play_arrow_fill, stringResource(R.string.lib_play), true, primary = true, label = false) {} }
         val beside = needed <= constraints.maxWidth - 2 * ScreenPadding.roundToPx()
@@ -414,7 +414,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
                 header(true)
             } else {
                 Column {
-                    Box(Modifier.padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp)) { chip() }
+                    Box(Modifier.padding(start = ScreenPadding, end = ScreenPadding, top = 8.dp)) { chip(false) }
                     header(false)
                 }
             }
@@ -436,10 +436,10 @@ private fun CardsNotRead(modifier: Modifier = Modifier, onRetry: () -> Unit) {
 
 /**
  * The sender chip: "Everyone", or the friend [filter]'s face and [name]; a tap opens the sheet of senders. [hidden] keeps
- * its place unseen and silent, doing nothing (while picking).
+ * its place unseen and silent, taking no touch (while picking). Capped in width only [beside] the header's buttons.
  */
 @Composable
-private fun SenderChip(filter: String?, name: String?, hidden: Boolean, onOpen: () -> Unit) {
+private fun SenderChip(filter: String?, name: String?, hidden: Boolean, beside: Boolean, onOpen: () -> Unit) {
     val label = if (filter == null || name == null) stringResource(R.string.camp_everyone) else name
     val described = stringResource(R.string.huddle_cards_from, label)
     val gap = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -448,10 +448,10 @@ private fun SenderChip(filter: String?, name: String?, hidden: Boolean, onOpen: 
         onClick = if (hidden) ({}) else onOpen,
         role = Role.Button,
         modifier = Modifier
-            .widthIn(max = 136.dp)
+            .then(if (beside) Modifier.widthIn(max = 136.dp) else Modifier)
             .then(
                 if (hidden) {
-                    Modifier.alpha(0f).clearAndSetSemantics {}
+                    Modifier.alpha(0f).clearAndSetSemantics {}.inertUnless { false }
                 } else {
                     Modifier.clearAndSetSemantics {
                         contentDescription = described
@@ -641,7 +641,10 @@ internal fun SentToYouSelectionBar(state: SentToYouState, under: Boolean, backdr
     val ready = state.read.shown
     val pickedIds = remember(picked) { picked.toHashSet() }
     val all = ready != null && ready.isNotEmpty() && ready.all { it.id in pickedIds }
-    SelectionTopBar(picked.size, all, under, backdrop, onLeave = { state.picked = null }) {
+    val matched = state.read.matched
+    val songs = remember(picked, matched) { matched?.associateBy { it.id }?.let { by -> songsOf(picked.mapNotNull(by::get)).size } ?: 0 }
+    val cap = campSelectedCap(songs, campAdds(rememberCampView(), rememberHuddleState()?.self))
+    SelectionTopBar(picked.size, all, under, backdrop, cap, onLeave = { state.picked = null }) {
         if (ready != null) state.picked = if (all) emptyList() else picked + ready.map { it.id }.filterNot { it in pickedIds }
     }
 }
