@@ -432,7 +432,8 @@ class PlayerConnection(
 
     /** "Save as playlist": a new playlist of the queue's songs, in its order; the playlist's name, or null when it could not be stored. */
     fun saveAsPlaylist(queueId: String, name: String, done: (String?) -> Unit) {
-        val songs = core.book.value.queue(queueId)?.items?.map { it.song } ?: return done(null)
+        // The host's copy of its Camp queue saves the Camp queue's songs, as its page shows them.
+        val songs = (if (hostsCopy(queueId)) HuddleGraph.camp(context).queue().mapNotNull { it.second } else core.book.value.queue(queueId)?.items?.map { it.song }) ?: return done(null)
         scope.launch { done(LibraryGraph.playlists(context).create(name, songs)?.name) }
     }
 

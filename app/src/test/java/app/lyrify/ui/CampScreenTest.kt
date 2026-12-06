@@ -624,6 +624,21 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a collection's Play next while hosting runs in the activity's scope, so leaving the page never cuts the add (u3-6)`() {
+        val playNext = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun rememberPlayNext(").substringBefore("\n}\n")
+        assertTrue(playNext.contains("val lasting = LocalLifecycleOwner.current.lifecycleScope"))
+        assertFalse(playNext.contains("rememberCoroutineScope()"))
+    }
+
+    @Test
+    fun `the host's copy's page adds and saves the Camp queue's songs as it shows them, not the copy's (u3-24)`() {
+        val page = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun OneQueuePage(").substringBefore("\n}\n")
+        assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(if (campCopy(view, queue)) camp.queue().mapNotNull { it.second } else queue.items.map { it.song }"))
+        val save = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun saveAsPlaylist(").substringBefore("\n    }\n")
+        assertTrue(save.contains("if (hostsCopy(queueId)) HuddleGraph.camp(context).queue().mapNotNull { it.second }"))
+    }
+
+    @Test
     fun `the cover's double tap acts on this phone's own copy, and while a Camp song still arrives says why instead`() {
         // fx5 (the lead, after r3): it favourited the temporary kjbfile:// address. The same choice as the Camp's heart.
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")

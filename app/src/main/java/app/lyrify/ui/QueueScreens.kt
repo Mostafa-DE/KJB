@@ -731,7 +731,8 @@ private fun OneQueuePage(id: String) {
                         QueueActions(
                             queue,
                             book,
-                            onAddAll = { sheets.show(OpenSheet.AddTo(queue.items.map { it.song }, queue.source, plainName(context, queue))) },
+                            // The host's copy of its Camp queue: the Camp queue's songs as the page shows them, not the copy's.
+                            onAddAll = { sheets.show(OpenSheet.AddTo(if (campCopy(view, queue)) camp.queue().mapNotNull { it.second } else queue.items.map { it.song }, queue.source, plainName(context, queue))) },
                             onRename = { dialog = QueueDialog.RENAME },
                             onSave = { dialog = QueueDialog.SAVE_AS_PLAYLIST },
                             onDelete = { dialog = QueueDialog.DELETE },
