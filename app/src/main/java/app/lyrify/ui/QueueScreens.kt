@@ -121,6 +121,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.huddle.CampPhase
 import app.lyrify.library.Library
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlayerConnection
@@ -133,7 +134,8 @@ import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
 import app.lyrify.player.campCopy
-import app.lyrify.player.campIntents
+import app.lyrify.player.campPlayNext
+import app.lyrify.player.pickedSource
 import app.lyrify.player.queueLabel
 import app.lyrify.player.queueLabels
 import app.lyrify.player.sourceLabel
@@ -397,7 +399,7 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
                 }
                 ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
-                    if (campIntents(camp.view.value)) {
+                    if (campPlayNext(camp.view.value, connection.book.value.current)) {
                         lifecycle.launch { toasts.say(resources, actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
                     } else {
                         connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }
@@ -676,7 +678,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: 
  * right under the pinned buttons ([queuePageOpening], [queuePageLift]); among the first two songs, or with none, at its
  * top. Once the head has scrolled away the top bar names the queue ([queueHeadFold]). Delete sits in the top bar beside
  * Add to; it goes back to where the page was opened from, and its toast's Undo brings the queue back and opens it again.
- * The host's copy of its Camp queue shows as the Camp queue ([CampQueue], u3 fix 2) under Play or Pause, or Rejoin.
+ * This phone's copy of its Camp queue (a host's or a member's) shows as the Camp queue ([CampQueue], u3 fix 2) under Play or Pause, or Rejoin.
  */
 @Composable
 private fun OneQueuePage(id: String) {
@@ -701,6 +703,8 @@ private fun OneQueuePage(id: String) {
     val reorder = remember { Reorder() }
     SettleReorder(queue?.items, reorder)
     var dialog by remember { mutableStateOf<QueueDialog?>(null) }
+    // Save as playlist saves the songs the page showed as it opened, though the Camp moves on or ends meanwhile.
+    var saving by remember { mutableStateOf<Queue?>(null) }
     val sheets = rememberSongSheets()
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
@@ -715,6 +719,9 @@ private fun OneQueuePage(id: String) {
     }
     val fold by remember(list) { derivedStateOf { queueHeadFold(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) } }
     val reduced = LocalReducedMotion.current
+    // This phone's copy of its Camp queue shows the Camp queue: Add all and Save as playlist take the Camp's songs too,
+    // never the copy's, which holds only the song playing and the next.
+    val shown = queue?.let { if (campCopy(view, it, playing = id == book.currentId)) it.copy(items = rememberCampSongs().mapIndexed { at, song -> QueueItem(at.toLong(), song) }) else it }
     PageFrame(
         topBar = { under, backdrop ->
             LyrifyTopBar(
@@ -727,13 +734,17 @@ private fun OneQueuePage(id: String) {
                 backdrop = backdrop,
                 navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), { nav.back() }) },
                 actions = {
-                    if (queue != null) {
+                    if (shown != null) {
                         QueueActions(
-                            queue,
+                            shown,
                             book,
-                            onAddAll = { sheets.show(OpenSheet.AddTo(queue.items.map { it.song }, queue.source, plainName(context, queue))) },
+                            // A new queue of the Camp's songs is this phone's own, never a Camp's copy.
+                            onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }, shown.source.takeUnless { it.kind == SourceKind.CAMP } ?: pickedSource(""), plainName(context, shown))) },
                             onRename = { dialog = QueueDialog.RENAME },
-                            onSave = { dialog = QueueDialog.SAVE_AS_PLAYLIST },
+                            onSave = {
+                                saving = shown
+                                dialog = QueueDialog.SAVE_AS_PLAYLIST
+                            },
                             onDelete = { dialog = QueueDialog.DELETE },
                         )
                     }
@@ -746,18 +757,22 @@ private fun OneQueuePage(id: String) {
             return@PageFrame
         }
         val playing = id == book.currentId
-        if (campCopy(view, queue)) {
+        if (campCopy(view, queue, playing = playing)) {
             Column(Modifier.padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding())) {
-                // Away on its own music the copy waits in Recent: Rejoin takes the host back to the Camp, as the Camp's bar does.
-                Box(Modifier.padding(horizontal = ScreenPadding, vertical = 10.dp)) {
-                    val on = playing && ui?.playing == true
-                    HeaderButton(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill, stringResource(if (!playing) R.string.camp_rejoin else if (on) R.string.player_pause else R.string.player_play), enabled = true, primary = true, label = true) {
-                        if (playing) {
-                            connection.playPause()
-                        } else {
-                            lifecycle.launch {
-                                camp.rejoin()
-                                toasts.show(Toast(resources.getString(R.string.camp_back), R.drawable.ic_local_fire_department))
+                // Playing: Play or Pause on this phone; stepped out (the copy in Recent): Rejoin, as the Camp's bar does.
+                // Not shown while joining or already listening with a copy in Recent, where Rejoin would do nothing.
+                val canRejoin = if (view.phase == CampPhase.HOSTING) view.away != null else view.phase == CampPhase.STEPPED_OUT
+                if (playing || canRejoin) {
+                    Box(Modifier.padding(horizontal = ScreenPadding, vertical = 10.dp)) {
+                        val on = playing && ui?.playing == true
+                        HeaderButton(if (on) R.drawable.ic_pause_fill else R.drawable.ic_play_arrow_fill, stringResource(if (!playing) R.string.camp_rejoin else if (on) R.string.player_pause else R.string.player_play), enabled = true, primary = true, label = true) {
+                            if (playing) {
+                                connection.playPause()
+                            } else {
+                                lifecycle.launch {
+                                    camp.rejoin()
+                                    toasts.show(Toast(resources.getString(R.string.camp_back), R.drawable.ic_local_fire_department))
+                                }
                             }
                         }
                     }
@@ -806,7 +821,7 @@ private fun OneQueuePage(id: String) {
             }
         }
     }
-    QueueDialogs(dialog, queue, book, connection, onDone = { dialog = null }, onDeleting = { leaving = it })
+    QueueDialogs(dialog, if (dialog == QueueDialog.SAVE_AS_PLAYLIST) saving ?: shown else queue, book, connection, onDone = { dialog = null }, onDeleting = { leaving = it })
     SongSheetsHost(sheets)
 }
 
@@ -864,7 +879,9 @@ private fun QueueActions(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    ChromeIconButton(R.drawable.ic_playlist_add, stringResource(R.string.queue_add_all, pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)), onAddAll)
+    // The Camp queue's page with none of its songs on this phone yet: nothing to add or save.
+    val songs = queue.items.isNotEmpty()
+    if (songs) ChromeIconButton(R.drawable.ic_playlist_add, stringResource(R.string.queue_add_all, pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)), onAddAll)
     if (queueDeletable(queue, book)) ChromeIconButton(R.drawable.ic_delete, stringResource(R.string.queue_delete_button), onDelete)
     Box {
         ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.queue_more), { menu = true })
@@ -873,10 +890,12 @@ private fun QueueActions(
                 menu = false
                 onRename()
             })
-            MenuRow(stringResource(R.string.queue_save_playlist), R.drawable.ic_playlist_add, {
-                menu = false
-                onSave()
-            })
+            if (songs) {
+                MenuRow(stringResource(R.string.queue_save_playlist), R.drawable.ic_playlist_add, {
+                    menu = false
+                    onSave()
+                })
+            }
         }
     }
 }
@@ -935,7 +954,8 @@ private fun SaveAsPlaylistDialog(queue: Queue, connection: PlayerConnection, onD
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     NameDialog(stringResource(R.string.queue_save_playlist), stringResource(R.string.queue_playlist_field), plainName(context, queue), stringResource(R.string.queue_save), R.drawable.ic_playlist_add, onDone) { name ->
-        connection.saveAsPlaylist(queue.id, name) { saved ->
+        // No empty playlist: a Camp queue with none of its songs on this phone says it could not be saved.
+        connection.saveAsPlaylist(queue.items.map { it.song }, name) { saved ->
             scope.launch {
                 if (saved != null) toasts.show(Toast(resources.getString(R.string.queue_playlist_saved, saved), R.drawable.ic_playlist_add))
                 else toasts.show(Toast(resources.getString(R.string.queue_playlist_failed), R.drawable.ic_sync_problem, Tone.ERROR))
@@ -969,8 +989,8 @@ private fun NameDialog(title: String, field: String, start: String, confirm: Str
  * where it is ("12 of 48") with "All queues", then the list, opening with the current song marked and in view; at the
  * foot ([QueueSheetFoot]), pinned whatever the list's scroll, "Save as playlist" and the other queues ([OtherQueues], as
  * the Queues page lists them; each opens that queue's page, and none shows without one). A lazy list: a queue may hold
- * the whole library. It hosts its songs' double taps itself ([doubleTapHost]). The host's copy of its Camp queue
- * playing shows as the Camp queue ([CampQueue], u3 fix 2).
+ * the whole library. It hosts its songs' double taps itself ([doubleTapHost]). This phone's copy of its Camp queue (a
+ * host's or a member's) playing shows as the Camp queue ([CampQueue], u3 fix 2).
  * [onClose] shuts the panel.
  */
 @Composable
@@ -981,7 +1001,7 @@ fun QueueSheet(onClose: () -> Unit) {
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val book by connection.book.collectAsStateWithLifecycle()
-    if (campCopy(rememberCampView(), book.current)) {
+    if (campCopy(rememberCampView(), book.current, playing = true)) {
         CampQueue(onClose, window = false)
         return
     }

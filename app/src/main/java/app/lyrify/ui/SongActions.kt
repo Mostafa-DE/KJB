@@ -76,7 +76,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
-import app.lyrify.player.campIntents
+import app.lyrify.player.campPlayNext
 import app.lyrify.player.Undo
 import app.lyrify.player.moodSource
 import app.lyrify.player.pickedSource
@@ -256,15 +256,17 @@ sealed interface AddTarget {
  * The Add to sheet's places, the queues first: the queue playing, by name, with Play next and Add to end (without one
  * they make a queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
  * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp], its id), the
- * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3), nor that queue
- * among the others (u3 fix 2).
+ * Camp queue before them all (ma1). This phone's copy of its Camp queue ([copy] among other queues, [playingCopy] while
+ * playing; [camp] by default) is never a place: no Add to end while it plays (tl3), nor that queue among the others (u3
+ * fix 2), and no Play next while it plays and this phone may not add to the Camp, as the Camp's next song would drop it.
  */
-fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null): List<AddTarget> {
+fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null, copy: String? = camp, playingCopy: String? = copy): List<AddTarget> {
     val collator = Collator.getInstance()
     val playing = queues.firstOrNull { it.playing }
+    val onCopy = playingCopy != null && playing?.camp == playingCopy
     // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
-    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext, AddTarget.AddToQueue(playing).takeUnless { camp != null && playing?.camp == camp }) +
-        queues.filterNot { it.playing || camp != null && it.camp == camp }.map(AddTarget::Queue) +
+    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeUnless { camp == null && onCopy }, AddTarget.AddToQueue(playing).takeUnless { onCopy }) +
+        queues.filterNot { it.playing || copy != null && it.camp == copy }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
         AddTarget.NewPlaylist
@@ -386,7 +388,7 @@ class SongActions(
     private val favourites: FavouritesPort = playlists,
     private val camp: suspend (List<SongRef>) -> Boolean? = { null },
 ) {
-    /** Play next; while this phone hosts its Camp ([camp] not null) the songs go to the Camp queue, as Add to Camp takes them. */
+    /** Play next; while this phone is on its Camp copy, host or member ([camp] not null), the songs go to the Camp queue, as Add to Camp takes them. */
     suspend fun playNext(songs: List<SongRef>, title: String): Outcome? {
         val added = camp(songs) ?: return playback.playNext(songs)?.let { Outcome(Said.PlaysNext, it.asUndo()) }
         return Outcome(Said.CampAdded(added, minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title))
@@ -651,7 +653,7 @@ fun rememberSongSheets(): SongSheets = rememberSaveable(saver = SongSheetsSaver)
 fun rememberSongActions(): SongActions {
     val context = LocalContext.current
     val camp = rememberCamp()
-    return remember(context, camp) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) { songs -> camp.takeIf { campIntents(it.view.value) }?.add(songs) } }
+    return remember(context, camp) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) { songs -> camp.takeIf { campPlayNext(it.view.value, PlayerGraph.core(context).book.value.current) }?.add(songs) } }
 }
 
 /** Shows what [outcome] says, with Undo when it has one; an Undo that could not be stored says so. */

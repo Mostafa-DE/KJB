@@ -760,6 +760,197 @@ class ReorderHandleTest {
         override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
     }
 
+    @Test
+    fun everyWayAMemberEditsOrPlaysFromItsCampCopyGoesToTheCampOrAsksFirstTillItLeaves() {
+        // A member's player follows the Camp on its own copy of the Camp queue (the song playing and one next, campNext):
+        // the Queue sheet and the copy's page show the Camp queue, and the copy takes none of this phone's own edits.
+        val activity = compose.activity
+        val core = PlayerGraph.core(activity)
+        val connection = PlayerGraph.connection(activity)
+        val old = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Old songs/Paper Lantern $it.mp3") }
+        val olds = QueueSource(SourceKind.FOLDER, "old-songs", "Old songs")
+        val made = { at: Int -> SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $at.mp3") }
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread {
+            core.campWrite {
+                val played = QueueBook().play(old, 0, olds, now = 1).book.let { it.jump(it.currentId!!, 1, now = 1).book }
+                Switched(played.play(listOf(made(1), made(2)), 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2).book, toRecent = false)
+            }
+        }
+        val start = core.book.value
+        val copy = start.currentId!!
+        val oldId = start.recent.single()
+        val own = start.resume(oldId, now = 3).book
+        val card = { at: Int -> CardSong("Lantern Moss $at", "Made-up Band", null, 600_000) }
+        val state = Message.CampState("s1", 0, "camp-1", 1, System.currentTimeMillis(), 0, true, card(1), "h-1", next = listOf(CampSong(card(2), "h-2")))
+        val listening = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state)
+        var page by mutableStateOf<String?>(null)
+        var adding by mutableStateOf(false)
+        val ui = LibraryUi(LibraryState.Ready(Library.of(emptyList(), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        camp(listening)
+        compose.setContent {
+            Shell {
+                Box {
+                    ToastSlot()
+                    page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {})
+                    if (adding) AddToSheet(listOf(old[0]), "Paper Lantern 1", ui, onDismiss = {}) {}
+                }
+            }
+        }
+        settle()
+        fun state(view: CampView, shown: String?) {
+            camp(view)
+            compose.runOnUiThread { core.campWrite { Switched(if (view.away == StepOut.OWN) own else start, toRecent = false) } }
+            page = shown
+            settle()
+        }
+        val words = { id: Int -> activity.getString(id) }
+        fun absent(text: String) = assertTrue(text, compose.onAllNodes(hasText(text) or hasContentDescription(text), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        fun memberRows(vararg titles: String) {
+            titles.forEach { compose.onNodeWithText(it).assertExists() }
+            titles.forEach { handle(it).assertDoesNotExist() }
+            titles.forEach { compose.onNodeWithContentDescription(activity.getString(R.string.camp_take_out, it)).assertDoesNotExist() }
+        }
+        fun refused(book: QueueBook) {
+            val next = book.queue(copy)!!.items.last().uid
+            compose.runOnUiThread {
+                assertEquals(null, connection.remove(copy, next))
+                connection.move(copy, 1, 0)
+                connection.jump(copy, 0)
+                connection.jump(copy, 1)
+                connection.playFromStart(copy)
+                connection.resume(copy)
+            }
+            settle()
+            connection.picked(play = false)
+            assertEquals(book, core.book.value)
+        }
+        val rows = listOf<Pair<String, () -> Unit>>(
+            "the Queue sheet shows the Camp queue, two songs added mid-song both at once, no handle nor Take out" to {
+                state(listening, null)
+                memberRows("Lantern Moss 2")
+                camp(listening.copy(state = state.copy(next = listOf(2, 3, 4).map { CampSong(card(it), "h-$it") })))
+                settle()
+                // The copy still holds the song playing and one next: the sheet shows the Camp's own queue.
+                assertEquals(listOf(made(1), made(2)), core.book.value.current!!.items.map { it.song })
+                memberRows("Lantern Moss 2", "Lantern Moss 3", "Lantern Moss 4")
+            },
+            "the copy's page shows the Camp queue, no Resume nor Play from start" to {
+                state(listening, copy)
+                memberRows("Lantern Moss 2")
+                absent(words(R.string.queue_resume))
+                absent(words(R.string.queue_from_start))
+            },
+            "stepped out on its own music: the copy's page shows the Camp queue and Rejoin" to {
+                state(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), copy)
+                memberRows("Lantern Moss 2")
+                compose.onNodeWithContentDescription(words(R.string.camp_rejoin)).assertExists()
+                absent(words(R.string.queue_resume))
+                absent(words(R.string.queue_from_start))
+            },
+            "joining or listening with the copy in Recent: the copy's page shows no Rejoin" to {
+                for (phase in listOf(CampPhase.JOINING, CampPhase.LISTENING)) {
+                    camp(listening.copy(phase = phase))
+                    compose.runOnUiThread { core.campWrite { Switched(own, toRecent = false) } }
+                    page = copy
+                    settle()
+                    absent(words(R.string.camp_rejoin))
+                    absent(words(R.string.queue_resume))
+                    absent(words(R.string.queue_from_start))
+                }
+            },
+            "Listen on my own (stepped out while still playing the copy): Queue sheet, Add to and edits work locally" to {
+                camp(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN, state = state.copy(next = listOf(2, 3, 4).map { CampSong(card(it), "h-$it") })))
+                compose.runOnUiThread { core.campWrite { Switched(start, toRecent = false) } }
+                page = null
+                settle()
+                // Shows the local queue playing on its own (2 items, with drag handles), not the Camp timeline's 4 items.
+                absent("Lantern Moss 3")
+                compose.onNodeWithText("Lantern Moss 2", substring = true).assertExists()
+                handle("Lantern Moss 2.mp3").assertExists()
+                adding = true
+                settle()
+                try {
+                    compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(words(R.string.lib_add_to_end), useUnmergedTree = true).assertExists()
+                } finally {
+                    adding = false
+                    settle()
+                }
+                compose.runOnUiThread { connection.move(copy, 1, 0) }
+                settle()
+                assertEquals(listOf(made(2), made(1)), core.book.value.queue(copy)!!.items.map { it.song })
+            },
+            "the copy itself takes no remove, move, tap, start, Resume, Play next or Add to queue" to {
+                for (view in listOf(listening, listening.copy(phase = CampPhase.JOINING), listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED))) {
+                    state(view, null)
+                    refused(start)
+                    compose.runOnUiThread {
+                        assertEquals(null, connection.playNext(listOf(old[0])))
+                        assertEquals(null, connection.addToQueue(listOf(old[0])))
+                    }
+                    settle()
+                    assertEquals("$view", start, core.book.value)
+                }
+            },
+            "stepped out on its own music: the copy takes no Resume or tap either" to {
+                state(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), null)
+                refused(own)
+            },
+            "a bookmark's jump asks first" to {
+                state(listening, null)
+                jumpTo(activity, old[1], 30_000)
+                settle()
+                val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
+                connection.picked(play = false)
+                assertEquals(listOf(old[1]), campPickSongs(pick))
+                assertEquals(start, core.book.value)
+            },
+            "Add to, while the member may not add: no Play next, Add to end nor the copy" to {
+                state(listening, null)
+                adding = true
+                settle()
+                try {
+                    absent(words(R.string.lib_play_next))
+                    absent(words(R.string.lib_add_to_end))
+                    absent(words(R.string.lib_add_to_queue))
+                    absent(words(R.string.camp_add))
+                    absent(activity.getString(R.string.camp_queue, "Wren"))
+                } finally {
+                    adding = false
+                    settle()
+                }
+            },
+            "Add to, while the member may add: Add to the Camp and Play next, no Add to end nor the copy" to {
+                state(listening.copy(state = state.copy(membersAdd = true)), null)
+                adding = true
+                settle()
+                try {
+                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
+                    absent(words(R.string.lib_add_to_end))
+                    absent(words(R.string.lib_add_to_queue))
+                    absent(activity.getString(R.string.camp_queue, "Wren"))
+                } finally {
+                    adding = false
+                    settle()
+                }
+            },
+            "out of the Camp, left or ended, the copy is a queue like any other" to {
+                for (phase in listOf(CampPhase.LEFT, CampPhase.ENDED)) {
+                    state(listening, null)
+                    camp(CampView(phase, "camp-1"))
+                    compose.runOnUiThread { connection.move(copy, 1, 0) }
+                    settle()
+                    assertEquals("$phase", listOf(made(2), made(1)), core.book.value.queue(copy)!!.items.map { it.song })
+                }
+            },
+        )
+        val wrong = rows.mapNotNull { (row, check) -> runCatching(check).exceptionOrNull()?.let { "$row: ${it.message}" } }
+        connection.picked(play = false)
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
     private fun campQueue(host: Boolean, next: List<Int> = listOf(2, 3, 4), count: Int = 6, unread: Boolean = false, ranOut: Boolean = false, positionMs: Long = 0, content: @Composable () -> Unit = { CampSheetsHost(CampSheet.Queue) {} }) {
         val card = { at: Int -> CardSong(if (at == 6) LONG else "Lantern Moss $at", "Made-up Band", null, 600_000) }
         val camp = HuddleGraph.camp(compose.activity)

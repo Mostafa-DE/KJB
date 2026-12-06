@@ -79,7 +79,7 @@ class QueueFiles internal constructor(
  * `playback.json`, on every song start and pause and every 10 s while playing) and folded into the book before the next
  * change, so the book is not rewritten every 10 s. Each place carries when it was said; on a restart the newer of the two
  * wins ([withPlace]). Main thread only. A change asked for before the queues are read waits for them. While this phone
- * hosts a Camp, its copy of the Camp queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any
+ * hosts a Camp or is a member of one, its copy of the Camp queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any
  * other write that would edit it, play it or jump in it is refused ([touches]; u3 fix 3).
  */
 class PlayerCore(
@@ -89,6 +89,7 @@ class PlayerCore(
     private val random: Random = Random.Default,
     private val log: (String) -> Unit = {},
     private val copy: (Queue) -> Boolean = { false },
+    private val split: (Queue) -> QueueSource? = { null },
 ) {
     private val _book = MutableStateFlow(QueueBook())
     val book: StateFlow<QueueBook> = _book.asStateFlow()
@@ -205,12 +206,20 @@ class PlayerCore(
 
     /**
      * [change] applied to the book (the live place folded in first); before the queues are read, once they are. False when
-     * it would have edited the host's copy of its Camp queue: the copy stays as it was, the rest of the change applies (a
+     * it would have edited this phone's copy of its Camp queue: the copy stays as it was, the rest of the change applies (a
      * trashed song still leaves the other queues).
      */
-    fun change(change: (QueueBook) -> QueueBook): Boolean = whenReady {
+    fun change(change: (QueueBook) -> QueueBook): Boolean = changed(own = true, change)
+
+    /**
+     * The app's own upkeep of the queues ([change]): songs moved or gone with the library, trashed, or suggested. Never a
+     * user's edit, so a member's Camp copy is not made its own by it ([split]).
+     */
+    fun upkeep(change: (QueueBook) -> QueueBook): Boolean = changed(own = false, change)
+
+    private fun changed(own: Boolean, change: (QueueBook) -> QueueBook): Boolean = whenReady {
         val before = folded()
-        val after = change(before)
+        val after = change(before).let { if (own) split(before, it) else it }
         if (!touches(before, after)) return@whenReady true.also { _book.value = after }
         val kept = after.copy(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
@@ -223,18 +232,18 @@ class PlayerCore(
     /**
      * A change that may move the queue left into Recent; null [change] results change nothing. The user's [move] to the
      * song it plays is noted ([moved]): a tap on it ([Move.PICK]), or a list or queue started ([Move.START]). False when
-     * refused, as it would edit, play or jump in the host's copy of its Camp queue: the caller plays nothing then.
+     * refused, as it would edit, play or jump in this phone's copy of its Camp queue: the caller plays nothing then.
      */
     fun switch(move: Move = Move.PICK, change: (QueueBook) -> Switched?): Boolean = switched(move, guard = true, change)
 
-    /** The Camp follower's own writes of the host's copy of its Camp queue (CampPart only, u3 fix 3): [switch] unguarded. */
+    /** The Camp follower's own writes of this phone's copy of its Camp queue, a host's or a member's (CampPart only, u3 fix 3): [switch] unguarded. */
     fun campWrite(move: Move? = null, change: (QueueBook) -> Switched?) {
         switched(move, guard = false, change)
     }
 
     private fun switched(move: Move?, guard: Boolean, change: (QueueBook) -> Switched?): Boolean = whenReady {
         val before = folded()
-        val switched = change(before) ?: return@whenReady true
+        val switched = change(before)?.let { if (guard) it.copy(book = split(before, it.book)) else it } ?: return@whenReady true
         if (guard && touches(before, switched.book)) return@whenReady false
         // Before the book: the service follows it at once, so the song may start inside the assignment.
         move?.let { switched.book.current?.current?.let { moved(it.uid, move) } }
@@ -258,14 +267,35 @@ class PlayerCore(
     fun <T> edit(change: (QueueBook) -> Pair<QueueBook, T>?): T? {
         if (!_ready.value) return null
         val before = folded()
-        val (book, result) = change(before) ?: return null
+        val (changed, result) = change(before) ?: return null
+        val book = split(before, changed)
         if (touches(before, book)) return null
         _book.value = book
         return result
     }
 
     /**
-     * Whether [after] edits the host's copy of its Camp queue ([copy]) that [before] has (its songs, their order, Shuffle,
+     * [after] with each queue [split] names a source for (a member's Camp copy played on its own, [campSplit]) under that
+     * source once the user's change edits its songs or their order: its own queue from then on. The Camp follower's writes
+     * and the app's [upkeep] never split it.
+     */
+    private fun split(before: QueueBook, after: QueueBook): QueueBook {
+        var changed = false
+        val queues = after.queues.map { queue ->
+            val was = before.queue(queue.id) ?: return@map queue
+            val own = split(was) ?: return@map queue
+            if (was.items.map { it.uid to it.song } == queue.items.map { it.uid to it.song }) {
+                queue
+            } else {
+                changed = true
+                queue.copy(source = own)
+            }
+        }
+        return if (changed) after.copy(queues = queues) else after
+    }
+
+    /**
+     * Whether [after] edits this phone's copy of its Camp queue ([copy]) that [before] has (its songs, their order, Shuffle,
      * mood, a copy made, the copy gone while playing), plays it or jumps in it. Its place moving as the player plays (Next
      * and a song's end included, [QueueBook.at]), a name, a pin, its delete once it is not playing, and its Undo are not
      * edits.
@@ -283,7 +313,7 @@ class PlayerCore(
 
     /** Songs the phone moved to its trash leave every queue ([QueueBook.forget]); before the queues are read, once they are. */
     fun trashed(paths: Set<String>) {
-        change { it.forget(paths) }
+        upkeep { it.forget(paths) }
     }
 
     /** Where the player is, while the service runs; null when it stops. */
@@ -386,7 +416,16 @@ object PlayerGraph {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val io = Dispatchers.IO.limitedParallelism(1)
         val store = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        PlayerCore(QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log), scope, System::currentTimeMillis, log = log, copy = { campCopy(HuddleGraph.camp(app).view.value, it) }).also { created ->
+        var coreRef: PlayerCore? = null
+        PlayerCore(
+            QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log),
+            scope,
+            System::currentTimeMillis,
+            log = log,
+            copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) },
+            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) },
+        ).also { created ->
+            coreRef = created
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {
                 created.ready.first { it }
@@ -396,7 +435,7 @@ object PlayerGraph {
                     // answers are taken, and a song queued meanwhile is looked up there.
                     val queued = created.book.value
                     val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
-                    created.change { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
+                    created.upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
                 }
             }
         }

@@ -311,6 +311,34 @@ class SongActionsTest {
         assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList())[1])
     }
 
+    @Test
+    fun `a member's Camp copy is no place while it may not add to the Camp, no Play next or Add to end while it plays, its own queue's kept stepped out (u3)`() {
+        val campQueue = QueueTarget("q4", "Wren's Camp", 2, playing = true, camp = "c1")
+        val older = QueueTarget("q3", "Road trip", 20, playing = false)
+        assertEquals(
+            listOf(AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = null, copy = "c1"),
+        )
+        // Stepped out to its own music: Play next and Add to end on that one, the copy not among the others.
+        val own = older.copy(playing = true)
+        assertEquals(
+            listOf(AddTarget.PlayNext, AddTarget.AddToQueue(own), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(own, campQueue.copy(playing = false)), emptyList(), camp = null, copy = "c1"),
+        )
+        // A member that may add: Add to the Camp and Play next (the Camp takes it), never Add to end of the copy.
+        assertEquals(
+            listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", copy = "c1"),
+        )
+        // Listen on my own (STEPPED_OUT + OWN while playing the copy): Play next and Add to end act on that playing queue.
+        assertEquals(
+            listOf(AddTarget.PlayNext, AddTarget.AddToQueue(campQueue), AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = null, copy = "c1", playingCopy = null),
+        )
+        // An earlier Camp's queue is a queue like any other.
+        assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList(), camp = null, copy = "c2")[1])
+    }
+
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
     private class BookPlayback(var book: QueueBook) : PlaybackCommands {
         private val picked = QueueSource(SourceKind.PICKED, "picked:9", "")

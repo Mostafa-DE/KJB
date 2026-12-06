@@ -348,6 +348,35 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
 }
 
 /**
+ * The Camp queue's songs on this phone, as [CampQueue] lists them, for its page's Add all and Save as playlist: a host's
+ * every song to come from the one playing, a member's the timeline's, the song playing first. Songs not on this phone are
+ * left out.
+ */
+@Composable
+internal fun rememberCampSongs(): List<SongRef> {
+    val camp = rememberCamp()
+    val view = rememberCampView()
+    val matcher = rememberCardMatcher()
+    val now = rememberNow().value
+    val line by camp.lines.collectAsStateWithLifecycle()
+    val at = camp.serverNow() ?: now
+    return campSongs(view, at, { camp.queue(line, at).map { it.second } }) { (matcher?.match(it) as? Match.Found)?.song?.ref }
+}
+
+/**
+ * [rememberCampSongs] at [at]: a host on its Timeline, its Camp queue's songs ([hostRefs], each null or blank when not on
+ * this phone); anyone else, [view]'s timeline, the song playing first, each its verified copy here or as [match] finds it.
+ * Songs not here are left out, and each song is there once.
+ */
+internal fun campSongs(view: CampView, at: Long, hostRefs: () -> List<SongRef?>, match: (CardSong) -> SongRef?): List<SongRef> {
+    if (view.phase == CampPhase.HOSTING && !view.ownQueue) return hostRefs().mapNotNull { ref -> ref?.takeIf { it.path.isNotEmpty() } }.distinctBy { it.path }
+    val state = view.state?.rebased(at) ?: return emptyList()
+    // A song's verified copy here first (the one the player plays, [CampView.copies]), else as its tags find it.
+    val songs = listOfNotNull(state.song?.let { it to state.hash }) + state.next.map { it.song to it.hash }
+    return songs.mapNotNull { (song, hash) -> hash?.let(view.copies::get) ?: match(song) }.distinctBy { it.path }
+}
+
+/**
  * The Camp queue ([CampQueueSheet]) in its sheet, or where the host's copy of it would show ([window] false: the Queue
  * sheet, the copy's page; u3 fix 2), so the host sees and edits the Camp's own queue there. [onClose] goes as Add a song
  * opens the Library.

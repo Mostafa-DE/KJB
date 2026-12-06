@@ -68,6 +68,7 @@ import app.lyrify.huddle.campAddsMany
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.campCopyId
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneFiles
 import app.lyrify.tones.TonePlayer
@@ -394,9 +395,11 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val view = rememberCampView()
     val huddle = rememberHuddleState()
     val camp = view.campId?.takeIf { campAdds(view, huddle?.self) }
+    val copy = campCopyId(view, playing = false)
+    val playingCopy = campCopyId(view, playing = true)
     val context = LocalContext.current
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
-    val targets = remember(queues, ui.playlists.playlists, camp) { addTargets(queues, ui.playlists.playlists, camp) }
+    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme
@@ -428,16 +431,21 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 trailing = null,
             ) { onTarget(AddTarget.AddToQueue(queue)) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-            LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
-            // Not listed while the Camp's copy plays: an add there would be dropped at its next song.
-            if (targets.any { it is AddTarget.AddToQueue }) {
-                LyrifyButton(
-                    stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
-                    { onTarget(AddTarget.AddToQueue(playing)) },
-                    Modifier.weight(1f),
-                    kind = ButtonKind.SECONDARY,
-                )
+        // Not listed while the Camp's copy plays: an add there would be dropped at its next song (Play next goes to the Camp
+        // when this phone may add to it).
+        val playNext = AddTarget.PlayNext in targets
+        val addToQueue = targets.any { it is AddTarget.AddToQueue }
+        if (playNext || addToQueue) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                if (playNext) LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+                if (addToQueue) {
+                    LyrifyButton(
+                        stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
+                        { onTarget(AddTarget.AddToQueue(playing)) },
+                        Modifier.weight(1f),
+                        kind = ButtonKind.SECONDARY,
+                    )
+                }
             }
         }
         var heading: Int? = R.string.lib_queues

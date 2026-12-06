@@ -26,6 +26,7 @@ import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.Message
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
@@ -33,6 +34,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Switched
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -175,6 +177,35 @@ class QueueUndoTest {
             assertEquals("the queue playing as it was", playing, book())
             // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the queue's.
             compose.onNodeWithText(compose.activity.getString(R.string.camp_not_added_songs)).assertExists()
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun playNextOnAQueueWhileListeningAsACampMemberGoesToTheCampNotToItsCampCopy() {
+        val core = PlayerGraph.core(compose.activity)
+        queue(current = 0, positionMs = 0) { QueuePage(Page.Queues) }
+        // Made up goes to Recent under the member's copy of the Camp queue: the song playing and one next.
+        compose.runOnUiThread {
+            core.campWrite { book ->
+                Switched(book.play((1..2).map { SongRef("/storage/emulated/0/Music/KJB test/Lantern Moss $it.mp3") }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), now = 2).book, toRecent = false)
+            }
+        }
+        compose.waitForIdle()
+        val playing = book()
+        val state = Message.CampState("s1", 0, "camp-1", 1, System.currentTimeMillis(), 0, true, null, null, membersAdd = true)
+        camp(CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state))
+        try {
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.waitForIdle()
+            compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
+            compose.waitForIdle()
+            assertEquals("the Camp copy as it was", playing, book())
+            // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the copy's.
+            compose.onNodeWithText(compose.activity.getString(R.string.camp_not_added_songs)).assertExists()
+            compose.onNodeWithText(compose.activity.getString(R.string.queue_play_next_done)).assertDoesNotExist()
         } finally {
             camp(CampView())
         }
