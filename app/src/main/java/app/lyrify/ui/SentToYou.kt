@@ -65,8 +65,10 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
 import app.lyrify.library.Song
@@ -84,8 +86,8 @@ import kotlinx.coroutines.withContext
  * chip in its list header and the sheet it opens, picking cards as Queues picks queues, and what Play and Shuffle play.
  */
 
-/** A card of a whole read: who sent it, whether it was opened, its songs that play here in card order, and how many don't. */
-internal data class ReadCard(val id: String, val friend: String, val opened: Boolean, val songs: List<Song>, val skipped: Int)
+/** A card of a whole read: who sent it, whether it was opened, its songs that play here in card order, and those not in this library. */
+internal data class ReadCard(val id: String, val friend: String, val opened: Boolean, val songs: List<Song>, val missing: List<CardSong> = emptyList())
 
 /**
  * What a whole read was read for: the sender (null: everyone), the cards' writes, the matcher, whose cards are listed and
@@ -143,10 +145,26 @@ internal fun rememberCardsRead(filter: String?, enabled: Boolean, eligible: Set<
     return CardsReadState(last, key != null && last?.key == key, filter, failed = enabled && failed != null && failed?.filter == filter)
 }
 
-/** [received] as a whole read keeps it: only its songs found here play (a Maybe answered yes is found). */
-private fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
-    val songs = matcher?.let { received.card.songs.mapNotNull { song -> (it.match(song) as? Match.Found)?.song } }.orEmpty()
-    return ReadCard(received.id, received.friend, received.opened, songs, received.card.songs.size - songs.size)
+/**
+ * [received] as a whole read keeps it: its songs found here play, a Maybe answered yes among them (the matcher keeps the
+ * answer); a Maybe not answered yet neither plays nor counts as missing, as its card still asks.
+ */
+internal fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
+    val matches = matcher?.let { received.card.songs.map(it::match) }.orEmpty()
+    return ReadCard(received.id, received.friend, received.opened, matches.mapNotNull { (it as? Match.Found)?.song }, received.card.songs.filterIndexed { at, _ -> matches.getOrNull(at) == Match.Missing })
+}
+
+/**
+ * How many songs of [cards] did not play, each song once: not in this library, and still on their way from the friend as
+ * the card's chip says ([haveOf] COMING, by the newest of [incoming]'s files). None while the Camp's sheet asks first
+ * ([campAsked]), as it may never play them.
+ */
+internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, campAsked: Boolean): Pair<Int, Int> {
+    if (campAsked) return 0 to 0
+    val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
+        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.stage) == Have.COMING }
+    val on = coming.mapTo(HashSet()) { it.second }
+    return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }
 
 /** The playable songs of [cards] in their order, each once (the first card that has it). */
@@ -155,7 +173,7 @@ internal fun songsOf(cards: List<ReadCard>): List<Song> = cards.flatMap { it.son
 /**
  * Plays [cards] in their order through the app's Play or Shuffle, as [source]: the songs found here, each once. Picked
  * cards ([picked], a selection's) that play are marked opened, as opening one's sheet does ([openedOnPlay]); the header's
- * Play and Shuffle leave New as it is. The songs that could not be matched are said in a message. Both in the activity's
+ * Play and Shuffle leave New as it is. The songs that did not play are said in a message. Both in the activity's
  * scope ([lifecycle]), so they outlive the page.
  */
 internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toasts: ToastState, resources: Resources, cards: List<ReadCard>, source: QueueSource, shuffle: Boolean, picked: Boolean) {
@@ -166,10 +184,14 @@ internal fun playCards(context: Context, lifecycle: LifecycleCoroutineScope, toa
     val asked = campAsks(HuddleGraph.camp(context).view.value, source)
     if (shuffle) playback.shuffle(songs.map { it.ref }, source) else playback.play(songs.map { it.ref }, 0, source)
     val opened = openedOnPlay(cards, picked, asked)
-    val skipped = cards.sumOf { it.skipped }
+    val (skipped, coming) = cardsNote(cards, HuddleGraph.files(context).cards.value, asked)
+    val note = listOfNotNull(
+        resources.getQuantityString(R.plurals.huddle_cards_skipped, skipped, skipped).takeIf { skipped > 0 },
+        resources.getQuantityString(R.plurals.huddle_cards_coming, coming, coming).takeIf { coming > 0 },
+    ).joinToString(" ")
     lifecycle.launch {
         if (opened.isNotEmpty()) HuddleGraph.huddle(context).opened(opened)
-        if (skipped > 0) toasts.show(Toast(resources.getQuantityString(R.plurals.huddle_cards_skipped, skipped, skipped), R.drawable.ic_info))
+        if (note.isNotEmpty()) toasts.show(Toast(note, R.drawable.ic_info))
     }
 }
 

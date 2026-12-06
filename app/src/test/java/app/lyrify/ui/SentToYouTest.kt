@@ -1,7 +1,16 @@
 package app.lyrify.ui
 
+import app.lyrify.downloads.CardAnswer
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
+import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.Received
+import app.lyrify.huddle.SongFile
 import app.lyrify.library.song
 import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueSource
@@ -17,11 +26,20 @@ class SentToYouTest {
     private val tide = song("Music/Slow Tide/01 Slow Tide.mp3")
     private val names = mapOf("wren" to "Wren", "auk" to "Auk")
 
-    private val wrenNew = ReadCard("c1", "wren", opened = false, songs = listOf(lantern, bell), skipped = 0)
-    private val wrenOpened = ReadCard("c2", "wren", opened = true, songs = listOf(tide), skipped = 0)
-    private val wrenMissing = ReadCard("c3", "wren", opened = false, songs = emptyList(), skipped = 1)
-    private val aukNew = ReadCard("c4", "auk", opened = false, songs = listOf(tide), skipped = 1)
-    private val aukMissing = ReadCard("c5", "auk", opened = false, songs = emptyList(), skipped = 2)
+    private val ember = CardSong("Ember Road", "Kit Calloway", "Harbour Glass", 200_000)
+    private val quay = CardSong("Quay Lights", "Kit Calloway", "Harbour Glass", 200_000)
+    private val gull = CardSong("Grey Gull", "Kit Calloway", "Harbour Glass", 200_000)
+
+    private val wrenNew = ReadCard("c1", "wren", opened = false, songs = listOf(lantern, bell))
+    private val wrenOpened = ReadCard("c2", "wren", opened = true, songs = listOf(tide))
+    private val wrenMissing = ReadCard("c3", "wren", opened = false, songs = emptyList(), missing = listOf(ember))
+    private val aukNew = ReadCard("c4", "auk", opened = false, songs = listOf(tide), missing = listOf(quay))
+    private val aukMissing = ReadCard("c5", "auk", opened = false, songs = emptyList(), missing = listOf(quay, gull))
+
+    private val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 327_680, 1, 9_000_000)
+
+    private fun arriving(friend: String, song: CardSong, stage: FileStage, at: Long = 1) =
+        mapOf("f-$at" to IncomingFile("f-$at", friend, song, file.copy(fileId = "f-$at"), stage, at = at))
 
     @Test
     fun `the header's Play and Shuffle leave every card's New as it is`() {
@@ -76,5 +94,49 @@ class SentToYouTest {
     @Test
     fun `the songs play in card order, each once`() {
         assertEquals(listOf(lantern, bell, tide), songsOf(listOf(wrenNew, wrenOpened, aukNew)))
+    }
+
+    @Test
+    fun `a song found plays, a Maybe answered yes plays, a Maybe not answered is neither played nor missing`() {
+        val here = song("Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern", album = "Harbour Glass")
+        val elsewhere = song("Music/Odds/Brass Bell.mp3", title = "Brass Bell", album = "Odds and Ends")
+        val found = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val loose = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 200_000)
+        val card = Received("c9", "wren", 1_000, Card(CardKind.ALBUM, listOf(found, loose, ember), name = "Harbour Glass"))
+        val unanswered = readCard(card, CardMatcher(listOf(here, elsewhere)))
+        assertEquals(listOf(here), unanswered.songs)
+        assertEquals("only a song not here is missing", listOf(ember), unanswered.missing)
+        val yes = readCard(card, CardMatcher(listOf(here, elsewhere), answers = listOf(CardAnswer(loose, elsewhere.path, yes = true))))
+        assertEquals(listOf(here, elsewhere), yes.songs)
+        assertEquals(listOf(ember), yes.missing)
+    }
+
+    @Test
+    fun `a song whose file is waiting, coming in or held is on its way, never skipped, alone or with a song that plays`() {
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.HELD)) {
+            assertEquals("$stage alone", 0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage), campAsked = false))
+            assertEquals("$stage with a song that plays", 0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage), campAsked = false))
+        }
+    }
+
+    @Test
+    fun `a song not here with no file, or one that could not come, is skipped`() {
+        assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap(), campAsked = false))
+        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED), campAsked = false))
+        assertEquals("another friend's file is not theirs", 1 to 0, cardsNote(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING), campAsked = false))
+        assertEquals("the newest file says", 1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2), campAsked = false))
+    }
+
+    @Test
+    fun `a song on two cards is counted once, and skipped and on its way are said apart`() {
+        assertEquals(2 to 0, cardsNote(listOf(aukNew, aukMissing), emptyMap(), campAsked = false))
+        assertEquals(2 to 1, cardsNote(listOf(wrenMissing, aukNew, aukMissing), arriving("wren", ember, FileStage.RECEIVING), campAsked = false))
+    }
+
+    @Test
+    fun `a play the Camp's sheet asks about says nothing and keeps New, as it may be cancelled`() {
+        val cards = listOf(wrenNew, wrenMissing, aukMissing)
+        assertEquals(0 to 0, cardsNote(cards, arriving("wren", ember, FileStage.WAITING), campAsked = true))
+        assertTrue(openedOnPlay(cards, picked = true, campAsked = true).isEmpty())
     }
 }

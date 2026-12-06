@@ -653,7 +653,11 @@
     <string name="huddle_not_picked">Not picked</string>
     <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
     <plurals name="huddle_cards_skipped">
-        <item quantity="one">%d song couldn\'t be matched in your library and was skipped.</item>
-        <item quantity="other">%d songs couldn\'t be matched in your library and were skipped.</item>
+        <item quantity="one">1 song isn\'t in your library, so it was skipped.</item>
+        <item quantity="other">%d songs aren\'t in your library, so they were skipped.</item>
+    </plurals>
+    <plurals name="huddle_cards_coming">
+        <item quantity="one">1 song is still on its way. Play it once it lands.</item>
+        <item quantity="other">%d songs are still on their way. Play them once they land.</item>
     </plurals>
 </resources>
