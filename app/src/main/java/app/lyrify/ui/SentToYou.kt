@@ -182,15 +182,12 @@ internal fun openedOnPlay(cards: List<ReadCard>, picked: Boolean, campAsked: Boo
 
 /**
  * What Sent to you's cards play as: always a friend's card ([SourceKind.HUDDLE], so Insights counts it as Huddle),
- * "From <name>" when every card that plays is one friend's ([names]), else "From Huddle" ([huddle]). A friend's filter
- * plays under a key of its own ("cards:<id>", never read as playing along with them); everyone's and a selection's under
- * a selection's key, so Add to the Camp still takes all their songs ([campPickSongs]).
+ * "From <name>" when every card that plays is one friend's ([names]), else "From Huddle" ([huddle]). Always under a
+ * selection's key, never read as playing along with a friend, so Add to the Camp takes all their songs ([campPickSongs]).
  */
-internal fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, huddle: String, filter: String?, picked: Boolean): QueueSource {
+internal fun cardsSource(cards: List<ReadCard>, names: Map<String, String>, huddle: String): QueueSource {
     val sender = cards.filter { it.songs.isNotEmpty() }.map { it.friend }.distinct().singleOrNull()
-    val name = sender?.let(names::get) ?: huddle
-    val key = if (filter != null && !picked) "cards:$filter" else pickedSource("").key
-    return QueueSource(SourceKind.HUDDLE, key, name)
+    return QueueSource(SourceKind.HUDDLE, pickedSource("").key, sender?.let(names::get) ?: huddle)
 }
 
 /**
@@ -387,7 +384,7 @@ internal fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String
     val songs = if (state.selecting) 0 else playable
     val play = { shuffle: Boolean ->
         state.read.matched?.let { cards ->
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title), filter, picked = false), shuffle, picked = false)
+            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle, picked = false)
         }
         Unit
     }
@@ -619,7 +616,7 @@ internal fun SentToYouHosts(state: SentToYouState, huddle: HuddleState?, names: 
             val by = ready.associateBy { it.id }
             val cards = picked.mapNotNull(by::get)
             state.picked = null
-            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title), state.filter, picked = true), shuffle, picked = true)
+            playCards(context, lifecycle, toasts, resources, cards, cardsSource(cards, names, resources.getString(R.string.huddle_title)), shuffle, picked = true)
         }
         Unit
     }

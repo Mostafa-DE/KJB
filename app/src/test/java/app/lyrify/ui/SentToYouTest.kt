@@ -38,35 +38,30 @@ class SentToYouTest {
 
     @Test
     fun `every play is a friend's card, from the one friend when they all are`() {
-        val source = cardsSource(listOf(wrenNew, wrenOpened), names, "Huddle", filter = null, picked = false)
+        val source = cardsSource(listOf(wrenNew, wrenOpened), names, "Huddle")
         assertEquals(SourceKind.HUDDLE, source.kind)
         assertEquals("Wren", source.name)
     }
 
     @Test
     fun `cards of several friends play from Huddle, counting only the cards that play`() {
-        assertEquals("Huddle", cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = true).name)
-        assertEquals("a card with nothing here plays nothing", "Wren", cardsSource(listOf(wrenNew, aukMissing), names, "Huddle", filter = null, picked = true).name)
-        assertEquals(SourceKind.HUDDLE, cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = false).kind)
+        assertEquals("Huddle", cardsSource(listOf(wrenNew, aukNew), names, "Huddle").name)
+        assertEquals("a card with nothing here plays nothing", "Wren", cardsSource(listOf(wrenNew, aukMissing), names, "Huddle").name)
+        assertEquals(SourceKind.HUDDLE, cardsSource(listOf(wrenNew, aukNew), names, "Huddle").kind)
     }
 
     @Test
-    fun `a friend's filter plays under a key of its own, never one a friend's play or card goes by`() {
-        val source = cardsSource(listOf(wrenNew), names, "Huddle", filter = "wren", picked = false)
-        assertEquals(QueueSource(SourceKind.HUDDLE, "cards:wren", "Wren"), source)
+    fun `every play goes under a selection's key, never one a friend's play or card goes by, and keeps the friend's name`() {
+        val source = cardsSource(listOf(wrenNew), names, "Huddle")
+        assertEquals(QueueSource(SourceKind.HUDDLE, pickedSource("").key, "Wren"), source)
         assertTrue(!source.key.startsWith("friend:") && !source.key.startsWith("wren:"))
     }
 
     @Test
-    fun `everyone's and a selection's play still give the Camp all their songs, a friend's filter its first`() {
+    fun `every play gives the Camp all its songs, a friend's filter too`() {
         val refs = listOf(lantern.ref, bell.ref, tide.ref)
-        val everyone = cardsSource(listOf(wrenNew, aukNew), names, "Huddle", filter = null, picked = false)
-        val selection = cardsSource(listOf(wrenNew), names, "Huddle", filter = "wren", picked = true)
-        val friend = cardsSource(listOf(wrenNew), names, "Huddle", filter = "wren", picked = false)
-        assertEquals(pickedSource("").key, everyone.key)
-        assertEquals(refs, campPickSongs(CampPicked(refs, 0, everyone)))
-        assertEquals(refs, campPickSongs(CampPicked(refs, 0, selection)))
-        assertEquals(listOf(lantern.ref), campPickSongs(CampPicked(refs, 0, friend)))
+        assertEquals(refs, campPickSongs(CampPicked(refs, 0, cardsSource(listOf(wrenNew, aukNew), names, "Huddle"))))
+        assertEquals(refs, campPickSongs(CampPicked(refs, 0, cardsSource(listOf(wrenNew, wrenOpened), names, "Huddle"))))
     }
 
     @Test
