@@ -818,12 +818,20 @@ class SongFiles(
         lock.withLock { kept?.let(::show) }
         // The Camp's own token given back, never the one its card still needs (c5), as [ended] does.
         held.filter { it.file.token != it.card?.file?.token }.forEach { entry -> entry.file.token?.let { server.ackFile(entry.fileId, it) } }
-        val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
-        withContext(Dispatchers.IO) {
-            // A friend's card a Camp held never plays from the Camp's part (c5).
-            arrivals.keys.filter { it !in live }.forEach { arrivals.remove(it)?.delete() }
-            dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
-            temporaryDir.listFiles().orEmpty().forEach { it.delete() }
+        // Under the landing and the book's lock, from the book as it is then: a card or a Camp fetch that came since the
+        // change above never loses its part or its copy (c5).
+        landing.withLock {
+            lock.withLock {
+                val current = (loaded() ?: book).incoming
+                val live = current.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
+                val camp = current.filter { it.temporary }.mapTo(HashSet()) { it.fileId }
+                withContext(Dispatchers.IO) {
+                    // A friend's card a Camp held never plays from the Camp's part (c5).
+                    arrivals.keys.filter { it !in live }.forEach { arrivals.remove(it)?.delete() }
+                    dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
+                    temporaryDir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in camp }.forEach { it.delete() }
+                }
+            }
         }
         book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
         resume()

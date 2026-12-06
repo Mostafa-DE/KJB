@@ -228,6 +228,30 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a card that comes while KJB starts keeps its part through the start's clean-up (c5 P3-6)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (heldId, heldCard) = sent(server, Random(38).nextBytes(100_000), backgroundScope)
+        val (fileId, card) = sent(server, Random(39).nextBytes(100_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        // A friend's card a Camp held: the start gives the Camp's token back before it cleans up.
+        val held = heldCard.file!!
+        files.putIncoming(listOf(IncomingFile(heldId, null, lantern, held.copy(token = "t-camp"), FileStage.SAVED, at = 900, temporary = true, card = IncomingFile(heldId, juniper.id, lantern, held, FileStage.HELD, at = 900))))
+        val part = File(receiver.dir, "$fileId.${card.file!!.ext}")
+        var first = true
+        server.beforeAck = {
+            if (first) {
+                first = false
+                files.received(juniper, Message.Share("m2", 2_000, card))
+                part.apply { parentFile!!.mkdirs() }.writeText("records")
+            }
+        }
+        files.start()
+        assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
+        assertTrue(part.isFile)
+    }
+
+    @Test
     fun `a song still uploading whose links do not come once is tried again, never called expired`() = runTest {
         val bytes = Random(18).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
         val server = FakeFiles { 1_000L }
