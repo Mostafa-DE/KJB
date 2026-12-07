@@ -345,7 +345,7 @@ internal fun keptCampSongOf(row: PlayRow): KeptCampSong? = KeptCampSong(
  * friends in it with this phone ([together], by friend id), and the song it plays with this phone ([hash], [song]). With
  * this phone stepped out, or a host away, no one is together and nothing plays here; a host away leaves the others
  * together. A member is known by who they are ([CampMember.self]) among your friends; one who is no friend of yours is
- * left out of [together] and counted in [others]. A member's [host] is the friend who hosts (KJB 4.5).
+ * left out of [together] and counted in [others]. A member's [host] is the friend who hosts (KJB 4.5), while they are a friend.
  */
 internal data class CampSeen(val campId: String, val hosts: Boolean, val together: Set<String>, val hash: String?, val song: CardSong?, val host: String? = null, val others: Int = 0)
 
@@ -355,10 +355,11 @@ internal fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
     val here = view.phase == CampPhase.LISTENING || view.phase == CampPhase.HOSTING && view.away == null
     val friends = huddle.friends.filter { it.self != null }.associateBy({ it.self }, { it.id })
     val members = view.state?.members.orEmpty().filter { it.state == CampMemberState.LISTENING }.mapNotNull { friends[it.self] }
-    val host = view.hostId?.takeIf { view.phase != CampPhase.HOSTING && !view.hostAway }
+    val hostId = view.hostId?.takeIf { id -> view.phase != CampPhase.HOSTING && huddle.friends.any { it.id == id } }
+    val host = hostId?.takeIf { !view.hostAway }
     val playing = view.state?.takeIf { here }
     val others = view.state?.members.orEmpty().count { it.self != huddle.self && it.self !in friends }
-    return CampSeen(campId, view.phase == CampPhase.HOSTING, if (here) (members + listOfNotNull(host)).toSet() else emptySet(), playing?.hash, playing?.song, view.hostId.takeIf { view.phase != CampPhase.HOSTING }, others)
+    return CampSeen(campId, view.phase == CampPhase.HOSTING, if (here) (members + listOfNotNull(host)).toSet() else emptySet(), playing?.hash, playing?.song, hostId, others)
 }
 
 /**
@@ -406,12 +407,14 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
             while (true) {
                 val now = clock()
                 work.trySend {
+                    // A friend let go since this look was taken, and maybe forgotten since, is not written back.
+                    val friends = huddle.first().friends.mapTo(HashSet()) { it.id }
                     val last = seen
                     val ms = (now - lookedAt).coerceAtLeast(0)
                     val same = last != null && next?.campId == last.campId
                     // The time since the last look was with the friends in then; a Camp gone ends now.
                     if (last != null && !same) {
-                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, now, now, if (last.together.isEmpty()) 0 else ms, last.together.associateWith { ms }, last.host, last.others))
+                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, now, now, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others))
                         work.trySend(fold)
                         scope.launch {
                             delay(FOLD_AGAIN_MS)
@@ -421,7 +424,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     if (next != null) {
                         if (!same) startedAt = now
                         val with = last?.together?.takeIf { same }.orEmpty()
-                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.associateWith { ms }, next.host, next.others))
+                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.filter(friends::contains).associateWith { ms }, next.host?.takeIf(friends::contains), next.others))
                         if (next.hash != null && next.song != null && (next.campId != kept?.campId || next.hash != kept?.hash)) {
                             kept = KeptCampSong(next.campId, now, next.hash, next.song).also { log.keepCampSong(it) }
                         }

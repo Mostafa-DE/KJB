@@ -526,12 +526,12 @@ object PlaysSchema {
     /**
      * A Camp this phone is in, written again as it goes ([CampLog.keepCamp]): one of the same Camp id is the same Camp (rejoined
      * after Leave too), which keeps its first start and whether this phone started it, takes the end as last written (none
-     * while it goes on again) and the latest look, and adds the time together; it keeps the first host it knew and the most
-     * others it saw. Its values: [campVisitArgs].
+     * while it goes on again) and the latest look, and adds the time together; it keeps its host as first written, none
+     * staying none (a host forgotten is never written back), and the most others it saw. Its values: [campVisitArgs].
      */
     const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms, host, others) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (camp_id) DO UPDATE SET started_at = min(started_at, excluded.started_at), ended_at = excluded.ended_at, " +
-        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms, host = coalesce(host, excluded.host), " +
+        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms, " +
         "others = max(coalesce(others, 0), coalesce(excluded.others, 0))"
 
     /** A friend's time in a Camp (its Camp id, the friend id, the time), added to what that Camp kept of them. */

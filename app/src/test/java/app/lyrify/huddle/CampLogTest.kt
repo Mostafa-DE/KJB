@@ -634,6 +634,39 @@ class CampLogTest {
         assertEquals(60_000L, songs?.first()?.heardMs)
     }
 
+    @Test
+    fun `a host let go and forgotten in their Camp is never written back by the next look, nor folded into its recap`() = runTest {
+        val watched = watched()
+        watched.huddle.value = you.copy(friends = listOf(wren, auk))
+        watched.views.value = CampView(CampPhase.LISTENING, CAMP, hostId = wren.id, hostName = wren.name, state = state(members = listOf(member(auk))))
+        runCurrent()
+        after(30_000)
+        // Wren removed (a past friend), then Delete history on their page.
+        watched.huddle.value = you.copy(friends = listOf(auk))
+        runCurrent()
+        assertTrue(watched.log.forget(wren.id))
+        after(LOOK_MS)
+
+        val visit = watched.log.campHistorySince(0)?.visits?.single()
+        assertNull(visit?.host)
+        assertEquals(setOf(auk.id), visit?.friends?.keys)
+        watched.views.value = CampView(CampPhase.ENDED, CAMP)
+        runCurrent()
+        assertEquals(0, watched.log.db.query("SELECT count(*) FROM camp_recaps WHERE instr(recap, ?) > 0", wren.id) { it.next(); it.getInt(1) })
+    }
+
+    @Test
+    fun `a look taken before a host was forgotten never writes them back`() = runBlocking {
+        val log = log()
+        val look = CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0, host = wren.id)
+        assertTrue(log.keepCamp(look))
+        assertTrue(log.forget(wren.id))
+
+        assertTrue(log.keepCamp(look.copy(lastSeen = T0 + LOOK_MS)))
+
+        assertEquals(listOf(null), log.campHistorySince(0)?.visits?.map { it.host })
+    }
+
     private companion object {
         const val CAMP: String = "c-1"
         const val T0: Long = 1_800_000_000_000L
