@@ -2202,7 +2202,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `the listener took over at 60 s but none of its states reached the stepped-out first member by 90 s, both host, Q14's stated two-host cost (T-A11-19)`() = runTest(timeout = 120.seconds) {
+    fun `the listener took over at 60 s but none of its states reached the stepped-out first member by 90 s, both host, Q14's stated two-host cost, and it folds back once they do (T-A11-19)`() = runTest(timeout = 120.seconds) {
         val (sim, gone) = hostGone { sim ->
             sim["wren"].failStates["kit"] = 1_000
             sim["auk"].failStates["kit"] = 1_000
@@ -2216,6 +2216,53 @@ class CampSimTest {
         assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
         assertTrue("nothing reached kit since its host went", sim["kit"].sentHere.none { (it.arrivedAt ?: 0) > gone })
         assertEquals("two hosts, pinned as the stated cost", listOf("kit", "auk"), sim.hosts())
+        // Kit started from an older state than Auk: Auk's members never follow Kit, and Kit folds back on Auk's first state.
+        assertTrue("kit hosts below auk: ${sim.view("kit").state!!.seq} < ${sim.view("auk").state!!.seq}", sim.view("kit").state!!.seq < sim.view("auk").state!!.seq)
+        sim["auk"].failStates.clear()
+        sim.run(Camp.HEARTBEAT_MS + 5_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertEquals("auk", sim.view("kit").hostName)
+        // Its take-over cleared its own Pause (takeOver), so it comes back listening.
+        assertEquals(CampPhase.LISTENING, sim.view("kit").phase)
+    }
+
+    @Test
+    fun `the listener missed the host's reorder and the stepped-out member got it, the stepped-out one takes over at 90 s, one host (T-A11-19, Q14)`() = runTest(timeout = 120.seconds) {
+        // Grok round 1, P1: neither phone is first on the list it holds.
+        val (sim, gone) = hostGone { sim ->
+            sim["wren"].failStates["auk"] = 1_000
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(listOf("s-auk", "s-kit"), sim.order("kit"))
+            assertEquals(listOf("s-kit", "s-auk"), sim.order("auk"))
+        }
+        sim.run(Camp.HAND_OVER_MS + 10_000)
+        assertEquals("kit waits, auk is not first", emptyList<String>(), sim.hosts())
+        sim.run(gone + Camp.HAND_OVER_MS + Camp.DEFER_MS + 10_000 - sim.now)
+        assertEquals(listOf("kit"), sim.hosts())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
+        assertEquals("kit", sim.view("auk").hostName)
+        assertEquals(CampPhase.LISTENING, sim.view("auk").phase)
+    }
+
+    @Test
+    fun `the listener took over at 60 s but none of its states reached the stepped-out member behind it by 90 s, both host, the cost, and it folds back once they do (T-A11-19, Q14)`() = runTest(timeout = 120.seconds) {
+        val (sim, _) = hostGone { sim ->
+            sim["auk"].failStates["kit"] = 1_000
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(listOf("s-auk", "s-kit"), sim.order("kit"))
+            assertEquals(listOf("s-auk", "s-kit"), sim.order("auk"))
+        }
+        sim.run(Camp.HAND_OVER_MS + Camp.DEFER_MS + 10_000)
+        assertEquals("two hosts, the stated cost", listOf("kit", "auk"), sim.hosts())
+        assertTrue("${sim["auk"].quietAtTakeOver()} ms", sim["auk"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
+        assertTrue("kit hosts below auk: ${sim.view("kit").state!!.seq} < ${sim.view("auk").state!!.seq}", sim.view("kit").state!!.seq < sim.view("auk").state!!.seq)
+        sim["auk"].failStates.clear()
+        sim.run(Camp.HEARTBEAT_MS + 5_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertEquals("auk", sim.view("kit").hostName)
     }
 
     @Test

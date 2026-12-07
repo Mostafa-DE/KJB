@@ -4322,7 +4322,44 @@ class CampTest {
     }
 
     @Test
-    fun `three members, the first one's phone dying with its host's, end at GONE_MS on the other two, dead long enough before for its host to list it away, the second hosts (T-A11-9, Q14)`() = runTest {
+    fun `a listener silent for over a HERE period, still listed listening, goes behind the ones on time, so one on time takes over (Q14, 3 members)`() = runTest {
+        // Grok round 1, P2: a silent listener in front blocked every take-over until it was listed away.
+        val net = camped(listOf("kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"))
+        net["kit"].camp.paused()
+        wait(1_000)
+        assertEquals(listOf("auk", "rook", "kit"), net["wren"].view.state!!.members.map { it.name })
+        // Auk's phone dies without Leave: its last HERE between 55 and 85 s old, one 30 s period and three.
+        net["auk"].link.online = false
+        wait(55_000)
+        assertEquals(listOf("rook", "kit", "auk"), net.states("rook").last().members.map { it.name })
+        assertEquals("not shown away yet", CampMemberState.LISTENING, net.listed("auk").state)
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, net["rook"].view.phase)
+        assertEquals("f-rook", net["kit"].view.hostId)
+    }
+
+    @Test
+    fun `a listener silent for over a HERE period, still listed listening, goes behind the ones on time, so one on time takes over (Q14, 9 members)`() = runTest {
+        // A 90 s HERE period: listed away only at 270 s, past GONE_MS.
+        val members = listOf("kit", "auk", "rook", "moss", "fern", "lark", "tern", "pike", "wick")
+        val net = camped(members, v43 = setOf("wren") + members)
+        net["kit"].camp.paused()
+        wait(1_000)
+        net["auk"].link.online = false
+        // Its last HERE between 150 and 240 s old.
+        wait(150_000)
+        assertEquals(listOf("rook", "moss", "fern", "lark", "tern", "pike", "wick", "kit", "auk"), net.states("rook").last().members.map { it.name })
+        assertEquals("not shown away yet", CampMemberState.LISTENING, net.listed("auk").state)
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, net["rook"].view.phase)
+        assertEquals("f-rook", net["wick"].view.hostId)
+        assertEquals("f-rook", net["kit"].view.hostId)
+    }
+
+    @Test
+    fun `a first member dying with its host still ends the Camp at GONE_MS, and one dead long enough before to be listed away lets the second host (T-A11-9, Q14)`() = runTest {
         // T-A11-9 pinned R20 as it was: only the first member takes over. With the listening ones first, a member its host saw
         // go quiet no longer blocks the take-over; one gone at the same moment as its host still does.
         val members = listOf("kit", "auk", "rook")
