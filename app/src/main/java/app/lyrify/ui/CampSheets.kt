@@ -463,8 +463,8 @@ internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: In
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Who can join (cm1: Invite
  * only, Ask to join, Free to join), for Invite only every friend whose KJB can join ticked (up to 9, "4 of 10 people";
  * from a friend's "⋯", that [friend] alone, fx16) and the others greyed with "Needs KJB 4.4" (an open Camp picks no one:
- * every friend whose KJB can join sees it), Who controls, Friends can add songs, Send songs friends don't have and, while it sends them,
- * Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
+ * every friend whose KJB can join sees it), Who controls, while only the host does Friends can add songs, Send songs friends
+ * don't have and, while it sends them, Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
  */
 @Composable
 internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, friend: String?, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
@@ -565,7 +565,8 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 
 /**
  * Camp settings (flow 3): "My speaker is late" (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
- * ([rules], changed while the Camp runs; Friends can keep the songs while it sends them, fx14), then Leave and End the
+ * ([rules], changed while the Camp runs; Friends can add songs while only the host controls, Friends can keep the songs
+ * while it sends them, fx14), then Leave and End the
  * Camp; for a member, while the host sends songs, whether it [keep]s them ([onKeep], from the next song), or that the host
  * ([hostName]) keeps them temporary, then Leave the Camp.
  */
