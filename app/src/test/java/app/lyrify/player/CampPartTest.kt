@@ -1500,8 +1500,21 @@ class CampPartTest {
         // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
         // comes. The rule itself: QueueBridgeTest (repeatPlayed).
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
-        assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.live.value) },"))
-        assertTrue(service.contains("core.repeat, CampPart.live, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+        assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) },"))
+        assertTrue(service.contains("core.repeat, CampPart.liveCamp, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+    }
+
+    @Test
+    fun `only the live Camp's own queue is on the live Camp, and every rule asks that one check`() {
+        // Sense fix round 1 (F6): Shuffle, Keep this mood, Repeat as off, the session, the notification and the widget.
+        val queue = QueueBook().play(tones(2).map { it.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), 1).book.current!!
+        assertTrue(onLiveCamp(queue, "camp-1"))
+        assertFalse(onLiveCamp(queue, "camp-2"))
+        assertFalse(onLiveCamp(queue, null))
+        assertFalse(onLiveCamp(QueueBook().play(tones(2).map { it.ref }, 0, PLAYLIST, 1).book.current!!, "camp-1"))
+        assertFalse(onLiveCamp(null, "camp-1"))
+        val copies = File("src/main/java/app/lyrify").walk().filter { it.extension == "kt" }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
+        assertEquals(1, copies)
     }
 
     @Test

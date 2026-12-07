@@ -12,7 +12,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.QueueBook
 import app.lyrify.player.Repeat
-import app.lyrify.player.SourceKind
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.openedCoverKey
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
@@ -134,7 +134,7 @@ fun widgetState(
         backSeconds = (skips.backMs / 1_000).toInt(),
         forwardSeconds = (skips.forwardMs / 1_000).toInt(),
         book = inBook(queue),
-        camp = queue.source.kind == SourceKind.CAMP && queue.source.key == liveCamp,
+        camp = onLiveCamp(queue, liveCamp),
         shuffled = !inBook(queue) && queue.shuffled,
         repeat = if (inBook(queue)) Repeat.OFF else repeat,
         rows = queue.items.subList(from, min(queue.items.size, from + QUEUE_ROWS)).mapIndexed { i, item ->

@@ -175,6 +175,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.sourceLabel
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
@@ -1476,7 +1477,7 @@ private fun PlayerMenuSheet(
         tone,
         cut,
         bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
-        mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp),
+        mood = !onLiveCamp(ui.queue, liveCamp),
         camp = camp,
     )
     SongMenuSheet(

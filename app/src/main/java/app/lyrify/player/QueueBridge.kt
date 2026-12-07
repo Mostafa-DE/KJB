@@ -360,10 +360,11 @@ fun stopsAsItLeaves(from: List<Long>, index: Int, to: List<Projected>, round: Bo
 
 /**
  * The Repeat the player plays [queue] with, the bridge's too. A book never repeats (books/BookPlayback.kt): it plays to its
- * end whatever [repeat] says. Nor does a [live] Camp's queue (CampPart): its songs follow the Camp.
+ * end whatever [repeat] says. Nor does the queue of the Camp live now ([liveCamp], [onLiveCamp]): its songs follow the
+ * Camp.
  */
-fun repeatPlayed(queue: Queue?, repeat: Repeat, live: Boolean): Repeat =
-    if (inBook(queue) || queue?.source?.kind == SourceKind.CAMP && live) Repeat.OFF else repeat
+fun repeatPlayed(queue: Queue?, repeat: Repeat, liveCamp: String?): Repeat =
+    if (inBook(queue) || onLiveCamp(queue, liveCamp)) Repeat.OFF else repeat
 
 /**
  * The answer to a headset's or a car's play after KJB was closed: [items] once [ready] says the queues and the library

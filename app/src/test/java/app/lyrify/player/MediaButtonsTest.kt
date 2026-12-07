@@ -208,6 +208,6 @@ class MediaButtonsTest {
             notificationButtons(NotificationButtons.FAVOURITE, favourite = true, shuffled = false, repeat = Repeat.OFF, camp = true),
         )
         val part = File("src/main/java/app/lyrify/player/MediaButtons.kt").readText().substringAfter("class ButtonsPart")
-        assertTrue(part.contains("camp = book.current?.source?.let { it.kind == SourceKind.CAMP && it.key == live } == true"))
+        assertTrue(part.contains("camp = onLiveCamp(book.current, live)"))
     }
 }

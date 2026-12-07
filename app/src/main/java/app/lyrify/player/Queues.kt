@@ -447,7 +447,7 @@ data class QueueBook(
      * order while that Camp is live ([liveCamp], its id; spec 2.7); once it is over, that queue shuffles like any other.
      */
     fun toggleShuffle(random: Random, liveCamp: String? = null): QueueBook {
-        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         val playing = queue.current ?: return this
         val currentUid = playing.uid
         val unshuffled = queue.unshuffled
@@ -522,7 +522,7 @@ data class QueueBook(
      * queue keeps the Camp's order while that Camp is live ([liveCamp]), as with Shuffle ([toggleShuffle]).
      */
     fun moodOn(liveCamp: String? = null): QueueBook {
-        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         val path = queue.current?.song?.path ?: return this
         return edit(queue.id) { it.copy(mood = path) }
     }

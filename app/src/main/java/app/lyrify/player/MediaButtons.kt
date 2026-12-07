@@ -229,7 +229,7 @@ class ButtonsPart : ServicePart {
             combine(settings.map { it.advanced.notificationButtons }.distinctUntilChanged(), favouriteSongs, core.book, core.repeat, CampPart.liveCamp) { choice, favourite, book, repeat, live ->
                 val path = book.current?.current?.song?.path
                 val bookMode = inBook(book.current)
-                notificationButtons(choice, favourite = path != null && favourite.any { it.path == path }, shuffled = book.current?.shuffled == true, repeat = repeat, book = bookMode, camp = book.current?.source?.let { it.kind == SourceKind.CAMP && it.key == live } == true) to bookMode
+                notificationButtons(choice, favourite = path != null && favourite.any { it.path == path }, shuffled = book.current?.shuffled == true, repeat = repeat, book = bookMode, camp = onLiveCamp(book.current, live)) to bookMode
             }.distinctUntilChanged().collect { (buttons, book) ->
                 // A book: 30 s back and forward where Previous and Next are, for the notification, the lock screen and the car.
                 val seeks = if (book) {

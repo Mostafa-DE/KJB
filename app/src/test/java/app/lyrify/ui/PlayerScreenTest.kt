@@ -276,7 +276,7 @@ class PlayerScreenTest {
         assertTrue(SheetRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
         // The sheet asks the queue playing against the live Camp, as Queues.moodOn does: a host's own queue keeps its tile.
         val sheet = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("private fun PlayerMenuSheet(")
-        assertTrue(sheet.contains("mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp)"))
+        assertTrue(sheet.contains("mood = !onLiveCamp(ui.queue, liveCamp)"))
     }
 
     @Test
