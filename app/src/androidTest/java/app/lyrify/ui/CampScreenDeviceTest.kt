@@ -150,9 +150,12 @@ class CampScreenDeviceTest {
         // Untick Auk: 9 of 10; Everyone controls; no sending.
         compose.onNodeWithText("Auk").performClick()
         compose.onNodeWithText(context.getString(R.string.camp_invite_count, 9)).assertExists()
+        // Friends can add songs only while only the host controls.
+        assertWhole(context.getString(R.string.camp_members_add), context.getString(R.string.camp_members_add))
         compose.onNodeWithText(context.getString(R.string.camp_everyone)).performClick()
+        compose.onNodeWithText(context.getString(R.string.camp_members_add)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_auto_send)).performClick()
-        for (words in listOf(context.getString(R.string.camp_members_add), context.getString(R.string.camp_auto_send), context.getString(R.string.camp_who_controls))) assertWhole(words, words)
+        for (words in listOf(context.getString(R.string.camp_auto_send), context.getString(R.string.camp_who_controls))) assertWhole(words, words)
         compose.onNodeWithText(context.getString(R.string.camp_start), useUnmergedTree = true).assertExists()
         compose.onNode(androidx.compose.ui.test.hasText(context.getString(R.string.camp_start)) and androidx.compose.ui.test.hasClickAction()).performClick()
         compose.runOnIdle {

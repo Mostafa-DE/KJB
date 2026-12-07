@@ -159,6 +159,26 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the host lets a friend control or takes it back only while only it controls`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
+        assertTrue(campFaces(host(state(members = listOf(auk))), me)[1].let { it.canControl && it.controls })
+        // Everyone controls already: a grant changes nothing, so Wren has nothing to tap.
+        assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].canControl)
+        assertFalse("a member's phone", campFaces(member(state = state(members = listOf(auk))), me)[1].canControl)
+        // Only a friend can be let (letControl looks them up): not Pip, nor your own row in the old host's list after a take-over.
+        val others = listOf(CampMember("Pip", CampMemberState.LISTENING, "s-pip"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        assertEquals(listOf(false, false), campFaces(host(state(members = others)), me).drop(1).map { it.canControl })
+    }
+
+    @Test
+    fun `no member reads Can control while everyone controls, on the host's phone or a member's`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
+        assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
+        assertFalse(campFaces(member(state = state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
+        assertTrue(campFaces(member(state = state(members = listOf(auk))), me)[1].controls)
+    }
+
+    @Test
     fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
         val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
