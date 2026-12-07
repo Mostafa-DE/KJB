@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicInteger
@@ -171,11 +172,18 @@ class HuddlePush(
         huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { untilAddressed() }
     }
 
-    /** [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS]. */
+    /**
+     * [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS], or at once when the
+     * friends or the address change: a friend who goes must not keep a live address for the rest of a wait.
+     */
     private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
-        while (!address(whileKept)) {
-            delay(wait)
+        while (true) {
+            // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
+            // A friend who goes while it waits on Firebase can get the old address written back, the key then unchanged.
+            val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
+            if (address(whileKept)) return
+            withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
     }
@@ -204,8 +212,9 @@ class HuddlePush(
             log("huddle push: wake-up address not kept (not_written), tried again later")
             return@withLock false
         }
-        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here.
-        huddle.flush().also { told -> if (!told) log("huddle push: wake-up address not told (no_answer), tried again later") }
+        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here,
+        // and one a friend's full mailbox refused stays in the outbox, tried again with these waits (c2 r5).
+        (huddle.flush() && huddle.state.first().outbox.none { it.kind == Kind.PROFILE }).also { told -> if (!told) log("huddle push: wake-up address not told (no_answer or refused), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {

@@ -668,7 +668,11 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                                     if (!busy) {
                                         busy = true
                                         scope.launch {
-                                            if (files.sendAgain(ask)) toasts.show(resources.getString(R.string.huddle_sent, name)) else toasts.say(resources, R.string.huddle_file_not_sent)
+                                            when (files.sendAgain(ask)) {
+                                                true -> toasts.show(resources.getString(R.string.huddle_sent, name))
+                                                false -> toasts.say(resources, R.string.huddle_file_not_sent)
+                                                null -> {}
+                                            }
                                             busy = false
                                         }
                                     }
