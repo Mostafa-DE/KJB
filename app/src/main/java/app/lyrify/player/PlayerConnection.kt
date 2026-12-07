@@ -95,9 +95,10 @@ data class PlayerUi(
  * A list's tap made while this phone's Camp plays ([PlayerConnection.campPick]): [songs] from [start], made from [source].
  * [own] plays it just here when it is not a play of [songs] (a Shuffle, another queue, a mood, a friend's song); the Camp
  * then takes all [songs], in their order. [note] is said and [ahead] runs with the songs that went only once the sheet lets
- * it play or add, never on Cancel ([PlayerConnection.campPickAhead]).
+ * it play or add, never on Cancel ([PlayerConnection.campPickAhead]). [tap] is this tap's own, so a tap equal to the one
+ * waiting is still a new one.
  */
-data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null)
+data class CampPicked(val songs: List<SongRef>, val start: Int, val source: QueueSource, val own: (() -> Unit)? = null, val note: String? = null, val ahead: (suspend (List<SongRef>) -> Unit)? = null, val tap: Any = Any())
 
 /**
  * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
@@ -259,8 +260,9 @@ class PlayerConnection(
         seekTo(seekTarget(now.positionAt(SystemClock.elapsedRealtime()), now.durationMs, deltaMs))
     }
 
-    /** Repeat: off, all, one, and round again. */
+    /** Repeat: off, all, one, and round again. The live Camp's queue plays as Repeat off, so a tap there keeps the mode. */
     fun cycleRepeat(): Repeat {
+        if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value
         val next = Repeat.entries[(core.repeat.value.ordinal + 1) % Repeat.entries.size]
         core.setRepeat(next)
         return next

@@ -33,8 +33,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -43,8 +45,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -79,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -775,6 +780,77 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun sentToYouPicksTellTalkBackOnlySelectedAndADragOnTheChipHiddenWhilePickingStillScrolls() {
+        history(cards = (1..30).map { card(it, juniper.id) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+        awaitRow("Made-up note 001")
+        val activity = compose.activity
+        val words = activity.getString(R.string.huddle_cards_from, activity.getString(R.string.camp_everyone))
+        // The header measures a chip of its own too, never placed.
+        val chip = compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().single { it.layoutInfo.isPlaced }.boundsInRoot.center
+        fun row(n: Int) = compose.onNode(hasText("Made-up note %03d".format(n), substring = true) and hasClickAction())
+        assertNull("not picking: a button, no selected", row(1).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected))
+        val select = hasContentDescription(activity.getString(R.string.huddle_select_cards)) and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(select).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(select).performClick()
+        row(1).performClick()
+        compose.waitForIdle()
+        listOf(1 to true, 2 to false).forEach { (n, picked) ->
+            val config = row(n).fetchSemanticsNode().config
+            assertEquals("card $n", picked, config.getOrNull(SemanticsProperties.Selected))
+            assertNull("card $n says selected alone", config.getOrNull(SemanticsProperties.StateDescription))
+        }
+        compose.onNodeWithContentDescription(words).assertDoesNotExist()
+        val top = row(1).getBoundsInRoot().top
+        compose.onRoot().performTouchInput { swipe(chip, chip - Offset(0f, 600f)) }
+        compose.waitForIdle()
+        assertTrue("the list scrolled under the hidden chip", compose.onAllNodes(hasText("Made-up note 001", substring = true) and hasClickAction()).fetchSemanticsNodes().isEmpty() || row(1).getBoundsInRoot().top < top)
+    }
+
+    @Test
+    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
+        // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
+        // far above.
+        history(cards = (1..70).map { card(it, juniper.id) })
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val field = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }
+        val log = field.get(huddle) as HuddleLog
+        field.set(huddle, object : HuddleLog by log {
+            override suspend fun received(from: Int, limit: Int): List<Received>? = if (from > 0) null else log.received(from, limit)
+        })
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+            awaitRow("Made-up note 001")
+            val notRead = compose.activity.getString(R.string.huddle_cards_not_read)
+            compose.waitUntil(5_000) {
+                jump(1f)
+                compose.onRoot().performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                compose.onAllNodesWithText(notRead, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            val last = compose.onNodeWithText("Made-up note 060", substring = true).getBoundsInRoot()
+            assertTrue(compose.onNodeWithText(notRead, substring = true).getBoundsInRoot().top >= last.bottom)
+            // The row is not a card: TalkBack's jump lands a card at the top, and the thumb says that card's month.
+            jump(0.5f)
+            assertSaysTheTopRow("Made-up note", 0.5f, exact = true) { cardMonth(it) }
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            field.set(huddle, log)
+            // A tap once the thumb has faded, as it takes the touches at the screen's edge while it shows.
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onNodeWithText(compose.activity.getString(R.string.retry_failed)).performClick()
+            compose.waitUntil(5_000) {
+                compose.onRoot().performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                compose.onAllNodesWithText("Made-up note 070", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            field.set(huddle, log)
+        }
+    }
+
+    @Test
     fun sentToYouHasTheDateThumbOverTheCardsItShowsAndItsWordsFollowTheTopCard() {
         // Two friends' cards, one a month back each, and six of someone who is no friend any more, which the page leaves out.
         val cards = (1..60).map { card(it, if (it % 2 == 0) juniper.id else rook.id) }
@@ -992,10 +1068,10 @@ class IndexStripLayoutTest {
 
     /**
      * The thumb says the month of the list's top row, as Library's does: the first row of [prefix] and a number that reaches
-     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there;
-     * [month] of that number.
+     * below the top of the rows (under the top bar, [listTop]), or the one before, while only its margin or heading is there
+     * (not when [exact]); [month] of that number.
      */
-    private fun assertSaysTheTopRow(prefix: String, at: Float, month: (Int) -> String) {
+    private fun assertSaysTheTopRow(prefix: String, at: Float, exact: Boolean = false, month: (Int) -> String) {
         val says = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         val number = Regex("$prefix (\\d+)")
         val top = compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
@@ -1003,7 +1079,7 @@ class IndexStripLayoutTest {
             .minBy { it.boundsInRoot.top }
             .let { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOf { number.find(it) } }
             .groupValues[1].toInt()
-        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || says == month(top - 1))
+        assertTrue("at $at: says $says, row $top is ${month(top)}", says == month(top) || (!exact && says == month(top - 1)))
     }
 
     /** How many pixels inside [bounds] (dp) differ from the list's plain background beside them: 0 when nothing is drawn there. */

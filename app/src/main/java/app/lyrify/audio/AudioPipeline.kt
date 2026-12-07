@@ -87,6 +87,10 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
     /** The song the last stream was of (Media3's period), null after a reset or when the sink does not say. */
     private var period: Any? = null
 
+    /** Where the last stream started (Media3's position offset), and the frames processed since. */
+    private var offsetUs: Long = 0
+    private var frames: Long = 0
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             throw UnhandledAudioFormatException(inputAudioFormat)
@@ -94,11 +98,15 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
         return AudioFormat(inputAudioFormat.sampleRate, inputAudioFormat.channelCount, if (int16Out) C.ENCODING_PCM_16BIT else C.ENCODING_PCM_FLOAT)
     }
 
-    /** A new stream, a seek or a new format. */
+    /** A new stream, a seek, a new format, or a speed change (the sink drains and flushes where the song reached). */
     override fun onFlush(streamMetadata: StreamMetadata) {
         val next = streamMetadata.periodUid
-        val joined = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount && next != null && next != period
+        val reached = frames > 0 && abs(offsetUs + frames * 1_000_000 / sampleRate - streamMetadata.positionOffsetUs) <= CONTINUES_WITHIN_US
+        // A new song with no frame since the last flush is a Next's second flush (Media3 1.11.1), no join (sync441 r2).
+        val joined = sampleRate == inputAudioFormat.sampleRate && channels == inputAudioFormat.channelCount && next != null && frames > 0 && (next != period || reached)
         period = next
+        offsetUs = streamMetadata.positionOffsetUs
+        frames = 0
         sampleRate = inputAudioFormat.sampleRate
         channels = inputAudioFormat.channelCount
         if (frame.size != channels) frame = FloatArray(channels)
@@ -107,18 +115,20 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
 
     override fun onReset() {
         period = null
+        frames = 0
         sampleRate = 0
         channels = 0
         frame = FloatArray(0)
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val frames = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
-        if (frames == 0) return
+        val count = inputBuffer.remaining() / inputAudioFormat.bytesPerFrame
+        if (count == 0) return
+        frames += count
         val floatIn = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
-        val output = replaceOutputBuffer(frames * outputAudioFormat.bytesPerFrame)
+        val output = replaceOutputBuffer(count * outputAudioFormat.bytesPerFrame)
         begin(settings())
-        repeat(frames) {
+        repeat(count) {
             for (c in 0 until channels) frame[c] = if (floatIn) inputBuffer.getFloat() else inputBuffer.getShort() / FULL_SCALE_16
             process(frame)
             for (c in 0 until channels) if (int16Out) output.putShort(toInt16(frame[c])) else output.putFloat(frame[c])
@@ -128,8 +138,8 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
 
     /**
      * After every flush, before the stream's first buffer; [joined] when it is the next song after a stream in this format
-     * (a gapless join, a skip), so a stage that rings on may go on from where it was instead of clicking. A seek inside
-     * the song starts it again.
+     * (a gapless join, a skip) or the same song going on where it reached (a speed change), so a stage that rings on may go
+     * on from where it was instead of clicking. A seek inside the song starts it again.
      */
     protected abstract fun start(stream: StreamMetadata, joined: Boolean)
 
@@ -141,6 +151,13 @@ internal abstract class FloatStage(private val settings: () -> AudioPipelineSett
 
     internal companion object {
         const val FULL_SCALE_16: Float = 32_768f
+
+        /**
+         * A flush this near where the song reached goes on with it: the sink's place for it leaves out a song's trimmed
+         * encoder delay and padding, tens of ms. A seek never does, however near: Media3's sink flushes it at 0, lets its
+         * AudioTrack go, and flushes again at the place sought before any frame (1.11.1).
+         */
+        const val CONTINUES_WITHIN_US: Long = 100_000
 
         /** Rounded and held to the 16-bit range; 16-bit input comes back exactly as it was. */
         fun toInt16(sample: Float): Short = (sample * FULL_SCALE_16).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()

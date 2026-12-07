@@ -149,8 +149,9 @@ class HuddleClient(
         return when {
             answers.all { it?.code == OK } -> PostAnswer.POSTED
             // A request the server cannot take is refused for good, as a send's (council c2 round 2): never asked again. A 404
-            // only with the server's not_found: one without it (Railway's edge) never reached the server.
-            answers.all { it?.code == OK || it?.code in DROP_REFUSALS || (it?.code == NOT_FOUND && it.json?.text(ERROR) == NOT_FOUND_ERROR) } -> PostAnswer.REFUSED
+            // only with the server's not_found, a 401/403/410 only with its error: one without (Railway's edge, a captive
+            // portal) never reached the server.
+            answers.all { it?.code == OK || it?.code in REFUSALS || (it?.code in DROP_REFUSALS && it?.json?.text(ERROR) != null) || (it?.code == NOT_FOUND && it.json?.text(ERROR) == NOT_FOUND_ERROR) } -> PostAnswer.REFUSED
             else -> PostAnswer.NO_ANSWER
         }
     }
@@ -402,11 +403,10 @@ class HuddleClient(
         private val REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, HttpURLConnection.HTTP_UNSUPPORTED_TYPE)
 
         /**
-         * A send's refusals, and a drop not allowed or gone (a proxy, a moved route; council c2 round 3), as the server's own
-         * 404 ([dropBoxes]): a drop is best effort, the server lets the boxes go anyway, so asking again at every sync gains
-         * nothing.
+         * A drop not allowed or gone (council c2 round 3), as the server's own 404 ([dropBoxes]): a drop is best effort, the
+         * server lets the boxes go anyway, so asking again at every sync gains nothing.
          */
-        private val DROP_REFUSALS = REFUSALS + setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE)
+        private val DROP_REFUSALS = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE)
         private const val INVITE = "invite"
         private const val OWNER = "owner"
         private const val DATA = "data"
@@ -443,7 +443,11 @@ class HuddleClient(
         /** `files/create`'s no: bad, too large, a daily amount used up, the bucket full or not there. */
         private val FILE_REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE)
 
-        /** The kinds the server counts apart from the other sends, each in its own window per mailbox. */
-        private val COUNTED_APART = setOf(Kind.NOW, Kind.CAMP, Kind.SIGNAL)
+        /**
+         * The kinds whose 429 holds back only their own sends. Nows, Camp states and signals have a window per mailbox of their
+         * own; plays share the cards' and profiles' window but have their own day's cap of bytes, the likelier 429, and a
+         * card that meets the shared window gets its own 429.
+         */
+        private val COUNTED_APART = setOf(Kind.NOW, Kind.CAMP, Kind.SIGNAL, Kind.PLAY)
     }
 }

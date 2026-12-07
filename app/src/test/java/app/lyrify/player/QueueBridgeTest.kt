@@ -431,6 +431,25 @@ class QueueBridgeTest {
         assertEquals(0, port.taken + round.taken)
     }
 
+    @Test
+    fun `under Repeat all the song playing leaving last stops a live Camp's queue and a book, and goes round elsewhere`() {
+        // The Repeat the player plays is the bridge's too (P-143): a live Camp's queue plays Repeat off.
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val parts = QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass")
+        // An earlier Camp's queue while another Camp is live plays the Repeat as set, as it shuffles (sense fix round 1, F2).
+        listOf(Triple(camp, "camp-1", true), Triple(camp, null, false), Triple(camp, "camp-2", false), Triple(playlistSource, "camp-1", false), Triple(parts, null, true)).forEach { (source, live, stops) ->
+            var book = QueueBook().play(refs.take(4), 3, source, now = 1).book
+            assertEquals("$source live $live", if (stops) Repeat.OFF else Repeat.ALL, repeatPlayed(book.current, Repeat.ALL, live))
+            assertEquals(if (stops) Repeat.OFF else Repeat.ONE, repeatPlayed(book.current, Repeat.ONE, live))
+            val at = FakePort()
+            val bridge = QueueBridge(at, { repeatPlayed(book.current, Repeat.ALL, live) }) { at.calls += "stop" }
+            bridge.sync(book, find)
+            book = book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book
+            bridge.sync(book, find)
+            assertEquals("$source live $live", if (stops) listOf("load", "stop", "seek", "edit") else listOf("load", "seek", "edit"), at.calls)
+        }
+    }
+
     /** 3.1 (PL1B, Grok review of PL1): the song the queue goes on with may be one the player does not hold yet. */
     @Test
     fun `the song playing taken out for a song the player does not hold yet loads the queue there, never taking the song playing`() {

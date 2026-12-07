@@ -58,7 +58,7 @@ class HuddleTest {
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
-    private suspend fun Huddle.cards(): List<Received> = received(0, 100)
+    private suspend fun Huddle.cards(): List<Received> = received(0, 100)!!
 
     /** Made-up friends [ids] as huddle.json holds them: Suggestions read the plays of friends still here. */
     private fun friendsOf(vararg ids: String): List<Friend> = ids.map { Friend(it, "Friend $it", "out-$it", "in-$it", "ok", "ik", "join-$it", addedAt = 0) }
@@ -1992,6 +1992,24 @@ class HuddleTest {
     }
 
     @Test
+    fun `a profile a full mailbox refused never makes a card send try again or say not sent (b2 council r1)`() = runTest {
+        val logged = ArrayList<String>()
+        val (wren, wrenState) = phone("Wren", log = { logged += it })
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        server.refusing = setOf("send")
+        assertTrue(wren.setPush("wake-wren"))
+        assertTrue(wrenState.now.outbox.any { it.kind == Kind.PROFILE })
+        wren.send(juniperOnWren.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        runCurrent()
+        val sends = server.requests.count { it == "send" }
+        advanceTimeBy(60 * 60_000L)
+        assertEquals("no retries", sends, server.requests.count { it == "send" })
+        assertTrue(logged.toString(), logged.none { "not sent" in it })
+    }
+
+    @Test
     fun `a sync step without an answer is logged with a reason code, never a name, an id or a title`() = runTest {
         val logged = ArrayList<String>()
         val (wren, wrenState) = phone("Wren", log = { logged += it })
@@ -2080,7 +2098,7 @@ class HuddleTest {
         wren.sync()
         juniper.sync()
         assertEquals(listOf(song), wren.cards().map { it.card })
-        assertEquals(101, juniper.received(0, 200).size)
+        assertEquals(101, juniper.received(0, 200)!!.size)
         assertEquals("all 101 sent and the one received", 102, wren.thread(juniperOnWren.id, 0, 200).size)
     }
 
@@ -2145,7 +2163,7 @@ class HuddleTest {
         val plays = listOf(FriendPlay("f1", now - 10, bell), FriendPlay("f1", now - 20, lantern))
         val history = history().apply { failing = true }
         val (wren, wrenState) = phone(storage = MemoryHuddle(HuddleState(name = "Wren", inbox = inbox, plays = plays)), history = history)
-        assertTrue(wren.cards().isEmpty())
+        assertNull("a history that cannot be read is told apart from none", wren.received(0, 100))
         assertEquals(inbox, wrenState.now.inbox)
         assertEquals(plays, wrenState.now.plays)
         history.failing = false
@@ -2216,7 +2234,7 @@ class HuddleTest {
         assertEquals(listOf(cards[0]), wren.thread(juniperOnWren.id, 2, 2).map { it.card })
         assertEquals(listOf(true, false, true), wren.thread(juniperOnWren.id, 0, 10).map { it is Received })
         assertEquals(listOf(cards[3], cards[2], cards[0]), wren.cards().map { it.card })
-        assertEquals(listOf(cards[2]), wren.received(1, 1).map { it.card })
+        assertEquals(listOf(cards[2]), wren.received(1, 1)!!.map { it.card })
     }
 
     @Test

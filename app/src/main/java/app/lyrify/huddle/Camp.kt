@@ -182,20 +182,21 @@ class CampClock {
 
 // Drift (spec 2.4)
 
-/** What the drift loop does about a drift: play at [speed], and seek to [seekTo] first when it is set. */
-data class Drift(val speed: Float, val seekTo: Long? = null)
+/** What the drift loop does about a drift: play at [speed] for [forMs], and seek to [seekTo] first when it is set. */
+data class Drift(val speed: Float, val seekTo: Long? = null, val forMs: Long = 0)
 
 /**
- * What to do about a member's player [d] ms ahead of its aim [aimMs] (behind when negative), playing at [speed]: under
- * 50 ms nothing; 50 to 400 ms 2 percent slower or faster, 4 from 150 ms, a change running on until within 20 ms; over 400
- * ms a seek to the aim plus [leadMs], the time a seek takes to play. Pitch stays.
+ * What to do about a member's player [d] ms ahead of its aim [aimMs] (behind when negative), [d] a median of reads at rest
+ * (a seek's, one read): under [CORRECT_FROM_MS] nothing; to 400 ms 2 percent slower or faster, 4 from 150 ms, for as long
+ * as that takes to close it, then 1 again; over 400 ms a seek to the aim plus [leadMs], the time a seek takes to play. Pitch
+ * stays.
  */
-fun drift(d: Long, speed: Float, aimMs: Long, leadMs: Long): Drift {
+fun drift(d: Long, aimMs: Long, leadMs: Long): Drift {
     val off = abs(d)
     if (off > SEEK_OVER_MS) return Drift(1f, aimMs + leadMs)
-    if (off < SPEED_FROM_MS && (speed == 1f || off < SETTLED_MS)) return Drift(1f)
+    if (off < CORRECT_FROM_MS) return Drift(1f)
     val step = if (off < FASTER_FROM_MS) SLOW_STEP else FAST_STEP
-    return Drift(if (d > 0) 1f - step else 1f + step)
+    return Drift(if (d > 0) 1f - step else 1f + step, forMs = (off / step).roundToLong())
 }
 
 /** The seek lead [leadMs] moved toward a seek that took [measuredMs] to play, by [SEEK_LEAD_WEIGHT], within 0 to [maxMs]. */
@@ -310,6 +311,18 @@ class CampFollower(private val ticks: () -> Long) {
      * that flaps each step still lets the second read come (cs1 item 14).
      */
     private var slipAt: Long? = null
+
+    /**
+     * Drift is read only at rest (Camp speed 1 for [SPEED_SETTLE_MS], [restSince]): Media3's place reads off by up to a
+     * quarter second for a second or two after each speed change, and a loop reading that hunted (sync441). [reads], the
+     * reads at rest so far, one a [STEP_MS], decided on by their median; [correctUntil], the end of the speed running now
+     * ([correcting]), set by [drift]'s time and never ended by a read.
+     */
+    private var restSince: Long? = null
+    private val reads = ArrayList<Long>()
+    private var readAt: Long = Long.MIN_VALUE / 2
+    private var correctUntil: Long? = null
+    private var correcting = 1f
 
     /** When (ms) the output last moved ([rerouted]). */
     private var reroutedAt: Long = Long.MIN_VALUE / 2
@@ -462,6 +475,8 @@ class CampFollower(private val ticks: () -> Long) {
             checking = false
             measuring = null
             slipAt = null
+            reads.clear()
+            correctUntil = null
         }
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
@@ -478,6 +493,8 @@ class CampFollower(private val ticks: () -> Long) {
             putOn = null
             slipAt = null
             heldFor = null
+            reads.clear()
+            correctUntil = null
         }
         val done = leaving.firstOrNull()?.takeIf { place.positionMs >= DONE_AFTER_MS }?.also { leaving -= it }
         val copy = copyOf(place.hash)
@@ -488,9 +505,13 @@ class CampFollower(private val ticks: () -> Long) {
         lastPath = if (onIt) at.path else copy?.path
         val left = place.song.durationMs - place.positionMs
         val now = nowMs()
+        restSince = if (at.speed != 1f) null else restSince ?: now
         // A put-on on its way: the queue's change reaches the player a moment later, and it plays once there (CampPart).
         val putting = copy != null && putOn == place.hash && now - putOnAt < if (copy.path.startsWith(ARRIVING)) ARRIVING_LEAD_MAX_MS else STALL_MS
         if (!state.playing) {
+            // A correction is for the music as it played: a pause ends it, and a Play reads afresh (sync441 r2).
+            reads.clear()
+            correctUntil = null
             return when {
                 copy == null -> CampStep(playing = false, done = done)
                 !onIt && putting -> CampStep(playing = false, done = done)
@@ -517,17 +538,18 @@ class CampFollower(private val ticks: () -> Long) {
         val next = state.next.getOrNull(place.index)?.let { song -> copyOf(song.hash)?.also { if (it.path.startsWith(ARRIVING)) arrivingAs[song.hash] = it.path } }
         val arriving = copy.path.startsWith(ARRIVING)
         // A start ahead (ss1, the owner's option C): the host's move starts at the state's start on every phone, its place
-        // the place then. What plays fades out over the wait ([CampStep.fadeOutMs]); silent, the song is put on (or sought)
-        // at the place and held there ([CampStep.held]) early enough for a slow one to be ready ([CampSeek.PREPARE]), and it
-        // plays a start's lead before the start ([CampSeek.START]), "My speaker is late" sooner still, so its first notes
-        // sound at the start, none cut. Too near for that: a song put on joins as the timeline is now (its place less the
+        // the place then. What plays fades out within [TAP_FADE_MS] ([CampStep.fadeOutMs]); silent, the song is put on (or sought)
+        // at the place and held there ([CampStep.held]) early enough for a slow one to be ready ([CampSeek.PREPARE]; a seek in
+        // the song playing loads nothing, [CampSeek.IN_SONG], as the host's start counts it, a streamed one too, sync441),
+        // and it plays a start's lead before the start ([CampSeek.START]), "My speaker is late" sooner still, so its first
+        // notes sound at the start, none cut. Too near for that: a song put on joins as the timeline is now (its place less the
         // time to the start), and a seek in the song playing goes as a dip that lands at the start.
         val start = state.startMs
         val ahead = start?.let { it - serverNow } ?: 0
         if (ahead > 0) {
             val target = place.positionMs
             val goMs = ahead - leadMs(CampSeek.START) - lateMs
-            val prepareMs = goMs - leadMs(if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
+            val prepareMs = goMs - leadMs(if (onIt) CampSeek.IN_SONG else if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
             fillingFor = null
             when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
@@ -550,7 +572,7 @@ class CampFollower(private val ticks: () -> Long) {
                 // silenced at once); not once this phone put it on held for the start itself.
                 prepareMs > 0 && (at.playing || at.buffering) && heldFor == null -> {
                     fadedFor = start
-                    return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = prepareMs)
+                    return CampStep(next = next, done = done, wakeMs = prepareMs, fadeOutMs = minOf(prepareMs, TAP_FADE_MS))
                 }
                 // Its song on its way: the player's move wakes the next step, at the start's time at the latest.
                 !onIt && putting -> return CampStep(playing = false, next = next, done = done, wakeMs = goMs.takeIf { it > 0 }, held = true)
@@ -671,10 +693,14 @@ class CampFollower(private val ticks: () -> Long) {
             return CampStep(play = copy, seekTo = (aim + leadMs(kind)).coerceAtLeast(0), next = next, done = done, crossfade = over)
         }
         fillingFor = null
-        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time.
+        // Held by the phone (a call, a navigation prompt): its place stands, and no seek helps; the call is no seek's time, and
+        // a speed correction is for the place as it played (sync441).
         if (at.suppressed) {
             measuring = null
-            return CampStep(speed = at.speed, next = next, done = done)
+            reads.clear()
+            val corrected = correctUntil != null
+            correctUntil = null
+            return CampStep(speed = if (corrected) 1f else at.speed, next = next, done = done)
         }
         val kind = if (arriving) CampSeek.ARRIVING else CampSeek.IN_SONG
         val d = at.positionMs - aim
@@ -693,8 +719,14 @@ class CampFollower(private val ticks: () -> Long) {
                 return CampStep(seekTo = aim + leadMs(kind) + DIP_OUT_MS, next = next, done = done, dip = true)
             }
         }
+        // A speed correction over, or ended by buffering (sync441): 1 again, whatever this step does.
+        val corrected = correctUntil?.let { now >= it || at.buffering } == true
+        if (corrected) correctUntil = null
         // Settled from when the player played after the last move, 1 s, then 2, 4, 8 s after each seek that missed.
-        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) return CampStep(speed = at.speed, next = next, done = done, runsOn = runsOn)
+        if (at.buffering || now - maxOf(seekAt, playedAt) < SETTLE_MS shl misses || now - reroutedAt < ROUTE_SETTLE_MS) {
+            reads.clear()
+            return CampStep(speed = if (corrected) 1f else at.speed, next = next, done = done, runsOn = runsOn)
+        }
         val off = abs(d) > SEEK_OVER_MS
         if (checking) {
             checking = false
@@ -709,17 +741,49 @@ class CampFollower(private val ticks: () -> Long) {
         // A put-on's landing over [SPEED_FROM_MS] off: one dip now ([landing]).
         val landed = landing && abs(d) > SPEED_FROM_MS
         landing = false
-        val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, at.speed, aim, leadMs(kind))
-        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead.
-        if (drift.seekTo != null && misses >= MISSES_MAX) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        val drift = if (landed) Drift(1f, aim + leadMs(kind)) else drift(d, aim, leadMs(kind))
+        val catchUp = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP
+        // Seeks that keep missing (a song arriving about as fast as it plays): the member catches up by speed instead, on
+        // till within [CORRECT_FROM_MS], never left at 1 for a settle and reads (sync441 r2).
+        if (misses >= MISSES_MAX && (drift.seekTo != null || at.speed == catchUp && abs(d) >= CORRECT_FROM_MS)) {
+            correctUntil = null
+            return CampStep(speed = catchUp, next = next, done = done)
+        }
+        // A correction runs its time out at its own speed, unread: its change biases the reads, so one over [SEEK_OVER_MS]
+        // neither seeks nor turns it. One off the other way (slower reads ahead) is a slip, sought as one (sync441 r2). A
+        // put-on's landing still dips.
+        if (correctUntil != null && !landed && (if (correcting < 1f) d >= -SEEK_OVER_MS else d <= SEEK_OVER_MS)) {
+            slipAt = null
+            return CampStep(speed = correcting, next = next, done = done, runsOn = runsOn)
+        }
         if (drift.seekTo == null) {
             slipAt = null
-            return CampStep(speed = drift.speed, next = next, done = done, runsOn = runsOn)
+            // Reads are taken only at rest, then decided on by their median, early when a few already agree it is far off (a
+            // slip, not a read's noise).
+            if (restSince?.let { now - it >= SPEED_SETTLE_MS } != true) {
+                reads.clear()
+                return CampStep(next = next, done = done, runsOn = runsOn)
+            }
+            if (now - readAt > 2 * STEP_MS) reads.clear()
+            if (reads.isEmpty() || now - readAt >= STEP_MS / 2) {
+                reads += d
+                readAt = now
+            }
+            val median = reads.sorted().let { (it[(it.size - 1) / 2] + it[it.size / 2]) / 2 }
+            if (reads.size < DRIFT_READS && (reads.size < DRIFT_EARLY_READS || abs(median) < FASTER_FROM_MS)) return CampStep(next = next, done = done, runsOn = runsOn)
+            reads.clear()
+            val correct = drift(median, aim, leadMs(kind))
+            if (correct.forMs > 0) {
+                correctUntil = now + correct.forMs
+                correcting = correct.speed
+            }
+            return CampStep(speed = correct.speed, next = next, done = done, runsOn = runsOn)
         }
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
         // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
         val since = slipAt ?: now.also { slipAt = it }
-        if (!landed && now - since < STEP_MS) return CampStep(speed = if (d > 0) 1f - FAST_STEP else 1f + FAST_STEP, next = next, done = done)
+        // During a correction its speed holds till then: one read just past 400 ms never flips it (Opus r3).
+        if (!landed && now - since < STEP_MS) return CampStep(speed = if (correctUntil != null) correcting else catchUp, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
@@ -735,6 +799,9 @@ class CampFollower(private val ticks: () -> Long) {
     fun rerouted() {
         reroutedAt = nowMs()
         slipAt = null
+        reads.clear()
+        // A speed correction was for the place on the route before: over now, 1 at the next step (sync441).
+        correctUntil = correctUntil?.let { nowMs() }
         checking = false
         // A move playing across it took the route's time too, no seek's; time not read is no calm.
         measuring = null
@@ -780,6 +847,8 @@ class CampFollower(private val ticks: () -> Long) {
         measuring = kind
         slipAt = null
         placeNow = false
+        reads.clear()
+        correctUntil = null
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -797,6 +866,18 @@ class CampFollower(private val ticks: () -> Long) {
 
         /** No drift is corrected within this much of a seek's playing (doubled for each seek that missed). */
         const val SETTLE_MS: Long = 1_000
+
+        /** A start ahead fades what plays out over this at most, silent for the rest of its wait: a tap is heard at once (sync441). */
+        const val TAP_FADE_MS: Long = 300
+
+        /**
+         * Drift is read only this long after the Camp's speed is back at 1 ([restSince]): in a phone's capture Media3's
+         * place read off by up to 250 ms within the first second of each change. [DRIFT_READS] reads at rest decide, by
+         * their median ([drift]); [DRIFT_EARLY_READS] decide sooner once their median is [FASTER_FROM_MS] off.
+         */
+        const val SPEED_SETTLE_MS: Long = 2_000
+        const val DRIFT_READS: Int = 10
+        const val DRIFT_EARLY_READS: Int = 4
 
         /**
          * No drift is read within this much of the output moving ([rerouted]): Media3 1.11 waits this long for the new
@@ -1374,6 +1455,9 @@ class Camp(
      */
     @Volatile
     private var preparesMs = 2 * SEEK_LEAD_MS
+
+    @Volatile
+    private var seekPreparesMs = 2 * SEEK_LEAD_MS
     private val deliveries = ArrayDeque<Pair<Long, Long>>()
     private val deliveryMs: Long? get() = deliveries.maxOfOrNull { it.second }
 
@@ -1431,6 +1515,7 @@ class Camp(
      * ([startLead]), but with this phone's own time to its sound (finding fx6-F4).
      */
     private val leadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(preparesMs)
+    private val seekLeadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(seekPreparesMs)
     private var rejoinedAt = Long.MIN_VALUE / 2
 
     /** Hashes looked for (and asked for when missing), by a member. */
@@ -1480,9 +1565,10 @@ class Camp(
      * A host's member: [state] as they told it; [heardAt] when (ms) the host last heard from them, once a HERE came (null:
      * none yet, so never away for being quiet); the song they are [getting], by hash, as their last HERE said; whether the
      * host lets them [control][campControls] (cm1); and how long a move takes to reach and start on their phone, as their
-     * last HERE said ([leadMs], ss1; null before one), and when (ms) it said so ([leadAt]).
+     * last HERE said ([leadMs], ss1; null before one) and a seek in the song playing ([seekLeadMs], sync441; null from a
+     * 4.4.0 phone), and when (ms) it said so ([leadAt]).
      */
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val leadAt: Long? = null)
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
@@ -2320,29 +2406,34 @@ class Camp(
      * goes in another right after it.
      */
     suspend fun changed(player: Boolean = true) {
-        lock.withLock {
-            if (_view.value.phase != CampPhase.HOSTING) return
-            again = true
-            if (player) {
-                moved = true
-                if (movedAt == null) movedAt = nowMs()
-            }
-            if (pending != null) return
-            pending = scope.launch {
-                val self = coroutineContext.job
-                try {
-                    do {
-                        delay(COALESCE_MS)
-                        val change = lock.withLock {
-                            again = false
-                            moved.also { moved = false }
-                        }
-                        sendState(change = change)
-                    } while (lock.withLock { again || run { pending = null; false } })
-                } finally {
-                    // Ended by a throw (a read of the player cut short): the next change goes all the same (council round 4).
-                    withContext(NonCancellable) { lock.withLock { if (pending === self) pending = null } }
-                }
+        lock.withLock { change(player) }
+    }
+
+    /** [changed] under [lock]; a host's tap folded with none on its way goes [atOnce], its start no coalescing's later (sync441). */
+    private fun change(player: Boolean, atOnce: Boolean = false) {
+        if (_view.value.phase != CampPhase.HOSTING) return
+        again = true
+        if (player) {
+            moved = true
+            if (movedAt == null) movedAt = nowMs()
+        }
+        if (pending != null) return
+        pending = scope.launch {
+            val self = coroutineContext.job
+            try {
+                var wait = if (atOnce) 0 else COALESCE_MS
+                do {
+                    delay(wait)
+                    wait = COALESCE_MS
+                    val change = lock.withLock {
+                        again = false
+                        moved.also { moved = false }
+                    }
+                    sendState(change = change)
+                } while (lock.withLock { again || run { pending = null; false } })
+            } finally {
+                // Ended by a throw (a read of the player cut short): the next change goes all the same (council round 4).
+                withContext(NonCancellable) { lock.withLock { if (pending === self) pending = null } }
             }
         }
     }
@@ -2633,11 +2724,11 @@ class Camp(
                 CampSignalType.JOIN -> {
                     if (friend.id !in invited) {
                         // An open Camp's invite (cm1): Free to join lets them in while there is room; Ask to join asks the
-                        // host, for as long as their KJB waits (a minute on 4.3, 15 s before); Invite only (since) none.
+                        // host, for as long as their KJB waits; Invite only (since) none.
                         if (friend.id !in opened || rules.join == CampJoin.INVITE) return
                         if (rules.join == CampJoin.ASK) {
                             // Gone a little before their KJB stops waiting, so no Let in comes after it.
-                            knockUntil[friend.id] = nowMs() - KNOCK_EARLY_MS + if (friend.level >= Messages.LYRICS_LEVEL) ASK_JOIN_MS else JOIN_WAIT_MS
+                            knockUntil[friend.id] = nowMs() - KNOCK_EARLY_MS + ASK_JOIN_MS
                             if (_view.value.knocks.none { it.friendId == friend.id }) {
                                 _view.update { it.copy(knocks = it.knocks + CampKnock(friend.id, friend.shownName)) }
                                 _said.tryEmit(CampSaid.AsksToJoin(friend.shownName))
@@ -2658,7 +2749,7 @@ class Camp(
                     val member = joined.firstOrNull { it.friendId == friend.id } ?: return
                     // Once a member said HERE, anything from them says they are here; the tick lists what changed.
                     val here = signal.type == CampSignalType.HERE
-                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt) else it }
+                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt) else it }
                     member
                 }
             }
@@ -2809,14 +2900,17 @@ class Camp(
 
     /**
      * The command [make] makes of this host's Timeline at the server's time now, folded (tl2a, section 3) and shown here at
-     * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. Nothing for none. False on its own queue.
+     * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. The host's own tap with no state
+     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue.
      */
     private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
-        val batched = lock.withLock {
+        val going = lock.withLock {
             val line = written() ?: return false
             val serverNow = serverNow() ?: return true
             val command = make(line, serverNow) ?: return true
-            val folded = line.apply(command, serverNow, startLead())
+            // A member's taps stay coalesced: two Nexts from it in one coalescing start one song (tl2a council 1).
+            val atOnce = command is Timeline.Command.Tapping && command.by.phone == line.host && pending == null
+            val folded = line.apply(command, serverNow, startLead() - (if (atOnce) COALESCE_MS else 0), startLead(seek = true) - (if (atOnce) COALESCE_MS else 0))
             this.line = folded
             val state = _view.value.state
             val sent = state?.let { base -> folded.at(serverNow, base) }
@@ -2834,9 +2928,10 @@ class Camp(
                     changed()
                 }
             }
-            within > COALESCE_MS
+            if (atOnce) change(player = true, atOnce = true)
+            atOnce || within > COALESCE_MS
         }
-        if (!batched) changed()
+        if (!going) changed()
         return true
     }
 
@@ -2902,24 +2997,28 @@ class Camp(
      * HERE's [Message.CampSignal.leadMs], of the last 2 HEREs' time; one older or none yet, 2 x this phone's clock round
      * trip and its own time from a move to its sound) and a [COALESCE_MS] margin (in2-2: one a little slower than its word
      * came too late; its word is its slowest time to come of its last HERE period, ruling 12), never less than this phone's own, at most [STALL_MS]: one later
-     * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. Under [lock].
+     * still comes in at the live place. A member quiet for [QUIET_HERES] HEREs is away and counts for nothing. A [seek] in
+     * the song playing takes each one's seek time, no load's ([Message.CampSignal.seekLeadMs], sync441; a 4.4.0 member's
+     * load time stands in). Under [lock].
      */
-    private fun startLead(): Long {
+    private fun startLead(seek: Boolean = false): Long {
         val now = nowMs()
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
-        val unheard = 2 * (clock.rttMs ?: 0) + preparesMs
+        val own = if (seek) seekPreparesMs else preparesMs
+        val unheard = 2 * (clock.rttMs ?: 0) + own
         val slowest = joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
-            .maxOfOrNull { member -> member.leadMs?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard }?.plus(COALESCE_MS) ?: 0
-        return maxOf(slowest, preparesMs).coerceAtMost(STALL_MS)
+            .maxOfOrNull { member -> (if (seek) member.seekLeadMs ?: member.leadMs else member.leadMs)?.takeIf { now - (member.leadAt ?: now) <= 2 * period } ?: unheard }?.plus(COALESCE_MS) ?: 0
+        return maxOf(slowest, own).coerceAtMost(STALL_MS)
     }
 
     /**
      * This phone's player takes [ms] from a move to its sound (ss1, player/CampPart.kt: a put-on made ready, then its start,
-     * measured, and "My speaker is late"): a host's start ahead leaves its own player that long at least, and a member
-     * tells its host with its delivery.
+     * measured, and "My speaker is late"), and [seekMs] from a seek in the song playing to it (sync441): a host's start
+     * ahead leaves its own player that long at least, and a member tells its host with its delivery.
      */
-    fun prepares(ms: Long) {
+    fun prepares(ms: Long, seekMs: Long) {
         preparesMs = ms
+        seekPreparesMs = seekMs
     }
 
     /**
@@ -3284,7 +3383,7 @@ class Camp(
         toldLeadMs = leadMs
         val length = heardLength.takeIf { it != toldLength }
         toldLength = heardLength
-        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, length = length)
+        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, seekLeadMs = seekLeadMs, length = length)
     }
 
     /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
@@ -3480,7 +3579,7 @@ class Camp(
     /**
      * The clock sampled as at a join (ck1): [JOIN_SAMPLES] [SAMPLE_GAP_MS] apart, then rounds of [LATER_SAMPLES]
      * [SAMPLES_EVERY_MS] apart; the wait doubles after each round the clock held steady (a sample kept, the clock moved
-     * under [SETTLED_MS], what the follower takes as in step, nothing doubted) up to [SAMPLES_EVERY_MAX_MS], and is back to
+     * under [SETTLED_MS], nothing doubted) up to [SAMPLES_EVERY_MAX_MS], and is back to
      * [SAMPLES_EVERY_MS] after one that did not. Under [lock].
      */
     private fun sampleClock(): Job = scope.launch {
@@ -3719,9 +3818,13 @@ class Camp(
     }
 }
 
-/** Over this, a member seeks; from [SPEED_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; a change settles within [SETTLED_MS]. */
+/**
+ * Over this, a member seeks; from [CORRECT_FROM_MS] it changes speed, by [FAST_STEP] from [FASTER_FROM_MS]; within
+ * [SPEED_FROM_MS] a start or a landing is in step, and the clock within [SETTLED_MS] held steady.
+ */
 private const val SEEK_OVER_MS: Long = 400
 internal const val SPEED_FROM_MS: Long = 50
+private const val CORRECT_FROM_MS: Long = 60
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f

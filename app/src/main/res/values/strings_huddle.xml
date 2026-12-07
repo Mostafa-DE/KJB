@@ -445,7 +445,7 @@
     <string name="camp_only_me">Only me</string>
     <string name="camp_everyone">Everyone</string>
     <string name="camp_only_me_text">Friends can ask you to skip, pause just for themselves, or step out and rejoin.</string>
-    <string name="camp_everyone_text">Anyone can skip, go back, or pick a song.</string>
+    <string name="camp_everyone_text">Anyone can skip, go back, pick a song, or add songs.</string>
     <string name="camp_members_add">Friends can add songs</string>
     <string name="camp_members_add_text">They play next, after songs friends added before.</string>
     <string name="camp_auto_send">Send songs friends don\'t have</string>
@@ -646,7 +646,6 @@
     <string name="huddle_cards_from_title">Show cards from</string>
     <string name="huddle_cards_from">Show cards from: %1$s</string>
     <string name="huddle_find_friend">Find a friend</string>
-    <string name="huddle_show_more">Show more</string>
     <string name="huddle_select_cards">Select cards</string>
     <string name="huddle_cards_not_read">Couldn\'t read your cards</string>
     <plurals name="huddle_cards_skipped">

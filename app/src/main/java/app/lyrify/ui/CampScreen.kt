@@ -270,8 +270,8 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 /**
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
  * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
- * a member [getting] the song as the host lists them, one the host lets [controls], and one on KJB 4.3 the host
- * [canControl] (on the host's phone; cm1).
+ * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
+ * a friend the host [canControl] (on the host's phone; cm1).
  */
 data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
 
@@ -282,6 +282,8 @@ data class CampFace(val name: String, val key: String, val you: Boolean, val hos
  */
 fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     val hosting = view.phase == CampPhase.HOSTING
+    // Everyone controls already: a grant means nothing, and stays for Only me (changeRules keeps it).
+    val onlyHost = view.state?.control != CampControl.EVERYONE
     val host = if (hosting) {
         CampFace(huddle.name.orEmpty(), huddle.self.orEmpty(), you = true, host = true, away = view.away != null)
     } else {
@@ -290,7 +292,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = member.controls, canControl = hosting && (friend?.level ?: 0) >= Messages.LYRICS_LEVEL)
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null)
     }
 }
 
@@ -1302,10 +1304,11 @@ internal fun CampHost() {
         }
         was = view.phase
     }
-    // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up.
+    // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up, nor one
+    // the view held while the app was away and that is old by the time it shows.
     var told by remember { mutableStateOf(view.answer) }
     LaunchedEffect(view.answer) {
-        val words = view.answer?.takeIf { it != told }?.let { answer -> campAnswerWords(answer.outcome) }
+        val words = view.answer?.takeIf { it != told && camp.serverNow()?.let { now -> now - it.t <= ANSWER_SAID_MS } != false }?.let { answer -> campAnswerWords(answer.outcome) }
         told = view.answer
         words?.let { toasts.show(Toast(resources.getString(it, view.hostName.orEmpty()), R.drawable.ic_info)) }
     }
@@ -1367,6 +1370,9 @@ internal val REACTION_ART: List<Int> = listOf(
     R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
+
+/** How old a tap's answer may be and still be said: past a held tap's song read ([Camp.HASH_STUCK_MS]) and a few sends. */
+private const val ANSWER_SAID_MS: Long = 30_000
 
 /** How long an invite shows on Library's card (spec 5). */
 private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L

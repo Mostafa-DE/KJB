@@ -217,11 +217,12 @@ data class QueueBook(
     }
 
     /**
-     * A Camp's [songs] left at its End (5.2): at the end of its queue from [source] that is not playing, each once, else a new
-     * queue of them at the front of Recent. The queue playing stays as it is, the Camp's own too (its host on its own in it).
+     * A Camp's [songs] left at its End (5.2): at the end of its queue from [source] in Recent that is not playing, each once,
+     * else a new queue of them at the front of Recent. The queue playing stays as it is, the Camp's own too (its host on its
+     * own in it), and so does one the user saved.
      */
     fun campLeft(songs: List<SongRef>, source: QueueSource, now: Long): QueueBook {
-        queues.lastOrNull { it.from(source) && it.id != currentId }?.let { return addTo(it.id, songs)!!.book }
+        queues.lastOrNull { it.from(source) && it.id != currentId && it.id in recent }?.let { return addTo(it.id, songs)!!.book }
         if (songs.isEmpty()) return this
         val (book, queue) = made(source, songs, startPath = null, now, shuffle = null)
         val kept = recentKept(listOf(queue.id) + recent) { book.queue(it)?.items?.size ?: 0 }
@@ -446,7 +447,7 @@ data class QueueBook(
      * order while that Camp is live ([liveCamp], its id; spec 2.7); once it is over, that queue shuffles like any other.
      */
     fun toggleShuffle(random: Random, liveCamp: String? = null): QueueBook {
-        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         val playing = queue.current ?: return this
         val currentUid = playing.uid
         val unshuffled = queue.unshuffled
@@ -480,7 +481,7 @@ data class QueueBook(
      * before comes back). A Camp's queue keeps the Camp's order while that Camp is live ([liveCamp]).
      */
     fun cycleShuffle(random: Random, liveCamp: String? = null): QueueBook {
-        val queue = current ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random, liveCamp)
     }
 
@@ -521,7 +522,7 @@ data class QueueBook(
      * queue keeps the Camp's order while that Camp is live ([liveCamp]), as with Shuffle ([toggleShuffle]).
      */
     fun moodOn(liveCamp: String? = null): QueueBook {
-        val queue = current?.takeUnless { it.source.kind == SourceKind.CAMP && it.source.key == liveCamp } ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         val path = queue.current?.song?.path ?: return this
         return edit(queue.id) { it.copy(mood = path) }
     }

@@ -72,6 +72,7 @@ import app.lyrify.tones.TonesState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
@@ -791,7 +792,8 @@ class BackupNewPhoneTest {
 
         val result = move(phone = phone)
 
-        assertEquals(QueueBook(), phone.queues)
+        assertEquals(QueueBook().copy(nextId = phone.queues.nextId, nextUid = phone.queues.nextUid), phone.queues)
+        assertTrue("the uids the restore gave stay taken", phone.queues.nextUid > QueueBook().nextUid)
         assertEquals(listOf(Section.QUEUES), result.failed)
     }
 

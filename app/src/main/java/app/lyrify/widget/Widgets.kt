@@ -77,6 +77,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.logFailures
+import app.lyrify.player.CampPart
 import app.lyrify.player.CoverFound
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
@@ -252,6 +253,7 @@ internal object Widgets {
             versions = CoverVersions.versions,
             playback = settings.map { it.playback },
             repeat = PlayerGraph.core(context).repeat,
+            liveCamp = CampPart.liveCamp,
         )
     }
 

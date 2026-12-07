@@ -777,7 +777,7 @@ private fun OneQueuePage(id: String) {
                         }
                     }
                 }
-                CampQueue(onClose = {}, window = false)
+                CampQueue(onClose = {}, window = false, toasts = false)
             }
             return@PageFrame
         }

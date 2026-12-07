@@ -150,6 +150,11 @@ class QueuesTest {
         val again = own.campLeft(folder, camp, now = 4)
         assertEquals(own.recent, again.recent)
         assertEquals(listOf("Rips 2", "Rips 3", "Rips 4", "Rips 1"), paths(again.queue(own.recent.first())))
+        // One the user saved, out of Recent, stays as they kept it: the songs go to a new one in Recent.
+        val saved = again.keep(own.recent.first())
+        val apart = saved.campLeft(folder.take(1), camp, now = 5)
+        assertEquals(saved.queue(own.recent.first()), apart.queue(own.recent.first()))
+        assertEquals(listOf("Rips 1"), paths(apart.queue(apart.recent.first())))
     }
 
     @Test
@@ -213,6 +218,16 @@ class QueuesTest {
             assertEquals(listOf("Rips 2", "Rips 1"), paths(shuffled))
             assertEquals(ShuffleStep.SHUFFLE, book.cycleShuffle(Random(7), liveCamp = live).current!!.shuffleStep)
         }
+    }
+
+    @Test
+    fun `Wren's Shuffle tap leaves the live Camp's queue as it is when it is already shuffled, and Smart shuffle comes once the Camp is over`() {
+        // Sense fix round 2 (G1): the Shuffle to Smart shuffle step asks the live Camp too, as Off to Shuffle does.
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Auk")
+        val shuffled = playing(2).playAlong(folder[0], 0, camp, now = 2).book.playAlong(folder[1], 0, camp, now = 3).book.toggleShuffle(Random(7))
+        assertEquals(ShuffleStep.SHUFFLE, shuffled.current!!.shuffleStep)
+        assertEquals(shuffled, shuffled.cycleShuffle(Random(7), liveCamp = "camp-1"))
+        for (live in listOf(null, "camp-2")) assertEquals(ShuffleStep.SMART, shuffled.cycleShuffle(Random(7), liveCamp = live).current!!.shuffleStep)
     }
 
     @Test

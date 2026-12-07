@@ -62,6 +62,22 @@ class SettingsSectionsTest {
         listOf("R.string.set_section_expanded", "R.string.set_section_collapse", "stateDescription = ", "collapse(", "expand(").forEach { assertTrue(it, advanced.contains(it)) }
     }
 
+    /** Sense audit M-5: levellingGain is 1 while levelling is Off, before the boost is added (LevellingTags.kt). */
+    @Test
+    fun `Wren sees Levelling boost in Advanced, and finds it in search, only while Volume levelling is on`() {
+        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("SettingsSheet.BOOST }")
+        assertTrue(advanced.contains("if (settings.audio.levelling != Levelling.OFF) ValueRow(SettingItem.BOOST"))
+        assertTrue(screen.contains("SettingItem.BOOST -> settings.audio.levelling != Levelling.OFF"))
+    }
+
+    /** Sense audit M-6: the switch is read only when a song may crossfade (CrossfadeEngine.mayCrossfade). */
+    @Test
+    fun `Auk sees Keep albums gapless in Advanced, and finds it in search, only while Crossfade is on`() {
+        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("keepAlbumsGapless = on")
+        assertTrue(advanced.contains("if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS"))
+        assertTrue(screen.contains("SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0"))
+    }
+
     private fun strings(file: String): Map<String, String> =
         Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("src/main/res/values/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
 }

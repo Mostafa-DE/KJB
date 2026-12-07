@@ -178,13 +178,16 @@ class DuplicatesStoreTest {
         val big = 64L * 1024 * 1024
         fun wav(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.wav", displayName = "$id Lanterns.wav", mimeType = "audio/x-wav")
         fun flac(id: Long, size: Long) = file(id, size).copy(path = "/storage/emulated/0/Music/$id Lanterns.flac", displayName = "$id Lanterns.flac", mimeType = "audio/flac")
-        val suspect = DuplicateGroup(Confidence.IDENTICAL, listOf(wav(1, big), wav(2, big)))
+        // A flac whose payload did not parse was hashed on its ends only too, so its group goes whatever the extension (c8).
+        val suspect = listOf(
+            DuplicateGroup(Confidence.IDENTICAL, listOf(wav(1, big), wav(2, big))),
+            DuplicateGroup(Confidence.IDENTICAL, listOf(flac(5, big * 2), flac(6, big * 2))),
+        )
         val kept = listOf(
             DuplicateGroup(Confidence.IDENTICAL, listOf(wav(3, big - 1), wav(4, big - 1))),
-            DuplicateGroup(Confidence.IDENTICAL, listOf(flac(5, big * 2), flac(6, big * 2))),
             DuplicateGroup(Confidence.SAME_SONG, listOf(wav(7, big), wav(8, big + 9))),
         )
-        val stored = memory.copy(results = memory.results?.copy(groups = listOf(suspect) + kept), pendingTrash = listOf(wav(2, big)))
+        val stored = memory.copy(results = memory.results?.copy(groups = suspect + kept), pendingTrash = listOf(wav(2, big)))
 
         val earlier = JsonObject(Json.parseToJsonElement(DuplicatesJson.encode(stored)).jsonObject - "fullHashes").toString()
         val loaded = DuplicatesJson.decode(earlier)

@@ -69,6 +69,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.campCopyId
+import app.lyrify.player.campIntents
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneFiles
 import app.lyrify.tones.TonePlayer
@@ -399,7 +400,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val playingCopy = campCopyId(view, playing = true)
     val context = LocalContext.current
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
-    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy) }
+    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, hosts = campIntents(view)) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme
@@ -431,21 +432,16 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 trailing = null,
             ) { onTarget(AddTarget.AddToQueue(queue)) }
         }
-        // Not listed while the Camp's copy plays: an add there would be dropped at its next song (Play next goes to the Camp
-        // when this phone may add to it).
-        val playNext = AddTarget.PlayNext in targets
-        val addToQueue = targets.any { it is AddTarget.AddToQueue }
-        if (playNext || addToQueue) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                if (playNext) LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
-                if (addToQueue) {
-                    LyrifyButton(
-                        stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
-                        { onTarget(AddTarget.AddToQueue(playing)) },
-                        Modifier.weight(1f),
-                        kind = ButtonKind.SECONDARY,
-                    )
-                }
+        if (targets.any { it == AddTarget.PlayNext || it is AddTarget.AddToQueue }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+            if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+            // Not listed while the Camp's copy plays: an add there would be dropped at its next song.
+            if (targets.any { it is AddTarget.AddToQueue }) {
+                LyrifyButton(
+                    stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
+                    { onTarget(AddTarget.AddToQueue(playing)) },
+                    Modifier.weight(1f),
+                    kind = ButtonKind.SECONDARY,
+                )
             }
         }
         var heading: Int? = R.string.lib_queues

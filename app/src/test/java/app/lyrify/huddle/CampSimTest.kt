@@ -443,7 +443,7 @@ class CampSimTest {
 
                     override suspend fun decoded(hash: String, durationMs: Long) = camp.decoded(hash, durationMs)
 
-                    override fun prepares(ms: Long) = camp.prepares(ms)
+                    override fun prepares(ms: Long, seekMs: Long) = camp.prepares(ms, seekMs)
                 }
                 // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it,
                 // a turn woken by the player's event run inside it.
@@ -518,7 +518,10 @@ class CampSimTest {
              * host following its Timeline, a tap on that song's row of the Camp's queue.
              */
             fun userPick(index: Int) {
-                if (campIntents(camp.view.value)) scope.backgroundScope.launch { camp.pick(own[index].hash, 0) } else engine.seek(index, 0)
+                if (!campIntents(camp.view.value)) return engine.seek(index, 0)
+                // As the Camp queue sheet's row tap: by the entry of the row below the song playing.
+                val entry = camp.queue().drop(1).first { it.first.hash == own[index].hash }.first.id
+                scope.backgroundScope.launch { camp.pick(entry) }
             }
 
             /**
@@ -1306,7 +1309,10 @@ class CampSimTest {
         val (sim, added) = ranOut()
         assertTrue("the host never stepped out", !sim["wren"].camp.view.value.let { it.away != null })
         assertTrue("the host hears its song", sim["wren"].span(added + 3_000, added + 15_000).all { it.hash == "h-tin" })
-        assertTrue(offMs(sim["kit"], sim["wren"], added + 5_000, added + 15_000) <= IN_STEP_MS)
+        // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
+        sim.run(2_000)
+        assertTrue("near in step before: ${offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000)} ms", offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000) <= NEAR_STEP_MS)
+        assertTrue(offMs(sim["kit"], sim["wren"], added + 12_000, added + 17_000) <= IN_STEP_MS)
     }
 
     // Council round 4: the host's own moves the Camp cannot name, its late speaker, and its Play after its own Pause
@@ -1347,6 +1353,21 @@ class CampSimTest {
     }
 
     @Test
+    fun `a host's fast double Next, each sent at once, plays no phone the song between, and the one after starts on every phone together (sync441)`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
+        val wren = sim["wren"]
+        sim.run(3_000)
+        val tap = sim.now
+        wren.userNext()
+        sim.run(100)
+        wren.userNext()
+        sim.run(10_000)
+        sim.story(tap - 500, tap + 3_000, "the host's fast double Next")
+        assertTrue("no phone plays the bell", !sim.anyPlayed("h-bell", tap, tap + 10_000))
+        sim.assertTogether("h-ferry", tap, first = true)
+    }
+
+    @Test
     fun `a host whose speaker is late is heard in step with its members, and its Next starts with theirs (council round 4, Opus P2)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Opus P2): the host's own "My speaker is late" counted for nothing on its own queue, so its members
         // played that much ahead of what its speaker played.
@@ -1358,12 +1379,14 @@ class CampSimTest {
         }
         val next = sim.now
         wren.userNext()
-        sim.run(10_000)
+        sim.run(17_000)
         sim.story(next - 500, next + 3_000, "a late speaker's host taps Next")
         val starts = sim.phones.values.associate { phone -> phone.name to phone.span(next, next + 10_000).first { it.hash == "h-bell" } }
         assertWithHost(starts, first = true)
         for (name in listOf("kit", "auk")) {
-            assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 5_000, next + 10_000)} ms", offMs(sim[name], wren, next + 5_000, next + 10_000) <= IN_STEP_MS)
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
+            assertTrue("$name near in step before: ${offMs(sim[name], wren, next + 5_000, next + 12_000)} ms", offMs(sim[name], wren, next + 5_000, next + 12_000) <= NEAR_STEP_MS)
+            assertTrue("$name in step after it: ${offMs(sim[name], wren, next + 12_000, next + 17_000)} ms", offMs(sim[name], wren, next + 12_000, next + 17_000) <= IN_STEP_MS)
         }
         sim.assertSecondStart()
     }
@@ -1986,11 +2009,14 @@ class CampSimTest {
     @Test
     fun `the same song queued twice in a row plays twice on every member, its second start the Camp's`() = runTest(timeout = 60.seconds) {
         val (sim, change) = sameTwice()
+        sim.run(7_000)
         for (name in listOf("kit", "auk")) {
             val member = sim[name]
             assertTrue("$name plays the lantern from its start again", member.span(change, change + 3_000).any { it.hash == "h-lantern" && it.positionMs < 2_000 })
             assertEquals("$name heard no song the Camp was not playing (the bell's start early)", 0L, otherSongMs(member, sim["wren"], change - 5_000, change + 10_000))
-            assertTrue("$name in step in the second play: ${offMs(member, sim["wren"], change + 5_000, change + 10_000)} ms", offMs(member, sim["wren"], change + 5_000, change + 10_000) <= IN_STEP_MS)
+            // A start's landing off is read at rest first, then closed by speed: in step by 12 s on, near it before (sync441).
+            assertTrue("$name near in step before: ${offMs(member, sim["wren"], change + 5_000, change + 12_000)} ms", offMs(member, sim["wren"], change + 5_000, change + 12_000) <= NEAR_STEP_MS)
+            assertTrue("$name in step in the second play: ${offMs(member, sim["wren"], change + 12_000, change + 17_000)} ms", offMs(member, sim["wren"], change + 12_000, change + 17_000) <= IN_STEP_MS)
             assertTrue(!member.steppedOut(0))
         }
     }
@@ -2046,6 +2072,9 @@ class CampSimTest {
 
         /** In step: the drift loop leaves under 50 ms, and the clock's own error ((up - down) / 2 on each phone, 15 ms here) on top. */
         const val IN_STEP_MS: Long = 80
+
+        /** How far off a start's landing may be while it is read at rest and closed by speed (sync441: 91 to 99 ms seen). */
+        const val NEAR_STEP_MS: Long = 120
 
         /** A place moved over this between two sounds is a jump heard. */
         const val JUMP_MS: Long = 30

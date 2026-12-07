@@ -755,8 +755,7 @@ interface HuddleLog {
     /** The cards friends sent you, the newest first: [limit] of them from the [from]th. */
     suspend fun received(from: Int, limit: Int): List<Received>?
 
-    suspend fun received(friend: String, from: Int, limit: Int): List<Received>? =
-        received(0, Int.MAX_VALUE)?.filter { it.friend == friend }?.drop(from)?.take(limit)
+    suspend fun received(friend: String, from: Int, limit: Int): List<Received>?
 
     /** Every card, both ways, the newest first: [limit] of them from the [from]th (a backup). */
     suspend fun cards(from: Int, limit: Int): List<KeptCard>?
@@ -770,7 +769,7 @@ interface HuddleLog {
     /** The card [id] a friend sent was played or looked at; [dismissed]: put away from the start screen too. */
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
-    suspend fun opened(ids: List<String>): Boolean = ids.fold(true) { all, id -> opened(id, false) && all }
+    suspend fun opened(ids: List<String>): Boolean
 
     /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */
     suspend fun forget(friend: String): Boolean

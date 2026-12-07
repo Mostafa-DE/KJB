@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -314,6 +315,54 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `a friend who goes while the keeper waits to tell the address has it changed at once, not after the wait`() = runTest {
+        // c2 claude-r5: the keeper's wait (up to an hour) held its collect, so the friend gone kept a live address till then.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val robbet = phone("Robbet")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        friends(wren, robbet)
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        // The server is down: Firebase's new address cannot be told, so the keeper tries again, waiting longer each time.
+        server.online = false
+        wren.tokens.current = address(7)
+        wren.push.inFront()
+        advanceTimeBy(3 * 60 * 60_000L)
+        assertEquals(address(7), wren.state.now.push)
+        assertEquals(1, wren.tokens.deletes)
+
+        assertTrue(wren.huddle.remove(juniperOnWren.id))
+        runCurrent()
+        assertEquals("the address Juniper knows is deleted at once", 2, wren.tokens.deletes)
+        assertNotEquals(address(7), wren.state.now.push)
+    }
+
+    @Test
+    fun `an address that changes while the keeper's try is telling the old one is tried at once, not after the wait (P-129)`() = runTest {
+        // Council r2 (Opus): the wait's key was read after the try, so a change during it was already in the key.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        // The server is down and Juniper's box slow: each flush takes 10 s, setPush's first, then the keeper's.
+        server.online = false
+        server.sendDelays = mapOf(juniperOnWren.outBox to 10_000L)
+        wren.tokens.current = address(7)
+        wren.push.newToken(address(7))
+        advanceTimeBy(15_000)
+        val asked = wren.tokens.asked
+        // setPush writes the address outside Huddle's lock, while the keeper's flush still runs.
+        wren.tokens.current = address(9)
+        launch { wren.huddle.setPush(address(9)) }
+        advanceTimeBy(15_000)
+        assertTrue("asked again once its try ended", wren.tokens.asked > asked)
+    }
+
+    @Test
     fun `an address Firebase could not give is asked again, so friends learn it without KJB being opened`() = runTest {
         // Council c2 (both reviewers): no address and no network stopped the keeper until the friends or the address changed.
         val wren = phone("Wren")
@@ -404,6 +453,26 @@ class HuddlePushTest {
         val sends = server.requests.count { it == "send" }
         advanceTimeBy(2 * 60 * 60_000)
         assertEquals("told once, then no more tries", sends, server.requests.count { it == "send" })
+    }
+
+    @Test
+    fun `a new address a friend's full mailbox refused is told again by the keeper once the mailbox takes it`() = runTest {
+        // c2 claude-r5: a refused profile counted as told, so the keeper stopped and the address went only at the next sync.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        friends(wren, juniper)
+        backgroundScope.launch { wren.push.keepAddress() }
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        server.refusing = setOf("send")
+        wren.tokens.current = address(7)
+        wren.push.newToken(address(7))
+        runCurrent()
+        assertEquals(address(7), wren.state.now.push)
+        server.refusing = emptySet()
+        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        juniper.huddle.sync()
+        assertEquals(address(7), juniper.state.now.friends.single().push)
     }
 
     @Test

@@ -39,6 +39,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.lang.reflect.Proxy
 import kotlin.math.ceil
 
@@ -405,6 +406,38 @@ class WidgetTest {
             jumps.map { widgetButton(it, inBook)?.icon },
         )
         assertEquals(false, (widgetState(playingSecond, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded).book)
+    }
+
+    /** Sense audit M-8: the live Camp's queue keeps the Camp's order (Queues.toggleShuffle) and plays as Repeat off (repeatPlayed). */
+    @Test
+    fun `while Wren's phone plays the live Camp's queue, the widget has no Shuffle or Repeat, its Previous and Next stay`() {
+        val camp = QueueBook().play(refs, 1, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), now = 1).book
+        val live = widgetState(camp, library, playing = true, favourites = emptyList(), settings, liveCamp = "camp-1") as WidgetState.Loaded
+        assertTrue(live.camp)
+        assertFalse(live.book)
+        // With room for every button (the cover off), as the layouts' own tests have them less Shuffle and Repeat.
+        val roomy = all.copy(cover = false)
+        assertEquals(
+            WidgetControls(
+                top = listOf(WidgetControl.LOVE, WidgetControl.QUEUE, WidgetControl.ADD),
+                row = listOf(WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT),
+                aside = emptySet(),
+            ),
+            widgetControls(live, GlowLayout.ADVANCED, 336f, 100f, roomy),
+        )
+        assertEquals(
+            WidgetControls(
+                emptyList(),
+                listOf(WidgetControl.LOVE, WidgetControl.PREVIOUS, WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD, WidgetControl.NEXT, WidgetControl.ADD, WidgetControl.QUEUE),
+                emptySet(),
+            ),
+            widgetControls(live, GlowLayout.LARGE, 388f, 316f, roomy),
+        )
+        // Once that Camp is over, or for another Camp's queue, they are back.
+        assertFalse((widgetState(camp, library, playing = true, favourites = emptyList(), settings, liveCamp = "camp-2") as WidgetState.Loaded).camp)
+        assertFalse((widgetState(camp, library, playing = true, favourites = emptyList(), settings) as WidgetState.Loaded).camp)
+        assertTrue(WidgetControl.SHUFFLE in widgetControls(live.copy(camp = false), GlowLayout.LARGE, 388f, 316f, roomy).row)
+        assertTrue(File("src/main/java/app/lyrify/widget/Widgets.kt").readText().contains("liveCamp = CampPart.liveCamp,"))
     }
 
     @Test

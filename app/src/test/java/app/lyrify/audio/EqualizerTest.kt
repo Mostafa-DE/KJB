@@ -155,6 +155,84 @@ class EqualizerTest {
     }
 
     @Test
+    fun `a flush where the song reached, as a speed change drains and flushes, goes on with the bands and the limiter where they were (sync441)`() {
+        // Each Camp speed change flushed the chain mid-song, so the bands started again from silence: a click while a band boosts.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val change = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val reached = song.buildUpon().setPositionOffsetUs(change / 2 * 1_000_000L / Signals.RATE).build()
+        for ((stage, loud) in listOf("the bands" to eq(band(0, 6f)), "the limiter" to eq(preampDb = 12f))) {
+            val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine, stream = song)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            val changed = Signals.run(chain, sine.copyOfRange(0, change), stream = song) + Signals.run(chain, sine.copyOfRange(change, sine.size), stream = reached)
+            assertEquals("$stage: the largest difference from the wave played with no change", 0f, whole.indices.maxOf { abs(whole[it] - changed[it]) }, 0f)
+        }
+    }
+
+    @Test
+    fun `a seek's flush and a Next's still start the bands and the limiter again (sync441)`() {
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val cut = 24 * 1_024 * 2
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val after = sine.copyOfRange(cut, sine.size)
+        // The sink's flush at a seek's first buffer names the place sought, not the place reached.
+        val sought = song.buildUpon().setPositionOffsetUs(30_000_000).build()
+        // A Next flushes at 0 first, then the next song's first buffer flushes again.
+        val nextSong = StreamMetadata.Builder().setPeriodUid("next song").build()
+        for ((move, streams) in listOf("a seek" to listOf(sought), "a Next" to listOf(song, nextSong))) {
+            val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = streams.last())
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            Signals.run(chain, sine.copyOfRange(0, cut), stream = song)
+            for (stream in streams.dropLast(1)) Signals.run(chain, FloatArray(0), stream = stream)
+            val moved = Signals.run(chain, after, stream = streams.last())
+            assertEquals("$move: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - moved[it]) }, 0f)
+        }
+    }
+
+    @Test
+    fun `an 80 ms scrub and a seek to the start within its first 100 ms still start the bands and the limiter again, flushed as the sink flushes a seek (sync441)`() {
+        // Media3 1.11.1's sink flushes a seek at 0 and lets its AudioTrack go, then flushes again at the place sought on the
+        // first buffer, no frame between (DefaultAudioSink flush(), handleBuffer): that flush never goes on with the song.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val cut = 24 * 1_024 * 2
+        val early = 2 * 1_024 * 2
+        for ((move, played, soughtUs) in listOf(Triple("an 80 ms scrub", cut, cut / 2 * 1_000_000L / Signals.RATE + 80_000), Triple("a seek to the start", early, 0L))) {
+            val sought = song.buildUpon().setPositionOffsetUs(soughtUs).build()
+            val after = sine.copyOfRange(played, sine.size)
+            val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = sought)
+            val chain = audioChain({ loud }, { SongLevels.NONE })
+            Signals.run(chain, sine.copyOfRange(0, played), stream = song)
+            Signals.run(chain, FloatArray(0), stream = song)
+            val moved = Signals.run(chain, after, stream = sought)
+            assertEquals("$move: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - moved[it]) }, 0f)
+        }
+    }
+
+    @Test
+    fun `a Next within a song's first 100 ms starts the bands and the limiter again, and a gapless join from as short a song goes on with them (sync441 r2)`() {
+        // Grok r2: the Next's flush at 0 read as where the song reached, and the next song's flush, no frame between, as a join.
+        val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
+        val song = StreamMetadata.Builder().setPeriodUid("this song").build()
+        val nextSong = StreamMetadata.Builder().setPeriodUid("next song").build()
+        val loud = eq(band(0, 6f), preampDb = 12f)
+        val early = 2 * 1_024 * 2
+        val after = sine.copyOfRange(early, sine.size)
+        val fresh = Signals.run(audioChain({ loud }, { SongLevels.NONE }), after, stream = nextSong)
+        val skipped = audioChain({ loud }, { SongLevels.NONE })
+        Signals.run(skipped, sine.copyOfRange(0, early), stream = song)
+        Signals.run(skipped, FloatArray(0), stream = song)
+        val next = Signals.run(skipped, after, stream = nextSong)
+        assertEquals("a Next: the largest difference from a chain starting there", 0f, fresh.indices.maxOf { abs(fresh[it] - next[it]) }, 0f)
+        val whole = Signals.run(audioChain({ loud }, { SongLevels.NONE }), sine, stream = song)
+        val gapless = audioChain({ loud }, { SongLevels.NONE })
+        val joined = Signals.run(gapless, sine.copyOfRange(0, early), stream = song) + Signals.run(gapless, after, stream = nextSong)
+        assertEquals("a gapless join: the largest difference from the wave played with no join", 0f, whole.indices.maxOf { abs(whole[it] - joined[it]) }, 0f)
+    }
+
+    @Test
     fun `a long silence after a tone leaves every filter state at exactly zero, never a denormal`() {
         val processor = EqualizerProcessor { eq(BuiltInPreset.BASS_AND_TREBLE.bandsDb, bassBoostDb = 12f) }
         val tone = Signals.sine(31.0, 0.5f, seconds = 0.5)

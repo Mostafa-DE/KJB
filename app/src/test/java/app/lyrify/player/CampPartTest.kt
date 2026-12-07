@@ -72,6 +72,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.time.Duration
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
@@ -223,12 +224,12 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's own move fades out what plays till its time to be ready, is made then, held, and plays a start's lead before its start (ss1)`() {
+    fun `the host's own move fades out what plays within 300 ms, silent till its time to be ready, is made then, held, and plays a start's lead before its start (ss1, sync441)`() {
         // The owner's option C (ss1): the host's player never moves at the tap, so the old song's tail never comes back.
         val move = HostMove(1, uid = 7, positionMs = 30_000)
         // Its start at 10 s on the Camp's clock; a start takes 100 ms to sound, a move 200 ms to be ready.
         fun step(at: HostMove = move, now: Long, goes: Boolean = true, ended: Boolean = false, lateMs: Long = 0) = campHostStep(at, 10_000, now, goes, ended, false, 100, 200, 120, lateMs)
-        assertEquals(CampStep(fadeOutMs = 1_700, wakeMs = 1_700), step(now = 8_000))
+        assertEquals(CampStep(fadeOutMs = CampFollower.TAP_FADE_MS, wakeMs = 1_700), step(now = 8_000))
         assertEquals("ready: made, silent and held", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_700))
         assertEquals("woken a moment late for it: made, held, playing at once", CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 0), step(now = 9_920))
         // Woken past its start, not made yet: made held first, silent (Grok review), then let go at the live place below.
@@ -249,7 +250,7 @@ class CampPartTest {
         assertEquals("no clock: at once, as before 4.4", CampStep(seekTo = 30_000), campHostStep(move, null, 8_000, true, false, false, 100, 200, 120, 0))
         // The host's own "My speaker is late", 50 ms (council round 4, Opus P2): everything that much earlier, so it is heard at
         // its start; let go late, that much further on.
-        assertEquals(CampStep(fadeOutMs = 1_650, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
+        assertEquals(CampStep(fadeOutMs = CampFollower.TAP_FADE_MS, wakeMs = 1_650), step(now = 8_000, lateMs = 50))
         assertEquals(CampStep(seekTo = 30_000, playing = false, held = true, wakeMs = 200), step(now = 9_650, lateMs = 50))
         assertEquals(CampStep(playing = false, held = true, wakeMs = 50), step(made, now = 9_800, lateMs = 50))
         assertEquals(CampStep(), step(made, now = 9_850, lateMs = 50))
@@ -461,7 +462,7 @@ class CampPartTest {
                 override fun filling(on: Boolean) {}
                 override val files: CampFiles get() = error("no files")
                 override suspend fun decoded(hash: String, durationMs: Long) {}
-                override fun prepares(ms: Long) {}
+                override fun prepares(ms: Long, seekMs: Long) {}
             }, follower, real.scope, { 0 }, {}, {}, {}) {}
             // The host's move made, held silent for its start, and ready.
             real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
@@ -722,7 +723,7 @@ class CampPartTest {
 
                 override suspend fun decoded(hash: String, durationMs: Long) {}
 
-                override fun prepares(ms: Long) {}
+                override fun prepares(ms: Long, seekMs: Long) {}
             }
             // The host's own move made as CampPart makes it (ss1).
             val make = { move: HostMove ->
@@ -884,14 +885,16 @@ class CampPartTest {
         }
         val turns = CampTurns(CampFollower { 0 }, files, { _, _, _, _ -> null }, wanted = true)
         val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false, false)
-        // Each turn also tells the Camp this phone's time from a move to its sound, and lets a start's fade go (ss1).
+        // Each turn also tells the Camp this phone's time from a move to its sound, and from a seek in its song (sync441), and
+        // lets a start's fade go (ss1).
         val prepares = CampFollower { 0 }.let { it.leadMs(CampSeek.PREPARE) + it.leadMs(CampSeek.START) }
+        val seekPrepares = CampFollower { 0 }.let { it.leadMs(CampSeek.IN_SONG) + it.leadMs(CampSeek.START) }
         val inStep = turns.turn(view, Loop.SERVER, 0, playing)
         // A member names its song's length to its host too (14.8).
-        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, decoded = songs[0].path to 60_000L, prepares = prepares, cancelFade = true), inStep)
+        assertEquals(CampMoves(pauseAtEnd = true, speed = Speed(), step = CampStep(), source = QueueSource(SourceKind.CAMP, Loop.CAMP, "Wren"), following = true, decoded = songs[0].path to 60_000L, prepares = prepares, seekPrepares = seekPrepares, cancelFade = true), inStep)
         turns.applied(true)
         val paused = turns.turn(view, Loop.SERVER + 500, 0, playing.copy(playWhenReady = false, playing = false, positionMs = 30_500))
-        assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f, prepares = prepares, cancelFade = true, hold = false), paused)
+        assertEquals(CampMoves(calls = listOf(CampCall.PAUSED), speed = Speed(), cancelDip = true, gain = 0f, prepares = prepares, seekPrepares = seekPrepares, cancelFade = true, hold = false), paused)
     }
 
     /** The member is in step in song [n] of [state]'s timeline, [lateMs] ahead of it ("My speaker is late"), its music heard. */
@@ -1481,6 +1484,9 @@ class CampPartTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(listOf(0), listOf(0, 1), emptyList(), emptyList()), edits)
         assertEquals("the copy as it was", before, loop.core.book.value)
+        // The service reads the Camp queue's rows as the remove comes, not once its launch runs (a song's end between).
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("if (taken) { val rows = camp.queue() scope.launch { ahead.sortedDescending()"))
         // Its own music: the song leaves the queue as ever.
         taking = false
         player.removeMediaItem(3)
@@ -1583,6 +1589,95 @@ class CampPartTest {
         assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN), book.current!!, playing = false))
         assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.PAUSED), book.current!!, playing = true))
         assertNull(campSplit(CampView(phase = CampPhase.HOSTING, campId = "c", away = StepOut.OWN), book.current!!, playing = true))
+    }
+
+    @Test
+    fun `the queue bridge and the player hear the same Repeat`() {
+        // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
+        // comes. The rule itself: QueueBridgeTest (repeatPlayed).
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) },"))
+        assertTrue(service.contains("core.repeat, CampPart.liveCamp, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+    }
+
+    @Test
+    fun `on the live Camp's queue a car's Repeat or Shuffle press changes neither the setting nor the queue`() = runTest {
+        // Sense fix round 1 (F1): the session offers neither, as for a book; the Camp's Previous and Next stay.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), loop.clock()) }
+        loop.core.setRepeat(Repeat.ALL)
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        var live: String? = "camp-1"
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, liveCamp = { live })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE))
+        assertFalse(player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))
+        assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT))
+        assertEquals(Player.REPEAT_MODE_OFF, player.repeatMode)
+        player.setRepeatMode(Player.REPEAT_MODE_ONE)
+        player.setShuffleModeEnabled(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Repeat.ALL, loop.core.repeat.value)
+        assertFalse(loop.core.book.value.current!!.shuffled)
+        // Once that Camp is over its queue is like any other.
+        live = null
+        player.changed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE))
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        player.release()
+        // The service hands its player the live Camp; the Repeat rule's collect above reads the session again as it changes.
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("liveCamp = { CampPart.liveCamp.value }"))
+    }
+
+    @Test
+    fun `only the live Camp's own queue is on the live Camp, and every rule asks that one check`() {
+        // Sense fix round 1 (F6): Shuffle, Keep this mood, Repeat as off, the session, the notification and the widget.
+        val queue = QueueBook().play(tones(2).map { it.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), 1).book.current!!
+        assertTrue(onLiveCamp(queue, "camp-1"))
+        assertFalse(onLiveCamp(queue, "camp-2"))
+        assertFalse(onLiveCamp(queue, null))
+        assertFalse(onLiveCamp(QueueBook().play(tones(2).map { it.ref }, 0, PLAYLIST, 1).book.current!!, "camp-1"))
+        assertFalse(onLiveCamp(null, "camp-1"))
+        val copies = File("src/main/java/app/lyrify").walk().filter { it.extension == "kt" }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
+        assertEquals(1, copies)
+    }
+
+    @Test
+    fun `the session's own answer to a pick the Camp took leaves the player where it is, with no seek`() = runTest {
+        // A car's pick the Camp took is answered with the songs as they are, no index and no place (tl2b): a seek to the
+        // same place would flush the buffers, a gap on the host.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {})
+        shadowOf(Looper.getMainLooper()).idle()
+        val calls = loop.slots.sumOf { it.calls.size }
+        player.setMediaItems(loop.core.book.value.current!!.items.map { MediaItem.Builder().setMediaId("${it.uid}").build() })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<String>(), loop.slots.flatMap { it.calls }.drop(calls).filter { it.startsWith("seek") })
+        player.release()
+    }
+
+    @Test
+    fun `a controller's remove takes the songs at the indices of the session's state, after a change too`() = runTest {
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, campEdit = { false })
+        shadowOf(Looper.getMainLooper()).idle()
+        val items = loop.core.book.value.current!!.items
+        loop.core.change { it.removeUids(it.currentId!!, setOf(items[1].uid)) }
+        runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        player.removeMediaItems(1, 9)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(items[0]), loop.core.book.value.current!!.items)
+        player.release()
     }
 
     @Test
