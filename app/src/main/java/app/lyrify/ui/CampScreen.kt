@@ -276,9 +276,9 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
 data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
 
 /**
- * Who is in [view]'s Camp, the host first, then the members the longest present first: your friends by the name you call
- * them, others by the host's; you away at once on your own phone, and a host by its own Pause or music only, never by a
- * wait for it ("Waiting for <host>" is the pill's, tl3).
+ * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
+ * friends by the name you call them, others by the host's; you away at once on your own phone, and a host by its own
+ * Pause or music only, never by a wait for it ("Waiting for <host>" is the pill's, tl3).
  */
 fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     val hosting = view.phase == CampPhase.HOSTING
@@ -339,7 +339,7 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
     else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId, joins = campJoins(it, huddle)) }
 }
 
-/** Leave's "Hand the Camp to:": the members who are your friends, the longest present first (the first is picked). */
+/** Leave's "Hand the Camp to:": the members who are your friends, as the state lists them, listening first (the first is picked). */
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 

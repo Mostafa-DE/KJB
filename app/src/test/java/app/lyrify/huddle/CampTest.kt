@@ -4256,8 +4256,8 @@ class CampTest {
         net["wren"].link.online = false
         kit.camp.paused()
         wait(Camp.HAND_OVER_MS + 5_000)
-        assertEquals(listOf("kit", "auk"), kit.view.state!!.members.map { it.name })
         assertEquals("kit waits for a listener's take-over", CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals(listOf("kit", "auk"), kit.view.state!!.members.map { it.name })
         assertEquals("auk is not first", CampPhase.LISTENING, auk.view.phase)
         wait(Camp.DEFER_MS)
         assertEquals(CampPhase.HOSTING, kit.view.phase)
