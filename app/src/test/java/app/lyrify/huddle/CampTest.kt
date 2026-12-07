@@ -4961,6 +4961,23 @@ class CampTest {
     }
 
     @Test
+    fun `a member the host let control keeps it through Everyone and back to Only me, for Take back`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"))
+        val wren = net["wren"]
+        assertTrue(wren.camp.letControl("f-kit", true))
+        wren.camp.changeRules(CampSettings(CampControl.EVERYONE))
+        advanceTimeBy(500)
+        runCurrent()
+        wren.camp.changeRules(CampSettings(CampControl.HOST))
+        advanceTimeBy(500)
+        runCurrent()
+        val back = net.states("kit").last()
+        assertEquals(CampControl.HOST, back.control)
+        assertTrue(back.members.single { it.name == "kit" }.controls)
+        assertTrue(wren.view.state!!.members.single { it.name == "kit" }.controls)
+    }
+
+    @Test
     fun `the host back in its Camp while its player waits for the Camp's place sends the timeline, never the place it left`() = runTest {
         // Grok's round 2 of hb1: the host's rejoin went as a move of its player, and sent the stalled place.
         val net = camped(listOf("kit"))

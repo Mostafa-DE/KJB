@@ -159,13 +159,11 @@ class CampScreenTest {
     }
 
     @Test
-    fun `the host lets a member control or takes it back only while only it controls, a grant kept through Everyone`() {
+    fun `the host lets a friend control or takes it back only while only it controls`() {
         val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
-        assertTrue(campFaces(host(state(members = listOf(auk))), me)[1].canControl)
+        assertTrue(campFaces(host(state(members = listOf(auk))), me)[1].let { it.canControl && it.controls })
         // Everyone controls already: a grant changes nothing, so Wren has nothing to tap.
         assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].canControl)
-        // Back to only the host, Auk's grant is still there to take back.
-        assertTrue(campFaces(host(state(members = listOf(auk), control = CampControl.HOST)), me)[1].let { it.canControl && it.controls })
         assertFalse("a member's phone", campFaces(member(state = state(members = listOf(auk))), me)[1].canControl)
         // Only a friend can be let (letControl looks them up): not Pip, nor your own row in the old host's list after a take-over.
         val others = listOf(CampMember("Pip", CampMemberState.LISTENING, "s-pip"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
