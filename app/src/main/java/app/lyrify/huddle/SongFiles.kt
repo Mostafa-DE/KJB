@@ -1039,7 +1039,9 @@ class SongFiles(
                     urls.map { (part, url) ->
                         async {
                             parallel.withPermit {
-                                // A song shrunk or no longer readable mid-run: the next run's size check sorts it out.
+                                // A song shrunk mid-run: the next run's size check fails it. One unreadable at the same size and
+                                // time (All files access taken back) is tried at the job's backoff till the server lets the file go,
+                                // with no cap: access given back sends it.
                                 val (digest, body) = try {
                                     sealPart(file, key, sent.size, part)
                                 } catch (e: IOException) {

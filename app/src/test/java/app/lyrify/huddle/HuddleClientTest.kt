@@ -214,7 +214,7 @@ class HuddleClientTest {
     }
 
     @Test
-    fun `a 429 on a play (its own day's cap of bytes) holds back plays only, never a card or a profile`() = runTest {
+    fun `a 429 on a play holds back plays only, never a card or a profile (they share a mailbox's window, plays have their own day's cap of bytes)`() = runTest {
         val huddle = client(Answer(429, """{"error":"rate_limited"}""", retryAfter = "600"), Answer(201, """{"id":"1"}"""), Answer(201, """{"id":"2"}"""))
         assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.PLAY, "ZGF0YQ"))
         assertEquals(PostAnswer.POSTED, huddle.send(box, Kind.CARD, "ZGF0YQ"))

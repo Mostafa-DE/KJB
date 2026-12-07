@@ -443,7 +443,11 @@ class HuddleClient(
         /** `files/create`'s no: bad, too large, a daily amount used up, the bucket full or not there. */
         private val FILE_REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE)
 
-        /** The kinds the server counts apart from cards and profiles: a window per mailbox of their own, or a day's cap of bytes (plays). */
+        /**
+         * The kinds whose 429 holds back only their own sends. Nows, Camp states and signals have a window per mailbox of their
+         * own; plays share the cards' and profiles' window but have their own day's cap of bytes, the likelier 429, and a
+         * card that meets the shared window gets its own 429.
+         */
         private val COUNTED_APART = setOf(Kind.NOW, Kind.CAMP, Kind.SIGNAL, Kind.PLAY)
     }
 }
