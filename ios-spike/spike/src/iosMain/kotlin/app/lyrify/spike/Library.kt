@@ -98,9 +98,12 @@ class SongPicker(private val onSongs: (List<NSURL>) -> Unit) {
         }
     }
 
+    /** From the foreground scene's key window: a SwiftUI app has scenes, and UIApplication.keyWindow is nil there. */
     private fun present(controller: UIViewController) {
-        var top = UIApplication.sharedApplication.keyWindow?.rootViewController
+        val window = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>()
+            .firstOrNull { it.activationState == UISceneActivationStateForegroundActive }?.keyWindow
+        var top = window?.rootViewController
         while (top?.presentedViewController != null) top = top.presentedViewController
-        top?.presentViewController(controller, animated = true, completion = null)
+        if (top == null) Report.add("picker", "no foreground window to show the picker from") else top.presentViewController(controller, animated = true, completion = null)
     }
 }
