@@ -48,7 +48,7 @@ class GoldenVectorsTest {
         val text = """
             |package app.lyrify.spike
             |
-            |// Made by GoldenVectorsTest (ios/spike branch) on ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}. Test
+            |// Made by GoldenVectorsTest (ios/spike branch) on Android ${Build.VERSION.RELEASE}. Test
             |// identities Wren and Auk, made for this file only; nobody's real key.
             |val ANDROID_VECTORS = VectorSet(
             |    source = "android ${Build.VERSION.SDK_INT}",
