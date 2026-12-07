@@ -486,11 +486,8 @@ class Huddle(
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
 
-    /**
-     * Posts what waits to go and is due; false when the server did not answer, or a profile is still due (a friend's full
-     * mailbox refused it), so [HuddlePush]'s keeper tells the address again.
-     */
-    suspend fun flush(): Boolean = one.withLock { flushNow() && now().outbox.none { it.kind == Kind.PROFILE && it.notBefore <= clock() } }
+    /** Posts what waits to go and is due; false when the server did not answer. */
+    suspend fun flush(): Boolean = one.withLock { flushNow() }
 
     /**
      * Joins, the outbox, then friends' mailboxes, each whatever the others answered; false when the server did not answer

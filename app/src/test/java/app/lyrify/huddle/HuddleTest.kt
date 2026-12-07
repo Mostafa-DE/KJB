@@ -1992,6 +1992,24 @@ class HuddleTest {
     }
 
     @Test
+    fun `a profile a full mailbox refused never makes a card send try again or say not sent (b2 council r1)`() = runTest {
+        val logged = ArrayList<String>()
+        val (wren, wrenState) = phone("Wren", log = { logged += it })
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        server.refusing = setOf("send")
+        assertTrue(wren.setPush("wake-wren"))
+        assertTrue(wrenState.now.outbox.any { it.kind == Kind.PROFILE })
+        wren.send(juniperOnWren.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        runCurrent()
+        val sends = server.requests.count { it == "send" }
+        advanceTimeBy(60 * 60_000L)
+        assertEquals("no retries", sends, server.requests.count { it == "send" })
+        assertTrue(logged.toString(), logged.none { "not sent" in it })
+    }
+
+    @Test
     fun `a sync step without an answer is logged with a reason code, never a name, an id or a title`() = runTest {
         val logged = ArrayList<String>()
         val (wren, wrenState) = phone("Wren", log = { logged += it })

@@ -209,8 +209,9 @@ class HuddlePush(
             log("huddle push: wake-up address not kept (not_written), tried again later")
             return@withLock false
         }
-        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here.
-        huddle.flush().also { told -> if (!told) log("huddle push: wake-up address not told (no_answer or refused), tried again later") }
+        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here,
+        // and one a friend's full mailbox refused stays in the outbox, tried again with these waits (c2 r5).
+        (huddle.flush() && huddle.state.first().outbox.none { it.kind == Kind.PROFILE }).also { told -> if (!told) log("huddle push: wake-up address not told (no_answer or refused), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
