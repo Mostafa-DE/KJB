@@ -4342,20 +4342,20 @@ class CampTest {
     @Test
     fun `a listener silent for over a HERE period, still listed listening, goes behind the ones on time, so one on time takes over (Q14, 9 members)`() = runTest {
         // A 90 s HERE period: listed away only at 270 s, past GONE_MS.
-        val members = listOf("kit", "auk", "rook", "moss", "fern", "lark", "tern", "pike", "wick")
+        val members = listOf("kit", "rook", "juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss")
         val net = camped(members, v43 = setOf("wren") + members)
         net["kit"].camp.paused()
         wait(1_000)
-        net["auk"].link.online = false
+        net["rook"].link.online = false
         // Its last HERE between 150 and 240 s old.
         wait(150_000)
-        assertEquals(listOf("rook", "moss", "fern", "lark", "tern", "pike", "wick", "kit", "auk"), net.states("rook").last().members.map { it.name })
-        assertEquals("not shown away yet", CampMemberState.LISTENING, net.listed("auk").state)
+        assertEquals(listOf("juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss", "kit", "rook"), net.states("juniper").last().members.map { it.name })
+        assertEquals("not shown away yet", CampMemberState.LISTENING, net.listed("rook").state)
         net["wren"].link.online = false
         wait(Camp.HAND_OVER_MS + 2_000)
-        assertEquals(CampPhase.HOSTING, net["rook"].view.phase)
-        assertEquals("f-rook", net["wick"].view.hostId)
-        assertEquals("f-rook", net["kit"].view.hostId)
+        assertEquals(CampPhase.HOSTING, net["juniper"].view.phase)
+        assertEquals("f-juniper", net["moss"].view.hostId)
+        assertEquals("f-juniper", net["kit"].view.hostId)
     }
 
     @Test

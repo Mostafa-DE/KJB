@@ -2263,6 +2263,8 @@ class CampSimTest {
         sim.run(Camp.HEARTBEAT_MS + 5_000)
         assertEquals(listOf("auk"), sim.hosts())
         assertEquals("auk", sim.view("kit").hostName)
+        // Its take-over cleared its own Pause (takeOver), so it comes back listening.
+        assertEquals(CampPhase.LISTENING, sim.view("kit").phase)
     }
 
     @Test

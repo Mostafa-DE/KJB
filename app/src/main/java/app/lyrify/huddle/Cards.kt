@@ -99,8 +99,8 @@ enum class CampJoin { INVITE, ASK, FREE }
 enum class CampMemberState { LISTENING, STEPPED_OUT }
 
 /**
- * A Camp's member as its state lists them, the listening ones first, each group the longest present first: the [name]
- * the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
+ * A Camp's member as its state lists them, the listening ones on time first, each group the longest present first: the
+ * [name] the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
  * itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
  * cm1; a KJB before passes over both and reads the member as it was).

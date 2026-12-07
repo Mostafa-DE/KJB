@@ -3495,8 +3495,10 @@ class Camp(
                             _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
                             log("camp: host gone")
                         }
-                        // A listening one may take over first: one this phone's list from before its host put them first
-                        // names, or one listed ahead of it. This member waits [DEFER_MS] more and follows it if it does (Q14).
+                        // A stepped-out member waits [DEFER_MS] more when a listening one may take over first, and follows
+                        // it if it does (Q14): one listed ahead of it, or one named on a list from before its host put the
+                        // listening ones first. Both host if that one's states miss it till then (the stated cost); a late
+                        // listener is never a fallback, so one ahead stopping with the host leaves no host (R20's residual).
                         quiet >= HAND_OVER_MS && self != null && v.state != null && v.state.members.let { members ->
                             val first = members.firstOrNull()?.self == self
                             val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.state == CampMemberState.STEPPED_OUT }?.self == self
