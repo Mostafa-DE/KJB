@@ -253,8 +253,8 @@ sealed interface AddTarget {
 }
 
 /**
- * The Add to sheet's places, the queues first: the queue playing, by name, with Play next and Add to end (without one
- * they make a queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
+ * The Add to sheet's places, the queues first: Play next and Add to end of the queue playing (without one they make a
+ * queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
  * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp], its id), the
  * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3), nor that queue
  * among the others (u3 fix 2). While this phone [hosts] it, no Play next either: that is Add to the Camp too

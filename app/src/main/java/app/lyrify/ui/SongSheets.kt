@@ -385,8 +385,8 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 /**
  * Add to, the one door for one song or many. In a Camp this phone may add to, Add to the Camp first (ma1), all the songs
  * at once, or why it cannot take them (more than 10, several toward a host on 4.2: a tap says so, the songs stay
- * picked). Then queues: the queue playing by name, with Play next and Add to end (without one, Play next and Add to
- * queue), then the other queues and New queue; then Favourites, then the user's playlists and New playlist. A place that
+ * picked). Then queues: Play next and Add to end of the queue playing (without one, Play next and Add to queue), then
+ * the other queues and New queue; then Favourites, then the user's playlists and New playlist. A place that
  * already holds every song is ticked.
  */
 @Composable
@@ -420,14 +420,6 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
             ) { if (limit == null) onTarget(AddTarget.Camp) else scope.launch { toasts.show(Toast(limit, R.drawable.ic_info)) } }
         }
         SectionTitle(stringResource(R.string.lib_queues), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
-        playing?.let { queue ->
-            NavRow(
-                title = queue.name,
-                sub = pluralStringResource(R.plurals.lib_queue_playing, queue.songs, queue.songs),
-                lead = { Tile(R.drawable.ic_graphic_eq, brand.highlightContainer, brand.highlight) },
-                trailing = null,
-            ) { onTarget(AddTarget.AddToQueue(queue)) }
-        }
         if (targets.any { it == AddTarget.PlayNext || it is AddTarget.AddToQueue }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
             // Not listed while the Camp's copy plays: an add there would be dropped at its next song.
