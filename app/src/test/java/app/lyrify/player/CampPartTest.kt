@@ -1653,25 +1653,28 @@ class CampPartTest {
     }
 
     @Test
-    fun `Listen on my own makes Wren's Camp copy their own queue at the tap, named as the Camp's, so Shuffle works at once, and a Rejoin keeps it whole`() = runTest {
+    fun `Listen on my own makes Wren's Camp copy their own queue at the tap, named as it showed, so Shuffle works at once, a Rejoin keeps it whole and the next one reads apart`() = runTest {
         // Council r1: Shuffle, Repeat and Keep this mood stayed dead on the copy till its first edit split it.
         var view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
         var core: PlayerCore? = null
         fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
-        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { "Wren's Camp" } })
+        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { queueLabel(context, core?.book?.value ?: QueueBook(), it) } })
         core = made
         runCurrent()
         val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
         val songs = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Lantern Moss $it.mp3") }
         made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
         val id = made.book.value.currentId!!
+        val shown = queueLabel(context, made.book.value, made.book.value.current!!)
+        assertTrue(shown, shown.startsWith("Wren's Camp · "))
         made.ownCopy()
         assertEquals("still listening: the Camp's copy", camp, made.book.value.current!!.source)
         view = view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN)
         made.ownCopy()
         val own = made.book.value.queue(id)!!
         assertEquals(QueueSource(SourceKind.PICKED, "c#$id", "Wren"), own.source)
-        assertEquals("Wren's Camp", own.name)
+        assertEquals(shown, own.name)
         assertEquals(songs.take(2), own.items.map { it.song })
         assertFalse(onLiveCamp(own, "c"))
         assertTrue(made.change { it.toggleShuffle(kotlin.random.Random(1), liveCamp = "c") })
@@ -1683,13 +1686,18 @@ class CampPartTest {
         assertTrue(book.currentId != id)
         assertEquals(camp, book.current!!.source)
         assertEquals(songs.take(2).toSet(), book.queue(id)!!.items.map { it.song }.toSet())
-        assertEquals("Wren's Camp", book.queue(id)!!.name)
+        assertEquals(shown, book.queue(id)!!.name)
         assertTrue(id in book.recent)
-        // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp").
+        // Listen on my own again in the same minute: this copy takes the next number, so Recent tells the two apart.
+        view = view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN)
+        made.ownCopy()
+        assertEquals("$shown 2", made.book.value.current!!.name)
+        assertEquals(shown, made.book.value.queue(id)!!.name)
+        // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp · 21:30").
         val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) { connection.ownCopy() connection.next()"))
         val graph = File("src/main/java/app/lyrify/player/PlayerGraph.kt").readText()
-        assertTrue(graph.contains("{ sourceLabel(app, it.source, it.items.size) } },"))
+        assertTrue(graph.contains("{ queueLabel(app, core?.book?.value ?: QueueBook(), it) } },"))
     }
 
     @Test

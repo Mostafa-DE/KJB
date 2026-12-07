@@ -438,7 +438,7 @@ object PlayerGraph {
             System::currentTimeMillis,
             log = log,
             copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) },
-            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) { sourceLabel(app, it.source, it.items.size) } },
+            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) { queueLabel(app, core?.book?.value ?: QueueBook(), it) } },
         ).also { created ->
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {

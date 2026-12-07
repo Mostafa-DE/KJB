@@ -124,13 +124,14 @@ fun campCopy(view: CampView, queue: Queue?, playing: Boolean = false): Boolean =
     campCopyId(view, playing) != null && onLiveCamp(queue, view.campId)
 
 /**
- * [queue] as this phone's own ([PlayerCore]): its copy of its Camp queue while a member plays it on its own after "Listen
- * on my own" ([StepOut.OWN], [playing]), split at that tap ([PlayerCore.ownCopy]) or, played on its own another way, at
- * its first edit here. Picked songs under a key of its own (`<campId>#<queue id>`, kept as it is when stored) and the
- * Camp's [name] ("Wren's Camp") unless it has one, so it is no longer the Camp's copy but this phone's own queue, as a
- * restored copy is: Shuffle, Repeat, Keep this mood and the Camp's ask first treat it as any own queue at once; a Rejoin
- * plays the Camp in a copy of its own again and leaves this one, the songs added and moved here kept, in Recent, never
- * pruned by the Camp's next song. Null for any other queue.
+ * [queue] as this phone's own ([PlayerCore]): its copy of its Camp queue while a member plays it on its own after
+ * "Listen on my own" ([StepOut.OWN], [playing]), split at that tap ([PlayerCore.ownCopy]) or, played on its own another
+ * way, at its first edit here. Picked songs under a key of its own (`<campId>#<queue id>`, kept as it is when stored)
+ * and the [name] it showed ("Wren's Camp · 21:30", [queueLabel]) unless it has one, so no two read the same in Recent;
+ * it is no longer the Camp's copy but this phone's own queue, as a restored copy is: Shuffle, Repeat, Keep this mood
+ * and the Camp's ask first treat it as any own queue at once; a Rejoin plays the Camp in a copy of its own again and
+ * leaves this one, the songs added and moved here kept, in Recent, never pruned by the Camp's next song. Null for any
+ * other queue.
  */
 fun campSplit(view: CampView, queue: Queue, playing: Boolean, name: () -> String): Queue? = queue.source.takeIf {
     playing && view.phase == CampPhase.STEPPED_OUT && view.away == StepOut.OWN && onLiveCamp(queue, view.campId)
