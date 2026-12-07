@@ -722,12 +722,14 @@ class ReorderHandleTest {
                 assertEquals(listOf(old[1]), alone.items.map { it.song })
                 assertEquals(30_000L, alone.positionMs)
             },
-            "D4 Add to has no Add to queue while the copy plays, and the copy takes no add" to {
+            "D4 Add to has no Add to queue while the copy plays, nor Play next beside Add to the Camp, and the copy takes no add" to {
                 state(null, null)
                 adding = true
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.lib_play_next)).assertExists()
+                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    // Sense audit M-18: the host's Play next is Camp.add, as Add to the Camp is.
+                    absent(words(R.string.lib_play_next))
                     absent(words(R.string.lib_add_to_queue))
                     absent(words(R.string.lib_add_to_end))
                 } finally {
