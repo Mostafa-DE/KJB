@@ -125,19 +125,19 @@ class CampLogTest {
     @Test
     fun `letting a friend go takes their time in Camps and who reacted, their reactions and their place in the Camp still counted`() = runBlocking {
         val log = log()
-        log.keepCamp(CampVisit(CAMP, T0, hosted = true, endedAt = null, lastSeen = T0, togetherMs = 60_000, friends = mapOf(kit.id to 60_000L, rook.id to 60_000L)))
-        log.keepReaction(KeptReaction("r1", CAMP, T0, "🔥", sent = false, friend = kit.id, hash = null))
-        log.keepReaction(KeptReaction("r2", CAMP, T0 + 1, "🔥", sent = false, friend = rook.id, hash = null))
+        log.keepCamp(CampVisit(CAMP, T0, hosted = true, endedAt = null, lastSeen = T0, togetherMs = 60_000, friends = mapOf(wren.id to 60_000L, auk.id to 60_000L)))
+        log.keepReaction(KeptReaction("r1", CAMP, T0, "🔥", sent = false, friend = wren.id, hash = null))
+        log.keepReaction(KeptReaction("r2", CAMP, T0 + 1, "🔥", sent = false, friend = auk.id, hash = null))
         log.keepReaction(KeptReaction("r3", CAMP, T0 + 2, "🔥", sent = true, friend = null, hash = null))
 
-        assertTrue(log.forget(kit.id))
-        // Asked again (a forget that failed part way): Kit is counted once.
-        assertTrue(log.forget(kit.id))
+        assertTrue(log.forget(wren.id))
+        // Asked again (a forget that failed part way): Wren is counted once.
+        assertTrue(log.forget(wren.id))
 
         val left = log.campHistorySince(0)
-        assertEquals(mapOf(rook.id to 60_000L), left?.visits?.single()?.friends)
+        assertEquals(mapOf(auk.id to 60_000L), left?.visits?.single()?.friends)
         assertEquals(1, left?.visits?.single()?.others)
-        assertEquals(listOf("r1" to null, "r2" to rook.id, "r3" to null), left?.reactions?.map { it.id to it.friend })
+        assertEquals(listOf("r1" to null, "r2" to auk.id, "r3" to null), left?.reactions?.map { it.id to it.friend })
     }
 
     @Test
