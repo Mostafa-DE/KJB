@@ -57,6 +57,8 @@ jobs:
           xcodegen=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
           "$xcodegen" --version
           "$xcodegen" generate --spec ios-spike/iosApp/project.yml
+          # The generator must leave the committed entitlements as they are.
+          git diff --exit-code ios-spike/iosApp/KJB.entitlements
       - name: Info.plist values
         env:
           # The answer the friend gave once in App Store Connect (Q9): true or false. Unset, the key is left out and the
@@ -98,6 +100,8 @@ jobs:
           echo "lowest free memory: $(sort -n "$RUNNER_TEMP/memory.log" | head -1)"
           df -h "$RUNNER_TEMP"
       - name: Entitlements in the archive (A-56, F-A3)
+        # A hard stop on purpose: a missing entitlement here is A-56's answer, and the sign job never gets this archive.
+        # If A-56 fails, the A-57 fallback changes this step with the archive step.
         run: |
           app="$RUNNER_TEMP/KJBSpike.xcarchive/Products/Applications/KJBSpike.app"
           codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
