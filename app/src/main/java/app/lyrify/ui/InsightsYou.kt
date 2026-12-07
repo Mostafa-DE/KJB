@@ -528,7 +528,7 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
     }
 }
 
-/** One Camp recap's row, in the Camp card and its View all: the friends' faces, its title, and its day, length and songs. */
+/** One Camp recap's row, in the Camp card and its View all: the friends' faces, its title, and its day, length (left out when none was kept) and songs. */
 @Composable
 internal fun CampRecapRow(recap: CampRecap, names: Map<String, FriendName>, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -543,7 +543,11 @@ internal fun CampRecapRow(recap: CampRecap, names: Map<String, FriendName>, modi
         Column(Modifier.weight(1f)) {
             Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size)),
+                if (recap.inMs > 0) {
+                    pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size))
+                } else {
+                    stringResource(R.string.stats_row_line, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), pluralStringResource(R.plurals.insights_songs, recap.songs.size, formatCount(recap.songs.size)))
+                },
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                 color = colors.onSurfaceVariant,
                 maxLines = 1,

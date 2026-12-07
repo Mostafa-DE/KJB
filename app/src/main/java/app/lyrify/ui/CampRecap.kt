@@ -28,6 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,7 +117,15 @@ internal fun CampRecapScreen(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                Text(bigTime(recap.inMs, SpanStyle(fontSize = 18.sp, fontWeight = FontWeight(650), color = colors.onSurfaceVariant)), style = display(44, 46, -0.03, weight = 700), color = colors.onSurface, modifier = Modifier.padding(top = 6.dp))
+                // No time kept (a 4.4 Camp folded after the upgrade, or a stay closed at its first look): hidden, never "0min" or the span.
+                if (recap.inMs > 0) {
+                    Text(
+                        if (recap.inMs < ROUNDS_TO_NOTHING_MS) AnnotatedString(heardText(recap.inMs)) else bigTime(recap.inMs, SpanStyle(fontSize = 18.sp, fontWeight = FontWeight(650), color = colors.onSurfaceVariant)),
+                        style = display(44, 46, -0.03, weight = 700),
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface)
                 if (people > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {

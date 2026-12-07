@@ -114,7 +114,8 @@ class CampRecapTest {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
-        compose.onNodeWithText(" · 0 min · 2 songs", substring = true).assertExists()
+        compose.onNodeWithText(" · 2 songs", substring = true).assertExists()
+        compose.onNodeWithText(" min", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -135,6 +136,42 @@ class CampRecapTest {
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
         compose.onNodeWithText(" · 20 min · 2 songs", substring = true).assertExists()
+    }
+
+    /** A Camp from a 4.4 file, folded after the upgrade: 8:00 to 20:00 with Wren, no time in it kept. */
+    private val upgraded = CampRecap("c-old", T0, T0 + 12 * HOUR, hosted = false, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L))
+
+    @Test
+    fun aRecapFromBeforeTheTimeInItWasKeptHidesItsLengthNeverZeroNorTheWholeSpan() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(upgraded, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Jamming with Wren 🤘").assertExists()
+        for (length in listOf("0min", "12h0min", "10min")) compose.onNodeWithText(length).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecapWithNoTimeInItHidesItsLength() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(inMs = 0), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").assertExists()
+        for (length in listOf("0min", "10min")) compose.onNodeWithText(length).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecapUnderHalfAMinuteShowsUnderAMinuteNotZero() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(inMs = 20_000), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("<1 min").assertExists()
+        compose.onNodeWithText("0min").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInsightsRecapRowWithNoTimeInItShowsItsDayAndSongsOnly() {
+        val camp = CampCard(0, 2, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(quiet.copy(inMs = 0), upgraded), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText(" · 2 songs", substring = true).assertCountEquals(1)
+        compose.onAllNodesWithText(" · 0 songs", substring = true).assertCountEquals(1)
+        compose.onNodeWithText(" min", substring = true).assertDoesNotExist()
     }
 
     /** 51 Camps, newest first as Insights gives them, the oldest one Auk's. */

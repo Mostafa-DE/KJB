@@ -296,6 +296,18 @@ class CampLogTest {
     }
 
     @Test
+    fun `a Camp a 4_4 file kept folds after the upgrade into a recap with no time in it, its span and time together kept`() = runBlocking {
+        val log = JdbcHuddleLog(JdbcPlayLog(version = 10)).also(logs::add)
+        log.db.update("INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms) VALUES ('c-old', ?, 0, ?, ?, 600000)", T0, T0 + 12 * HOUR, T0 + 12 * HOUR)
+        log.db.update("INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES ('c-old', ?, 600000)", wren.id)
+        log.db.upgrade(10, PlaysSchema.VERSION)
+
+        assertTrue(log.foldCamps(emptySet()))
+
+        assertEquals(CampRecap("c-old", T0, T0 + 12 * HOUR, hosted = false, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L)), log.recapOf("c-old"))
+    }
+
+    @Test
     fun `three Camps ended fold into three recaps and leave no raw row, read back whole`() = runBlocking {
         val log = log()
         keep(log, rows)
