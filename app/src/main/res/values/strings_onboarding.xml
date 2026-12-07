@@ -117,6 +117,8 @@
     <string name="whats_new_speed_text">Change speed with Keep pitch on and you hear far fewer clicks. The same goes for the small speed changes that keep a Camp in step, and songs in a Camp start more cleanly too. Rock on 🤘</string>
     <string name="whats_new_listeners_title">Listeners take over</string>
     <string name="whats_new_listeners_text">If a Camp\'s host drops out without a word, a friend who is still listening takes over, not one who stepped away. Who\'s in the Camp lists the listeners first.</string>
+    <string name="whats_new_camp_queue_title">The Camp queue, for everyone</string>
+    <string name="whats_new_camp_queue_text">In a friend\'s Camp you see every song still to come, and Play next adds to the Camp when you can add. Tap Listen on my own and that queue is yours to shuffle and change. Turn it up 🤘</string>
     <string name="whats_new_fixes_title">Little things, sorted</string>
     <string name="whats_new_fixes_text">Audio offload says why it is off. A folder book\'s sleep timer offers End of chapter once. While you listen privately, KJB says that nothing is shared.</string>
     <string name="whats_new_sorted_text">Tap Everyone at the top of Sent to you to see one friend\'s cards. Play or Shuffle them all, or touch and hold a card to pick a few.</string>

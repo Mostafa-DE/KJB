@@ -76,7 +76,8 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * pink to amber, the story's teal to the ink violet, a friend's green to the story's deep sea, the medal's violet to
  * the ink violet, a friend's teal to the ticket's pink (av1), and a friend's coral to the ticket's purple (cj1). 4.4: the
  * same eight grounds, the medal's violet first. 4.4.1: the coral glow to the ticket's pink, and a friend's teal to the
- * ticket's pink. 4.4.2: the story's teal sea, the coral glow to the ticket's pink, and the medal's violet.
+ * ticket's pink. 4.4.2: the story's teal sea, the coral glow to the ticket's pink, a friend's blue to the ticket's
+ * purple, and the medal's violet.
  */
 val RELEASES: List<Release> = listOf(
     Release(
@@ -85,6 +86,7 @@ val RELEASES: List<Release> = listOf(
         listOf(
             WhatsNewCard(R.string.whats_new_speed_title, R.string.whats_new_speed_text, R.drawable.ic_speed, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
             WhatsNewCard(R.string.whats_new_listeners_title, R.string.whats_new_listeners_text, R.drawable.ic_headphones, listOf(HuddleEmptyGlows[0], HuddleTicket[2]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_camp_queue_title, R.string.whats_new_camp_queue_text, R.drawable.ic_queue_music, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
             WhatsNewCard(R.string.whats_new_fixes_title, R.string.whats_new_fixes_text, R.drawable.ic_tune, listOf(MedalViolet[1], OwnFaceColor)),
         ),
     ),

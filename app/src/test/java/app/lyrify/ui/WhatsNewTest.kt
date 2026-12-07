@@ -97,8 +97,11 @@ class WhatsNewTest {
         assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
         assertEquals(listOf("4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val new = RELEASES.first()
-        assertEquals(listOf(R.string.whats_new_speed_title, R.string.whats_new_listeners_title, R.string.whats_new_fixes_title), new.cards.map { it.title })
-        assertEquals(listOf(TryIt.PLAYER, TryIt.HUDDLE, null), new.cards.map { it.tryIt })
+        assertEquals(
+            listOf(R.string.whats_new_speed_title, R.string.whats_new_listeners_title, R.string.whats_new_camp_queue_title, R.string.whats_new_fixes_title),
+            new.cards.map { it.title },
+        )
+        assertEquals(listOf(TryIt.PLAYER, TryIt.HUDDLE, TryIt.HUDDLE, null), new.cards.map { it.tryIt })
         val patch = RELEASES.single { it.versionCode == 23 }
         assertEquals(listOf(R.string.whats_new_smooth_title, R.string.whats_new_sorted_title), patch.cards.map { it.title })
         assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE), patch.cards.map { it.tryIt })
