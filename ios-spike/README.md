@@ -14,6 +14,9 @@ and a third device records both. Both phones start at the next whole 30 s of the
 away, and each writes once a second the place in the track it heard and the server time it heard it at. The recording
 then shows whether the iPhone's heard place is right (within 20 ms, or a per-route offset brings it there).
 
+CI builds no Android, so before the first round the two Android tests on this branch (ClickTrackTest and
+GoldenVectorsTest) must compile: `./gradlew :app:compileDebugAndroidTestKotlin`.
+
 Once, on a computer with the Android phone plugged in, from the repo on this branch:
 
 ```
