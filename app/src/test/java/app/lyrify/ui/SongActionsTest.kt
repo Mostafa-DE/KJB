@@ -311,6 +311,21 @@ class SongActionsTest {
         assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList())[1])
     }
 
+    /** Sense audit M-18: while Wren hosts on the Camp's timeline, Play next is Camp.add too (rememberSongActions). */
+    @Test
+    fun `while Wren hosts the Camp, Add to has no Play next beside Add to the Camp`() {
+        val campQueue = QueueTarget("q4", "Wren's Camp", 6, playing = true, camp = "c1")
+        val older = QueueTarget("q3", "Road trip", 20, playing = false)
+        assertEquals(
+            listOf(AddTarget.Camp, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", hosts = true),
+        )
+        assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        assertTrue(sheet.contains("remember(queues, ui.playlists.playlists, camp, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }"))
+        assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
+    }
+
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
     private class BookPlayback(var book: QueueBook) : PlaybackCommands {
         private val picked = QueueSource(SourceKind.PICKED, "picked:9", "")

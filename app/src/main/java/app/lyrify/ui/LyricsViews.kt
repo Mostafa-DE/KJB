@@ -775,7 +775,7 @@ fun FullLyricsView() {
                     ui.named?.artist?.takeIf(String::isNotBlank)?.let { Text(it, style = type.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 if (book == false) AaButton { sheet = PlayerRoute.LYRICS_TEXT }
-                syncAction(lyrics)?.let { action -> SyncMenu(action) { nav.show(FullScreen.SyncEditor(ui.item.song)) } }
+                syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action) { nav.show(FullScreen.SyncEditor(ui.item.song)) } }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val padding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 120.dp)

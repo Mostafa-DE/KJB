@@ -43,6 +43,13 @@ class BooksUiTest {
         assertEquals("Next chapter", strings["book_next_chapter"])
     }
 
+    /** Sense audit M-10: a book never played is NotStarted (bookStatus), already at its start. */
+    @Test
+    fun `a long press on Wren's book offers Start over only once it was played, as Mark finished only before it is finished`() {
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n")
+        assertTrue(sheet.contains("if (bookStatus(book, state) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
+    }
+
     @Test
     fun `labels are three words or fewer, the status lines are the spec's, and no text has an em-dash`() {
         val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics")

@@ -436,7 +436,8 @@ class QueueBridgeTest {
         // The Repeat the player plays is the bridge's too (P-143): a live Camp's queue plays Repeat off.
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val parts = QueueSource(SourceKind.BOOK, "book:harbour", "Harbour Glass")
-        listOf(Triple(camp, true, true), Triple(camp, false, false), Triple(playlistSource, true, false), Triple(parts, false, true)).forEach { (source, live, stops) ->
+        // An earlier Camp's queue while another Camp is live plays the Repeat as set, as it shuffles (sense fix round 1, F2).
+        listOf(Triple(camp, "camp-1", true), Triple(camp, null, false), Triple(camp, "camp-2", false), Triple(playlistSource, "camp-1", false), Triple(parts, null, true)).forEach { (source, live, stops) ->
             var book = QueueBook().play(refs.take(4), 3, source, now = 1).book
             assertEquals("$source live $live", if (stops) Repeat.OFF else Repeat.ALL, repeatPlayed(book.current, Repeat.ALL, live))
             assertEquals(if (stops) Repeat.OFF else Repeat.ONE, repeatPlayed(book.current, Repeat.ONE, live))

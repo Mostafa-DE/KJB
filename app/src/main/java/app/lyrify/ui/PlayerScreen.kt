@@ -175,6 +175,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.sourceLabel
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
@@ -835,15 +836,15 @@ fun PlayerView(settings: Settings) {
                                 // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
                                 // so the cover and everything under it sit where they do for such a song (fx10).
                                 if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                                PlayerChips(ui, extras)
+                                PlayerChips(ui, extras, inCamp)
                                 Spacer(Modifier.height(LINKS_GAP))
                             },
                             // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
                             // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
                             // starting and ending recomposes this slot alone.
                             seek = {
-                                PartHandles(ui, extras)
-                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                                if (!inCamp) PartHandles(ui, extras)
+                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                             },
                         )
                         QueueSwipe(ui, settings.library, queue) {
@@ -1476,7 +1477,7 @@ private fun PlayerMenuSheet(
         tone,
         cut,
         bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
-        mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp),
+        mood = !onLiveCamp(ui.queue, liveCamp),
         camp = camp,
     )
     SongMenuSheet(
@@ -1872,7 +1873,8 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
                 }
                 is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, quote, enabled)
                 PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)
-                PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics)) { onRoute(PlayerRoute.SEARCH_LYRICS) }
+                // Search myself needs the library's song, as on full screen.
+                PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics), action = if (ui.song != null) ({ onRoute(PlayerRoute.SEARCH_LYRICS) }) else null)
                 PanelLyrics.Book -> PanelState(stringResource(R.string.book_no_lyrics), action = null)
                 null -> Unit
             }
@@ -2010,7 +2012,7 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
-private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi) = ExtrasChips(ui, extras)
+private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = ExtrasChips(ui, extras, camp)
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f

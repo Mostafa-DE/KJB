@@ -303,6 +303,35 @@ class LyricsFollowTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aSongNotInTheLibraryHasNoLyricsYetWithoutSearchWhichWouldCloseAtOnce() {
+        // Sense audit M-9: Search myself needs the library's song (PlayerLyricsSheet). Wren's song is in the made-up
+        // library; Auk's file is not, as a file another app opened.
+        val paths = listOf("Paper Lantern", "Brass Bell").map { File(folder.root, "$it.mp3").apply { writeBytes(ByteArray(16)) }.path }
+        val library = Library.of(listOf(song("Music/Made up/Paper Lantern.mp3", title = "Paper Lantern").copy(ref = SongRef(paths[0]))), Settings())
+        val ledger = LedgerState(entries = paths.associateWith { LedgerEntry(it, "Made up", durationMs = 200_000, status = LyricsStatus.NOT_FOUND, updatedAt = 1) })
+        fun ui(path: String) = playerUi(QueueBook().play(listOf(SongRef(path)), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), library = library, now = 0)!!
+        var playing by mutableStateOf(ui(paths[0]))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+            CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+            }
+        }
+        val none = compose.activity.getString(R.string.player_no_lyrics)
+        val search = compose.activity.getString(R.string.player_search_lyrics)
+        compose.waitUntil(5_000) { shows(none) }
+        compose.onNodeWithText(search).assertExists()
+        compose.runOnIdle { playing = ui(paths[1]) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Brass Bell", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { shows(none) }
+        compose.onAllNodesWithText(search).assertCountEquals(0)
+        // Full screen lyrics' Edit timing opens an editor that cannot save such a file either (SyncEditor.kt).
+        val full = File("src/main/java/app/lyrify/ui/LyricsViews.kt").readText().substringAfter("fun FullLyricsView(").substringBefore("\n}\n")
+        assertTrue(full.contains("syncAction(lyrics)?.takeIf { ui.song != null }?.let { action -> SyncMenu(action)"))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun theLockScreenShowsNothingWhileTheLyricsAreFoundAndNoLyricsYetOnlyOnceNoneWere() {
         // As on the player: loading is blank, never "No lyrics yet" (the lead's rule, u5fix round 2).
         var lyrics by mutableStateOf<PanelLyrics?>(PanelLyrics.Finding)

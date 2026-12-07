@@ -6318,6 +6318,8 @@ class CampTest {
         assertTrue(host.view.state!!.members.isEmpty())
         wait(30_000)
         assertEquals(CampPhase.JOINING, net["kit"].view.phase)
+        // The host's ask waits as long, for every KJB that can ask (sense M-4).
+        assertEquals(listOf("kit"), host.view.knocks.map { it.name })
         host.camp.letIn("f-kit", true)
         wait(2_000)
         assertEquals(CampPhase.LISTENING, net["kit"].view.phase)

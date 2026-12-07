@@ -207,7 +207,7 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.live.value) }, coverVersion = CoverVersions::of) {
+        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
@@ -228,7 +228,7 @@ class PlaybackService : MediaLibraryService() {
                     scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
                 }
             }
-        }) { CampPart.waiting.value }
+        }, liveCamp = { CampPart.liveCamp.value }) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)
@@ -269,7 +269,7 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
         scope.launch {
-            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, CampPart.live, ::repeatPlayed)
+            combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, CampPart.liveCamp, ::repeatPlayed)
                 .collect { engine.setRepeat(it); player.changed() }
         }
         // A live Camp plays without Crossfade (CampPart), each change by hand to another song (Next, Previous, a song

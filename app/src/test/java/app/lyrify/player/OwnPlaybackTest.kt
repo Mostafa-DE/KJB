@@ -322,6 +322,28 @@ class OwnPlaybackTest {
         assertFalse(view.shuffled)
     }
 
+    @Test
+    fun `on the live Camp's queue the session says Repeat off and Shuffle off, and offers neither, Previous and Next kept`() {
+        // Sense fix round 1 (F1): the Camp plays its queue straight through in its own order (repeatPlayed, toggleShuffle).
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Auk")
+        val queues = QueueBook().play(songs.take(3).map { it.ref }, 0, camp, now = 1).book
+        val uids = queues.current!!.items.map { it.uid }
+        val view = sessionView(StillPort(uids, 0, 5_000), playing = true, book = queues, repeat = Repeat.ALL, liveCamp = "camp-1")
+        assertEquals(Repeat.OFF, view.repeat)
+        assertFalse(view.shuffled)
+        assertTrue(view.camp)
+        assertFalse(view.book)
+        val offered = sessionCommands(view)
+        listOf(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE).forEach { assertFalse("$it", it in offered) }
+        listOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_BACK, Player.COMMAND_PLAY_PAUSE).forEach { assertTrue("$it", it in offered) }
+        // That queue once its Camp is over, or while another Camp is live: like any other.
+        listOf(null, "camp-2").forEach { live ->
+            val other = sessionView(StillPort(uids, 0, 5_000), playing = true, book = queues, repeat = Repeat.ALL, liveCamp = live)
+            assertEquals(Repeat.ALL, other.repeat)
+            assertTrue(Player.COMMAND_SET_REPEAT_MODE in sessionCommands(other))
+        }
+    }
+
     // Offload
 
     @Test

@@ -74,10 +74,12 @@ import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
+import app.lyrify.player.CampPart
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Repeat
 import app.lyrify.player.ShuffleStep
+import app.lyrify.player.onLiveCamp
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.Job
@@ -355,18 +357,19 @@ enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, 
 /**
  * The second row, left to right (3.1, the user's: the heart in the middle, Library where the sleep timer was, which
  * moved to the "⋯"): Shuffle, Queue, the heart, Library and Repeat. A [book] never shuffles or repeats: Chapters takes
- * Shuffle's place when it has [chapters], and room is kept for what it lacks.
+ * Shuffle's place when it has [chapters], and room is kept for what it lacks. Nor does the live Camp's queue ([camp]),
+ * which keeps the Camp's order and plays as Repeat off: room is kept for both.
  */
-fun secondaryButtons(book: Boolean, chapters: Boolean): List<PlayerButton> = listOf(
+fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<PlayerButton> = listOf(
     when {
-        !book -> PlayerButton.SHUFFLE
-        chapters -> PlayerButton.CHAPTERS
+        !book && !camp -> PlayerButton.SHUFFLE
+        book && chapters -> PlayerButton.CHAPTERS
         else -> PlayerButton.ROOM
     },
     PlayerButton.QUEUE,
     PlayerButton.FAVOURITE,
     PlayerButton.LIBRARY,
-    if (book) PlayerButton.ROOM else PlayerButton.REPEAT,
+    if (book || camp) PlayerButton.ROOM else PlayerButton.REPEAT,
 )
 
 /**
@@ -385,8 +388,9 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
+    val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true).forEach { button ->
+        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.

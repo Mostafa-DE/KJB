@@ -122,6 +122,14 @@ class ListeningScreenTest {
         assertTrue(tiles.contains("Triple(R.drawable.ic_headset_mic, R.string.insights_where_headphones, outputs.headphones)"))
     }
 
+    /** Sense audit M-10c: the ring button beside the menu plays the same story. */
+    @Test
+    fun `Wren's Insights bar plays the story from its ring button only, not again from the menu`() {
+        val listening = source("ListeningScreen.kt")
+        assertTrue(listening.contains("StoryButton(story)"))
+        assertFalse(listening.contains("MenuRow(stringResource(R.string.insights_story_play_yours)"))
+    }
+
     @Test
     fun `the page's menu opens Leave songs out of Insights, a switch for each song played, the most played first`() {
         val listening = source("ListeningScreen.kt")
