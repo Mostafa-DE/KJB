@@ -879,7 +879,10 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
         execSQL(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
-    }
+        execSQL(PlaysSchema.FORGET_FRIEND_HOST, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_MOMENTS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_DEDICATED, arrayOf<Any?>(CampRecap.DEDICATED, friend))
+    } && forgetInRecaps(friend)
 
     override suspend fun keepCamp(visit: CampVisit): Boolean = write("camp") {
         execSQL(PlaysSchema.CAMP_VISIT, campVisitArgs(visit))
@@ -904,8 +907,13 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
         val camps = read("camps to fold", PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
         return camps.filterNot(skip::contains).map { campId ->
             write("camp folded") {
-                campRecapsOf(campRows(campId)).singleOrNull()?.let { execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(it)) }
-                PlaysSchema.CAMP_FOLDED.forEach { execSQL(it, arrayOf<Any?>(campId)) }
+                val recap = campRecapsOf(campRows(campId)).singleOrNull()
+                if (recap == null) {
+                    execSQL(PlaysSchema.CAMP_MOMENTS_DROPPED, arrayOf<Any?>(campId))
+                } else {
+                    execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(recap))
+                    PlaysSchema.CAMP_FOLDED.forEach { execSQL(it, arrayOf<Any?>(campId)) }
+                }
             }
         }.all { it }
     }
@@ -920,14 +928,31 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
         }
     }
 
-    override suspend fun recapsSince(from: Long): List<CampRecap>? = read("recaps", PlaysSchema.CAMP_RECAPS, from.toString(), from.toString(), row = ::campRecapOf)
+    override suspend fun campHistorySince(from: Long): CampHistory? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recaps and the raw rows.
+            db.writableDatabase.transaction { campsSinceOf(from) { sql, args, each -> rows(sql, args, each) } }
+        } catch (e: Exception) {
+            log("huddle: camps not read (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    /** Each recap naming [friend] rewritten without them ([CampRecap.without]), one recap a transaction. */
+    private suspend fun forgetInRecaps(friend: String): Boolean {
+        val camps = read("recaps to scrub", PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
+        return camps.map { campId ->
+            write("recap scrubbed") { campRows(campId).recaps.singleOrNull()?.let { execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(it.without(friend))) } }
+        }.all { it }
+    }
 
     /** The Camp [campId]'s raw rows and its recap ([campRowsOf]). */
-    private fun SQLiteDatabase.campRows(campId: String): CampHistory = campRowsOf { sql, each ->
-        rawQuery(sql, arrayOf(campId)).use { rows ->
-            val at = SqlPlayLog.CursorRow(rows)
-            while (rows.moveToNext()) each(at)
-        }
+    private fun SQLiteDatabase.campRows(campId: String): CampHistory = campRowsOf(campId) { sql, args, each -> rows(sql, args, each) }
+
+    /** [sql]'s rows with [args], each given to [each]. */
+    private fun SQLiteDatabase.rows(sql: String, args: Array<String>, each: (PlayRow) -> Unit) = rawQuery(sql, args).use { rows ->
+        val at = SqlPlayLog.CursorRow(rows)
+        while (rows.moveToNext()) each(at)
     }
 
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */

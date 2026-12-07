@@ -588,9 +588,23 @@ object PlaysSchema {
     /** A Camp folded: its raw rows go, its recap kept. Each statement's value: the Camp's id. */
     val CAMP_FOLDED: List<String> = listOf("camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments").map { "DELETE FROM $it WHERE camp_id = ?" }
 
+    /** The moments of a Camp with neither a visit nor a recap, by its id. */
+    const val CAMP_MOMENTS_DROPPED: String = "DELETE FROM camp_moments WHERE camp_id = ?"
+
+    /** The Camps whose recap may name a friend, by the friend's id. */
+    const val RECAPS_WITH: String = "SELECT camp_id FROM camp_recaps WHERE instr(recap, ?) > 0 ORDER BY camp_id"
+
     const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
 
     const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"
+
+    /** A friend forgotten (KJB 4.5) is no Camp's host, and their moments are a stranger's; values: the friend's id. */
+    const val FORGET_FRIEND_HOST: String = "UPDATE camp_visits SET host = NULL WHERE host = ?"
+
+    const val FORGET_FRIEND_MOMENTS: String = "UPDATE camp_moments SET friend = NULL WHERE friend = ?"
+
+    /** A dedication to a friend forgotten; values: the dedication's kind, the friend's id. */
+    const val FORGET_FRIEND_DEDICATED: String = "UPDATE camp_moments SET code = NULL WHERE kind = ? AND code = ?"
 
     /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes ([storedPlayOf]). */
     const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms " +

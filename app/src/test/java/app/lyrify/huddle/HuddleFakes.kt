@@ -220,7 +220,10 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
         db.update(PlaysSchema.FORGET_FRIEND_PLAYS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_CAMPS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_REACTIONS, friend)
-    }
+        db.update(PlaysSchema.FORGET_FRIEND_HOST, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_MOMENTS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_DEDICATED, CampRecap.DEDICATED, friend)
+    } && forgetInRecaps(friend)
 
     override suspend fun keepCamp(visit: CampVisit): Boolean = write {
         db.update(PlaysSchema.CAMP_VISIT, *campVisitArgs(visit))
@@ -247,8 +250,13 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
             // As SqlHuddleLog's write: a Camp that cannot be folded is false, its rows kept.
             try {
                 write {
-                    campRecapsOf(campRows(campId)).singleOrNull()?.let { db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(it)) }
-                    PlaysSchema.CAMP_FOLDED.forEach { db.update(it, campId) }
+                    val recap = campRecapsOf(campRows(campId)).singleOrNull()
+                    if (recap == null) {
+                        db.update(PlaysSchema.CAMP_MOMENTS_DROPPED, campId)
+                    } else {
+                        db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap))
+                        PlaysSchema.CAMP_FOLDED.forEach { db.update(it, campId) }
+                    }
                 }
             } catch (e: SQLException) {
                 false
@@ -258,13 +266,18 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
 
     override suspend fun recapOf(campId: String): CampRecap? = if (failing || readsFail) null else campRecapsOf(campRows(campId)).singleOrNull()
 
-    override suspend fun recapsSince(from: Long): List<CampRecap>? = read(PlaysSchema.CAMP_RECAPS, from.toString(), from.toString(), row = ::campRecapOf)
+    override suspend fun campHistorySince(from: Long): CampHistory? = if (failing || readsFail) null else campsSinceOf(from, ::rows)
 
-    private fun campRows(campId: String): CampHistory = campRowsOf { sql, each ->
-        db.query(sql, campId) { rows ->
-            val at = JdbcPlayLog.ResultRow(rows)
-            while (rows.next()) each(at)
-        }
+    private suspend fun forgetInRecaps(friend: String): Boolean {
+        val camps = read(PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
+        return camps.map { campId -> write { campRows(campId).recaps.singleOrNull()?.let { db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(it.without(friend))) } } }.all { it }
+    }
+
+    private fun campRows(campId: String): CampHistory = campRowsOf(campId, ::rows)
+
+    private fun rows(sql: String, args: Array<String>, each: (PlayRow) -> Unit) = db.query(sql, *args) { rows ->
+        val at = JdbcPlayLog.ResultRow(rows)
+        while (rows.next()) each(at)
     }
 
     override fun close() = db.close()

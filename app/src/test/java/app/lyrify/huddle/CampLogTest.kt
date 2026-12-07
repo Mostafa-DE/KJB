@@ -271,7 +271,7 @@ class CampLogTest {
 
         assertEquals(0, listOf(CAMP, "c-2", "c-3").sumOf { raw(log, it) })
         assertEquals(recap, log.recapOf(CAMP))
-        assertEquals(listOf(CAMP, "c-2", "c-3"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(listOf(CAMP, "c-2", "c-3"), log.campHistorySince(0)?.recaps?.map { it.campId })
         assertEquals(CampHistory(), log.campsSince(0))
     }
 
@@ -284,7 +284,7 @@ class CampLogTest {
 
         assertEquals(false, log.foldCamps(emptySet()))
 
-        assertEquals(listOf("c-a", "c-c"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(listOf("c-a", "c-c"), log.campHistorySince(0)?.recaps?.map { it.campId })
         assertEquals(listOf("c-b"), log.campsSince(0)?.visits?.map { it.campId })
         // Plays and the Camp log are still written.
         assertTrue(log.db.put(LoggedPlay(SongRef("/storage/emulated/0/Music/KJB test/Orbit Song.mp3"), T0, 60_000, counted = true)))
@@ -293,7 +293,7 @@ class CampLogTest {
         log.db.update("DROP TRIGGER no_room")
         assertTrue(log.foldCamps(setOf("c-d")))
 
-        assertEquals(listOf("c-a", "c-b", "c-c"), log.recapsSince(0)?.map { it.campId })
+        assertEquals(listOf("c-a", "c-b", "c-c"), log.campHistorySince(0)?.recaps?.map { it.campId })
         assertEquals(0, raw(log, "c-b"))
     }
 
@@ -319,7 +319,7 @@ class CampLogTest {
         assertTrue(log.foldCamps(emptySet()))
         keep(log, CampHistory(listOf(CampVisit(CAMP, T0 + 150_000, hosted = false, endedAt = T0 + 400_000, lastSeen = T0 + 400_000, togetherMs = 250_000, friends = mapOf(wren.id to 250_000L), host = wren.id)), songs = listOf(KeptCampSong(CAMP, T0 + 150_000, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 300_000, "h-bell", bell))))
         // Insights reads the recap of a Camp rejoined in its window, though it started before.
-        assertEquals(listOf(CAMP), log.recapsSince(T0 + 150_000)?.map { it.campId })
+        assertEquals(listOf(CAMP), log.campHistorySince(T0 + 150_000)?.recaps?.map { it.campId })
 
         assertTrue(log.foldCamps(emptySet()))
 
@@ -330,7 +330,7 @@ class CampLogTest {
             ),
             log.recapOf(CAMP),
         )
-        assertEquals(emptyList<CampRecap>(), log.recapsSince(T0 + 1))
+        assertEquals(emptyList<CampRecap>(), log.campHistorySince(T0 + 1)?.recaps)
     }
 
     @Test
@@ -403,6 +403,54 @@ class CampLogTest {
         runCurrent()
 
         assertEquals(listOf(RecapSong("h-lantern", lantern, T0, 120_000)), watched.log.recapOf(CAMP)?.songs)
+    }
+
+    @Test
+    fun `a sweep keeps the songs and reactions of a Camp with no visit and no recap, and deletes only its moments`() = runBlocking {
+        val log = log()
+        // The look's visit could not be written, its song and reaction were.
+        assertTrue(log.keepCampSong(KeptCampSong("c-lost", T0, "h-lantern", lantern)))
+        assertTrue(log.keepReaction(KeptReaction("r1", "c-lost", T0 + 1, "🔥", sent = true, friend = null, hash = "h-lantern")))
+        assertTrue(log.keepMoment(moment("joined", wren.id, campId = "c-lost")))
+
+        assertTrue(log.foldCamps(emptySet()))
+
+        assertEquals(listOf("h-lantern"), log.campsSince(0)?.songs?.map { it.hash })
+        assertEquals(listOf("r1"), log.campsSince(0)?.reactions?.map { it.id })
+        assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-lost") { it.next(); it.getInt(1) })
+        assertNull(log.recapOf("c-lost"))
+    }
+
+    @Test
+    fun `forgetting a friend scrubs them from every recap and from the Camp's rows, the counts kept`() = runBlocking {
+        val log = log()
+        keep(log, rows)
+        keep(log, CampHistory(listOf(CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, togetherMs = 60_000, friends = mapOf(wren.id to 60_000L), host = wren.id))))
+        keep(log, CampHistory(listOf(CampVisit("c-live", T0 + 3 * HOUR, hosted = false, endedAt = null, lastSeen = T0 + 3 * HOUR, host = wren.id)), moments = listOf(moment("break", wren.id, campId = "c-live"), moment("dedicated", HuddlePhotos.OWN, code = wren.id, campId = "c-live"))))
+        assertTrue(log.foldCamps(setOf("c-live")))
+
+        assertTrue(log.forget(wren.id))
+
+        // Wren's time and dedication go; the people, time together and dedications still count.
+        assertEquals(recap.copy(friends = mapOf(auk.id to 300_000L), others = 2, dedications = emptyList(), otherDedications = 2), log.recapOf(CAMP))
+        assertEquals(CampRecap("c-2", T0 + HOUR, T0 + 2 * HOUR, hosted = false, togetherMs = 60_000, others = 1), log.recapOf("c-2"))
+        assertEquals(0, log.db.query("SELECT count(*) FROM camp_recaps WHERE instr(recap, ?) > 0", wren.id) { it.next(); it.getInt(1) })
+        assertEquals(listOf(null), log.campsSince(0)?.visits?.map { it.host })
+        assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE friend = ? OR code = ?", wren.id, wren.id) { it.next(); it.getInt(1) })
+        assertEquals(2, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-live") { it.next(); it.getInt(1) })
+    }
+
+    @Test
+    fun `Insights reads the recaps with the Camps not folded yet in one read, and nothing when it fails`() = runBlocking {
+        val log = log()
+        keep(log, rows)
+        assertTrue(log.foldCamps(emptySet()))
+        val live = CampVisit("c-live", T0 + HOUR, hosted = true, endedAt = null, lastSeen = T0 + HOUR)
+        assertTrue(log.keepCamp(live))
+
+        assertEquals(CampHistory(visits = listOf(live), recaps = listOf(recap)), log.campHistorySince(0))
+        log.readsFail = true
+        assertNull(log.campHistorySince(0))
     }
 
     // A look at the Camp

@@ -158,6 +158,21 @@ data class CampRecap(
         )
     }
 
+    /** This recap without the friend [friend] (forgotten): their time, dedications, goodbye and mic go; the counts stay. */
+    fun without(friend: String): CampRecap {
+        val (theirs, kept) = dedications.partition { it.from == friend || it.to == friend }
+        return copy(
+            host = host?.takeIf { it != friend },
+            friends = friends - friend,
+            // They still count among the people in it, as one who is no friend.
+            others = if (friend in friends || friend == host) others + 1 else others,
+            dedications = kept,
+            otherDedications = otherDedications + theirs.size,
+            goodbyes = goodbyes.filter { it.friend != friend },
+            newHost = newHost?.takeIf { it != friend },
+        )
+    }
+
     companion object {
         /** [KeptMoment.kind]'s words. */
         const val JOINED: String = "joined"
@@ -185,15 +200,27 @@ internal fun campRecapsOf(history: CampHistory): List<CampRecap> {
     }.sortedBy { it.startedAt }
 }
 
-/** A Camp's raw rows and its recap, each of PlaysSchema's reads of one Camp run by [query] for its id, each row given to the reader. */
-internal fun campRowsOf(query: (sql: String, each: (PlayRow) -> Unit) -> Unit): CampHistory {
-    fun <T> rows(sql: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql) { row(it)?.let(::add) } }
+/** The Camp [campId]'s raw rows and its recap: each of PlaysSchema's reads of one Camp run by [query] with its values, each row given to the reader. */
+internal fun campRowsOf(campId: String, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
+    fun <T> rows(sql: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(campId)) { row(it)?.let(::add) } }
     return CampHistory(
         campVisitsOf(rows(PlaysSchema.CAMP_VISIT_OF, ::campVisitOf)),
         rows(PlaysSchema.CAMP_REACTIONS_OF, ::keptReactionOf),
         rows(PlaysSchema.CAMP_SONGS_OF, ::keptCampSongOf),
         rows(PlaysSchema.CAMP_MOMENTS_OF, ::keptMomentOf),
         rows(PlaysSchema.CAMP_RECAP_OF, ::campRecapOf),
+    )
+}
+
+/** Insights' Camps from [from] ([CampLog.campHistorySince]): each read run by [query] with its values, as [campRowsOf]'s. */
+internal fun campsSinceOf(from: Long, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
+    val at = from.toString()
+    fun <T> rows(sql: String, vararg args: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(*args)) { row(it)?.let(::add) } }
+    return CampHistory(
+        campVisitsOf(rows(PlaysSchema.CAMP_VISITS, at, row = ::campVisitOf)),
+        rows(PlaysSchema.CAMP_REACTIONS, at, row = ::keptReactionOf),
+        rows(PlaysSchema.CAMP_SONGS, at, row = ::keptCampSongOf),
+        recaps = rows(PlaysSchema.CAMP_RECAPS, at, at, row = ::campRecapOf),
     )
 }
 
@@ -219,16 +246,20 @@ interface CampLog {
 
     /**
      * Folds each Camp with raw rows and none going on, but those of [skip] (the Camp this phone is in), into its recap
-     * ([CampRecap.plus]) and deletes its raw rows, one Camp at a time; moments of a Camp with neither are deleted. False
-     * when a Camp could not be folded: its rows stay for the next sweep.
+     * ([CampRecap.plus]) and deletes its raw rows, one Camp at a time. A Camp with neither a visit nor a recap loses only
+     * its moments: its songs and reactions wait for a visit. False when a Camp could not be folded: its rows stay for the
+     * next sweep.
      */
     suspend fun foldCamps(skip: Set<String>): Boolean
 
     /** The Camp [campId]'s recap with its raw rows not folded yet; none for a Camp with neither, null when it cannot be read. */
     suspend fun recapOf(campId: String): CampRecap?
 
-    /** The recaps of the Camps started from [from], and of each Camp with raw rows started from then (a rejoin), the oldest first. */
-    suspend fun recapsSince(from: Long): List<CampRecap>?
+    /**
+     * Insights' Camps from [from] in one read: [campsSince]'s raw rows, and the recaps of the Camps started from then and of
+     * each Camp with raw rows started from then (a rejoin), the oldest first. Null when any of it cannot be read.
+     */
+    suspend fun campHistorySince(from: Long): CampHistory?
 }
 
 /** [visit]'s values in [PlaysSchema.CAMP_VISIT]'s order. */
