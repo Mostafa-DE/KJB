@@ -69,6 +69,8 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool $NONEXEMPT_ENCRYPTION" ios-spike/iosApp/Info.plist
           fi
       - name: Swift packages
+        env:
+          SIGNING: ${{ vars.IOS_SIGNING }}
         run: |
           project=ios-spike/iosApp/KJBSpike.xcodeproj
           resolved=$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
@@ -79,6 +81,10 @@ jobs:
             xcodebuild -resolvePackageDependencies -project "$project" -scheme KJBSpike \
               -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -onlyUsePackageVersionsFromResolvedFile
           else
+            if [ "$SIGNING" = on ]; then
+              echo "::error::Signing is on but ios-spike/iosApp/Package.resolved is not committed (A-48)"
+              exit 1
+            fi
             # First run: resolve, and print the file to commit as ios-spike/iosApp/Package.resolved.
             xcodebuild -resolvePackageDependencies -project "$project" -scheme KJBSpike -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
             { echo '### Commit this as ios-spike/iosApp/Package.resolved'; echo '```json'; cat "$resolved"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -132,6 +138,8 @@ jobs:
     if: vars.IOS_SIGNING == 'on'
     runs-on: macos-26
     environment: testflight
+    # download-artifact reads this run's artifact with no token (design.md 10.1, F-GH6).
+    permissions: {}
     timeout-minutes: 60
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -150,7 +158,8 @@ jobs:
       - name: codemagic-cli-tools 0.73.2, every package hash-pinned
         run: |
           # Written here because this job checks nothing out. Made with `uv pip compile --generate-hashes` for Python
-          # 3.15 on macOS arm64 (the runner's python3), 2026-12-07; wheels only.
+          # 3.15 on macOS arm64 (the runner's python3), 2026-12-07; wheels only. Before IOS_SIGNING=on, check the
+          # image's python3 is still 3.15 (ios-spike/README.md).
           cat > "$RUNNER_TEMP/ci-requirements.txt" <<'REQUIREMENTS'
           certifi==2026.11.20 \
               --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \

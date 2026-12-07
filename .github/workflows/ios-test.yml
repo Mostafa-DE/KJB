@@ -4,7 +4,7 @@ name: iOS tests
 
 on:
   push:
-    branches: ['ios/**']
+    branches: ['ios/*']
   workflow_dispatch:
 
 permissions:
