@@ -46,7 +46,6 @@ import kotlin.math.min
  * with no break. A pitch shift keeps Media3's drain, so its tail stays at the same pitch.
  */
 class CleanSonicProcessor : AudioProcessor {
-    private var pendingOutputSampleRate = SAMPLE_RATE_NO_CHANGE
     private var speed = 1f
     private var pitch = 1f
     private var pendingInputAudioFormat = AudioFormat.NOT_SET
@@ -81,32 +80,14 @@ class CleanSonicProcessor : AudioProcessor {
     /** The media time [playoutDuration] (µs) of output stands for, as Media3's. */
     fun getMediaDuration(playoutDuration: Long): Long =
         if (outputBytes >= MIN_BYTES_FOR_DURATION_SCALING_CALCULATION) {
-            val processedInputBytes = inputBytes - checkNotNull(sonic).pendingInputBytes
-            if (outputAudioFormat.sampleRate == inputAudioFormat.sampleRate) {
-                Util.scaleLargeTimestamp(playoutDuration, processedInputBytes, outputBytes)
-            } else {
-                Util.scaleLargeTimestamp(
-                    playoutDuration,
-                    processedInputBytes * outputAudioFormat.sampleRate,
-                    outputBytes * inputAudioFormat.sampleRate,
-                )
-            }
+            Util.scaleLargeTimestamp(playoutDuration, inputBytes - checkNotNull(sonic).pendingInputBytes, outputBytes)
         } else {
             (speed.toDouble() * playoutDuration).toLong()
         }
 
     fun getPlayoutDuration(mediaDuration: Long): Long =
         if (outputBytes >= MIN_BYTES_FOR_DURATION_SCALING_CALCULATION) {
-            val processedInputBytes = inputBytes - checkNotNull(sonic).pendingInputBytes
-            if (outputAudioFormat.sampleRate == inputAudioFormat.sampleRate) {
-                Util.scaleLargeTimestamp(mediaDuration, outputBytes, processedInputBytes)
-            } else {
-                Util.scaleLargeTimestamp(
-                    mediaDuration,
-                    outputBytes * inputAudioFormat.sampleRate,
-                    processedInputBytes * outputAudioFormat.sampleRate,
-                )
-            }
+            Util.scaleLargeTimestamp(mediaDuration, outputBytes, inputBytes - checkNotNull(sonic).pendingInputBytes)
         } else {
             (mediaDuration.toDouble() / speed.toDouble()).toLong()
         }
@@ -115,9 +96,8 @@ class CleanSonicProcessor : AudioProcessor {
 
     override fun configure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) throw UnhandledAudioFormatException(inputAudioFormat)
-        val outputSampleRateHz = if (pendingOutputSampleRate == SAMPLE_RATE_NO_CHANGE) inputAudioFormat.sampleRate else pendingOutputSampleRate
         pendingInputAudioFormat = inputAudioFormat
-        pendingOutputAudioFormat = AudioFormat(outputSampleRateHz, inputAudioFormat.channelCount, C.ENCODING_PCM_16BIT)
+        pendingOutputAudioFormat = inputAudioFormat
         pendingSonicRecreation = true
         return pendingOutputAudioFormat
     }
@@ -127,8 +107,7 @@ class CleanSonicProcessor : AudioProcessor {
 
     private fun areParametersSetToDefaultValues(): Boolean =
         abs(speed - 1f) < CLOSE_THRESHOLD &&
-            abs(pitch - 1f) < CLOSE_THRESHOLD &&
-            pendingOutputAudioFormat.sampleRate == pendingInputAudioFormat.sampleRate
+            abs(pitch - 1f) < CLOSE_THRESHOLD
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         if (!inputBuffer.hasRemaining()) return
@@ -191,7 +170,6 @@ class CleanSonicProcessor : AudioProcessor {
         outputAudioFormat = AudioFormat.NOT_SET
         buffer = AudioProcessor.EMPTY_BUFFER
         outputBuffer = AudioProcessor.EMPTY_BUFFER
-        pendingOutputSampleRate = SAMPLE_RATE_NO_CHANGE
         pendingSonicRecreation = false
         sonic = null
         inputBytes = 0
@@ -200,8 +178,6 @@ class CleanSonicProcessor : AudioProcessor {
     }
 
     private companion object {
-        const val SAMPLE_RATE_NO_CHANGE: Int = -1
-
         /** AudioFormat.NOT_SET's sample rate (Format.NO_VALUE). */
         const val NO_SAMPLE_RATE: Int = -1
         const val CLOSE_THRESHOLD: Float = 1e-4f
