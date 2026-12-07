@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
 
 /**
  * The Camp recap screen (KJB 4.5, the owner's approved mockup): its title by who hosted, a section only when the Camp
- * had something for it, and Save Camp songs as a playlist with the songs this phone holds. Made-up names.
+ * had something for it, and Save the setlist with the songs this phone holds. Made-up names.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -56,10 +56,10 @@ class CampRecapTest {
     @Test
     fun aQuietCampShowsItsCampAndHidesTheSectionsItHasNothingFor() {
         compose.setContent { LyrifyTheme { CampRecapScreen(quiet, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
-        compose.onNodeWithText("A Camp with Wren and Auk").assertExists()
-        compose.onNodeWithText("3 people").assertExists()
-        compose.onNodeWithText("joined: You, Wren, and Auk").assertExists()
-        for (hidden in listOf("Most loved song", "Dedications", "Top reactions", "Comings and goings", "See in Insights")) {
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").assertExists()
+        compose.onNodeWithText("3 in the crowd").assertExists()
+        compose.onNodeWithText("Showed up: You, Wren, and Auk 🤘").assertExists()
+        for (hidden in listOf("Song of the night 🔥", "This one's for you 🎤", "Loudest cheers 🤘", "Backstage 🎸", "Relive it in Insights")) {
             compose.onNodeWithText(hidden).assertDoesNotExist()
         }
         compose.onNodeWithText("Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.").assertExists()
@@ -78,15 +78,15 @@ class CampRecapTest {
             newHost = auk.id,
         )
         compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, setOf(here.ref), onClose = {}, onSave = { _, _ -> }, onInsights = {}) } }
-        compose.onNodeWithText("Your Camp with Wren and Auk").assertExists()
+        compose.onNodeWithText("You rocked it with Wren and Auk 🤘").assertExists()
         compose.onNodeWithText("4 reactions").assertExists()
         compose.onNodeWithText("in your Favourites").assertExists()
         compose.onNodeWithText("Wren to You").assertExists()
         compose.onNodeWithText("this solo is yours").assertExists()
-        compose.onNodeWithText("Top reactions").assertExists()
+        compose.onNodeWithText("Loudest cheers 🤘").assertExists()
         compose.onNodeWithText("You passed the mic to Auk 🎤").assertExists()
-        compose.onNodeWithText("2 joins · 1 drink break").assertExists()
-        compose.onNodeWithText("See in Insights").assertExists()
+        compose.onNodeWithText("2 grand entrances · 1 drink break 🍺").assertExists()
+        compose.onNodeWithText("Relive it in Insights").assertExists()
     }
 
     @Test
@@ -94,7 +94,7 @@ class CampRecapTest {
         val replayed = quiet.copy(songs = quiet.songs + RecapSong("h-lantern", lantern, T0 + 380_000, 200_000))
         var saved: Pair<List<Song>, Int>? = null
         compose.setContent { LyrifyTheme { CampRecapScreen(replayed, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { songs, missing -> saved = songs to missing }, onInsights = null) } }
-        compose.onNodeWithText("Save Camp songs as a playlist").performScrollTo().performClick()
+        compose.onNodeWithText("Save the setlist 🎸").performScrollTo().performClick()
         assertEquals(listOf(here) to 1, saved)
         assertEquals(listOf(here) to 1, recapSongsHere(replayed, library))
     }
@@ -102,7 +102,7 @@ class CampRecapTest {
     @Test
     fun aJoinedCampIsTitledByItsHostWhileTheyAreAFriend() {
         compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(host = auk.id), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
-        compose.onNodeWithText("Auk's Camp").assertExists()
+        compose.onNodeWithText("Auk headlined 🎸").assertExists()
     }
 
     @Test
@@ -147,8 +147,8 @@ class CampRecapTest {
         compose.setContent {
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
-        compose.onAllNodesWithText("A Camp with Wren and Auk").assertCountEquals(50)
-        compose.onNodeWithText("Auk's Camp").assertDoesNotExist()
+        compose.onAllNodesWithText("Jamming with Wren and Auk 🤘").assertCountEquals(50)
+        compose.onNodeWithText("Auk headlined 🎸").assertDoesNotExist()
         compose.onNodeWithText("View all").performClick()
         assertEquals(Page.CampRecaps, nav.state.pages.last())
     }
@@ -160,7 +160,7 @@ class CampRecapTest {
             val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
-        compose.onAllNodesWithText("A Camp with Wren and Auk").assertCountEquals(50)
+        compose.onAllNodesWithText("Jamming with Wren and Auk 🤘").assertCountEquals(50)
         compose.onNodeWithText("View all").assertDoesNotExist()
     }
 
@@ -171,11 +171,11 @@ class CampRecapTest {
             val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(camp, "All time", onBack = {}) } }
         }
-        compose.onNodeWithText("Camp recaps").assertExists()
+        compose.onNodeWithText("Past shows 🎸").assertExists()
         // A lazy list: the oldest is not drawn until it is scrolled to.
-        compose.onNodeWithText("Auk's Camp").assertDoesNotExist()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Auk's Camp"))
-        compose.onNodeWithText("Auk's Camp").assertExists()
+        compose.onNodeWithText("Auk headlined 🎸").assertDoesNotExist()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Auk headlined 🎸"))
+        compose.onNodeWithText("Auk headlined 🎸").assertExists()
     }
 
     private companion object {

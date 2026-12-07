@@ -49,7 +49,7 @@ import java.util.Date
 
 /**
  * The songs of [recap] this library holds, in the Camp's order and once each, found as Insights finds a friend's song
- * ([friendSong]), and how many of its songs it does not hold: what Save Camp songs as a playlist saves, and skips.
+ * ([friendSong]), and how many of its songs it does not hold: what Save the setlist saves, and skips.
  */
 internal fun recapSongsHere(recap: CampRecap, library: Library): Pair<List<Song>, Int> {
     val byName = library.songs.filter { !it.isPodcast }.groupBy { nameKey(it.title, it.artist) }
@@ -58,8 +58,9 @@ internal fun recapSongsHere(recap: CampRecap, library: Library): Pair<List<Song>
 }
 
 /**
- * A recap's title: "Your Camp with Wren and Auk" for one you hosted, "Wren's Camp" for a friend's, else (a Camp from before
- * KJB kept its host, or one whose host is no friend now) "A Camp with Wren and Auk"; "Camp recap" with no friend named.
+ * A recap's title: "You rocked it with Wren and Auk 🤘" for one you hosted, "Wren headlined 🎸" for a friend's, else (a
+ * Camp from before KJB kept its host, or one whose host is no friend now) "Jamming with Wren and Auk 🤘"; "That's the show
+ * 🎸" with no friend named.
  * Friends by [names], past ones too.
  */
 @Composable
@@ -77,7 +78,7 @@ internal fun recapTitle(recap: CampRecap, names: Map<String, FriendName>): Strin
 /**
  * The Camp recap screen (the mockup's): its day and times, how long it went and with whom, the songs, people, reactions
  * and dedications; the most loved song, the dedications, the top reactions and the comings and goings, each hidden when
- * it has nothing; then Save Camp songs as a playlist ([onSave], with the songs this phone holds and how many it does not),
+ * it has nothing; then Save the setlist ([onSave], with the songs this phone holds and how many it does not),
  * See in Insights ([onInsights], none when opened from there) and that only the recap is kept. Friends are named from
  * [friends] (past ones too); one no longer listed is left out. [favourites]: to say the most loved song is one.
  */
