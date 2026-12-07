@@ -132,6 +132,8 @@ class SpikeEngine(
      * Where the playing song is heard, in ms on its node's timeline (design.md 6.2b), and when: the awake clock's ms at
      * the node's last render. The place is that render's player time minus the output path's delay (output latency, IO
      * buffer, the time-pitch unit's latency) times the rate. Null before the first render, or a render with no host time.
+     * A-41's open doubt: if the render's host time is already the output time, IOBufferDuration counts twice
+     * (ios-spike/README.md, "How to read it").
      */
     fun heardAt(): Pair<Double, Double>? {
         val slot = slots[heard]

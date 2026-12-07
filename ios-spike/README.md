@@ -36,6 +36,9 @@ Each round (speaker, wired, AirPods, a cheap Bluetooth headset; speed 1.0, then 
 
 How to read it: the Android lines map the recording to server time (its heard place comes from Android's own audio
 timestamps). On that time line, each iPhone click in the recording must sound where the iPhone's own lines put it.
+If the speaker and the wired route both miss by about the IO buffer the report logs for that route, in the same
+direction, the render's host time is already the output time: drop `IOBufferDuration` from `heardAt` (Engine.kt) and
+from design.md 6.2b's formula (A-41) rather than adding per-route offsets.
 
 ### Recorded, not run
 
