@@ -656,14 +656,20 @@ class HuddleScreenTest {
     /** Sense audit M-15: nothing is shared while listening privately (Huddle.listening), whatever a friend's switch says. */
     @Test
     fun `while Wren listens privately, Auk's menu says only Friends since, and the Joined dialog says sharing is paused`() {
-        val menu = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
-        assertTrue(menu.contains("val private = rememberHuddleState()?.privateUntil?.let { System.currentTimeMillis() < it } == true"))
+        // Both are composables reading the Huddle, so they are read from the source (no Robolectric here). The clock ticks
+        // (rememberNow), so the lines change back when private listening ends with the sheet open.
+        val menu = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(").replace(Regex("\\s+"), " ")
+        assertTrue(menu.contains("val now by rememberNow()"))
+        assertTrue(menu.contains("val private = rememberHuddleState()?.privateUntil?.let { now < it } == true"))
         assertTrue(menu.contains("if (sharing && !private) R.string.huddle_friends_since_sees else R.string.huddle_friends_since,"))
-        val joined = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun JoinedDialog(").substringBefore("\n}\n")
-        assertTrue(joined.contains("!sharing -> R.string.huddle_joined_sharing_off"))
-        assertTrue(joined.contains("state?.privateUntil?.let { System.currentTimeMillis() < it } == true -> R.string.huddle_joined_sharing_paused"))
+        val joined = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun JoinedDialog(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        assertTrue(joined.contains("val now by rememberNow()"))
+        assertTrue(joined.contains("val private = state?.privateUntil?.let { now < it } == true"))
+        assertTrue(joined.contains("stringResource(if (private) R.string.huddle_joined_text_private else R.string.huddle_joined_text)"))
+        assertTrue(joined.contains("!sharing -> R.string.huddle_joined_sharing_off private -> R.string.huddle_joined_sharing_paused"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(">On, but paused: %1\$s sees nothing while you listen privately<" in strings)
+        assertTrue(">You see their music now, and can send each other songs.<" in strings)
     }
 
     @Test

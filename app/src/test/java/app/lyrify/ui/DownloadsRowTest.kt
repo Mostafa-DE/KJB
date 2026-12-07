@@ -38,9 +38,10 @@ class DownloadsRowTest {
     /** Sense audit M-14: with no add-on there is no yt-dlp to update (DlAddon.withPort is null), and the row says Get Downloads first. */
     @Test
     fun `with no Downloads add-on, Wren's tap on Update downloader opens the Downloads page to get it, not Couldn't update`() {
+        // The tap is a lambda in the composable, so it is read from the source (no Robolectric here).
         val downloads = File("src/main/java/app/lyrify/ui/DownloadsScreen.kt").readText()
-        val rows = downloads.substringAfter("private fun DownloadsSettings(").substringBefore("/** A Settings row that opens a sheet")
-        assertTrue(rows.contains("SettingValueRow(SettingItem.DL_UPDATE, update) {\n            if (addon?.state == AddonState.Missing) {\n                onOpen(Page.Downloads)\n            } else if (!updating) {"))
+        val rows = downloads.substringAfter("private fun DownloadsSettings(").substringBefore("/** A Settings row that opens a sheet").replace(Regex("\\s+"), " ")
+        assertTrue(rows.contains("SettingValueRow(SettingItem.DL_UPDATE, update) { if (addon?.state == AddonState.Missing) { onOpen(Page.Downloads) } else if (!updating) {"))
         assertTrue(downloads.contains("DownloadsSettings(scope, updating, onOpen) { updating = it }"))
         assertTrue(File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText().contains("downloadsSettings(sections, onOpen)"))
     }

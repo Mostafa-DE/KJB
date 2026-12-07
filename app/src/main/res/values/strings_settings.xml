@@ -110,7 +110,7 @@
     <string name="set_offload_detail">Saves battery</string>
     <!-- Audio offload greyed out: what keeps it from running now (offloadWanted), the first that applies. -->
     <string name="set_offload_levelling">Only with Volume levelling off</string>
-    <string name="set_offload_eq">Only with the equalizer off</string>
+    <string name="set_offload_eq">Only with the Equalizer off</string>
     <string name="set_offload_camp">Not during a Camp</string>
     <string name="set_nbtn">Notification buttons</string>
     <string name="set_nbtn_sheet">Your phone draws the music controls in notifications and on the lock screen. KJB picks the extra buttons.</string>

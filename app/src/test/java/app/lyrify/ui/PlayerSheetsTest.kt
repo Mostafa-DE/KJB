@@ -5,6 +5,7 @@ import app.lyrify.player.SLEEP_CUSTOM_MINUTES
 import app.lyrify.player.SLEEP_CUSTOM_SONGS
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.Speed
+import app.lyrify.player.sleepAfter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,11 +32,36 @@ class PlayerSheetsTest {
     /** Sense audit M-17: a folder book's chapter is its file, so its End of chapter is End of song's own timer (sleepAfter(1)). */
     @Test
     fun `in Wren's folder book the sleep timer offers End of chapter and no End of song, ticked once set`() {
-        val sheet = File("src/main/java/app/lyrify/ui/PlayerSheets.kt").readText().substringAfter("private fun SleepSheet(").substringBefore("\n}\n")
+        assertTrue(sleepToChapter(sleepAfter(1), folder = true))
+        assertTrue(sleepToChapter(SleepTimer.BySongs(1, 1), folder = true))
+        assertFalse("Custom 1 song", sleepToChapter(SleepTimer.BySongs(1, 1, custom = true), folder = true))
+        assertFalse("3 songs, on its last", sleepToChapter(SleepTimer.BySongs(3, 1), folder = true))
+        assertFalse("not a folder book", sleepToChapter(sleepAfter(1), folder = false))
+        assertFalse(sleepToChapter(SleepTimer.ByTime(endsAt = 0, minutes = 30), folder = true))
+        assertFalse(sleepToChapter(null, folder = true))
+        // The sheet's rows are composable lambdas, so they are read from the source (no Robolectric here).
+        val sheets = File("src/main/java/app/lyrify/ui/PlayerSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val sheet = sheets.substringAfter("private fun SleepSheet(").substringBefore("private fun SleepReadout(")
         assertTrue(sheet.contains("val songs = if (folder) SLEEP_SONGS - 1 else SLEEP_SONGS"))
-        assertTrue(sheet.contains("chosen = { timer is SleepTimer.ByChapter || folder && bySongs?.let { !it.custom && it.songs == 1 } == true }"))
+        assertTrue(sheet.contains("chosen = { timer is SleepTimer.ByChapter || sleepToChapter(timer, folder) }"))
         assertTrue(sheet.contains("onPick = { extras.setSleep(if (folder) sleepAfter(1) else sleepToChapterEnd(now.chapters, ui.positionAt(SystemClock.elapsedRealtime())) ?: sleepAfter(1), ui) }"))
         assertFalse(sheet.contains("SLEEP_SONGS[at]"))
+    }
+
+    @Test
+    fun `once End of chapter is set in Wren's folder book, the chip, the tile, TalkBack and the sheet all say chapter`() {
+        // Composables again: read from the source, with the pure check above.
+        val sheets = File("src/main/java/app/lyrify/ui/PlayerSheets.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(sheets.contains("if (timer != null) SleepReadout(timer, ui, chapter = sleepToChapter(timer, folder))"))
+        assertTrue(sheets.contains("stringResource(if (chapter) R.string.sleep_chapter_left else R.string.sleep_song_left)"))
+        val words = File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("private fun sleepWords(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        assertTrue(words.contains("val chapter = sleepToChapter(timer, folder)"))
+        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_end_of_chapter else R.string.sleep_end_of_song)"))
+        assertTrue(words.contains("is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)"))
+        assertTrue(words.contains("SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)"))
+        val strings = File("src/main/res/values/strings_player.xml").readText()
+        assertTrue(">to the end of this chapter<" in strings)
+        assertTrue(">Sleep timer, at the end of this chapter<" in strings)
     }
 
     @Test

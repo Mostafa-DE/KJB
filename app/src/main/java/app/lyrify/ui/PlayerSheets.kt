@@ -343,7 +343,10 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
             Icon(painterResource(R.drawable.ic_snooze), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(26.dp))
             Text(stringResource(R.string.sleep_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         }
-        if (timer != null) SleepReadout(timer, ui)
+        // A book with chapters: End of chapter. A folder book's chapter is a whole file, so there it is End of song, offered once.
+        val book = rememberBookNow(ui)?.takeIf { it.chapters.isNotEmpty() }
+        val folder = book?.book?.kind == BookKind.FOLDER
+        if (timer != null) SleepReadout(timer, ui, chapter = sleepToChapter(timer, folder))
         Text(stringResource(R.string.sleep_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionTitle(stringResource(R.string.sleep_after_time))
         val byTime = timer as? SleepTimer.ByTime
@@ -364,9 +367,6 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
         }
         SectionTitle(stringResource(R.string.sleep_after_songs))
         val bySongs = timer as? SleepTimer.BySongs
-        // A book with chapters: End of chapter. A folder book's chapter is a whole file, so there it is End of song, offered once.
-        val book = rememberBookNow(ui)?.takeIf { it.chapters.isNotEmpty() }
-        val folder = book?.book?.kind == BookKind.FOLDER
         val songs = if (folder) SLEEP_SONGS - 1 else SLEEP_SONGS
         // The prototype's .srow2.s4: "End of song" wider (1.55 to 1), then the counts and Custom.
         OptionRow(
@@ -388,22 +388,22 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
             SectionTitle(stringResource(R.string.sleep_this_book))
             OptionRow(
                 count = 1,
-                chosen = { timer is SleepTimer.ByChapter || folder && bySongs?.let { !it.custom && it.songs == 1 } == true },
+                chosen = { timer is SleepTimer.ByChapter || sleepToChapter(timer, folder) },
                 onPick = { extras.setSleep(if (folder) sleepAfter(1) else sleepToChapterEnd(now.chapters, ui.positionAt(SystemClock.elapsedRealtime())) ?: sleepAfter(1), ui) },
             ) { Text(stringResource(R.string.sleep_end_of_chapter)) }
         }
     }
 }
 
-/** What is left: the time, the songs to go (this one too), or the time to the end of the last song. */
+/** What is left: the time, the songs to go (this one too), or the time to the end of the last song, or of the [chapter]. */
 @Composable
-private fun SleepReadout(timer: SleepTimer, ui: PlayerUi) {
+private fun SleepReadout(timer: SleepTimer, ui: PlayerUi, chapter: Boolean) {
     val now = rememberClockState(true, everyMs = 500)
     // To the second, as [clock] shows it: the readout recomposes once a second, never on the half-second ticks (u2fix).
     val left by remember(timer, ui) { derivedStateOf { sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed)?.let { it / 1_000 * 1_000 } } }
     val (value, words) = when {
         timer is SleepTimer.BySongs && timer.left > 1 -> timer.left.toString() to stringResource(R.string.sleep_songs_left)
-        timer is SleepTimer.BySongs -> clock(left ?: 0) to stringResource(R.string.sleep_song_left)
+        timer is SleepTimer.BySongs -> clock(left ?: 0) to stringResource(if (chapter) R.string.sleep_chapter_left else R.string.sleep_song_left)
         else -> clock(left ?: 0) to stringResource(R.string.sleep_time_left)
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

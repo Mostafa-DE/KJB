@@ -1050,8 +1050,9 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
     val huddle = rememberHuddle()
     val name = friend.shownName
     val sharing = friend.sharePlays
+    val now by rememberNow()
     // Listening privately, no friend sees a play, whatever their switch (Huddle.listening).
-    val private = rememberHuddleState()?.privateUntil?.let { System.currentTimeMillis() < it } == true
+    val private = rememberHuddleState()?.privateUntil?.let { now < it } == true
     LyrifySheet(onDismiss = { onSheet(null) }, spacing = 4.dp, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) { heading() }) {
             FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet, id = friend.id)

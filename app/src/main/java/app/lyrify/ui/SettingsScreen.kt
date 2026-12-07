@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
+import app.lyrify.audio.EqSound
 import app.lyrify.audio.LiveEq
 import app.lyrify.models.ModelState
 import app.lyrify.player.CampPart
@@ -380,15 +381,9 @@ fun SettingsScreen(
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
                         SwitchRow(SettingItem.GAPLESS, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
-                        // Offload skips every stage and never runs in a live Camp (offloadWanted): its switch would do nothing then.
                         val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()
                         val camp by CampPart.live.collectAsStateWithLifecycle()
-                        val whyOff = when {
-                            settings.audio.levelling != Levelling.OFF -> R.string.set_offload_levelling
-                            eq.enabled -> R.string.set_offload_eq
-                            camp -> R.string.set_offload_camp
-                            else -> null
-                        }
+                        val whyOff = offloadOff(settings, eq, camp)
                         SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null) { on ->
                             setAdvanced { it.copy(audioOffload = on) }
                         }
@@ -465,6 +460,19 @@ fun SettingsScreen(
         )
         null -> Unit
     }
+}
+
+/**
+ * Why Audio offload's switch would do nothing now, the first that applies: what keeps
+ * [app.lyrify.player.offloadWanted] off besides the switch itself, from the same inputs (Volume levelling, the equalizer
+ * [eq] of the output playing, a live [camp]); null when nothing does.
+ */
+@StringRes
+internal fun offloadOff(settings: Settings, eq: EqSound, camp: Boolean): Int? = when {
+    settings.audio.levelling != Levelling.OFF -> R.string.set_offload_levelling
+    eq.enabled -> R.string.set_offload_eq
+    camp -> R.string.set_offload_camp
+    else -> null
 }
 
 /**

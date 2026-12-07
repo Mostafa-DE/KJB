@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
+import app.lyrify.books.BookKind
+import app.lyrify.books.playingBook
 import app.lyrify.player.AbPart
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
@@ -101,6 +103,9 @@ fun sleepShown(timer: SleepTimer, leftMs: Long?, playing: Boolean): SleepShown =
 
 private const val MINUTE_MS: Long = 60_000
 
+/** Whether [timer] is a [folder] book's End of chapter: End of song's own timer (sleepAfter(1)), its chapter the file playing. */
+fun sleepToChapter(timer: SleepTimer?, folder: Boolean): Boolean = folder && timer is SleepTimer.BySongs && !timer.custom && timer.songs == 1
+
 /** What the sleep chip and the "⋯" row say while a timer runs: the short [text], and the [spoken] sentence for TalkBack. */
 private data class SleepWords(val text: String, val spoken: String)
 
@@ -108,6 +113,8 @@ private data class SleepWords(val text: String, val spoken: String)
 @Composable
 private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
     val now = rememberClockState(true, everyMs = 500)
+    val folder = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book?.kind == BookKind.FOLDER }
+    val chapter = sleepToChapter(timer, folder)
     // Its last minute to the second, as [clock] shows it: no recomposition on the half-second ticks either (u2fix).
     val shown = remember(timer, ui) {
         derivedStateOf { sleepShown(timer, sleepLeftMs(timer, now.value, ui.positionAt(now.value), ui.durationMs, ui.speed), ui.playing).let { if (it is SleepShown.Clock) it.copy(ms = it.ms / 1_000 * 1_000) else it } }
@@ -116,13 +123,13 @@ private fun sleepWords(ui: PlayerUi, timer: SleepTimer): SleepWords {
         is SleepShown.Minutes -> stringResource(R.string.sleep_minutes_chip, shown.minutes)
         is SleepShown.Clock -> clock(shown.ms)
         is SleepShown.Songs -> pluralStringResource(R.plurals.sleep_songs_chip, shown.songs, shown.songs)
-        SleepShown.EndOfSong -> stringResource(R.string.sleep_end_of_song)
+        SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_end_of_chapter else R.string.sleep_end_of_song)
     }
     val spoken = when (shown) {
         is SleepShown.Minutes -> pluralStringResource(R.plurals.sleep_chip_minutes, shown.minutes, shown.minutes)
-        is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(R.string.sleep_chip_end) else pluralStringResource(R.plurals.sleep_chip_minutes, 1, 1)
+        is SleepShown.Clock -> if (timer is SleepTimer.BySongs) stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end) else pluralStringResource(R.plurals.sleep_chip_minutes, 1, 1)
         is SleepShown.Songs -> pluralStringResource(R.plurals.sleep_chip_songs, shown.songs, shown.songs)
-        SleepShown.EndOfSong -> stringResource(R.string.sleep_chip_end)
+        SleepShown.EndOfSong -> stringResource(if (chapter) R.string.sleep_chip_end_chapter else R.string.sleep_chip_end)
     }
     return SleepWords(text, if (shown is SleepShown.Clock && shown.fading) stringResource(R.string.sleep_chip_fading, spoken) else spoken)
 }

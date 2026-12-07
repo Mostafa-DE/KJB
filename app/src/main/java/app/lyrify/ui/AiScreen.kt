@@ -116,10 +116,12 @@ data class AiState(
 
     /**
      * The AI add-on's Run when locked: its offer, its row and the hint after a pause, which waits while Paused by your phone
-     * offers Allow itself (a song's job the phone paused, or the download while the AI is on).
+     * offers Allow itself (a song's job the phone paused, or the download while the AI is on). Its row only once the AI is
+     * on (aiAsks), or while the phone holds the download, which switching the AI off does not stop.
      */
     val locked: LockedPhone get() = lockedPhone(KjbAddons.AI, addon == AddonState.Ready, addonExempt, exemptions)
         .let { if (hold == AiHold.FROZEN || (enabled && modelsPaused)) it.copy(hint = false) else it }
+        .let { if (enabled || modelsPaused) it else it.copy(row = null) }
 
     /** Tonight, from the run, the files, the charger and holds ([waiting] songs from the ledger; null: not counted yet). */
     fun night(waiting: Int?): NightStatus = nightStatus(enabled, models is ModelState.Ready, progress, hold, pluggedIn, waiting)
@@ -791,7 +793,7 @@ private fun AiRows(
                 trailing = chevron,
             )
         }
-        // KJB asks for these two once AI lyrics are on (aiAsks): before, a red Restricted would ask for nothing.
+        // KJB asks for it only once AI lyrics are on (aiAsks).
         if (state.enabled) {
             val battery = tones[if (state.unrestricted) Tone.SYNCED else Tone.ERROR]
             GroupedRow(
@@ -814,8 +816,8 @@ private fun AiRows(
                 onClick = onBattery,
                 trailing = chevron,
             )
-            state.locked.row?.let { row -> LockedPhoneRow(row, onAllow = onAllowLocked, onOpenAppInfo = onOpenAddonInfo) }
         }
+        state.locked.row?.let { row -> LockedPhoneRow(row, onAllow = onAllowLocked, onOpenAppInfo = onOpenAddonInfo) }
         // Notifications denied for good: Android asks no more, so the one way back is the phone's own settings.
         if (state.notifications == NotificationGrant.OFF) {
             val off = tones[Tone.ERROR]
