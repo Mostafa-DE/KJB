@@ -178,8 +178,10 @@ class HuddlePush(
      */
     private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
-        while (!address(whileKept)) {
+        while (true) {
+            // Read before the try, so a friend who goes during it ends the wait at once (an address it made does too, once).
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
+            if (address(whileKept)) return
             withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
