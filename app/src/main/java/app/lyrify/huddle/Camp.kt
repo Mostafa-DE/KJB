@@ -1236,10 +1236,10 @@ interface CampFiles {
  * - Every Pause is personal ([paused]): the member steps out, the host is away; Play rejoins live ([played]). "Pause for
  *   everyone" ([pauseForEveryone]) stops the timeline at its place and "Resume for everyone" starts it there.
  * - A member hearing no state for [WAITING_MS] shows "Waiting"; after [HAND_OVER_MS] the first member listed hosts (the
- *   host lists the listening ones first, each group the longest present first; a stepped-out one on a list naming one
- *   listening waits [DEFER_MS] more, Q14), as after the host's Leave with a hand-over ([leave]), with the old host's settings and timeline; an open Camp's
- *   invites and the members' songs the old host still waited for go to it again (cf2); after [GONE_MS] it is over. The
- *   Camp never stops because of one phone (item 129).
+ *   host lists the listening ones on time first, each group the longest present first; a stepped-out one behind or
+ *   naming one listening waits [DEFER_MS] more, Q14), as after the host's Leave with a hand-over ([leave]), with the old
+ *   host's settings and timeline; an open Camp's invites and the members' songs the old host still waited for go to it
+ *   again (cf2); after [GONE_MS] it is over. The Camp never stops because of one phone (item 129).
  * - A member on 4.3 tells a host on 4.3 it is here (HERE) every [HERE_MS], and at once (at most every [HERE_GAP_MS]) when
  *   the song it is getting changes, both [HERE_EACH_MS] a member at least, so a full Camp's HEREs stay under 360 an hour
  *   into the host's mailbox (it takes 600 signals); the host lists one not heard from for [QUIET_HERES] of those as away
@@ -1398,8 +1398,9 @@ class Camp(
     private var startedAt = 0L
 
     /**
-     * The host's members in join order (after a take-over, the old host's last list's), every friend invited or let in, and every friend its open Camp's
-     * invite went to (Ask to join, Free to join, cm1), with when each one asking to join stops asking ([CampView.knocks]).
+     * The host's members in join order (after a take-over, the old host's last list's), every friend invited or let in,
+     * and every friend its open Camp's invite went to (Ask to join, Free to join, cm1), with when each one asking to join
+     * stops asking ([CampView.knocks]).
      */
     private var joined: List<Joined> = emptyList()
     // Each change of who has an invite lists them for the host's Invite a friend ([CampView.invitedFriends], cj1).
@@ -3366,14 +3367,17 @@ class Camp(
     private fun CampNow.placeMs(): Long = positionMs + if (playing && !buffering && readMs != null) (bootMs() - readMs).coerceAtLeast(0) else 0
 
     /**
-     * The host's members as its state lists them at [now] with the song of [hash] playing: the listening ones first, so a
-     * take-over goes to one of them (Q14), each group in join order; one not heard from for [QUIET_HERES] HEREs since their
-     * last away, and each getting that song as their last HERE said. Under [lock].
+     * The host's members as its state lists them at [now] with the song of [hash] playing: the listening ones whose last
+     * HERE is on time first, so a take-over goes to one of them (Q14), each group in join order; one not heard from for
+     * [QUIET_HERES] HEREs since their last away, and each getting that song as their last HERE said. Under [lock].
      */
-    private fun listed(hash: String?, now: Long): List<CampMember> = joined.map { member ->
-        val quiet = member.heardAt?.let { now - it >= QUIET_HERES * maxOf(HERE_MS, joined.size * HERE_EACH_MS) } == true
-        CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls)
-    }.sortedBy { it.state != CampMemberState.LISTENING }
+    private fun listed(hash: String?, now: Long): List<CampMember> {
+        val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
+        return joined.sortedBy { it.state != CampMemberState.LISTENING || it.heardAt?.let { at -> now - at > period + HERE_LATE_MS } == true }.map { member ->
+            val quiet = member.heardAt?.let { now - it >= QUIET_HERES * period } == true
+            CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls)
+        }
+    }
 
     /**
      * This member's HERE to its host, told now: the song it is [getting] (cm1) and its lead (ss1), its states' delivery and
@@ -3491,10 +3495,13 @@ class Camp(
                             _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
                             log("camp: host gone")
                         }
-                        // Stepped out on a list naming one listening: a list from before its host put those first, so that
-                        // one may take over now; this member waits [DEFER_MS] more and follows it if it does (Q14).
-                        quiet >= HAND_OVER_MS && self != null && v.state?.members?.firstOrNull()?.self == self &&
-                            (quiet >= HAND_OVER_MS + DEFER_MS || v.phase != CampPhase.STEPPED_OUT || v.state.members.none { it.self != self && it.state == CampMemberState.LISTENING }) -> take = true
+                        // A listening one may take over first: one this phone's list from before its host put them first
+                        // names, or one listed ahead of it. This member waits [DEFER_MS] more and follows it if it does (Q14).
+                        quiet >= HAND_OVER_MS && self != null && v.state != null && v.state.members.let { members ->
+                            val first = members.firstOrNull()?.self == self
+                            val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.state == CampMemberState.STEPPED_OUT }?.self == self
+                            first && !defers || defers && quiet >= HAND_OVER_MS + DEFER_MS
+                        } -> take = true
                         (quiet >= WAITING_MS || pastWake(v.timeline, serverNow())) && !v.waiting -> _view.update { it.copy(waiting = true) }
                     }
                 }
@@ -3764,8 +3771,9 @@ class Camp(
         const val GONE_MS: Long = 180_000
 
         /**
-         * A member first on its list but stepped out, whose list names one listening, waits this much more before it hosts:
-         * a list from before its host put the listening ones first (one missed, or an older host's), Q14.
+         * A stepped-out member waits this much more before it hosts when a listening one may host first: first on a list
+         * naming one listening (from before its host put those first: one missed, or an older host's), or the first one
+         * stepped out, behind the listening ones (Q14).
          */
         const val DEFER_MS: Long = 30_000
 
@@ -3781,6 +3789,9 @@ class Camp(
         private const val HERE_GAP_MS: Long = 10_000
         private const val HERE_EACH_MS: Long = 10_000
         private const val QUIET_HERES = 3
+
+        /** A listener's HERE this late past its period still keeps it among the listening ones listed first (Q14). */
+        private const val HERE_LATE_MS: Long = 10_000
 
         /** A member's lead counts at least its states' last this many times to come (ruling 12), however old. */
         private const val DELIVERIES = 5

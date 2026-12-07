@@ -809,8 +809,8 @@ internal fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOw
 }
 
 /**
- * The host's Leave (flow 9, item 127): "Hand the Camp to:" with the members who are its friends ([heirs]), the longest
- * present picked; Hand it over and leave, or End for everyone. Nobody yet: it can only end.
+ * The host's Leave (flow 9, item 127): "Hand the Camp to:" with the members who are its friends ([heirs]), the first
+ * listed picked (listening first, Q14); Hand it over and leave, or End for everyone. Nobody yet: it can only end.
  */
 @Composable
 internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd: () -> Unit, onDismiss: () -> Unit) {
