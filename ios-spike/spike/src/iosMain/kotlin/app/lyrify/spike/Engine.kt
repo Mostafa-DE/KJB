@@ -131,11 +131,11 @@ class SpikeEngine(
     /**
      * Where the playing song is heard, in ms on its node's timeline (design.md 6.2b), and when: the awake clock's ms at
      * the node's last render. The place is that render's player time minus the output path's delay (output latency, IO
-     * buffer, the time-pitch unit's latency) times the rate. Null before the first render.
+     * buffer, the time-pitch unit's latency) times the rate. Null before the first render, or a render with no host time.
      */
     fun heardAt(): Pair<Double, Double>? {
         val slot = slots[heard]
-        val rendered = slot.node.lastRenderTime ?: return null
+        val rendered = slot.node.lastRenderTime?.takeIf { it.hostTimeValid } ?: return null
         val player = slot.node.playerTimeForNodeTime(rendered) ?: return null
         val session = AVAudioSession.sharedInstance()
         val delay = session.outputLatency + session.IOBufferDuration + timePitch.latency
