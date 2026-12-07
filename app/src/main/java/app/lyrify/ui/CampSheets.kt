@@ -351,7 +351,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
 /**
  * The Camp queue's songs on this phone, as [CampQueue] lists them, for its page's Add all and Save as playlist: a host's
  * every song to come from the one playing, a member's the timeline's, the song playing first. Songs not on this phone are
- * left out.
+ * left out. Matched again as the Camp or the song playing changes, not on every tick of the clock.
  */
 @Composable
 internal fun rememberCampSongs(): List<SongRef> {
@@ -361,7 +361,9 @@ internal fun rememberCampSongs(): List<SongRef> {
     val now = rememberNow().value
     val line by camp.lines.collectAsStateWithLifecycle()
     val at = camp.serverNow() ?: now
-    return campSongs(view, at, { camp.queue(line, at).map { it.second } }) { (matcher?.match(it) as? Match.Found)?.song?.ref }
+    return remember(view, line, matcher, view.state?.rebased(at)?.song) {
+        campSongs(view, at, { camp.queue(line, at).map { it.second } }) { (matcher?.match(it) as? Match.Found)?.song?.ref }
+    }
 }
 
 /**
