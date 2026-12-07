@@ -79,7 +79,7 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
     /** A-21: the output latency and IO buffer the session reports for the route in use. */
     fun latency() {
         val session = AVAudioSession.sharedInstance()
-        val route = session.currentRoute.outputs.joinToString { (it as AVAudioSessionPortDescription).portType }
+        val route = session.currentRoute.outputs.joinToString { (it as AVAudioSessionPortDescription).portType ?: "unknown" }
         Report.add(
             "latency",
             "route $route, output ${ms(session.outputLatency)} ms, io buffer ${ms(session.IOBufferDuration)} ms, " +

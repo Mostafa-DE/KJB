@@ -60,7 +60,7 @@ class SongPicker(private val onSongs: (List<NSURL>) -> Unit) {
             mediaPicker.dismissViewControllerAnimated(true, completion = null)
             val item = didPickMediaItems.items.firstOrNull() as? MPMediaItem ?: return
             val source = item.assetURL
-            Report.add("music", "picked: protected ${item.hasProtectedAsset}, cloud ${item.cloudItem}, url ${source != null}")
+            Report.add("music", "picked: protected ${item.hasProtectedAsset()}, cloud ${item.cloudItem}, url ${source != null}")
             if (source != null) export(source)
         }
 

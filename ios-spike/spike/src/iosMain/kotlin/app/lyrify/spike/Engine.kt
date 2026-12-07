@@ -108,7 +108,7 @@ class SpikeEngine(
         engine.connect(spare.node, to = mix, format = format)
         spare.format = format
         spare.end = 0
-        val buffer = AVAudioPCMBuffer(pCMFormat = format, frameCapacity = format.sampleRate.toUInt())!!
+        val buffer = AVAudioPCMBuffer(pCMFormat = format, frameCapacity = format.sampleRate.toUInt())
         buffer.frameLength = buffer.frameCapacity
         // A new buffer's samples are not promised to be zero. DITHER is about -90 dBFS (A-52): a square wave of 3e-5 at a
         // few hertz, never heard.
@@ -249,7 +249,7 @@ class SpikeEngine(
             val file = AVAudioFile(forWriting = url, settings = settings, commonFormat = AVAudioPCMFormatFloat32, interleaved = false, error = error.ptr)
             if (error.value != null) return@memScoped error.value?.localizedDescription
             val sampleRate = file.processingFormat.sampleRate
-            val buffer = AVAudioPCMBuffer(pCMFormat = file.processingFormat, frameCapacity = frames.toUInt())!!
+            val buffer = AVAudioPCMBuffer(pCMFormat = file.processingFormat, frameCapacity = frames.toUInt())
             buffer.frameLength = frames.toUInt()
             for (channel in 0 until file.processingFormat.channelCount.toInt()) {
                 val samples = buffer.floatChannelData!![channel]!!
