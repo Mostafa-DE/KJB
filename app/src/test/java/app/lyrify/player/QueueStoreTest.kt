@@ -70,6 +70,64 @@ class QueueStoreTest {
     }
 
     @Test
+    fun `queues are stored as KJB stored them before, byte for byte, and read back the same`() {
+        val tideBell = song("Tide Bell")
+        val book = QueueBook(
+            queues = listOf(
+                Queue(
+                    id = "q1",
+                    source = albumSource,
+                    items = listOf(QueueItem(1, album[0], sourceIndex = 0), QueueItem(2, album[1], sourceIndex = 1, suggested = Suggested.SMART_SHUFFLE)),
+                    index = 1,
+                    positionMs = 61_000,
+                    name = "Sunday chores",
+                    unshuffled = listOf(2, 1),
+                    updatedAt = 40,
+                    startedAt = 10,
+                    smart = true,
+                ),
+                Queue(
+                    id = "q2",
+                    source = QueueSource(SourceKind.CAMP, "camp-1", "Wren"),
+                    items = listOf(QueueItem(3, tideBell, playNext = true, suggested = Suggested.MOOD)),
+                    updatedAt = 30,
+                    startedAt = 20,
+                    mood = tideBell.path,
+                ),
+            ),
+            currentId = "q1",
+            recent = listOf("q2"),
+            saved = listOf("q1"),
+            pinned = listOf("q1"),
+            nextId = 3,
+            nextUid = 4,
+        )
+        val text = """{"schemaVersion":1,"current":"q1","recent":["q2"],"saved":["q1"],"pinned":["q1"],"nextId":3,"nextUid":4,"queues":[""" +
+            """{"id":"q1","source":{"kind":"ALBUM","key":"album:lantern","name":"Paper Lantern"},"name":"Sunday chores","index":1,""" +
+            """"positionMs":61000,"updatedAt":40,"startedAt":10,"smart":true,"unshuffled":[2,1],"items":[""" +
+            """{"uid":1,"path":"/storage/emulated/0/Music/Paper Lantern 1.flac","mediaStoreId":1,"sourceIndex":0},""" +
+            """{"uid":2,"path":"/storage/emulated/0/Music/Paper Lantern 2.flac","mediaStoreId":2,"sourceIndex":1,"suggested":"SMART_SHUFFLE"}]},""" +
+            """{"id":"q2","source":{"kind":"PICKED","key":"camp-1","name":"Wren","camp":true},"index":0,"positionMs":0,"updatedAt":30,""" +
+            """"startedAt":20,"mood":"/storage/emulated/0/Music/Tide Bell.flac","items":[""" +
+            """{"uid":3,"path":"/storage/emulated/0/Music/Tide Bell.flac","playNext":true,"suggested":"MOOD"}]}]}"""
+        assertEquals(text, QueuesJson.encode(book))
+        assertEquals(book, QueuesJson.decode(text))
+    }
+
+    @Test
+    fun `the names stored for sources, suggestions and Repeat never change`() {
+        assertEquals(
+            listOf(
+                "SONGS", "ALBUM", "ARTIST", "FOLDER", "GENRE", "PLAYLIST", "FAVOURITES", "MOST_PLAYED", "RECENTLY_PLAYED", "RECENTLY_ADDED",
+                "SEARCH", "PICKED", "OPENED", "BOOK", "SUGGESTIONS", "HUDDLE", "NOT_PLAYED", "CAMP",
+            ),
+            SourceKind.entries.map { it.name },
+        )
+        assertEquals(listOf("AUTOPLAY", "SMART_SHUFFLE", "MOOD"), Suggested.entries.map { it.name })
+        assertEquals(listOf("OFF", "ALL", "ONE"), Repeat.entries.map { it.name })
+    }
+
+    @Test
     fun `suggested songs and Smart shuffle read back, and a mark this version does not know reads as a plain song`() {
         val shuffled = book().cycleShuffle(Random(3))
         val queue = shuffled.current!!
@@ -298,6 +356,7 @@ class QueueStoreTest {
     @Test
     fun `the place reads back, and anything it cannot use reads as no place or its default`() {
         val place = PlaybackPlace("q3", 7, 61_500, Repeat.ONE, at = 1_000)
+        assertEquals("""{"queueId":"q3","uid":7,"positionMs":61500,"repeat":"ONE","at":1000}""", PlaybackJson.encode(place))
         assertEquals(place, PlaybackJson.decode(PlaybackJson.encode(place)))
         assertEquals(PlaybackPlace(null, null, 0, Repeat.OFF), PlaybackJson.decode("""{"queueId":null}"""))
         assertEquals(PlaybackPlace("q1", null, 0, Repeat.OFF), PlaybackJson.decode("""{"queueId":"q1","uid":"x","positionMs":"x","repeat":"SOMETIMES","at":-1}"""))

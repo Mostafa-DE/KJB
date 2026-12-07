@@ -382,6 +382,20 @@ class LedgerTest {
     // Stored form
 
     @Test
+    fun `every status is stored by its name, and the names never change`() {
+        assertEquals(
+            listOf(
+                "SYNCED", "EXISTING", "EXISTING_PLAIN", "PLAIN_ONLY", "NOT_FOUND", "INSTRUMENTAL", "DURATION_MISMATCH", "ERROR", "UNIDENTIFIED",
+                "NEEDS_CHECK", "REMOVED", "WRITING", "AI_TRANSCRIBED", "AI_ALIGNED", "AI_INSTRUMENTAL", "AI_REJECTED", "AI_FAILED",
+            ),
+            LyricsStatus.entries.map { it.name },
+        )
+        LyricsStatus.entries.forEach { status ->
+            assertTrue(status.name, """"status":"${status.name}"""" in LedgerJson.encode(LedgerState().put(recorded(null, track, status, null, now))))
+        }
+    }
+
+    @Test
     fun `the ledger survives a round trip`() {
         val ledger = LedgerState()
             .put(recorded(null, track, LyricsStatus.PLAIN_ONLY, 77, now))
