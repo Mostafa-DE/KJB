@@ -606,7 +606,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a catch-up seek's dip seeks nothing once another song took its place in the queue at the same index (Codex follow-up)`() = runTest {
+    fun `a catch-up seek's dip seeks nothing once another song took its place in the queue at the same index`() = runTest {
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.run(10_000)
         launch { campDipSeek(rig.engine, 0, 30_000) }
@@ -976,7 +976,7 @@ class CampPartTest {
 
     @Test
     fun `a host's own song playing is carried on into its Camp's queue, never dipped at a landing though its speaker is 150 ms late (host adopts)`() = runTest {
-        // camp_audio_cut_plan Cause #3: the timeline names the host's place without "My speaker is late", so the put-on the
+        // The timeline names the host's place without "My speaker is late", so the put-on the
         // follower asked for landed 150 ms off and was dipped ~1.5 s into the Camp, though nothing was loaded.
         val loop = Loop(this)
         loop.core.campWrite { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
@@ -996,7 +996,7 @@ class CampPartTest {
 
     @Test
     fun `a host's own song paused is put on into its Camp's queue once, as a member's is, never carried on (host adopts)`() = runTest {
-        // Codex P1: carried on only while it plays on; a paused one is put on and timed as a put-on, once.
+        // Carried on only while it plays on; a paused one is put on and timed as a put-on, once.
         val loop = Loop(this)
         loop.core.campWrite { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
         loop.engine.setPlayWhenReady(true)

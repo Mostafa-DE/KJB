@@ -140,7 +140,7 @@ class CleanSonicTest {
 
     @Test
     fun `a drain with the pitch kept sends the frames still held out as they are, after the bytes Media3 sends as it plays`() {
-        // camp_audio_cut_plan Cause #1B: every drain of the speed stage (a Camp correction starting or ending, a gapless
+        // Every drain of the speed stage (a Camp correction starting or ending, a gapless
         // join) padded Media3's Sonic with silence; its last frames faded into it and the output was cut short, heard as a
         // 2 to 7 ms dropout and a click when the next stream came in at full level.
         val channels = 2

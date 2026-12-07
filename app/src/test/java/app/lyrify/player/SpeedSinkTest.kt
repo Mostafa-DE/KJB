@@ -35,8 +35,8 @@ import kotlin.math.sqrt
 /**
  * The player's real audio sink (Media3's DefaultAudioSink, as GaplessEngine builds it: the chain, [KjbAudioProcessorChain],
  * float output off) through a Camp's speed changes, a gapless join during a correction and seeks, its PCM caught at a fake
- * output: no dropout, no click, the level held, every frame there, and its place read where the music is
- * (camp_audio_cut_plan Part D). Media3's own processor chain, run the same way, drops out at each speed change's end.
+ * output: no dropout, no click, the level held, every frame there, and its place read where the music is.
+ * Media3's own processor chain, run the same way, drops out at each speed change's end.
  */
 @RunWith(RobolectricTestRunner::class)
 class SpeedSinkTest {

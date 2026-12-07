@@ -889,7 +889,7 @@ class CampTest {
 
     @Test
     fun `a held start that played plays on into its start, never faded out or held again by a step woken before it (start re-hold)`() {
-        // camp_audio_cut_plan Cause #2: once a held start was let go, ready() let its hold go, but the start's fade stayed
+        // Once a held start was let go, ready() let its hold go, but the start's fade stayed
         // and nothing said it had started. A step woken before the start (a song decoded, a state sent) found the time to
         // the start longer than a start's lead again, once [CampFollower.sounded] timed the lead shorter (a phone's first
         // start, or one after a slow start) or a clock sample moved the server's clock a few ms back: it faded the music out,
@@ -918,7 +918,7 @@ class CampTest {
     @Test
     fun `a held start let go before its player is on the queue's song is let go again, and kept from its hold only once it plays (start re-hold)`() {
         // Not on the queue's song yet (CampHands keeps the hold, campPlay's onQueueSong): no start is noted as played on the
-        // let go alone (council: Opus P1-2, Fable P1-5, Codex P0), so the next step lets it go again.
+        // let go alone, so the next step lets it go again.
         val held = HeldStart(lateMs = 0)
         held.now += 16
         assertEquals("still held a frame on: let go again", CampStep(next = held.bell), held.step(held.at(90_000, playing = false)))
@@ -931,7 +931,7 @@ class CampTest {
 
     @Test
     fun `a start that played is kept from its hold by its entry, start number, time and place, so a move retargeted to the same time is a start of its own (start re-hold)`() {
-        // Codex P0: Timeline.retargeted keeps a stamped start's time as it goes on to the song after the one removed, at 0.
+        // Timeline.retargeted keeps a stamped start's time as it goes on to the song after the one removed, at 0.
         val held = HeldStart(lateMs = 0, putOnSoundMs = 400, c = 7, cn = 3)
         held.now += 5
         held.follower.ready()
@@ -946,7 +946,7 @@ class CampTest {
 
     @Test
     fun `a song put on that a host's player carried on is never dipped at its landing, though its speaker is late, nor put on again (host adopts)`() {
-        // camp_audio_cut_plan Cause #3: Camp.start stamps the host's place without "My speaker is late", the follower aims
+        // Camp.start stamps the host's place without "My speaker is late", the follower aims
         // that much ahead, and its put-on's landing dipped the host's own song 370 ms a moment into the Camp.
         val copies = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy)
         fun follow(adopted: Boolean): List<CampStep> {
@@ -970,7 +970,7 @@ class CampTest {
 
     @Test
     fun `one read over 400 ms at rest changes no speed (slip wait)`() {
-        // camp_audio_cut_plan Cause #4: the wait for a second read flipped speed to 4% for half a second and back, two
+        // The wait for a second read flipped speed to 4% for half a second and back, two
         // drains of the speed stage for at most 20 ms.
         var now = 0L
         val follower = CampFollower { now * 1_000_000 }
@@ -6715,7 +6715,7 @@ class CampTest {
     }
 
     @Test
-    fun `a decoded length goes to the entry the timeline shows only while that entry is still the song decoded (Codex follow-up)`() {
+    fun `a decoded length goes to the entry the timeline shows only while that entry is still the song decoded`() {
         // Camp.decoded reads the song before it takes the lock: a timeline moved on meanwhile never takes an old song's length.
         val line = Timeline("f-kit", entries = listOf(Timeline.Entry(1, lantern, "h-lantern"), Timeline.Entry(2, bell, "h-bell")), mode = Timeline.Mode.PLAYING)
         val onLantern = state(positionMs = 10_000).copy(c = 1, cn = 4)

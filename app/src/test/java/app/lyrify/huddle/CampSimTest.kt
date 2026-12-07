@@ -1393,7 +1393,7 @@ class CampSimTest {
 
     @Test
     fun `members whose speakers are late hear each start of the host's Nexts once, never cut and played again from its hold (start re-hold)`() = runTest(timeout = 60.seconds) {
-        // camp_audio_cut_plan Cause #2: a held start let go a start's lead and "My speaker is late" before its time was faded
+        // A held start let go a start's lead and "My speaker is late" before its time was faded
         // out or held again by a step woken before it, once its lead was timed shorter (a phone's first start) or its clock
         // moved a little back: its first notes cut, then heard again from its place. A late Bluetooth speaker widens that wait.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lateMs = mapOf("kit" to 250L, "auk" to 450L))
