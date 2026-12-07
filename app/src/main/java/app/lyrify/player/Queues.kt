@@ -481,7 +481,7 @@ data class QueueBook(
      * before comes back). A Camp's queue keeps the Camp's order while that Camp is live ([liveCamp]).
      */
     fun cycleShuffle(random: Random, liveCamp: String? = null): QueueBook {
-        val queue = current ?: return this
+        val queue = current?.takeUnless { onLiveCamp(it, liveCamp) } ?: return this
         return if (queue.shuffleStep == ShuffleStep.SHUFFLE) edit(queue.id) { it.copy(smart = true) } else toggleShuffle(random, liveCamp)
     }
 
