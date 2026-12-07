@@ -423,7 +423,7 @@ class CampFollower(private val ticks: () -> Long) {
      * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6), and only of the kind [timed]: a
      * hold let go that was no start never stands for a put-on never heard (Grok review round 2).
      */
-    fun sounded(timed: CampSeek, readyMs: Long, soundMs: Long, move: Long = moves) {
+    fun sounded(timed: CampSeek, readyMs: Long, soundMs: Long, move: Long) {
         // Timed for a move before the one measured now: no time of this one's.
         if (move != moves) return
         val kind = measuring?.takeIf { it == timed && (it == CampSeek.START || it == CampSeek.PUT_ON) } ?: return
