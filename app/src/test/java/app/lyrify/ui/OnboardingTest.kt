@@ -182,6 +182,14 @@ class OnboardingTest {
         assertTrue("on your phone" in string("setup_files_detail", shared))
     }
 
+    /** Sense audit M-16: Edit tags and Covers & tags write nothing without notification access (plan decision 1). */
+    @Test
+    fun `notification access says Wren needs it for tag changes too, in the first run and in Settings`() {
+        assertTrue(string("ob_apps_text"), "tags" in string("ob_apps_text"))
+        val settings = File("src/main/res/values/strings_settings.xml").readText()
+        assertEquals("Other apps and tag changes", string("set_notifications_detail", settings))
+    }
+
     @Test
     fun `nothing in the first run mentions the AI add-on yet`() {
         assertFalse("add-on" in file.lowercase())

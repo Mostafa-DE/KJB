@@ -22,7 +22,7 @@
 
     <!-- First run: Other music apps (optional, notification access). -->
     <string name="ob_apps_title">Other music apps</string>
-    <string name="ob_apps_text">Turn this on to get lyrics for music you play in other apps too. KJB only sees the song title and artist. It does not read anything else.</string>
+    <string name="ob_apps_text">Turn this on to get lyrics for music you play in other apps too, and to change song tags in KJB. KJB only sees the song title and artist. It does not read anything else.</string>
     <string name="ob_apps_hint">Your phone opens a list. Turn on KJB.</string>
 
     <!-- First run: You're ready. -->
