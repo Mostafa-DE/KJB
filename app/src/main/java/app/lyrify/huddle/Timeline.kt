@@ -42,7 +42,7 @@ data class Timeline(
      * One song of the Camp: its [id] for the Camp's life (never reused), its [card] (its length included), its audio's
      * [hash] once read (null till then), who added it ([by]) and whether it is their [favourite], [fed] by Autoplay,
      * [playNext] while a Play next song still waits its turn, [gone] while a removed song still plays as the current, and
-     * [measured] once a phone's player named its length (section 7).
+     * [measured] once a phone's player named its length (section 7); its [dedication] (4.5, social).
      */
     data class Entry(
         val id: Long,
@@ -54,6 +54,7 @@ data class Timeline(
         val playNext: Boolean = false,
         val gone: Boolean = false,
         val measured: Boolean = false,
+        val dedication: CampDedication? = null,
     )
 
     /** One beginning of an entry (17.1, 18.1): its [entryId] and its start number [n]. */
