@@ -44,6 +44,7 @@ private object Spike {
     var gapless = true
     val picker = SongPicker { songs ->
         Report.add("player", "${songs.size} songs, gapless $gapless")
+        session.serverOffsetMs = null
         engine.play(songs, gapless)
     }
 }
@@ -94,8 +95,8 @@ private fun SpikeScreen() {
                         val settings = mapOf<Any?, Any>(AVFormatIDKey to kAudioFormatLinearPCM.toInt(), AVSampleRateKey to 48_000.0, AVNumberOfChannelsKey to 2, AVLinearPCMBitDepthKey to 16)
                         val error = SpikeEngine.writeTone(url, settings, 48_000.0, 0, 48_000 * 60, 1_000.0, pulse = true)
                         Report.add("player", error ?: "click track, 1 minute")
-                        if (error == null) Spike.engine.play(listOf(url), gapless = true)
-                    }) { Text("Click track") }
+                        if (error == null) scope.launch { Spike.session.playOnServerTime(url, host) }
+                    }) { Text("Click track on server time") }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { Spike.engine.pause(); Report.add("player", "paused") }) { Text("Pause") }

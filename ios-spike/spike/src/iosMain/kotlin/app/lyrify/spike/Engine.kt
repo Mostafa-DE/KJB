@@ -47,6 +47,8 @@ class SpikeEngine(
     private var songs: List<NSURL> = emptyList()
     private var next = 0
     private var gapless = true
+    /** When the first song starts (a host time); null: at once. */
+    private var startAt: AVAudioTime? = null
 
     /** Called on the main thread with each song's index as it starts to be heard on its node's timeline. */
     var onSongStart: (Int) -> Unit = {}
@@ -66,13 +68,17 @@ class SpikeEngine(
         if (engine.startAndReturnError(error.ptr)) null else error.value?.localizedDescription ?: "start failed"
     }
 
-    /** Plays [urls] from the first, back to back when [gapless], else each after the last one's end (the control). */
-    fun play(urls: List<NSURL>, gapless: Boolean) {
+    /**
+     * Plays [urls] from the first, back to back when [gapless], else each after the last one's end (the control). The
+     * first starts at [at] (a host time), or at once.
+     */
+    fun play(urls: List<NSURL>, gapless: Boolean, at: AVAudioTime? = null) {
         slots.forEach { it.node.stop(); it.end = 0; it.format = null }
         songSlot.clear()
         songs = urls
         next = 0
         this.gapless = gapless
+        startAt = at
         current = 0
         heard = 0
         queueNext()
@@ -122,17 +128,17 @@ class SpikeEngine(
     }
 
     /**
-     * Where the playing song is heard now, in ms on its node's timeline (design.md 6.2b): the node's last rendered player
-     * time minus the output path's delay (output latency, IO buffer, the time-pitch unit's latency) times the rate.
-     * Null before the first render.
+     * Where the playing song is heard, in ms on its node's timeline (design.md 6.2b), and when: the awake clock's ms at
+     * the node's last render. The place is that render's player time minus the output path's delay (output latency, IO
+     * buffer, the time-pitch unit's latency) times the rate. Null before the first render.
      */
-    fun heardMs(): Double? {
+    fun heardAt(): Pair<Double, Double>? {
         val slot = slots[heard]
         val rendered = slot.node.lastRenderTime ?: return null
         val player = slot.node.playerTimeForNodeTime(rendered) ?: return null
         val session = AVAudioSession.sharedInstance()
         val delay = session.outputLatency + session.IOBufferDuration + timePitch.latency
-        return (player.sampleTime.toDouble() / player.sampleRate - delay * timePitch.rate) * 1000
+        return AVAudioTime.secondsForHostTime(rendered.hostTime) * 1000 to (player.sampleTime.toDouble() / player.sampleRate - delay * timePitch.rate) * 1000
     }
 
     private fun queueNext() {
@@ -154,7 +160,8 @@ class SpikeEngine(
             slot.end += file.length
             schedule(slot, file, index, at = null)
             if (first) {
-                slot.node.play()
+                slot.node.playAtTime(startAt)
+                startAt = null
                 onSongStart(index)
             }
             return

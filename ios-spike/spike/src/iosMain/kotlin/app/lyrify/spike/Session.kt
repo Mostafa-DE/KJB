@@ -17,6 +17,7 @@ import platform.UIKit.*
 import platform.posix.CLOCK_MONOTONIC
 import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.clock_gettime_nsec_np
+import kotlin.math.floor
 
 /** The two clocks of state table F-23: awake stops while the phone sleeps, boot counts on (F-T1, A-24). */
 object Clocks {
@@ -62,6 +63,9 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
     private var maxGapMs = 0L
     private var lastStateSent = 0L
 
+    /** The server's clock ahead of the awake clock (ms), while a click track plays on it: each tick then logs a heard line. */
+    var serverOffsetMs: Double? = null
+
     fun activate() = memScoped {
         val error = alloc<ObjCObjectVar<NSError?>>()
         val session = AVAudioSession.sharedInstance()
@@ -81,6 +85,19 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
             "route $route, output ${ms(session.outputLatency)} ms, io buffer ${ms(session.IOBufferDuration)} ms, " +
                 "time-pitch ${ms(engine.timePitch.latency)} ms, rate ${session.sampleRate} Hz",
         )
+    }
+
+    /**
+     * Heard time's common start (build-plan.md 3): [url] starts at the next whole 30 s of the server's clock, at least
+     * [LEAD_MS] away, as the Android half (ClickTrackTest) starts the same track. Nothing plays without a server clock.
+     */
+    suspend fun playOnServerTime(url: NSURL, host: String) {
+        val offset = socket.serverOffsetMs(host) ?: return Report.add("heard", "no server clock from $host, not started")
+        val serverNow = Clocks.awakeMs() + offset
+        val start = (floor((serverNow + LEAD_MS) / START_STEP_MS) + 1) * START_STEP_MS
+        engine.play(listOf(url), gapless = true, at = AVAudioTime(hostTime = AVAudioTime.hostTimeForSeconds((start - offset) / 1000)))
+        serverOffsetMs = offset
+        Report.add("heard", "click track starts at server ${start.toLong()} ms, in ${(start - serverNow).toLong()} ms, rate ${engine.timePitch.rate}")
     }
 
     /** Starts the ladder's numbers: from here, awake against boot time and the longest gap between two ticks. */
@@ -117,7 +134,11 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
                 if (backgroundTask != UIBackgroundTaskInvalid) {
                     Report.add("call", "background time left ${UIApplication.sharedApplication.backgroundTimeRemaining} s")
                 }
-                engine.heardMs()?.let { heard.value = it }
+                engine.heardAt()?.let { (awakeMs, place) ->
+                    heard.value = place
+                    // The pair the recording checks: this place in the track was heard at this server time.
+                    serverOffsetMs?.let { Report.add("heard", "${place.toLong()} ms at server ${(awakeMs + it).toLong()} ms") }
+                }
                 if (boot - lastStateSent >= STATE_MS) {
                     lastStateSent = boot
                     socket.clockSample()
@@ -179,5 +200,7 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
         private const val STATE_MS = 15_000L
         /** Draft `resumeGapMs` (state table F-26): a tick this late means the app was frozen. */
         private const val RESUME_GAP_MS = 5_000L
+        private const val LEAD_MS = 3_000.0
+        private const val START_STEP_MS = 30_000.0
     }
 }
