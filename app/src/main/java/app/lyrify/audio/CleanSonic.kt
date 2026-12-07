@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2016 The Android Open Source Project
+ * Copyright (C) 2017 The Android Open Source Project
  * Copyright (C) 2010 Bill Cox, Sonic Library
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
