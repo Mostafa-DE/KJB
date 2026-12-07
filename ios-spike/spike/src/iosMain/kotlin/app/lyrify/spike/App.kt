@@ -38,7 +38,7 @@ import platform.UIKit.UIViewController
 
 /** The spike's one engine, socket and session, made once for the app's life. */
 private object Spike {
-    val engine = SpikeEngine()
+    val engine = SpikeEngine().apply { onSongStart = { Report.add("player", "song $it starts") } }
     val socket = SpikeSocket()
     val session = SpikeSession(engine, socket)
     var gapless = true
