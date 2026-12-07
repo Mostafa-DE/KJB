@@ -377,7 +377,6 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
-    val camp = rememberCamp()
     val actions = rememberSongActions()
     val playNext = rememberPlayNextTo()
     val names = rememberNames()
