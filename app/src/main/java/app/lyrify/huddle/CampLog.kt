@@ -111,7 +111,7 @@ data class CampRecap(
     /**
      * This recap with [rows], the raw rows of the same Camp kept after it (a rejoin, a moment that came late). Their first
      * song is this recap's last going on when it is the same song started before that one's start plus its length: one play,
-     * its times added up to its length.
+     * its times added up to its length. The Camp keeps its first start, even when the clock was set back for the rejoin.
      */
     operator fun plus(rows: CampHistory): CampRecap {
         val visit = rows.visits.firstOrNull()
@@ -130,7 +130,6 @@ data class CampRecap(
         val receivedNow = rows.reactions.filterNot { it.sent }.groupingBy { it.emoji }.eachCount()
         val lovedNow = rows.reactions.mapNotNull { it.hash }.groupingBy { it }.eachCount()
         return copy(
-            startedAt = minOf(startedAt, visit?.startedAt ?: startedAt),
             endedAt = if (visit == null) endedAt else visit.endedAt,
             host = host ?: visit?.host,
             togetherMs = togetherMs + (visit?.togetherMs ?: 0),

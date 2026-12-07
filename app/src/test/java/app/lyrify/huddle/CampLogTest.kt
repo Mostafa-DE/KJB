@@ -223,6 +223,14 @@ class CampLogTest {
     }
 
     @Test
+    fun `a rejoin with the clock set back keeps the Camp's first start`() {
+        val before = CampRecap(CAMP, T0, T0 + 120_000, hosted = false, host = wren.id, togetherMs = 120_000)
+        val back = CampHistory(listOf(CampVisit(CAMP, T0 - HOUR, hosted = false, endedAt = T0 - HOUR + 60_000, lastSeen = T0 - HOUR + 60_000, togetherMs = 60_000)))
+
+        assertEquals(T0, (before + back).startedAt)
+    }
+
+    @Test
     fun `each Camp is one recap, its recap with its later rows, and moments of a Camp neither kept nor folded are left out`() {
         val folded = recap.copy(closing = null)
         val other = CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, host = auk.id)
