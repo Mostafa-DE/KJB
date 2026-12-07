@@ -65,7 +65,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
-import app.lyrify.books.BookKind
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
@@ -84,16 +83,13 @@ import app.lyrify.books.hoursAndMinutes
 import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
-import app.lyrify.books.sleepToChapterEnd
 import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.SleepTimer
 import app.lyrify.player.Speed
-import app.lyrify.player.sleepAfter
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import kotlinx.coroutines.delay
@@ -497,20 +493,6 @@ internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
     val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
     val store = remember(context) { BooksGraph.store(context) }
     return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
-}
-
-/**
- * The sleep timer's "End of chapter" for the book playing: a folder book's part is a chapter (to the end of the file),
- * a single file stops at the end of the chapter playing. Null for music and a book without chapters.
- */
-@Composable
-internal fun rememberChapterEnd(ui: PlayerUi): (() -> SleepTimer)? {
-    val now = rememberBookNow(ui) ?: return null
-    if (now.chapters.isEmpty()) return null
-    return when (now.book.kind) {
-        BookKind.FOLDER -> { { sleepAfter(1) } }
-        BookKind.SINGLE -> { { sleepToChapterEnd(now.chapters, ui.positionAt(SystemClock.elapsedRealtime())) ?: sleepAfter(1) } }
-    }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */

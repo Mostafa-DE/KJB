@@ -80,6 +80,7 @@ import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookKind
 import app.lyrify.books.partTitle
+import app.lyrify.books.sleepToChapterEnd
 import app.lyrify.books.toBookmark
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.HuddleGraph
@@ -327,7 +328,10 @@ private const val MEDIA_OUTPUT_PACKAGE: String = "com.android.settings.panel.ext
 
 // The sleep timer
 
-/** After a time (15 min to 1 hour, Custom) or after songs (End of song, 3, 5, Custom); the readout and Turn off while one runs. */
+/**
+ * After a time (15 min to 1 hour, Custom) or after songs (End of song, 3, 5, Custom), and a book's End of chapter, in place
+ * of End of song in a folder book; the readout and Turn off while one runs.
+ */
 @Composable
 private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
     val timer = extras.extras.sleep.collectAsStateWithLifecycle().value
@@ -360,26 +364,33 @@ private fun SleepSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
         }
         SectionTitle(stringResource(R.string.sleep_after_songs))
         val bySongs = timer as? SleepTimer.BySongs
+        // A book with chapters: End of chapter. A folder book's chapter is a whole file, so there it is End of song, offered once.
+        val book = rememberBookNow(ui)?.takeIf { it.chapters.isNotEmpty() }
+        val folder = book?.book?.kind == BookKind.FOLDER
+        val songs = if (folder) SLEEP_SONGS - 1 else SLEEP_SONGS
         // The prototype's .srow2.s4: "End of song" wider (1.55 to 1), then the counts and Custom.
         OptionRow(
-            count = SLEEP_SONGS.size + 1,
-            weights = listOf(END_OF_SONG_SHARE) + List(SLEEP_SONGS.size) { 1f },
-            chosen = { at -> if (at == SLEEP_SONGS.size) bySongs?.custom == true else bySongs?.let { !it.custom && it.songs == SLEEP_SONGS[at] } == true },
-            onPick = { at -> if (at == SLEEP_SONGS.size) extras.open = ExtrasSheet.SLEEP_SONGS else extras.setSleep(sleepAfter(SLEEP_SONGS[at]), ui) },
+            count = songs.size + 1,
+            weights = songs.map { if (it == 1) END_OF_SONG_SHARE else 1f } + 1f,
+            chosen = { at -> if (at == songs.size) bySongs?.custom == true else bySongs?.let { !it.custom && it.songs == songs[at] } == true },
+            onPick = { at -> if (at == songs.size) extras.open = ExtrasSheet.SLEEP_SONGS else extras.setSleep(sleepAfter(songs[at]), ui) },
         ) { at ->
-            val songs = SLEEP_SONGS.getOrNull(at)
+            val count = songs.getOrNull(at)
             Text(
-                when (songs) {
+                when (count) {
                     null -> stringResource(R.string.sleep_custom)
                     1 -> stringResource(R.string.sleep_end_of_song)
-                    else -> pluralStringResource(R.plurals.sleep_songs_chip, songs, songs)
+                    else -> pluralStringResource(R.plurals.sleep_songs_chip, count, count)
                 },
             )
         }
-        // A book: End of chapter (BooksScreen.kt).
-        rememberChapterEnd(ui)?.let { chapterEnd ->
+        book?.let { now ->
             SectionTitle(stringResource(R.string.sleep_this_book))
-            OptionRow(count = 1, chosen = { timer is SleepTimer.ByChapter }, onPick = { extras.setSleep(chapterEnd(), ui) }) { Text(stringResource(R.string.sleep_end_of_chapter)) }
+            OptionRow(
+                count = 1,
+                chosen = { timer is SleepTimer.ByChapter || folder && bySongs?.let { !it.custom && it.songs == 1 } == true },
+                onPick = { extras.setSleep(if (folder) sleepAfter(1) else sleepToChapterEnd(now.chapters, ui.positionAt(SystemClock.elapsedRealtime())) ?: sleepAfter(1), ui) },
+            ) { Text(stringResource(R.string.sleep_end_of_chapter)) }
         }
     }
 }

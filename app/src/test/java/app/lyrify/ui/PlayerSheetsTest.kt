@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The player's extras as they read: the sleep chip, speeds and semitones, the Custom steppers, the part's chip. */
 class PlayerSheetsTest {
@@ -25,6 +26,16 @@ class PlayerSheetsTest {
         assertEquals(SleepShown.Songs(3), sleepShown(SleepTimer.BySongs(3, 3), leftMs = null, playing = true))
         assertEquals(SleepShown.EndOfSong, sleepShown(SleepTimer.BySongs(3, 1), leftMs = 120_000, playing = true))
         assertEquals(SleepShown.Clock(4_000, fading = true), sleepShown(SleepTimer.BySongs(1, 1), leftMs = 4_000, playing = true))
+    }
+
+    /** Sense audit M-17: a folder book's chapter is its file, so its End of chapter is End of song's own timer (sleepAfter(1)). */
+    @Test
+    fun `in Wren's folder book the sleep timer offers End of chapter and no End of song, ticked once set`() {
+        val sheet = File("src/main/java/app/lyrify/ui/PlayerSheets.kt").readText().substringAfter("private fun SleepSheet(").substringBefore("\n}\n")
+        assertTrue(sheet.contains("val songs = if (folder) SLEEP_SONGS - 1 else SLEEP_SONGS"))
+        assertTrue(sheet.contains("chosen = { timer is SleepTimer.ByChapter || folder && bySongs?.let { !it.custom && it.songs == 1 } == true }"))
+        assertTrue(sheet.contains("onPick = { extras.setSleep(if (folder) sleepAfter(1) else sleepToChapterEnd(now.chapters, ui.positionAt(SystemClock.elapsedRealtime())) ?: sleepAfter(1), ui) }"))
+        assertFalse(sheet.contains("SLEEP_SONGS[at]"))
     }
 
     @Test
