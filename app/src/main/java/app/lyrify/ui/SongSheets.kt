@@ -64,7 +64,6 @@ import app.lyrify.books.looksLikeBook
 import app.lyrify.books.readsChaptersFor
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
-import app.lyrify.huddle.campAddsMany
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
@@ -409,7 +408,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
         }
         if (AddTarget.Camp in targets) {
             // Huddle not read yet: Camp.add itself refuses several toward a host on 4.2.
-            val limit = campAddLimit(songs.size, huddle?.let { campAddsMany(view, it) } ?: true)?.let { campAddLimitWords(it, view.hostName.orEmpty()) }
+            val limit = campAddLimit(songs.size, view, huddle)?.let { campAddLimitWords(it, view.hostName.orEmpty()) }
             val toasts = LocalToasts.current
             val scope = rememberCoroutineScope()
             NavRow(

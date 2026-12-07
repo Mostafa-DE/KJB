@@ -464,11 +464,12 @@ class CampScreenTest {
         assertEquals(picked, campPickSongs(CampPicked(picked, 0, pickedSource("3 songs"))))
         assertEquals(listOf(picked[1]), campPickSongs(CampPicked(picked, 1, QueueSource(SourceKind.SONGS, "songs", ""))))
         assertEquals(listOf(picked[2]), campPickSongs(CampPicked(picked, 2, QueueSource(SourceKind.PICKED, "downloads", "Gale"))))
-        assertNull(campAddLimit(1, many = false))
-        assertNull(campAddLimit(10, many = true))
-        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = true))
-        assertEquals(R.plurals.camp_add_max, campAddLimit(11, many = false))
-        assertEquals(R.string.camp_add_one, campAddLimit(2, many = false))
+        val older = me.copy(friends = listOf(friend("kit", level = Messages.FILE_LEVEL)))
+        assertNull(campAddLimit(1, member(), older))
+        assertNull(campAddLimit(10, member(), me))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, member(), me))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, member(), older))
+        assertEquals(R.string.camp_add_one, campAddLimit(2, member(), older))
         // The selection's count says what the Camp takes once there are more (the lead's addition): only while it may add.
         assertNull(campSelectedCap(10, adds = true))
         assertEquals(Messages.CAMP_ADD_MAX, campSelectedCap(11, adds = true))
@@ -582,6 +583,20 @@ class CampScreenTest {
         assertFalse("the host sends no songs", campKeepAsk(member(state = state().copy(autoSend = false))))
         assertFalse("the host plays its own songs", campKeepAsk(host()))
         for (phase in listOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)) assertFalse(campKeepAsk(member(phase)))
+    }
+
+    /** Sense audit M-3: a host gone from the friends list has no KJB version to read, so none is blamed (campAddsMany). */
+    @Test
+    fun `Add to the Camp says Auk's KJB takes one song at a time only while Auk is a friend on 4_2, never once Auk is no friend`() {
+        val auk = member().copy(hostId = "f-auk", hostName = "Auk")
+        val older = me.copy(friends = listOf(friend("auk", level = Messages.FILE_LEVEL)))
+        assertEquals(R.string.camp_add_one, campAddLimit(2, auk, older))
+        assertNull(campAddLimit(2, auk, me.copy(friends = listOf(friend("auk")))))
+        assertNull("Auk left Wren's friends", campAddLimit(2, auk, me.copy(friends = emptyList())))
+        assertNull("the Huddle not read yet", campAddLimit(2, auk, null))
+        assertNull(campAddLimit(1, auk, older))
+        assertEquals(R.plurals.camp_add_max, campAddLimit(11, auk, me.copy(friends = emptyList())))
+        assertNull("Wren hosts", campAddLimit(2, host(), older))
     }
 
     @Test

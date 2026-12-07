@@ -91,6 +91,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
+import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
@@ -384,11 +385,12 @@ fun campPickSongs(pick: CampPicked): List<SongRef> = if (pick.own != null || pic
 
 /**
  * Why Add to the Camp cannot take [count] songs at once, though this phone may add (ma1): more than
- * [Messages.CAMP_ADD_MAX] (a plural's id), or several while its host is on 4.2 ([many] false, [campAddsMany]). Null when it can.
+ * [Messages.CAMP_ADD_MAX] (a plural's id), or several while [view]'s host is a friend on 4.2 ([huddle], [campAddsMany]).
+ * Null when it can, and toward a host gone from the friends list, whose KJB is not known: Camp.add refuses several then.
  */
-fun campAddLimit(count: Int, many: Boolean): Int? = when {
+fun campAddLimit(count: Int, view: CampView, huddle: HuddleState?): Int? = when {
     count > Messages.CAMP_ADD_MAX -> R.plurals.camp_add_max
-    count > 1 && !many -> R.string.camp_add_one
+    count > 1 && huddle != null && !campAddsMany(view, huddle) && huddle.friends.any { it.id == view.hostId } -> R.string.camp_add_one
     else -> null
 }
 
