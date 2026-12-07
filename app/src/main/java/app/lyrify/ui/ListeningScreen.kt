@@ -75,6 +75,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.stats.CampCard
 import app.lyrify.stats.InsightsCards
 import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.ListeningPeriod
@@ -110,6 +111,7 @@ fun ListeningPage(page: Page.ListeningPages, root: Boolean = false) {
         Page.Listening -> InsightsPage(back.takeUnless { root }, nav::open)
         is Page.TopList -> TopListPage(page.kind, page.month, back, nav::open)
         Page.InsightsLeftOut -> LeftOutPage(back)
+        Page.CampRecaps -> CampRecapsPage(rememberPage(shownPeriod)?.cards?.camp, stringResource(shownPeriod.named), back)
         is Page.MonthRecap -> RecapPage(page.month, back, nav::open)
     }
 }
@@ -412,6 +414,21 @@ private fun RecapPage(month: String, onBack: () -> Unit, onOpen: (Page) -> Unit)
     }
     picture?.let { kind -> page?.let { PictureSheet(kind, it, settings) { picture = null } } }
     SongSheetsHost(sheets)
+}
+
+/** "View all" of Insights' Camp recaps: every recap of the [period] shown ([camp]'s, newest first), each row drawn as it scrolls in. */
+@Composable
+internal fun CampRecapsPage(camp: CampCard?, period: String, onBack: () -> Unit) {
+    val recaps = camp?.recaps.orEmpty()
+    ListeningFrame(stringResource(R.string.insights_camp_recaps), onBack) { padding ->
+        val reduced = LocalReducedMotion.current
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
+            item(key = "head", contentType = "head") { Box(rowMotion(reduced)) { TopHead(period, recaps.size) } }
+            items(recaps, key = { "recap ${it.campId}" }, contentType = { "recap" }) { recap ->
+                CampRecapRow(recap, camp?.names.orEmpty(), rowMotion(reduced).padding(horizontal = ScreenPadding + 4.dp))
+            }
+        }
+    }
 }
 
 /** The months with a recap, read for the recap page as the card reads them. */

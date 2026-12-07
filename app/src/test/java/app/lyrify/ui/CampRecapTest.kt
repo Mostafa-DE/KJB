@@ -4,9 +4,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddlePhotos
@@ -130,6 +135,47 @@ class CampRecapTest {
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
         compose.onNodeWithText(" · 20 min · 2 songs", substring = true).assertExists()
+    }
+
+    /** 51 Camps, newest first as Insights gives them, the oldest one Auk's. */
+    private val many = List(51) { i -> quiet.copy(campId = "c-$i", startedAt = T0 - i * HOUR, endedAt = T0 - i * HOUR + 600_000, host = if (i == 50) auk.id else null) }
+
+    @Test
+    fun theCardShowsTheLatestFiftyRecapsAndViewAllOpensThemAll() {
+        val camp = CampCard(0, 51, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many, names = mapOf(wren.id to wren, auk.id to auk))
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS))
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText("A Camp with Wren and Auk").assertCountEquals(50)
+        compose.onNodeWithText("Auk's Camp").assertDoesNotExist()
+        compose.onNodeWithText("View all").performClick()
+        assertEquals(Page.CampRecaps, nav.state.pages.last())
+    }
+
+    @Test
+    fun aPeriodWithFiftyRecapsOrFewerHasNoViewAll() {
+        val camp = CampCard(0, 50, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many.take(50), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText("A Camp with Wren and Auk").assertCountEquals(50)
+        compose.onNodeWithText("View all").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewAllListsEveryRecapNewestFirstAndDrawsOnlyTheRowsOnScreen() {
+        val camp = CampCard(0, 51, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many, names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(camp, "All time", onBack = {}) } }
+        }
+        compose.onNodeWithText("Camp recaps").assertExists()
+        // A lazy list: the oldest is not drawn until it is scrolled to.
+        compose.onNodeWithText("Auk's Camp").assertDoesNotExist()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Auk's Camp"))
+        compose.onNodeWithText("Auk's Camp").assertExists()
     }
 
     private companion object {
