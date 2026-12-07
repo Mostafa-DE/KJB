@@ -131,8 +131,8 @@ class SpikeEngine(
     /**
      * Where the playing song is heard, in ms on its node's timeline (design.md 6.2b), and when: the awake clock's ms at
      * the node's last render. The place is that render's player time minus the output path's delay (output latency, IO
-     * buffer, the time-pitch unit's latency) times the rate. Null before the first render, or a render with no host time.
-     * A-41's open doubt: if the render's host time is already the output time, IOBufferDuration counts twice
+     * buffer, the time-pitch unit's latency) times the rate. Null before the first render, for a render with no host time,
+     * and outside what the node has scheduled: before its first song is heard and after its last one ends. A-41's open doubt: if the render's host time is already the output time, IOBufferDuration counts twice
      * (ios-spike/README.md, "How to read it").
      */
     fun heardAt(): Pair<Double, Double>? {
@@ -141,7 +141,9 @@ class SpikeEngine(
         val player = slot.node.playerTimeForNodeTime(rendered) ?: return null
         val session = AVAudioSession.sharedInstance()
         val delay = session.outputLatency + session.IOBufferDuration + timePitch.latency
-        return AVAudioTime.secondsForHostTime(rendered.hostTime) * 1000 to (player.sampleTime.toDouble() / player.sampleRate - delay * timePitch.rate) * 1000
+        val place = (player.sampleTime.toDouble() / player.sampleRate - delay * timePitch.rate) * 1000
+        if (place < 0 || place > slot.end * 1000.0 / player.sampleRate) return null
+        return AVAudioTime.secondsForHostTime(rendered.hostTime) * 1000 to place
     }
 
     private fun queueNext() {
@@ -163,9 +165,10 @@ class SpikeEngine(
             slot.end += file.length
             schedule(slot, file, index, at = null)
             if (first) {
+                // A start at a set time shows in the heard lines once it is heard, not here.
+                if (startAt == null) onSongStart(index)
                 slot.node.playAtTime(startAt)
                 startAt = null
-                onSongStart(index)
             }
             return
         }

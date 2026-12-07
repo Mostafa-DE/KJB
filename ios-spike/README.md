@@ -23,7 +23,8 @@ Once, on a computer with the Android phone plugged in, from the repo on this bra
 Each round (speaker, wired, AirPods, a cheap Bluetooth headset; speed 1.0, then 1.04):
 
 1. Put the phones side by side and the recording device about 1 m in front of both, and start the recording.
-2. On the iPhone, pick the speed, then tap "Click track on server time". The report says when it starts.
+2. On the iPhone, pick the speed, then tap "Click track on server time". The report says when it is scheduled, and
+   its heard lines run from the start to the end of the track.
 3. Within the next few seconds, start the Android half (it plays at 1.0 every round):
    ```
    adb shell am instrument -w -e class app.lyrify.huddle.ClickTrackTest app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner
@@ -32,7 +33,7 @@ Each round (speaker, wired, AirPods, a cheap Bluetooth headset; speed 1.0, then 
    ```
    adb pull /sdcard/Android/data/app.lyrify.debug/files/ClickTrack.txt
    ```
-5. Both files must name the same start ("starts at server ... ms"). If they don't, run the round again.
+5. Both files must name the same start ("scheduled at server ... ms"). If they don't, run the round again.
 
 How to read it: the Android lines map the recording to server time (its heard place comes from Android's own audio
 timestamps). On that time line, each iPhone click in the recording must sound where the iPhone's own lines put it.
