@@ -168,7 +168,7 @@ class SpeedSinkTest {
         else -> (0.3 * 32_767 * sin(2 * PI * 660.0 * frame / RATE)).toInt().toShort()
     }
 
-    private fun play(chain: AudioProcessorChain, parts: List<Part>, marked: Boolean): Capture {
+    private fun play(chain: AudioProcessorChain, parts: List<Part>, signal: (Long, Int) -> Short): Capture {
         val output = FakeOutput(RATE, 2, BUFFER_FRAMES)
         val sink = DefaultAudioSink.Builder(ApplicationProvider.getApplicationContext())
             .setAudioProcessorChain(chain)
@@ -197,7 +197,7 @@ class SpeedSinkTest {
             while (frame < part.frames) {
                 val count = minOf(CHUNK, part.frames - frame)
                 val buffer = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder())
-                for (i in 0 until count) for (ch in 0 until 2) buffer.putShort(sample(part.from + frame + i, ch, marked))
+                for (i in 0 until count) for (ch in 0 until 2) buffer.putShort(signal(part.from + frame + i, ch))
                 buffer.flip()
                 val ptsUs = (part.from + frame) * C.MICROS_PER_SECOND / RATE
                 while (!sink.handleBuffer(buffer, ptsUs, 1)) {
@@ -287,20 +287,51 @@ class SpeedSinkTest {
     @Test
     fun `the sink's PCM through speed changes, a join mid-correction and seeks has no dropout, no click and no dip in level, equalizer off or bass up`() {
         for ((name, eq) in listOf("eq off" to EqSound(), "bass +6 dB" to EqSound(enabled = true, bassBoostDb = 6f))) {
-            assertClean(name, play(chain(eq), script, marked = false))
+            assertClean(name, play(chain(eq), script) { frame, ch -> sample(frame, ch, marked = false) })
         }
     }
 
     @Test
     fun `Media3's own chain drops out where a correction's speed ends, which this sink is checked against`() {
-        val capture = play(DefaultAudioSink.DefaultAudioProcessorChain(), script, marked = false)
+        val capture = play(DefaultAudioSink.DefaultAudioProcessorChain(), script) { frame, ch -> sample(frame, ch, marked = false) }
         val worst = capture.output.runs.filter { it.size >= RATE / 10 }.map { channel(it, 0).let { left -> left.copyOfRange(EDGE, left.size - EDGE) } }
         assertTrue("Media3's chain has a dropout or a click: ${worst.map { longestQuiet(it) to clicks(it) }}", worst.any { longestQuiet(it) > 1 || clicks(it) })
     }
 
     @Test
+    fun `a tone under a voice through speeds 1, 1_25, 0_8 and 1 clicks at a change in Media3's Sonic, never past half again its own steps in CleanSonic`() {
+        val parts = listOf(Part(0, RATE, 1f), Part(RATE.toLong(), RATE, 1.25f), Part(2L * RATE, RATE, 0.8f), Part(3L * RATE, RATE, 1f))
+        // Where each change plays out: the frames before it at their speeds.
+        val changes = parts.runningFold(0.0) { out, part -> out + part.frames / part.speed }.drop(1).dropLast(1).map { it.toInt() }
+        val near = RATE / 25
+        // At each change, within 40 ms: the largest step between two frames, and the high band (the second difference's level
+        // over 5 ms), each against the song's own away from the changes.
+        fun measure(chain: AudioProcessorChain): List<Pair<Double, Double>> {
+            // A 440 Hz tone under a voice: a 150 Hz buzz of 12 harmonics in 5 syllables a second, loud at each change.
+            val song = channel(play(chain, parts) { frame, _ ->
+                val t = frame.toDouble() / RATE
+                val syllable = sin(PI * 5 * (t + 0.1)).let { it * it }
+                (32_767 * (0.2 * sin(2 * PI * 440.0 * t) + 0.15 * syllable * (1..12).sumOf { sin(2 * PI * 150.0 * it * t) / it })).toInt().toShort()
+            }.output.runs.single { it.isNotEmpty() }, 0)
+            val steps = windows(song).map { it.second.toDouble() }
+            val high = windows(ShortArray(song.size) { (if (it < 2) 0 else song[it] - 2 * song[it - 1] + song[it - 2]).coerceIn(-32_768, 32_767).toShort() }).map { it.first }
+            // windows() steps a quarter of its 5 ms on.
+            val steady = steps.indices.filter { w -> w * RATE / 800 in EDGE until song.size - EDGE && changes.none { abs(w * RATE / 800 - it) < 3 * near } }
+            return changes.map { at ->
+                val around = steps.indices.filter { abs(it * RATE / 800 - at) <= near }
+                around.maxOf { steps[it] } / steady.maxOf { steps[it] } to around.maxOf { high[it] } / steady.maxOf { high[it] }
+            }
+        }
+        val media3 = measure(DefaultAudioSink.DefaultAudioProcessorChain())
+        val clean = measure(KjbAudioProcessorChain(emptyList()))
+        val heard = "(step, high band) against the song's own at 1 to 1.25, 1.25 to 0.8, 0.8 to 1: Media3 $media3, CleanSonic $clean"
+        assertTrue("Media3's Sonic clicks at a change, $heard", media3.any { (step, high) -> step > 1.5 || high > 1.5 })
+        assertTrue("CleanSonic within half again, $heard", clean.all { (step, high) -> step <= 1.5 && high <= 1.5 })
+    }
+
+    @Test
     fun `every frame of the song is played, each part at its speed, none lost or doubled at a change`() {
-        val capture = play(chain(EqSound()), script, marked = true)
+        val capture = play(chain(EqSound()), script) { frame, ch -> sample(frame, ch, marked = true) }
         // Each run (between seeks) holds its parts' frames at their speeds, within a few pitch periods a change.
         val runs = capture.output.runs.filter { it.isNotEmpty() }
         val parts = capture.parts
@@ -323,7 +354,7 @@ class SpeedSinkTest {
 
     @Test
     fun `the sink's place only moves on between seeks and reads the song's frame playing, through speed changes and a join`() {
-        val capture = play(chain(EqSound()), script, marked = true)
+        val capture = play(chain(EqSound()), script) { frame, ch -> sample(frame, ch, marked = true) }
         val runs = capture.output.runs
         var last: Read? = null
         var checked = 0
