@@ -877,6 +877,7 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_PEOPLE, arrayOf<Any?>(friend, friend))
         execSQL(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_HOST, arrayOf<Any?>(friend))

@@ -600,7 +600,14 @@ object PlaysSchema {
 
     const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
 
-    const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"
+    /** A friend forgotten: their reactions a stranger's, still counted; values: the friend's id. */
+    const val FORGET_FRIEND_REACTIONS: String = "UPDATE camp_reactions SET friend = NULL WHERE friend = ?"
+
+    /**
+     * A friend forgotten still counts among the people of each Camp they were in or hosted, as one who is no friend, as
+     * [CampRecap.without] keeps them; before [FORGET_FRIEND_CAMPS] and [FORGET_FRIEND_HOST]. Values: the friend's id, twice.
+     */
+    const val FORGET_FRIEND_PEOPLE: String = "UPDATE camp_visits SET others = coalesce(others, 0) + 1 WHERE host = ? OR camp_id IN (SELECT camp_id FROM camp_friends WHERE friend = ?)"
 
     /** A friend forgotten (KJB 4.5) is no Camp's host, and their moments are a stranger's, with no note; values: the friend's id. */
     const val FORGET_FRIEND_HOST: String = "UPDATE camp_visits SET host = NULL WHERE host = ?"

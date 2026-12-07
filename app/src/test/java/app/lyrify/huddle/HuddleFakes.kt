@@ -218,6 +218,7 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_PLAYS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_PEOPLE, friend, friend)
         db.update(PlaysSchema.FORGET_FRIEND_CAMPS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_REACTIONS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_HOST, friend)
