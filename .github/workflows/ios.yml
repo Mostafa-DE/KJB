@@ -113,7 +113,7 @@ jobs:
           codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
           plutil -p "$RUNNER_TEMP/entitlements.plist"
           test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/entitlements.plist")" = production
-          test "$(plutil -extract com.apple.developer.associated-domains raw "$RUNNER_TEMP/entitlements.plist")" = 2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "$RUNNER_TEMP/entitlements.plist" | grep -c applinks:)" = 2
           test "$(plutil -extract get-task-allow raw "$RUNNER_TEMP/entitlements.plist" 2>/dev/null || echo absent)" != true
           echo "archive entitlements: pass"
       - name: Pack the archive
@@ -671,7 +671,7 @@ jobs:
           # TN3125: the exported app must claim push for production and both link hosts, and not be debuggable.
           signed="$RUNNER_TEMP/signed.plist"
           step aps-environment test "$(plutil -extract aps-environment raw "$signed" 2>/dev/null)" = production
-          step associated-domains test "$(plutil -extract com.apple.developer.associated-domains raw "$signed" 2>/dev/null)" = 2
+          step associated-domains test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "$signed" 2>/dev/null | grep -c applinks:)" = 2
           step get-task-allow test "$(plutil -extract get-task-allow raw "$signed" 2>/dev/null || echo absent)" != true
           step export-compliance plutil -extract ITSAppUsesNonExemptEncryption raw "$app/Info.plist"
           # Internal testing only (Q3 = A): no --testflight, which asks for Beta App Review.
