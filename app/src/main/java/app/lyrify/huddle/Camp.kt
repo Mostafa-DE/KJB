@@ -2724,11 +2724,11 @@ class Camp(
                 CampSignalType.JOIN -> {
                     if (friend.id !in invited) {
                         // An open Camp's invite (cm1): Free to join lets them in while there is room; Ask to join asks the
-                        // host, for as long as their KJB waits (a minute on 4.3, 15 s before); Invite only (since) none.
+                        // host, for as long as their KJB waits; Invite only (since) none.
                         if (friend.id !in opened || rules.join == CampJoin.INVITE) return
                         if (rules.join == CampJoin.ASK) {
                             // Gone a little before their KJB stops waiting, so no Let in comes after it.
-                            knockUntil[friend.id] = nowMs() - KNOCK_EARLY_MS + if (friend.level >= Messages.LYRICS_LEVEL) ASK_JOIN_MS else JOIN_WAIT_MS
+                            knockUntil[friend.id] = nowMs() - KNOCK_EARLY_MS + ASK_JOIN_MS
                             if (_view.value.knocks.none { it.friendId == friend.id }) {
                                 _view.update { it.copy(knocks = it.knocks + CampKnock(friend.id, friend.shownName)) }
                                 _said.tryEmit(CampSaid.AsksToJoin(friend.shownName))
