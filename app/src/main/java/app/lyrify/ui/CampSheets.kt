@@ -1107,6 +1107,8 @@ internal fun CampAnswerSheets(view: CampView) {
                             played.ahead?.invoke(played.songs)
                             played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         }
+                        // Still on the Camp's copy when no pick played: its own queue now, as at Listen on my own.
+                        connection.ownCopy()
                     }
                 } else {
                     val gone = connection.picked(play = false)
