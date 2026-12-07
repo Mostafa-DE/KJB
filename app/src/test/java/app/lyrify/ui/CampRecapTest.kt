@@ -112,7 +112,28 @@ class CampRecapTest {
         compose.onNodeWithText(" · 0 min · 2 songs", substring = true).assertExists()
     }
 
+    @Test
+    fun aCampLeftAndRejoinedHoursLaterShowsTheTimeYouWereInItNotTheWholeSpan() {
+        // 8:00 to 8:10, then 20:00 to 20:10.
+        val rejoined = quiet.copy(endedAt = T0 + 12 * HOUR + 600_000, inMs = 1_200_000)
+        compose.setContent { LyrifyTheme { CampRecapScreen(rejoined, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("20min").assertExists()
+        compose.onNodeWithText("12h10min").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInsightsRecapRowShowsTheTimeYouWereInTheCamp() {
+        val rejoined = quiet.copy(endedAt = T0 + 12 * HOUR + 600_000, inMs = 1_200_000)
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(rejoined), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText(" · 20 min · 2 songs", substring = true).assertExists()
+    }
+
     private companion object {
         const val T0 = 1_764_000_000_000L
+        const val HOUR = 3_600_000L
     }
 }

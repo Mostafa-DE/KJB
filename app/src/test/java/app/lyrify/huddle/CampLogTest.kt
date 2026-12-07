@@ -4,7 +4,10 @@ import app.lyrify.library.SongRef
 import app.lyrify.stats.JdbcPlayLog
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlaysSchema
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -56,7 +59,7 @@ class CampLogTest {
         val db = JdbcPlayLog(version = 9)
         try {
             db.upgrade(9, PlaysSchema.VERSION)
-            assertEquals(setOf("camp_id", "started_at", "hosted", "ended_at", "last_seen", "together_ms", "host", "others"), db.columns("camp_visits"))
+            assertEquals(setOf("camp_id", "started_at", "hosted", "ended_at", "last_seen", "together_ms", "host", "others", "in_ms"), db.columns("camp_visits"))
             assertEquals(setOf("camp_id", "friend", "together_ms"), db.columns("camp_friends"))
             assertEquals(setOf("id", "camp_id", "at", "emoji", "sent", "friend", "hash"), db.columns("camp_reactions"))
             assertEquals(setOf("camp_id", "at", "hash", "title", "artist", "album", "duration_ms"), db.columns("camp_songs"))
@@ -68,18 +71,18 @@ class CampLogTest {
     }
 
     @Test
-    fun `a Camp written again keeps its first start and who started it, adds the time together, and reads back with each friend's time`() = runBlocking {
+    fun `a Camp written again keeps its first start and who started it, adds the time in it and together, and reads back with each friend's time`() = runBlocking {
         val log = log()
         assertTrue(log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0)))
-        assertTrue(log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 60_000, togetherMs = 60_000, friends = mapOf(kit.id to 60_000L))))
+        assertTrue(log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 60_000, togetherMs = 60_000, friends = mapOf(wren.id to 60_000L), inMs = 60_000)))
         // Handed over: it hosts now, but it joined this Camp.
-        assertTrue(log.keepCamp(CampVisit(CAMP, T0 + 60_000, hosted = true, endedAt = T0 + 90_000, lastSeen = T0 + 90_000, togetherMs = 30_000, friends = mapOf(kit.id to 30_000L, rook.id to 30_000L))))
+        assertTrue(log.keepCamp(CampVisit(CAMP, T0 + 60_000, hosted = true, endedAt = T0 + 90_000, lastSeen = T0 + 90_000, togetherMs = 30_000, friends = mapOf(wren.id to 30_000L, auk.id to 30_000L), inMs = 30_000)))
         // Another Camp, alone.
         assertTrue(log.keepCamp(CampVisit("c-2", T0 + HOUR, hosted = true, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR)))
 
         assertEquals(
             listOf(
-                CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 90_000, lastSeen = T0 + 90_000, togetherMs = 90_000, friends = mapOf(kit.id to 90_000L, rook.id to 30_000L)),
+                CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 90_000, lastSeen = T0 + 90_000, togetherMs = 90_000, friends = mapOf(wren.id to 90_000L, auk.id to 30_000L), inMs = 90_000),
                 CampVisit("c-2", T0 + HOUR, hosted = true, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR),
             ),
             log.campHistorySince(0)?.visits,
@@ -558,7 +561,7 @@ class CampLogTest {
         // Ended, it is folded into its recap.
         assertEquals(
             CampRecap(
-                CAMP, T0, T0 + 300_000, hosted = true, togetherMs = 270_000, friends = mapOf(kit.id to 270_000L, rook.id to 150_000L),
+                CAMP, T0, T0 + 300_000, hosted = true, togetherMs = 270_000, inMs = 300_000, friends = mapOf(kit.id to 270_000L, rook.id to 150_000L),
                 songs = listOf(RecapSong("h-lantern", lantern, T0, 130_000), RecapSong("h-bell", bell, T0 + 130_000, 170_000)),
             ),
             watched.log.recapOf(CAMP),
@@ -573,7 +576,7 @@ class CampLogTest {
         runCurrent()
         after(150_000)
 
-        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L), host = kit.id)), watched.log.campHistorySince(0)?.visits)
+        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L), host = kit.id, inMs = 120_000)), watched.log.campHistorySince(0)?.visits)
     }
 
     @Test
@@ -624,11 +627,77 @@ class CampLogTest {
         // The song played again long after its length: a play of its own.
         assertEquals(
             CampRecap(
-                CAMP, T0, null, hosted = false, host = kit.id, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L),
+                CAMP, T0, null, hosted = false, host = kit.id, togetherMs = 120_000, inMs = 120_000, friends = mapOf(kit.id to 120_000L),
                 songs = listOf(RecapSong("h-lantern", lantern, T0, 60_000), RecapSong("h-lantern", lantern, T0 + 660_000, 60_000)),
             ),
             watched.log.recapOf(CAMP),
         )
+    }
+
+    @Test
+    fun `a Camp's recap length is the time this phone was in it, for one stay`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        runCurrent()
+        after(150_000)
+        watched.views.value = listening(phase = CampPhase.ENDED)
+        runCurrent()
+
+        assertEquals(150_000L, watched.log.recapOf(CAMP)?.inMs)
+    }
+
+    @Test
+    fun `a Camp left and rejoined hours later counts the two stays, not the hours between`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        runCurrent()
+        after(600_000)
+        watched.views.value = listening(phase = CampPhase.LEFT)
+        after(10 * HOUR)
+        watched.views.value = listening()
+        runCurrent()
+        after(600_000)
+        watched.views.value = listening(phase = CampPhase.ENDED)
+        runCurrent()
+
+        val recap = watched.log.recapOf(CAMP)
+        assertEquals(1_200_000L, recap?.inMs)
+        assertEquals(10 * HOUR + 1_200_000, recap?.let { it.endedAt!! - it.startedAt })
+    }
+
+    @Test
+    fun `a Camp rejoined while it goes on counts the stay before and the one going on, up to its latest look`() = runTest {
+        val watched = watched()
+        watched.views.value = listening()
+        runCurrent()
+        after(60_000)
+        watched.views.value = listening(phase = CampPhase.LEFT)
+        after(600_000)
+        watched.views.value = listening()
+        runCurrent()
+        after(90_000)
+
+        assertEquals(120_000L, watched.log.recapOf(CAMP)?.inMs)
+    }
+
+    @Test
+    fun `a Camp the app was killed in ends at its last look, its time in it counted up to that look`() = runTest {
+        val log = log()
+        val killed = Watched(MutableStateFlow(CampView()), MutableSharedFlow(extraBufferCapacity = 8), MutableStateFlow(you), log)
+        val app = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+        watchCamp(killed.views, killed.reactions, killed.huddle, log, app) { T0 + testScheduler.currentTime }
+        runCurrent()
+        killed.views.value = listening()
+        runCurrent()
+        after(150_000)
+        app.cancel()
+        after(HOUR)
+
+        watched(log)
+
+        val recap = log.recapOf(CAMP)
+        assertEquals(T0 + 120_000, recap?.endedAt)
+        assertEquals(120_000L, recap?.inMs)
     }
 
     @Test

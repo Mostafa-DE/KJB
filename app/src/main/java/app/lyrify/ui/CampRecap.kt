@@ -115,7 +115,7 @@ internal fun CampRecapScreen(
                         color = colors.onSurfaceVariant,
                     )
                 }
-                Text(bigTime(((recap.endedAt ?: recap.startedAt) - recap.startedAt).coerceAtLeast(0), SpanStyle(fontSize = 18.sp, fontWeight = FontWeight(650), color = colors.onSurfaceVariant)), style = display(44, 46, -0.03, weight = 700), color = colors.onSurface, modifier = Modifier.padding(top = 6.dp))
+                Text(bigTime(recap.inMs, SpanStyle(fontSize = 18.sp, fontWeight = FontWeight(650), color = colors.onSurfaceVariant)), style = display(44, 46, -0.03, weight = 700), color = colors.onSurface, modifier = Modifier.padding(top = 6.dp))
                 Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface)
                 if (people > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {

@@ -344,6 +344,7 @@ object PlaysSchema {
             "CREATE INDEX IF NOT EXISTS camp_recaps_by_start ON camp_recaps (started_at)",
             "ALTER TABLE camp_visits ADD COLUMN host TEXT",
             "ALTER TABLE camp_visits ADD COLUMN others INTEGER",
+            "ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER",
         ),
     )
 
@@ -527,13 +528,13 @@ object PlaysSchema {
      * A Camp this phone is in, written again as it goes ([CampLog.keepCamp]): one of the same Camp id is the same Camp (rejoined
      * after Leave too), which keeps its first start as first written (a rejoin with the clock set back moves nothing) and
      * whether this phone started it, takes the end as last written (none while it goes on again) and the latest look, and
-     * adds the time together; it keeps its host as first written, none staying none (a host forgotten is never written
-     * back), and the most others it saw. Its values: [campVisitArgs].
+     * adds the time together and in it; it keeps its host as first written, none staying none (a host forgotten is never
+     * written back), and the most others it saw. Its values: [campVisitArgs].
      */
-    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms, host, others) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms, host, others, in_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (camp_id) DO UPDATE SET ended_at = excluded.ended_at, " +
         "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms, " +
-        "others = max(coalesce(others, 0), coalesce(excluded.others, 0))"
+        "others = max(coalesce(others, 0), coalesce(excluded.others, 0)), in_ms = coalesce(in_ms, 0) + excluded.in_ms"
 
     /** A friend's time in a Camp (its Camp id, the friend id, the time), added to what that Camp kept of them. */
     const val CAMP_FRIEND: String = "INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES (?, ?, ?) " +
@@ -549,7 +550,7 @@ object PlaysSchema {
     const val CLOSE_CAMPS: String = "UPDATE camp_visits SET ended_at = last_seen WHERE ended_at IS NULL"
 
     private const val CAMP_VISIT_COLUMNS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, " +
-        "v.last_seen AS last_seen, v.together_ms AS together_ms, v.host AS host, v.others AS others, f.friend AS friend, f.together_ms AS friend_ms " +
+        "v.last_seen AS last_seen, v.together_ms AS together_ms, v.host AS host, v.others AS others, v.in_ms AS in_ms, f.friend AS friend, f.together_ms AS friend_ms " +
         "FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id"
 
     /** The Camps started from a time on (inclusive), each row with one friend of it (none: NULL), the oldest first ([campVisitsOf]). */

@@ -127,8 +127,8 @@ class PlayLogTest {
             assertFalse(sql, "DROP " in words || "DELETE " in words)
             if (words.startsWith("CREATE ")) assertTrue(sql, "IF NOT EXISTS" in words)
             // A column added is left out where the table has it ([PlaysSchema.upgrade] with what it has): the plays', and
-            // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1), and since version 11 a Camp's host and
-            // others (KJB 4.5).
+            // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1), and since version 11 a Camp's host,
+            // others and time in it (KJB 4.5).
             if (words.startsWith("ALTER ")) {
                 assertTrue(sql, words.startsWith("ALTER TABLE PLAYS ADD COLUMN ") || words.startsWith("ALTER TABLE MOOD_OFFERS ADD COLUMN ") || words in CAMP_COLUMNS)
             }
@@ -141,8 +141,8 @@ class PlayLogTest {
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
         // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers, step
-        // 11 two to the Camps.
-        assertEquals(17, added.size)
+        // 11 three to the Camps.
+        assertEquals(18, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
         val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
         assertEquals(
@@ -151,7 +151,7 @@ class PlayLogTest {
                 when (it) {
                     "plays" -> all
                     "mood_offers" -> setOf("sim")
-                    "camp_visits" -> setOf("host", "others")
+                    "camp_visits" -> setOf("host", "others", "in_ms")
                     else -> emptySet()
                 }
             },
@@ -180,7 +180,7 @@ class PlayLogTest {
     }
 
     @Test
-    fun `step 11 makes the Camp recaps' tables and adds a Camp's host and others, rewriting no row, and runs safely again`() {
+    fun `step 11 makes the Camp recaps' tables and adds a Camp's host, others and time in it, rewriting no row, and runs safely again`() {
         val step = PlaysSchema.STEPS.getOrNull(10).orEmpty()
         assertEquals(11, PlaysSchema.VERSION)
         step.forEach { sql ->
@@ -202,8 +202,8 @@ class PlayLogTest {
 
             val after = rows()
             assertEquals(before.keys + setOf("camp_moments", "camp_recaps"), after.keys)
-            // Every row is still there, a Camp's with no host and no others yet.
-            before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null) else it }, after[table]) }
+            // Every row is still there, a Camp's with no host, others or time in it yet.
+            before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null, null) else it }, after[table]) }
             assertEquals(setOf("camp_id", "at", "kind", "friend", "code", "note", "hash"), db.columns("camp_moments"))
             assertEquals(setOf("camp_id", "started_at", "ended_at", "hosted", "recap"), db.columns("camp_recaps"))
             val indexes = db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
@@ -278,6 +278,6 @@ class PlayLogTest {
         val JUNK = ByteArray(8_192) { (it * 31 + 7).toByte() }
 
         /** Step 11's columns (KJB 4.5): a Camp's host and how many in it were no friend. */
-        val CAMP_COLUMNS = setOf("ALTER TABLE CAMP_VISITS ADD COLUMN HOST TEXT", "ALTER TABLE CAMP_VISITS ADD COLUMN OTHERS INTEGER")
+        val CAMP_COLUMNS = setOf("ALTER TABLE CAMP_VISITS ADD COLUMN HOST TEXT", "ALTER TABLE CAMP_VISITS ADD COLUMN OTHERS INTEGER", "ALTER TABLE CAMP_VISITS ADD COLUMN IN_MS INTEGER")
     }
 }

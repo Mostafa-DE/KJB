@@ -515,7 +515,6 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 6.dp)) {
                 camp.recaps.forEach { recap ->
-                    val ended = recap.endedAt ?: recap.startedAt
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -527,7 +526,7 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
                         Column(Modifier.weight(1f)) {
                             Text(recapTitle(recap, camp.names), style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(ended - recap.startedAt), formatCount(recap.songs.size)),
+                                pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size)),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                 color = colors.onSurfaceVariant,
                                 maxLines = 1,

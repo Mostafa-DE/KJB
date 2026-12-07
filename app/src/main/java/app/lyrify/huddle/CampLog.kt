@@ -22,8 +22,9 @@ import kotlinx.serialization.SerializationException
  * A Camp this phone was in, by its [campId] (a rejoin after Leave is the same Camp): when it [startedAt] here, whether this
  * phone [hosted] it (started it; one handed to it was joined), when it ended here ([endedAt]; none while it goes on, the
  * last look after a crash or a kill), the [lastSeen] look, the time a friend was in it with this phone ([togetherMs]),
- * and each friend's time in it with this phone ([friends], by friend id). Written again as it goes ([CampLog.keepCamp]),
- * its times are added to those kept.
+ * and each friend's time in it with this phone ([friends], by friend id), and the time this phone was in it ([inMs]: from
+ * each join to its leave, stepped out too, never the time between a leave and a rejoin). Written again as it goes
+ * ([CampLog.keepCamp]), its times are added to those kept.
  */
 data class CampVisit(
     val campId: String,
@@ -35,6 +36,7 @@ data class CampVisit(
     val friends: Map<String, Long> = emptyMap(),
     val host: String? = null,
     val others: Int = 0,
+    val inMs: Long = 0,
 )
 
 /**
@@ -78,7 +80,8 @@ data class RecapGoodbye(val friend: String, val bye: String)
 /**
  * All a Camp leaves once it ends (KJB 4.5): its raw rows folded into one ([plus]), kept as JSON in `camp_recaps`. Each
  * Insights Camp card input as [CampVisit] and the rows have it: when it [startedAt] and [endedAt] here (none while it goes
- * on), whether this phone [hosted] it, its [host] (a friend id), the time together and each friend's, the [others] in it
+ * on), whether this phone [hosted] it, its [host] (a friend id), the time together and each friend's, its length (the
+ * time this phone was in it, [inMs], each stay added up), the [others] in it
  * who are no friend; the reactions [sent] and [received] per emoji, and per song ([loved], by hash); the [songs] in their
  * order; the [dedications] between you and friends (one with a stranger counted only, [otherDedications]); the
  * [goodbyes], [joins], drink [breaks], [lost] connections and [celebrations]; who you passed the mic to ([newHost]); and the
@@ -92,6 +95,7 @@ data class CampRecap(
     val hosted: Boolean,
     val host: String? = null,
     val togetherMs: Long = 0,
+    val inMs: Long = 0,
     val friends: Map<String, Long> = emptyMap(),
     val others: Int = 0,
     val sent: Map<String, Int> = emptyMap(),
@@ -133,6 +137,7 @@ data class CampRecap(
             endedAt = if (visit == null) endedAt else visit.endedAt,
             host = host ?: visit?.host,
             togetherMs = togetherMs + (visit?.togetherMs ?: 0),
+            inMs = inMs + (visit?.inMs ?: 0),
             friends = friends + visit?.friends.orEmpty().mapValues { (friend, ms) -> (friends[friend] ?: 0) + ms },
             others = maxOf(others, visit?.others ?: 0),
             sent = sent + sentNow.mapValues { (emoji, times) -> (sent[emoji] ?: 0) + times },
@@ -261,7 +266,7 @@ interface CampLog {
 
 /** [visit]'s values in [PlaysSchema.CAMP_VISIT]'s order. */
 internal fun campVisitArgs(visit: CampVisit): Array<Any?> =
-    arrayOf(visit.campId, visit.startedAt, if (visit.hosted) 1L else 0L, visit.endedAt, visit.lastSeen, visit.togetherMs, visit.host, visit.others.toLong())
+    arrayOf(visit.campId, visit.startedAt, if (visit.hosted) 1L else 0L, visit.endedAt, visit.lastSeen, visit.togetherMs, visit.host, visit.others.toLong(), visit.inMs)
 
 /** [reaction]'s values in [PlaysSchema.CAMP_REACTION]'s order. */
 internal fun keptReactionArgs(reaction: KeptReaction): Array<Any?> =
@@ -313,6 +318,7 @@ internal fun campVisitOf(row: PlayRow): CampVisit? {
         friends = row.text("friend")?.takeIf(String::isNotEmpty)?.let { mapOf(it to (row.number("friend_ms") ?: 0).coerceAtLeast(0)) }.orEmpty(),
         host = row.text("host")?.takeIf(String::isNotEmpty),
         others = (row.number("others") ?: 0).coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
+        inMs = (row.number("in_ms") ?: 0).coerceAtLeast(0),
     )
 }
 
@@ -414,7 +420,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     val same = last != null && next?.campId == last.campId
                     // The time since the last look was with the friends in then; a Camp gone ends now.
                     if (last != null && !same) {
-                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, now, now, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others))
+                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, now, now, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others, inMs = ms))
                         work.trySend(fold)
                         scope.launch {
                             delay(FOLD_AGAIN_MS)
@@ -424,7 +430,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     if (next != null) {
                         if (!same) startedAt = now
                         val with = last?.together?.takeIf { same }.orEmpty()
-                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.filter(friends::contains).associateWith { ms }, next.host?.takeIf(friends::contains), next.others))
+                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.filter(friends::contains).associateWith { ms }, next.host?.takeIf(friends::contains), next.others, inMs = if (same) ms else 0))
                         if (next.hash != null && next.song != null && (next.campId != kept?.campId || next.hash != kept?.hash)) {
                             kept = KeptCampSong(next.campId, now, next.hash, next.song).also { log.keepCampSong(it) }
                         }
