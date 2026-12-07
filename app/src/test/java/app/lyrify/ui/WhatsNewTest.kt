@@ -92,13 +92,16 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_4_1's release is this build's versionCode 23 with its cards, and 4_4's stays at 22`() {
-        assertEquals(listOf(23, 22, 21, 19), RELEASES.map { it.versionCode })
+    fun `KJB 4_4_2's release is this build's versionCode 24 with its cards, and 4_4_1's stays at 23`() {
+        assertEquals(listOf(24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
         assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
-        assertEquals(listOf("4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        assertEquals(listOf("4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val new = RELEASES.first()
-        assertEquals(listOf(R.string.whats_new_smooth_title, R.string.whats_new_sorted_title), new.cards.map { it.title })
-        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE), new.cards.map { it.tryIt })
+        assertEquals(listOf(R.string.whats_new_speed_title, R.string.whats_new_listeners_title, R.string.whats_new_fixes_title), new.cards.map { it.title })
+        assertEquals(listOf(TryIt.PLAYER, TryIt.HUDDLE, null), new.cards.map { it.tryIt })
+        val patch = RELEASES.single { it.versionCode == 23 }
+        assertEquals(listOf(R.string.whats_new_smooth_title, R.string.whats_new_sorted_title), patch.cards.map { it.title })
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE), patch.cards.map { it.tryIt })
         val four = RELEASES.single { it.versionCode == 22 }
         assertEquals(
             listOf(R.string.whats_new_together_title, R.string.whats_new_start_title, R.string.whats_new_pause_title, R.string.whats_new_queue_title, R.string.whats_new_react18_title, R.string.whats_new_steady_title, R.string.whats_new_share_title, R.string.whats_new_camps_title),
@@ -137,12 +140,12 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_4_0 sees 4_4_1's cards once, one on 4_3_0 both, a new 4_4_1 install none`() {
+    fun `a phone on 4_4_1 sees 4_4_2's cards once, one on 4_4_0 both, a new 4_4_2 install none`() {
         val new = RELEASES.first()
-        assertEquals(listOf(new), whatsNewDue(22, current = 23))
-        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(21, current = 23))
-        assertEquals(23, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 23))
-        assertEquals(emptyList<Release>(), whatsNewDue(23, current = 23))
+        assertEquals(listOf(new), whatsNewDue(23, current = 24))
+        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(22, current = 24))
+        assertEquals(24, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 24))
+        assertEquals(emptyList<Release>(), whatsNewDue(24, current = 24))
     }
 
     @Test
@@ -164,7 +167,7 @@ class WhatsNewTest {
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.4.1", text(R.string.whats_new_show_line, RELEASES.first().name))
+        assertEquals("See what came in KJB 4.4.2", text(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
