@@ -30,6 +30,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -249,6 +250,18 @@ class SongFilesTest {
         files.start()
         assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
         assertTrue(part.isFile)
+    }
+
+    @Test
+    fun `a friend's card whose file a Camp's copy downloads shows that download's progress (c5 r10 P3-1)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(40).nextBytes(100_000), backgroundScope)
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope)
+        val file = card.file!!
+        val waiting = IncomingFile(fileId, juniper.id, lantern, file, FileStage.WAITING, at = 900)
+        files.putIncoming(listOf(IncomingFile(fileId, null, lantern, file.copy(token = "t-camp"), FileStage.RECEIVING, got = 3, at = 900, temporary = true, card = waiting)))
+        val shown = files.cards.first { fileId in it }.getValue(fileId)
+        assertEquals(waiting.copy(stage = FileStage.RECEIVING, got = 3), shown)
     }
 
     @Test
@@ -2390,6 +2403,30 @@ class SongFilesTest {
             }
         } finally {
             go.complete(Unit)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a claimed card's file the Camp fetches again after its copy failed lands as the card's own, never another version (c5 r10 P3-3)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(30_000) {
+                val server = FakeFiles { 1_000L }
+                val camp = campFiles(server, scope, 89).single()
+                server.files.getValue(camp.fileId).tokens += listOf("t-card", "t-camp")
+                val files = Side("receiver", server, listOf(juniper)).files(scope, windowRecords = 8)
+                // Get it on Juniper's card while the Camp's copy downloaded (claim): the copy is the card's now, then it failed.
+                val claimed = IncomingFile(camp.fileId, juniper.id, lantern, camp.copy(campId = null, token = "t-card"), FileStage.WAITING, at = 900, yes = true)
+                files.putIncoming(listOf(IncomingFile(camp.fileId, null, lantern, camp.copy(token = "t-camp"), FileStage.FAILED, at = 900, yes = true, card = claimed)))
+                files.fetch(camp.copy(token = "t-camp"), CampFetch.TEMPORARY)
+                while (files.incoming.value[camp.fileId]?.stage != FileStage.SAVED) delay(10)
+                val landed = files.incoming.value.getValue(camp.fileId)
+                assertFalse(landed.temporary)
+                assertNull(landed.card)
+                assertEquals(juniper.id, landed.friendId)
+            }
+        } finally {
             scope.cancel()
         }
     }

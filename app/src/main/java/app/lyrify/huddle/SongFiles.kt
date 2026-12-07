@@ -718,8 +718,13 @@ class SongFiles(
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
 
-    /** The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]). */
-    val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all -> all.mapValues { (_, it) -> it.card ?: it } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    /**
+     * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
+     * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5).
+     */
+    val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all ->
+        all.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
 
@@ -1475,7 +1480,7 @@ class SongFiles(
                         it.copy(
                             stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { temporary }, had = had != null, temporary = temporary,
                             friendId = if (temporary) it.friendId else it.card?.friendId ?: it.friendId,
-                            card = if (temporary) it.card?.let { held -> if (held.stage in UNDER_WAY) held.copy(stage = FileStage.OTHER_COPY) else held } else null,
+                            card = if (temporary) it.card?.let { held -> if (other && held.stage in UNDER_WAY) held.copy(stage = FileStage.OTHER_COPY) else held } else null,
                         )
                     },
                 )
@@ -1823,7 +1828,7 @@ class SongFiles(
                         // held aside as it was till the Camp is over ([IncomingFile.card], c5), its own answer to another version kept (Opus).
                         before.stage in setOf(FileStage.HELD, FileStage.OTHER_COPY, FileStage.FAILED, FileStage.NO_ROOM) || (before.stage == FileStage.SAVED && stat(before).let { !it.there && !it.kept }) -> {
                             taken = before
-                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it })
+                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it })
                         }
                         else -> book
                     }
