@@ -639,6 +639,34 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun friendsCanAddSongsShowsOnlyWhileOnlyTheHostControlsAndKeepsItsChoiceThroughEveryone() {
+        var started: CampSettings? = null
+        var settings by mutableStateOf(false)
+        compose.setContent {
+            Shell(1f) {
+                if (settings) {
+                    CampSettingsSheet(true, who = compose.activity.getString(R.string.camp_control_all), rules = CampSettings(control = CampControl.EVERYONE), lateMs = 0, keep = true, hostName = "", onRules = {}, onKeep = {}, onLate = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                } else {
+                    StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(), null, onDismiss = {}) { _, picked -> started = picked }
+                }
+            }
+        }
+        val activity = compose.activity
+        val add = activity.getString(R.string.camp_members_add)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(add)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(add).performScrollTo().performClick()
+        // Everyone adds songs already: no switch, and Wren's choice waits for Only me.
+        compose.onNodeWithText(activity.getString(R.string.camp_everyone)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(add).assertDoesNotExist()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(CampSettings(control = CampControl.EVERYONE, membersAdd = true), started) }
+        settings = true
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_auto_send))).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(add).assertDoesNotExist()
+    }
+
+    @Test
     fun theHostPicksWhoCanJoinAndAnOpenCampStartsWithNoOnePicked() {
         val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
         var started: Pair<Set<String>, CampSettings>? = null

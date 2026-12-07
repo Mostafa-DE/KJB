@@ -504,7 +504,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
         Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = control.ordinal, onSelect = { control = CampControl.entries[it] })
         Text(stringResource(if (control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
+        if (control == CampControl.HOST) SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
         SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), send) { send = it }
         if (send) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), keep) { keep = it }
     }
@@ -622,7 +622,7 @@ internal fun CampSettingsSheet(
             Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = rules.control.ordinal, onSelect = { onRules(rules.copy(control = CampControl.entries[it])) })
             Text(stringResource(if (rules.control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
+            if (rules.control == CampControl.HOST) SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
             SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), rules.autoSend) { onRules(rules.copy(autoSend = it)) }
             if (rules.autoSend) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), rules.membersKeep) { onRules(rules.copy(membersKeep = it)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
