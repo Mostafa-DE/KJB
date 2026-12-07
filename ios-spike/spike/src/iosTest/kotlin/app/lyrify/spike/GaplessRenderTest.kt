@@ -42,6 +42,14 @@ class GaplessRenderTest {
         assertNoGap("44.1 then 48 kHz", render(listOf(first, second)), maxQuiet = 48)
     }
 
+    /** design.md 6.3: a stereo song after a mono one goes to the other node too, a channel-count change. */
+    @Test
+    fun aMonoToStereoChangeJoinsWithNoGap() {
+        val first = tone("mono.wav", settings(kAudioFormatLinearPCM, 44_100.0, channels = 1) + (AVLinearPCMBitDepthKey to 16), 44_100.0, 0)
+        val second = tone("stereo.wav", settings(kAudioFormatLinearPCM, 44_100.0) + (AVLinearPCMBitDepthKey to 16), 44_100.0, SECONDS * 44_100L)
+        assertNoGap("mono then stereo", render(listOf(first, second)), maxQuiet = 48)
+    }
+
     /** A Camp speed change while the songs play (design.md 4.1 Gapless: a rate change in flight). */
     @Test
     fun aRateChangeInFlightLeavesNoGap() {
@@ -61,7 +69,7 @@ class GaplessRenderTest {
 
     private fun tone(name: String, settings: Map<Any?, Any>, rate: Double, from: Long): NSURL {
         val url = NSURL.fileURLWithPath(NSTemporaryDirectory() + name)
-        assertNull(SpikeEngine.writeTone(url, settings, rate, from, (SECONDS * rate).toInt(), HERTZ), "writing $name")
+        assertNull(SpikeEngine.writeTone(url, settings, from, (SECONDS * rate).toInt(), HERTZ), "writing $name")
         return url
     }
 
@@ -73,12 +81,14 @@ class GaplessRenderTest {
     /** The engine's output, channel 0, rendered offline; [rateAt] sets the time-pitch rate at that output frame. */
     private fun render(urls: List<NSURL>, rateAt: Pair<Int, Float>? = null): FloatArray {
         val pending = mutableListOf<() -> Unit>()
-        val spike = SpikeEngine(later = { pending += it })
+        val engine = AVAudioEngine()
         val format = AVAudioFormat(standardFormatWithSampleRate = OUT_RATE, channels = 2u)
+        // Manual mode before SpikeEngine wires its graph, so the main mixer is made in this format, not the simulator's device's.
         memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
-            assertTrue(spike.engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, CHUNK.toUInt(), error.ptr), "manual mode")
+            assertTrue(engine.enableManualRenderingMode(AVAudioEngineManualRenderingModeOffline, format, CHUNK.toUInt(), error.ptr), "manual mode")
         }
+        val spike = SpikeEngine(engine, later = { pending += it })
         assertNull(spike.start(), "engine start")
         spike.play(urls, gapless = true)
         val buffer = AVAudioPCMBuffer(pCMFormat = spike.engine.manualRenderingFormat, frameCapacity = CHUNK.toUInt())
@@ -119,8 +129,8 @@ class GaplessRenderTest {
         assertTrue(longest < maxQuiet, "$name: $longest quiet frames at ${longestAt.toDouble() / OUT_RATE} s")
     }
 
-    private fun settings(format: UInt, rate: Double): Map<Any?, Any> =
-        mapOf(AVFormatIDKey to format.toInt(), AVSampleRateKey to rate, AVNumberOfChannelsKey to 2)
+    private fun settings(format: UInt, rate: Double, channels: Int = 2): Map<Any?, Any> =
+        mapOf(AVFormatIDKey to format.toInt(), AVSampleRateKey to rate, AVNumberOfChannelsKey to channels)
 
     private companion object {
         const val SECONDS = 2

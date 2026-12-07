@@ -238,14 +238,14 @@ class SpikeEngine(
          * [from] + [frames] of one endless tone, so two files written back to back join with no step. With [pulse], only
          * a 5 ms burst every half second sounds: the click track of the heard-time check.
          */
-        fun writeTone(url: NSURL, settings: Map<Any?, *>, sampleRate: Double, from: Long, frames: Int, hertz: Double, pulse: Boolean = false): String? = memScoped {
+        fun writeTone(url: NSURL, settings: Map<Any?, *>, from: Long, frames: Int, hertz: Double, pulse: Boolean = false): String? = memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             val file = AVAudioFile(forWriting = url, settings = settings, commonFormat = AVAudioPCMFormatFloat32, interleaved = false, error = error.ptr)
             if (error.value != null) return@memScoped error.value?.localizedDescription
-            val format = AVAudioFormat(standardFormatWithSampleRate = sampleRate, channels = 2u)
-            val buffer = AVAudioPCMBuffer(pCMFormat = format, frameCapacity = frames.toUInt())!!
+            val sampleRate = file.processingFormat.sampleRate
+            val buffer = AVAudioPCMBuffer(pCMFormat = file.processingFormat, frameCapacity = frames.toUInt())!!
             buffer.frameLength = frames.toUInt()
-            for (channel in 0 until 2) {
+            for (channel in 0 until file.processingFormat.channelCount.toInt()) {
                 val samples = buffer.floatChannelData!![channel]!!
                 for (i in 0 until frames) {
                     val sounds = !pulse || (from + i) % (sampleRate / 2).toLong() < (sampleRate * 0.005).toLong()

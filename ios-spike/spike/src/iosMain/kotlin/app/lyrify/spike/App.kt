@@ -93,7 +93,7 @@ private fun SpikeScreen() {
                     Button(onClick = {
                         val url = NSURL.fileURLWithPath(NSTemporaryDirectory() + "clicks.caf")
                         val settings = mapOf<Any?, Any>(AVFormatIDKey to kAudioFormatLinearPCM.toInt(), AVSampleRateKey to 48_000.0, AVNumberOfChannelsKey to 2, AVLinearPCMBitDepthKey to 16)
-                        val error = SpikeEngine.writeTone(url, settings, 48_000.0, 0, 48_000 * 60, 1_000.0, pulse = true)
+                        val error = SpikeEngine.writeTone(url, settings, 0, 48_000 * 60, 1_000.0, pulse = true)
                         Report.add("player", error ?: "click track, 1 minute")
                         if (error == null) scope.launch { Spike.session.playOnServerTime(url, host) }
                     }) { Text("Click track on server time") }
