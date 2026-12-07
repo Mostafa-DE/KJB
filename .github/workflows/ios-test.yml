@@ -1,0 +1,46 @@
+# The i0 spike's simulator tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
+# pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here.
+name: iOS tests
+
+on:
+  push:
+    branches: ['ios/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # arm64, 3 CPUs, 7 GB, 14 GB disk; Xcode 26.6 default (runner-images macos-26-arm64, image 20261130).
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # The open-source cache on GitHub's cache service (the default provider is a commercial one).
+          cache-provider: basic
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios-spike/gradle/libs.versions.toml') }}
+      - name: Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+      - name: Simulator tests
+        run: |
+          # An iPhone 17 on the iOS 26.5 runtime: Kotlin's default simulator name may not exist on this image.
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
+          ./gradlew -p ios-spike :spike:iosSimulatorArm64Test --device "$udid"
