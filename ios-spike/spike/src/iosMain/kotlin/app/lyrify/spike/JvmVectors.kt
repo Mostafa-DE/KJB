@@ -1,6 +1,6 @@
 package app.lyrify.spike
 
-// Made by the spike's GoldenVectors.java on the JVM (SunEC: its PKCS#8 has no public key). Test identities
+// Made by ios-spike/tools/GoldenVectors.java on the JVM (SunEC: its PKCS#8 has no public key). Test identities
 // Wren and Auk, made for this file only; nobody's real key.
 val JVM_VECTORS = VectorSet(
     source = "jvm 21.0.13.1",
