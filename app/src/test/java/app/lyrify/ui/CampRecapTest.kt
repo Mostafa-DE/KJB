@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -13,7 +15,9 @@ import app.lyrify.huddle.RecapSong
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.song
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -94,6 +98,18 @@ class CampRecapTest {
     fun aJoinedCampIsTitledByItsHostWhileTheyAreAFriend() {
         compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(host = auk.id), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
         compose.onNodeWithText("Auk's Camp").assertExists()
+    }
+
+    @Test
+    fun anInsightsRecapRowNeverShowsALengthBelowNothing() {
+        // The clock set back during the Camp: it ended before it started.
+        val back = quiet.copy(endedAt = T0 - 600_000)
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(back), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText(" · 0 min · 2 songs", substring = true).assertExists()
     }
 
     private companion object {

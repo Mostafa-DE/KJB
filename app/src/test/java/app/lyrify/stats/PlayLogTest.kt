@@ -206,6 +206,8 @@ class PlayLogTest {
             before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null) else it }, after[table]) }
             assertEquals(setOf("camp_id", "at", "kind", "friend", "code", "note", "hash"), db.columns("camp_moments"))
             assertEquals(setOf("camp_id", "started_at", "ended_at", "hosted", "recap"), db.columns("camp_recaps"))
+            val indexes = db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
+            assertTrue(indexes.toString(), indexes.containsAll(setOf("camp_moments_by_camp", "camp_recaps_by_start")))
         } finally {
             db.close()
         }
