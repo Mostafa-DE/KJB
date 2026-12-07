@@ -591,6 +591,9 @@ object PlaysSchema {
     /** The moments of a Camp with neither a visit nor a recap, by its id. */
     const val CAMP_MOMENTS_DROPPED: String = "DELETE FROM camp_moments WHERE camp_id = ?"
 
+    /** A recap that names a friend forgotten but cannot be read, by its Camp's id. */
+    const val CAMP_RECAP_DROPPED: String = "DELETE FROM camp_recaps WHERE camp_id = ?"
+
     /** The Camps whose recap may name a friend, by the friend's id. */
     const val RECAPS_WITH: String = "SELECT camp_id FROM camp_recaps WHERE instr(recap, ?) > 0 ORDER BY camp_id"
 
