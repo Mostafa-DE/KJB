@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The AI tab's ring, centre, line, sheet and action for every state of the spec's table (5.6), and the Now tile. */
 class AiGlanceTest {
@@ -37,6 +38,19 @@ class AiGlanceTest {
     private fun text(res: Int, vararg args: GlanceArg) = GlanceText(res, args.toList())
 
     private val empty = Ring(0f, RingColor.HIGHLIGHT)
+
+    /** Sense audit M-19: KJB asks for Keep running and Run when locked only once the AI was switched on (aiAsks). */
+    @Test
+    fun `with AI lyrics off, Wren's AI page has no battery or locked-phone row, and the notifications row stays`() {
+        val rows = File("src/main/java/app/lyrify/ui/AiScreen.kt").readText().substringAfter("private fun AiRows(").substringBefore("\n}\n")
+        val on = rows.indexOf("if (state.enabled) {\n            val battery = tones[")
+        val notifications = rows.indexOf("if (state.notifications == NotificationGrant.OFF) {")
+        assertTrue(on in 0 until notifications)
+        assertTrue(rows.indexOf("state.locked.row?.let { row -> LockedPhoneRow(") in on until notifications)
+        // The first row drawn has no hairline above it.
+        assertTrue(rows.contains("onTile = off.onContainer,\n                first = models == null && !state.enabled,"))
+        assertTrue(rows.contains("onTile = colors.onSurfaceVariant,\n                first = models == null && !state.enabled && state.notifications != NotificationGrant.OFF,"))
+    }
 
     // Phones the AI does not run on
 

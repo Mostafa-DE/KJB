@@ -760,8 +760,8 @@ fun aiDownloadRow(state: AiState): ModelState? = when {
 }
 
 /**
- * The AI download, battery use (KJB's, then the add-on's Locked phone), the chip and how it works: grouped rows, sheets
- * behind them.
+ * The AI download, battery use while AI lyrics are on (KJB's, then the add-on's Locked phone), the chip and how it works:
+ * grouped rows, sheets behind them.
  */
 @Composable
 private fun AiRows(
@@ -791,28 +791,31 @@ private fun AiRows(
                 trailing = chevron,
             )
         }
-        val battery = tones[if (state.unrestricted) Tone.SYNCED else Tone.ERROR]
-        GroupedRow(
-            R.drawable.ic_battery_full,
-            stringResource(R.string.ai_row_battery),
-            tile = battery.container,
-            onTile = battery.onContainer,
-            first = models == null,
-            supporting = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (state.unrestricted) {
-                        Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(stringResource(R.string.settings_unrestricted))
-                    } else {
-                        Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.error, modifier = Modifier.size(16.dp))
-                        Text(stringResource(R.string.settings_restricted), color = colors.error)
+        // KJB asks for these two once AI lyrics are on (aiAsks): before, a red Restricted would ask for nothing.
+        if (state.enabled) {
+            val battery = tones[if (state.unrestricted) Tone.SYNCED else Tone.ERROR]
+            GroupedRow(
+                R.drawable.ic_battery_full,
+                stringResource(R.string.ai_row_battery),
+                tile = battery.container,
+                onTile = battery.onContainer,
+                first = models == null,
+                supporting = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (state.unrestricted) {
+                            Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.settings_unrestricted))
+                        } else {
+                            Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.error, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.settings_restricted), color = colors.error)
+                        }
                     }
-                }
-            },
-            onClick = onBattery,
-            trailing = chevron,
-        )
-        state.locked.row?.let { row -> LockedPhoneRow(row, onAllow = onAllowLocked, onOpenAppInfo = onOpenAddonInfo) }
+                },
+                onClick = onBattery,
+                trailing = chevron,
+            )
+            state.locked.row?.let { row -> LockedPhoneRow(row, onAllow = onAllowLocked, onOpenAppInfo = onOpenAddonInfo) }
+        }
         // Notifications denied for good: Android asks no more, so the one way back is the phone's own settings.
         if (state.notifications == NotificationGrant.OFF) {
             val off = tones[Tone.ERROR]
@@ -821,6 +824,7 @@ private fun AiRows(
                 stringResource(R.string.ask_progress_title),
                 tile = off.container,
                 onTile = off.onContainer,
+                first = models == null && !state.enabled,
                 supporting = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = colors.error, modifier = Modifier.size(16.dp))
@@ -837,6 +841,7 @@ private fun AiRows(
                 stringResource(R.string.ai_row_chip),
                 tile = colors.surfaceContainerHighest,
                 onTile = colors.onSurfaceVariant,
+                first = models == null && !state.enabled && state.notifications != NotificationGrant.OFF,
                 supporting = { Text(stringResource(if (chip.tested) R.string.ai_chip else R.string.ai_chip_untested, chip.name)) },
             )
         }
