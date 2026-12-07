@@ -75,7 +75,7 @@ private fun SpikeScreen() {
                     Button(onClick = {
                         scope.launch {
                             GOLDEN_SETS.forEach { set ->
-                                SpikeCrypto.check(set).forEach { (name, pass) -> Report.add("crypto", "${if (pass) "PASS" else "FAIL"} $name") }
+                                SpikeCrypto.check(set).forEach { (name, result) -> Report.add("crypto", "$result $name") }
                             }
                         }
                     }) { Text("Crypto") }

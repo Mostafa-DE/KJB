@@ -43,7 +43,7 @@ class VectorSet(
     val fileSealed: String,
 )
 
-/** Every golden set the checks run: the Android phone's and the 4.4 backup's join [JVM_VECTORS] here once made. */
+/** Every golden set the checks run: the Android phone's joins [JVM_VECTORS] here once made (ios-spike/README.md). */
 val GOLDEN_SETS: List<VectorSet> = listOf(JVM_VECTORS)
 
 /**
@@ -121,15 +121,17 @@ object SpikeCrypto {
         "infinity" to byteArrayOf(0x00),
     )
 
-    /** Every check of one vector set, line by line, for the app's report and the simulator test's log. */
-    suspend fun check(set: VectorSet): List<Pair<String, Boolean>> {
+    /**
+     * Every check of one vector set, line by line with its result (PASS or FAIL), for the app's report and the simulator
+     * test's log. A-1's line is a question, not a check: yes or no.
+     */
+    suspend fun check(set: VectorSet): List<Pair<String, String>> {
         val wrenPrivate = decode(set.wrenPrivate)
         val zeroPrivate = decode(set.zeroPrivate)
-        val results = mutableListOf<Pair<String, Boolean>>()
+        val results = mutableListOf("${set.source}: private key read as it is (A-1)" to if (readsAsIs(wrenPrivate)) "yes" else "no")
         suspend fun line(name: String, block: suspend () -> Boolean) {
-            results += name to runCatching { block() }.getOrDefault(false)
+            results += name to if (runCatching { block() }.getOrDefault(false)) PASS else FAIL
         }
-        line("${set.source}: private key read as it is (A-1)") { readsAsIs(wrenPrivate) }
         line("${set.source}: ECDH") { agree(wrenPrivate, decode(set.wrenPublic), decode(set.aukPublic)).contentEquals(decode(set.secret)) }
         line("${set.source}: ECDH, leading zero byte") {
             val secret = agree(zeroPrivate, decode(set.zeroOwnPublic), decode(set.zeroPublic))
@@ -177,6 +179,8 @@ object SpikeCrypto {
 
     private fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
+    const val PASS = "PASS"
+    const val FAIL = "FAIL"
     private const val FORMAT: Byte = 1
     private val P256_PRIME = hex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")
     private val PKCS8_HEAD = hex("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420")

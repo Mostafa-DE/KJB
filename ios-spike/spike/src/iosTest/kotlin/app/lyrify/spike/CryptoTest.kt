@@ -11,9 +11,8 @@ class CryptoTest {
     fun goldenSetsMatch() = runTest {
         for (set in GOLDEN_SETS) {
             val results = SpikeCrypto.check(set)
-            results.forEach { (name, pass) -> println("crypto ${if (pass) "PASS" else "FAIL"} $name") }
-            // "read as it is" answers A-1 (a JVM key has no public key in it); it is recorded, not required.
-            val failed = results.filter { (name, pass) -> !pass && "as it is" !in name }.map { it.first }
+            results.forEach { (name, result) -> println("crypto $result $name") }
+            val failed = results.filter { it.second == SpikeCrypto.FAIL }.map { it.first }
             assertTrue(failed.isEmpty(), "failed: $failed")
         }
     }
