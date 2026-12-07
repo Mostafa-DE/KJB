@@ -340,6 +340,29 @@ class HuddlePushTest {
     }
 
     @Test
+    fun `an address that changes while the keeper's try is telling the old one is tried at once, not after the wait (P-129)`() = runTest {
+        // Council r2 (Opus): the wait's key was read after the try, so a change during it was already in the key.
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        backgroundScope.launch { wren.push.keepAddress() }
+        val (juniperOnWren, _) = friends(wren, juniper)
+        runCurrent()
+        assertEquals(address(1), wren.state.now.push)
+        // The server is down and Juniper's box slow: each flush takes 10 s, setPush's first, then the keeper's.
+        server.online = false
+        server.sendDelays = mapOf(juniperOnWren.outBox to 10_000L)
+        wren.tokens.current = address(7)
+        wren.push.newToken(address(7))
+        advanceTimeBy(15_000)
+        val asked = wren.tokens.asked
+        // setPush writes the address outside Huddle's lock, while the keeper's flush still runs.
+        wren.tokens.current = address(9)
+        launch { wren.huddle.setPush(address(9)) }
+        advanceTimeBy(15_000)
+        assertTrue("asked again once its try ended", wren.tokens.asked > asked)
+    }
+
+    @Test
     fun `an address Firebase could not give is asked again, so friends learn it without KJB being opened`() = runTest {
         // Council c2 (both reviewers): no address and no network stopped the keeper until the friends or the address changed.
         val wren = phone("Wren")
