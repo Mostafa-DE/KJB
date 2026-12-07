@@ -78,6 +78,25 @@ class SettingsSectionsTest {
         assertTrue(screen.contains("SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0"))
     }
 
+    /** Sense audit M-12: offload never runs while a stage processes the sound or a Camp is live (offloadWanted). */
+    @Test
+    fun `Wren's Audio offload is greyed out with its reason while Volume levelling, the equalizer or a live Camp keeps it off`() {
+        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("SettingItem.NOTIFICATION_BUTTONS")
+        listOf(
+            "val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()",
+            "val camp by CampPart.live.collectAsStateWithLifecycle()",
+            "settings.audio.levelling != Levelling.OFF -> R.string.set_offload_levelling",
+            "eq.enabled -> R.string.set_offload_eq",
+            "camp -> R.string.set_offload_camp",
+            "SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null)",
+        ).forEach { assertTrue(it, advanced.contains(it)) }
+        val words = strings("strings_settings.xml")
+        assertEquals(
+            listOf("Only with Volume levelling off", "Only with the equalizer off", "Not during a Camp"),
+            listOf("set_offload_levelling", "set_offload_eq", "set_offload_camp").map { words[it] },
+        )
+    }
+
     private fun strings(file: String): Map<String, String> =
         Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("src/main/res/values/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
 }
