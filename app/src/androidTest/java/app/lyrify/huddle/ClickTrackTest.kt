@@ -38,7 +38,7 @@ class ClickTrackTest {
 
         val samples = ShortArray(RATE * SECONDS * 2) { at ->
             val frame = at / 2
-            if (frame % (RATE / 2) < RATE / 200) (0.5 * Short.MAX_VALUE * sin(2 * PI * HERTZ * frame / RATE)).toInt().toShort() else 0
+            if (frame % (RATE / 2) < RATE / 200) (0.5 * Short.MAX_VALUE * sin(2 * PI * HERTZ * frame / RATE)).toInt().toShort() else 0.toShort()
         }
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
