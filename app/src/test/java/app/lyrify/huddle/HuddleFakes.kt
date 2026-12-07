@@ -236,12 +236,6 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
 
     override suspend fun closeCamps(): Boolean = write { db.update(PlaysSchema.CLOSE_CAMPS) }
 
-    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
-        campVisitsOf(read(PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
-        read(PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
-        read(PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
-    )
-
     override suspend fun keepMoment(moment: KeptMoment): Boolean = write { db.update(PlaysSchema.CAMP_MOMENT, *keptMomentArgs(moment)) }
 
     override suspend fun foldCamps(skip: Set<String>): Boolean {

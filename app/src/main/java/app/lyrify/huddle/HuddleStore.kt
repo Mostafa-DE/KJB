@@ -895,12 +895,6 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
 
     override suspend fun closeCamps(): Boolean = write("camps closed") { execSQL(PlaysSchema.CLOSE_CAMPS) }
 
-    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
-        campVisitsOf(read("camps", PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
-        read("reactions", PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
-        read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
-    )
-
     override suspend fun keepMoment(moment: KeptMoment): Boolean = write("moment") { execSQL(PlaysSchema.CAMP_MOMENT, keptMomentArgs(moment)) }
 
     override suspend fun foldCamps(skip: Set<String>): Boolean {

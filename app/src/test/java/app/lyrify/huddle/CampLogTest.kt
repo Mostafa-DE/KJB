@@ -61,7 +61,7 @@ class CampLogTest {
             assertEquals(setOf("id", "camp_id", "at", "emoji", "sent", "friend", "hash"), db.columns("camp_reactions"))
             assertEquals(setOf("camp_id", "at", "hash", "title", "artist", "album", "duration_ms"), db.columns("camp_songs"))
             db.upgrade(9, PlaysSchema.VERSION)
-            assertEquals(CampHistory(), JdbcHuddleLog(db).campsSince(0))
+            assertEquals(CampHistory(), JdbcHuddleLog(db).campHistorySince(0))
         } finally {
             db.close()
         }
@@ -82,10 +82,10 @@ class CampLogTest {
                 CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 90_000, lastSeen = T0 + 90_000, togetherMs = 90_000, friends = mapOf(kit.id to 90_000L, rook.id to 30_000L)),
                 CampVisit("c-2", T0 + HOUR, hosted = true, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR),
             ),
-            log.campsSince(0)?.visits,
+            log.campHistorySince(0)?.visits,
         )
         // From a time on: the Camps started then.
-        assertEquals(listOf("c-2"), log.campsSince(T0 + 1)?.visits?.map { it.campId })
+        assertEquals(listOf("c-2"), log.campHistorySince(T0 + 1)?.visits?.map { it.campId })
     }
 
     @Test
@@ -94,7 +94,7 @@ class CampLogTest {
         log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 60_000, lastSeen = T0 + 60_000, togetherMs = 60_000, friends = mapOf(kit.id to 60_000L)))
         log.keepCamp(CampVisit(CAMP, T0 + HOUR, hosted = false, endedAt = null, lastSeen = T0 + HOUR))
 
-        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + HOUR, togetherMs = 60_000, friends = mapOf(kit.id to 60_000L))), log.campsSince(0)?.visits)
+        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + HOUR, togetherMs = 60_000, friends = mapOf(kit.id to 60_000L))), log.campHistorySince(0)?.visits)
     }
 
     @Test
@@ -107,8 +107,8 @@ class CampLogTest {
         val second = KeptCampSong(CAMP, T0 + 200_000, "h-bell", bell)
         listOf(second, first, first).forEach { assertTrue(log.keepCampSong(it)) }
 
-        assertEquals(CampHistory(emptyList(), listOf(sent, got), listOf(first, second)), log.campsSince(0))
-        assertEquals(CampHistory(emptyList(), listOf(got), listOf(second)), log.campsSince(T0 + 1))
+        assertEquals(CampHistory(emptyList(), listOf(sent, got), listOf(first, second)), log.campHistorySince(0))
+        assertEquals(CampHistory(emptyList(), listOf(got), listOf(second)), log.campHistorySince(T0 + 1))
     }
 
     @Test
@@ -119,7 +119,7 @@ class CampLogTest {
 
         assertTrue(log.closeCamps())
 
-        assertEquals(listOf(T0 + 120_000, T0 + HOUR + 5), log.campsSince(0)?.visits?.map { it.endedAt })
+        assertEquals(listOf(T0 + 120_000, T0 + HOUR + 5), log.campHistorySince(0)?.visits?.map { it.endedAt })
     }
 
     @Test
@@ -132,7 +132,7 @@ class CampLogTest {
 
         assertTrue(log.forget(kit.id))
 
-        val left = log.campsSince(0)
+        val left = log.campHistorySince(0)
         assertEquals(mapOf(rook.id to 60_000L), left?.visits?.single()?.friends)
         assertEquals(listOf("r2", "r3"), left?.reactions?.map { it.id })
     }
@@ -145,7 +145,7 @@ class CampLogTest {
         log.db.update("INSERT INTO camp_reactions (id, camp_id, at, emoji, sent, friend, hash) VALUES ('r', 'c-bad', 6, '', 1, NULL, NULL)")
         log.db.update("INSERT INTO camp_songs (camp_id, at, hash, title, artist, album, duration_ms) VALUES ('c-bad', 7, 'h', 'Paper Lantern', NULL, NULL, -1)")
 
-        val read = log.campsSince(0)
+        val read = log.campHistorySince(0)
 
         assertEquals(listOf(CampVisit("c-bad", 5, hosted = false, endedAt = null, lastSeen = 4, togetherMs = 0, friends = mapOf("f-Kit" to 0L))), read?.visits)
         assertEquals(emptyList<KeptReaction>(), read?.reactions)
@@ -280,7 +280,7 @@ class CampLogTest {
         assertEquals(0, listOf(CAMP, "c-2", "c-3").sumOf { raw(log, it) })
         assertEquals(recap, log.recapOf(CAMP))
         assertEquals(listOf(CAMP, "c-2", "c-3"), log.campHistorySince(0)?.recaps?.map { it.campId })
-        assertEquals(CampHistory(), log.campsSince(0))
+        assertEquals(CampHistory(), log.campHistorySince(0)?.copy(recaps = emptyList()))
     }
 
     @Test
@@ -293,7 +293,7 @@ class CampLogTest {
         assertEquals(false, log.foldCamps(emptySet()))
 
         assertEquals(listOf("c-a", "c-c"), log.campHistorySince(0)?.recaps?.map { it.campId })
-        assertEquals(listOf("c-b"), log.campsSince(0)?.visits?.map { it.campId })
+        assertEquals(listOf("c-b"), log.campHistorySince(0)?.visits?.map { it.campId })
         // Plays and the Camp log are still written.
         assertTrue(log.db.put(LoggedPlay(SongRef("/storage/emulated/0/Music/KJB test/Orbit Song.mp3"), T0, 60_000, counted = true)))
         assertTrue(log.keepCamp(CampVisit("c-d", T0 + 5 * HOUR, hosted = false, endedAt = null, lastSeen = T0 + 5 * HOUR)))
@@ -423,8 +423,8 @@ class CampLogTest {
 
         assertTrue(log.foldCamps(emptySet()))
 
-        assertEquals(listOf("h-lantern"), log.campsSince(0)?.songs?.map { it.hash })
-        assertEquals(listOf("r1"), log.campsSince(0)?.reactions?.map { it.id })
+        assertEquals(listOf("h-lantern"), log.campHistorySince(0)?.songs?.map { it.hash })
+        assertEquals(listOf("r1"), log.campHistorySince(0)?.reactions?.map { it.id })
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-lost") { it.next(); it.getInt(1) })
         assertNull(log.recapOf("c-lost"))
     }
@@ -443,7 +443,7 @@ class CampLogTest {
         assertEquals(recap.copy(friends = mapOf(auk.id to 300_000L), others = 2, dedications = emptyList(), otherDedications = 2), log.recapOf(CAMP))
         assertEquals(CampRecap("c-2", T0 + HOUR, T0 + 2 * HOUR, hosted = false, togetherMs = 60_000, others = 1), log.recapOf("c-2"))
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_recaps WHERE instr(recap, ?) > 0", wren.id) { it.next(); it.getInt(1) })
-        assertEquals(listOf(null), log.campsSince(0)?.visits?.map { it.host })
+        assertEquals(listOf(null), log.campHistorySince(0)?.visits?.map { it.host })
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE friend = ? OR code = ?", wren.id, wren.id) { it.next(); it.getInt(1) })
         assertEquals(2, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-live") { it.next(); it.getInt(1) })
     }
@@ -537,7 +537,7 @@ class CampLogTest {
             ),
             watched.log.recapOf(CAMP),
         )
-        assertEquals(CampHistory(), watched.log.campsSince(0))
+        assertEquals(CampHistory(), watched.log.campHistorySince(0)?.copy(recaps = emptyList()))
     }
 
     @Test
@@ -547,7 +547,7 @@ class CampLogTest {
         runCurrent()
         after(150_000)
 
-        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L), host = kit.id)), watched.log.campsSince(0)?.visits)
+        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L), host = kit.id)), watched.log.campHistorySince(0)?.visits)
     }
 
     @Test
@@ -567,7 +567,7 @@ class CampLogTest {
                 KeptReaction("r2", CAMP, T0 + 5_000, "❤️", sent = false, friend = kit.id, hash = "h-lantern"),
                 KeptReaction("r3", CAMP, T0 + 5_000, "😂", sent = false, friend = null, hash = "h-lantern"),
             ),
-            watched.log.campsSince(0)?.reactions,
+            watched.log.campHistorySince(0)?.reactions,
         )
     }
 
@@ -581,7 +581,7 @@ class CampLogTest {
         runCurrent()
 
         assertEquals(T0 - HOUR + 60_000, watched.log.recapOf("c-old")?.endedAt)
-        assertEquals(listOf(null), watched.log.campsSince(0)?.visits?.map { it.endedAt })
+        assertEquals(listOf(null), watched.log.campHistorySince(0)?.visits?.map { it.endedAt })
     }
 
     @Test

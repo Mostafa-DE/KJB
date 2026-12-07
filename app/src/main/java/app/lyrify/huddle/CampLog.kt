@@ -237,9 +237,6 @@ interface CampLog {
     /** The Camps still going when the app last stopped (a crash, a kill) end at their last look. */
     suspend fun closeCamps(): Boolean
 
-    /** The Camps started from [from] (wall-clock millis, inclusive), and the reactions and songs from then. */
-    suspend fun campsSince(from: Long): CampHistory?
-
     /** Keeps [moment] (KJB 4.5) for its Camp's recap. */
     suspend fun keepMoment(moment: KeptMoment): Boolean
 
@@ -255,8 +252,9 @@ interface CampLog {
     suspend fun recapOf(campId: String): CampRecap?
 
     /**
-     * Insights' Camps from [from] in one read: [campsSince]'s raw rows, and the recaps of the Camps started from then and of
-     * each Camp with raw rows started from then (a rejoin), the oldest first. Null when any of it cannot be read.
+     * Insights' Camps from [from] (wall-clock millis, inclusive) in one read: the raw rows of the Camps started from then
+     * with the reactions and songs from then, and the recaps of the Camps started from then and of each Camp with raw rows
+     * started from then (a rejoin), the oldest first. Null when any of it cannot be read.
      */
     suspend fun campHistorySince(from: Long): CampHistory?
 }
