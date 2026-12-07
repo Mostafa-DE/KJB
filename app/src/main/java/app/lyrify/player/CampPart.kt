@@ -124,16 +124,17 @@ fun campCopy(view: CampView, queue: Queue?, playing: Boolean = false): Boolean =
     campCopyId(view, playing) != null && onLiveCamp(queue, view.campId)
 
 /**
- * The source of its own [queue] takes once edited here ([PlayerCore]): this phone's copy of its Camp queue while a member
- * plays it on its own after "Listen on my own" ([StepOut.OWN], [playing]). Picked songs under a key of its own
- * (`<campId>#<queue id>`, kept as it is when stored), so it is no longer the Camp's copy but this phone's own queue, as a
- * restored copy is: a Rejoin plays the Camp in a copy of its own again and leaves this one, the songs added and moved here kept, in
- * Recent, never pruned by the Camp's next song; Repeat, and the Camp's ask first, treat it as any own queue. An Undo of
- * the edit leaves it this phone's own. Null for any other queue.
+ * [queue] as this phone's own ([PlayerCore]): its copy of its Camp queue while a member plays it on its own after "Listen
+ * on my own" ([StepOut.OWN], [playing]), split at that tap ([PlayerCore.ownCopy]) or, played on its own another way, at
+ * its first edit here. Picked songs under a key of its own (`<campId>#<queue id>`, kept as it is when stored) and the
+ * Camp's [name] ("Wren's Camp") unless it has one, so it is no longer the Camp's copy but this phone's own queue, as a
+ * restored copy is: Shuffle, Repeat, Keep this mood and the Camp's ask first treat it as any own queue at once; a Rejoin
+ * plays the Camp in a copy of its own again and leaves this one, the songs added and moved here kept, in Recent, never
+ * pruned by the Camp's next song. Null for any other queue.
  */
-fun campSplit(view: CampView, queue: Queue, playing: Boolean): QueueSource? = queue.source.takeIf {
+fun campSplit(view: CampView, queue: Queue, playing: Boolean, name: () -> String): Queue? = queue.source.takeIf {
     playing && view.phase == CampPhase.STEPPED_OUT && view.away == StepOut.OWN && onLiveCamp(queue, view.campId)
-}?.let { QueueSource(SourceKind.PICKED, "${it.key}#${queue.id}", it.name) }
+}?.let { queue.copy(source = QueueSource(SourceKind.PICKED, "${it.key}#${queue.id}", it.name), name = queue.name ?: name()) }
 
 /**
  * Whether Play next on this phone goes to its Camp ([app.lyrify.huddle.Camp.add]) rather than a local queue: while it is

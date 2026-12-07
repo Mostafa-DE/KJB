@@ -159,9 +159,9 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun `on the live Camp's queue, stepped out to listen on their own, Wren's second row keeps room for Shuffle and Repeat`() {
+    fun `on the live Camp's queue Wren's second row keeps room for Shuffle and Repeat`() {
         // Sense fix round 2 (G1): the queue keeps the Camp's order and plays as Repeat off (onLiveCamp), so neither would
-        // do anything; the row is the usual one, not the Camp's, once Wren listens on their own (campPlayer).
+        // do anything. Listen on my own makes it Wren's own queue at the tap (PlayerCore.ownCopy): the usual row there.
         val room = listOf(PlayerButton.ROOM, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM)
         assertEquals(room, secondaryButtons(book = false, chapters = false, camp = true))
         assertEquals(room, secondaryButtons(book = false, chapters = true, camp = true))

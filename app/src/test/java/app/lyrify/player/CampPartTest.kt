@@ -1556,7 +1556,7 @@ class CampPartTest {
         var view = CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN)
         var core: PlayerCore? = null
         fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
-        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) })
+        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { "Wren's Camp" } })
         core = made
         runCurrent()
         val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
@@ -1581,6 +1581,7 @@ class CampPartTest {
         val own = made.book.value.queue(id)!!
         assertEquals(songs, own.items.map { it.song })
         assertEquals("picked songs under a key of its own, this phone's own queue", QueueSource(SourceKind.PICKED, "c#$id", "Wren"), own.source)
+        assertEquals("the Camp's name kept, not Picked", "Wren's Camp", own.name)
         assertFalse(campCopy(view, own, playing = false))
         // Rejoin: the follower puts the Camp's song on in a new copy, the song after it next; the edited queue keeps all four.
         view = CampView(phase = CampPhase.LISTENING, campId = "c")
@@ -1591,10 +1592,50 @@ class CampPartTest {
         assertEquals(songs, book.queue(id)!!.items.map { it.song })
         assertTrue(id in book.recent)
         // Never split otherwise: no Listen on my own, the copy stays guarded.
-        assertNull(campSplit(view, book.current!!, playing = true))
-        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN), book.current!!, playing = false))
-        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.PAUSED), book.current!!, playing = true))
-        assertNull(campSplit(CampView(phase = CampPhase.HOSTING, campId = "c", away = StepOut.OWN), book.current!!, playing = true))
+        assertNull(campSplit(view, book.current!!, playing = true) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN), book.current!!, playing = false) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.PAUSED), book.current!!, playing = true) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.HOSTING, campId = "c", away = StepOut.OWN), book.current!!, playing = true) { "" })
+    }
+
+    @Test
+    fun `Listen on my own makes Wren's Camp copy their own queue at the tap, named as the Camp's, so Shuffle works at once, and a Rejoin keeps it whole`() = runTest {
+        // Council r1: Shuffle, Repeat and Keep this mood stayed dead on the copy till its first edit split it.
+        var view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        var core: PlayerCore? = null
+        fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
+        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { "Wren's Camp" } })
+        core = made
+        runCurrent()
+        val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
+        val songs = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Lantern Moss $it.mp3") }
+        made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
+        val id = made.book.value.currentId!!
+        made.ownCopy()
+        assertEquals("still listening: the Camp's copy", camp, made.book.value.current!!.source)
+        view = view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN)
+        made.ownCopy()
+        val own = made.book.value.queue(id)!!
+        assertEquals(QueueSource(SourceKind.PICKED, "c#$id", "Wren"), own.source)
+        assertEquals("Wren's Camp", own.name)
+        assertEquals(songs.take(2), own.items.map { it.song })
+        assertFalse(onLiveCamp(own, "c"))
+        assertTrue(made.change { it.toggleShuffle(kotlin.random.Random(1), liveCamp = "c") })
+        assertTrue("shuffled at once", made.book.value.queue(id)!!.unshuffled != null)
+        // Rejoin: the follower puts the Camp's song on in a new copy; this one stays whole in Recent.
+        view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) ?: it.book) } }
+        val book = made.book.value
+        assertTrue(book.currentId != id)
+        assertEquals(camp, book.current!!.source)
+        assertEquals(songs.take(2).toSet(), book.queue(id)!!.items.map { it.song }.toSet())
+        assertEquals("Wren's Camp", book.queue(id)!!.name)
+        assertTrue(id in book.recent)
+        // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp").
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) { connection.ownCopy() connection.next()"))
+        val graph = File("src/main/java/app/lyrify/player/PlayerGraph.kt").readText()
+        assertTrue(graph.contains("{ sourceLabel(app, it.source, it.items.size) } },"))
     }
 
     @Test

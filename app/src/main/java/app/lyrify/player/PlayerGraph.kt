@@ -89,7 +89,7 @@ class PlayerCore(
     private val random: Random = Random.Default,
     private val log: (String) -> Unit = {},
     private val copy: (Queue) -> Boolean = { false },
-    private val split: (Queue) -> QueueSource? = { null },
+    private val split: (Queue) -> Queue? = { null },
 ) {
     private val _book = MutableStateFlow(QueueBook())
     val book: StateFlow<QueueBook> = _book.asStateFlow()
@@ -278,9 +278,17 @@ class PlayerCore(
     }
 
     /**
-     * [after] with each queue [split] names a source for (a member's Camp copy played on its own, [campSplit]) under that
-     * source once the user's change edits its songs or their order: its own queue from then on. The Camp follower's writes
-     * and the app's [upkeep] never split it.
+     * A member's "Listen on my own": the copy of its Camp queue playing is its own queue from the tap ([split]), so Shuffle,
+     * Repeat and Keep this mood act on it at once.
+     */
+    fun ownCopy() {
+        change { book -> book.current?.let(split)?.let { own -> book.copy(queues = book.queues.map { if (it.id == own.id) own else it }) } ?: book }
+    }
+
+    /**
+     * [after] with each queue [split] takes as its own (a member's Camp copy played on its own, [campSplit]) so once the
+     * user's change edits its songs or their order: its own queue from then on, when no tap split it first ([ownCopy]). The
+     * Camp follower's writes and the app's [upkeep] never split it.
      */
     private fun split(before: QueueBook, after: QueueBook): QueueBook {
         var changed = false
@@ -291,7 +299,7 @@ class PlayerCore(
                 queue
             } else {
                 changed = true
-                queue.copy(source = own)
+                queue.copy(source = own.source, name = queue.name ?: own.name)
             }
         }
         return if (changed) after.copy(queues = queues) else after
@@ -431,7 +439,7 @@ object PlayerGraph {
             System::currentTimeMillis,
             log = log,
             copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) },
-            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) },
+            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) { sourceLabel(app, it.source, it.items.size) } },
         ).also { created ->
             coreRef = created
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.

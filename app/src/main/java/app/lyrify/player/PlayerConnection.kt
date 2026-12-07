@@ -378,6 +378,9 @@ class PlayerConnection(
 
     fun rename(queueId: String, name: String) = core.change { it.rename(queueId, name) }
 
+    /** A member's "Listen on my own": the Camp's copy playing is this phone's own queue from now ([PlayerCore.ownCopy]). */
+    fun ownCopy() = core.ownCopy()
+
     /** "Delete": only the queue goes, never the one playing; Undo puts it back where it was. Null when nothing went. */
     fun delete(queueId: String): Undo? = core.edit { book ->
         book.deleted(queueId)?.let { gone -> gone.book to Undo { core.change { it.undelete(gone) } } }

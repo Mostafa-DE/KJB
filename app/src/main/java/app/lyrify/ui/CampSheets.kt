@@ -280,6 +280,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     lifecycle.launch {
                         // Nothing to step out of once the Camp ended meanwhile (or before the join): the song plays on.
                         if (camp.stepOut(StepOut.OWN)) {
+                            connection.ownCopy()
                             connection.next()
                             toasts.show(Toast(resources.getString(R.string.camp_stepped_out), R.drawable.ic_headphones))
                         }

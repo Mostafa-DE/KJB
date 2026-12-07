@@ -749,7 +749,7 @@ class CampScreenTest {
         // The Camp queue is the host's Camp queue while it hosts on its Timeline, paused just for itself too (tl3).
         assertTrue(sheets.contains("val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }"))
         // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
-        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
+        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.ownCopy()\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))
         // Play just for me steps out first, so the Play after a Pause does not rejoin the Camp.
         assertTrue(sheets.contains("camp.stepOut(StepOut.OWN)\n                        connection.picked(play = true)"))
