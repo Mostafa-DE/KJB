@@ -34,6 +34,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.FileDescriptor
 
 /** The Tones tab's logic and copy: made-up songs, placeholder lyric text only. */
@@ -148,6 +149,13 @@ class TonesUiTest {
         assertEquals(listOf(R.string.tone_kind_ringtone, R.string.tone_kind_alarm, R.string.tone_kind_notification), ToneKind.entries.map(::kindLabel))
         assertEquals(listOf(R.drawable.ic_ring_volume, R.drawable.ic_alarm, R.drawable.ic_notifications), ToneKind.entries.map(::kindIcon))
         assertEquals(listOf(R.string.tones_set_as_ringtone, R.string.tones_set_as_alarm, R.string.tones_set_as_notification), ToneKind.entries.map(::setAsLabel))
+    }
+
+    /** Sense audit M-10b: the row knows the defaults the tone already is (its pills). */
+    @Test
+    fun `Wren's tone menu offers Set as only for the kinds it is not already the default of`() {
+        val row = File("src/main/java/app/lyrify/ui/TonesScreen.kt").readText().substringAfter("private fun ToneRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("ToneKind.entries.filterNot { it in pills }.forEach { kind ->"))
     }
 
     @Test

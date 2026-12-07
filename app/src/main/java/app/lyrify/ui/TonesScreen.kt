@@ -411,7 +411,7 @@ private fun ToneRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-                ToneKind.entries.forEach { kind ->
+                ToneKind.entries.filterNot { it in pills }.forEach { kind ->
                     MenuRow(
                         stringResource(setAsLabel(kind)),
                         kindIcon(kind),
