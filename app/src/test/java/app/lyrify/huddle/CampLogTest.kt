@@ -231,6 +231,17 @@ class CampLogTest {
     }
 
     @Test
+    fun `a rejoin with the clock set back before any sweep keeps the Camp's first start`() = runBlocking {
+        val log = log()
+        assertTrue(log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 60_000, lastSeen = T0 + 60_000, togetherMs = 60_000, host = wren.id)))
+        assertTrue(log.keepCamp(CampVisit(CAMP, T0 - HOUR, hosted = false, endedAt = null, lastSeen = T0 - HOUR, host = wren.id)))
+
+        assertEquals(listOf(T0), log.campHistorySince(0)?.visits?.map { it.startedAt })
+        assertTrue(log.foldCamps(emptySet()))
+        assertEquals(T0, log.recapOf(CAMP)?.startedAt)
+    }
+
+    @Test
     fun `each Camp is one recap, its recap with its later rows, and moments of a Camp neither kept nor folded are left out`() {
         val folded = recap.copy(closing = null)
         val other = CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, host = auk.id)
