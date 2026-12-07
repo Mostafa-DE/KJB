@@ -852,9 +852,9 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the host
  * first, then the members the longest present first, each with their face and, in plain words, where they are: away
  * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
- * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl])
- * a member on KJB 4.3 has Let them control, or Take back; and under everyone, Invite a friend ([onInvite], cj1). Names
- * wrap, never cut; TalkBack reads each row as one.
+ * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl]),
+ * while only the host controls, a member has Let them control, or Take back; and below them all, Invite a friend
+ * ([onInvite], cj1). Names wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
 internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDismiss: () -> Unit) {
@@ -886,7 +886,6 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // The host's: Let them control, or Take back, for a member on KJB 4.3 (cm1).
                 if (onControl != null && face.canControl) {
                     LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }
