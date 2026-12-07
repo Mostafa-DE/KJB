@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 import platform.AVFAudio.*
 import platform.Foundation.*
 import platform.UIKit.*
-import platform.posix.CLOCK_MONOTONIC
+import platform.posix.CLOCK_MONOTONIC_RAW
 import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.clock_gettime_nsec_np
 import kotlin.math.floor
@@ -23,7 +23,8 @@ import kotlin.math.floor
 object Clocks {
     fun awakeMs(): Long = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()) / 1_000_000u).toLong()
 
-    fun bootMs(): Long = (clock_gettime_nsec_np(CLOCK_MONOTONIC.toUInt()) / 1_000_000u).toLong()
+    // MONOTONIC_RAW is mach_continuous_time, awake's timebase plus sleep; plain MONOTONIC is wall clock minus boot time.
+    fun bootMs(): Long = (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()) / 1_000_000u).toLong()
 }
 
 /**
