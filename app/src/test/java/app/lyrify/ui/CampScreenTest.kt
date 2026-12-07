@@ -167,6 +167,9 @@ class CampScreenTest {
         // Back to only the host, Auk's grant is still there to take back.
         assertTrue(campFaces(host(state(members = listOf(auk), control = CampControl.HOST)), me)[1].let { it.canControl && it.controls })
         assertFalse("a member's phone", campFaces(member(state = state(members = listOf(auk))), me)[1].canControl)
+        // Only a friend can be let (letControl looks them up): not Pip, nor your own row in the old host's list after a take-over.
+        val others = listOf(CampMember("Pip", CampMemberState.LISTENING, "s-pip"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        assertEquals(listOf(false, false), campFaces(host(state(members = others)), me).drop(1).map { it.canControl })
     }
 
     @Test
