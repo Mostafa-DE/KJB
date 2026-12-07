@@ -844,7 +844,7 @@ fun PlayerView(settings: Settings) {
                             // starting and ending recomposes this slot alone.
                             seek = {
                                 if (!inCamp) PartHandles(ui, extras)
-                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
+                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                             },
                         )
                         QueueSwipe(ui, settings.library, queue) {

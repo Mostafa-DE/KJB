@@ -335,6 +335,11 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         // Not in a Camp, whose songs never move to or loop a part (sense audit M-7).
         assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        // Nor its band on the bar, nor the speed and part chips (sense fix round 1, F3 and F4).
+        assertTrue(player.contains("marks = { BarMarks(ui, inCamp); ChapterTicks(ui) }"))
+        assertTrue(player.contains("PlayerChips(ui, extras, inCamp)"))
+        val chips = File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("internal fun BarMarks(")
+        assertTrue(chips.contains("state.part?.takeIf { partShown(it, path) && !camp && duration > 0 }"))
         assertEquals(1, Regex("""PartHandles\(ui, extras\)""").findAll(player).count())
     }
 

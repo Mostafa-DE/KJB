@@ -312,16 +312,19 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
     }
 }
 
-/** On the progress bar: the bookmarks' ticks and the part repeating. Drawn under the thumb; touches go to the bar. */
+/**
+ * On the progress bar: the bookmarks' ticks and the part repeating, never in a [camp], which does not loop it. Drawn
+ * under the thumb; touches go to the bar.
+ */
 @Composable
-internal fun BarMarks(ui: PlayerUi) {
+internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
     val context = LocalContext.current
     val extras = remember(context) { PlayerExtras.of(context) }
     val state = extras.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val duration = ui.durationMs
     val ticks = bookmarkTicks(state.bookmarksOf(path), duration)
-    val part = state.part?.takeIf { partShown(it, path) && duration > 0 }
+    val part = state.part?.takeIf { partShown(it, path) && !camp && duration > 0 }
     if (ticks.isEmpty() && part == null) return
     val highlight = LocalBrandColors.current.highlight
     val ink = MaterialTheme.colorScheme.onSurface
