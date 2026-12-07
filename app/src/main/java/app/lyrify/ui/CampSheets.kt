@@ -463,7 +463,7 @@ internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: In
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Who can join (cm1: Invite
  * only, Ask to join, Free to join), for Invite only every friend whose KJB can join ticked (up to 9, "4 of 10 people";
  * from a friend's "⋯", that [friend] alone, fx16) and the others greyed with "Needs KJB 4.4" (an open Camp picks no one:
- * every friend whose KJB can join sees it), Who controls, while only the host does Friends can add songs, Send songs friends
+ * every friend whose KJB can join sees it), Who controls, while only the host does, Friends can add songs, Send songs friends
  * don't have and, while it sends them, Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
  */
 @Composable
