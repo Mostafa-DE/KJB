@@ -3131,6 +3131,28 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a song whose All files access was taken back before its upload ran is tried again, kept on the server, and goes once access is back (P-124)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(37).nextBytes(2 * Messages.FILE_PART_BYTES.toInt()))
+        sender.files(backgroundScope).send(song, listOf(wren.id))
+        val fileId = server.files.keys.single()
+        // Without access the song's length reads 0, as for a file not there.
+        val file = File(song.path)
+        val away = File(file.parentFile, "away")
+        assertTrue(file.renameTo(away))
+        sender.phone.access = false
+        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        assertTrue(fileId in server.files)
+        assertTrue(server.puts.isEmpty())
+
+        assertTrue(away.renameTo(file))
+        sender.phone.access = true
+        assertEquals(FileStep.DONE, sender.files(backgroundScope).upload(fileId))
+        assertEquals(listOf(wren.id), sender.friends.cards.map { it.first })
+    }
+
+    @Test
     fun `a part to be sealed again from other bytes, the song changed in place with its size and time kept, is never sent and the upload fails`() = runTest(timeout = 30.seconds) {
         // Finding 10: each record's nonce is its index under the file's one key, so a part sealed again from other bytes
         // reuses those nonces. A part whose answer was lost is sealed again at the next run, from the disk.

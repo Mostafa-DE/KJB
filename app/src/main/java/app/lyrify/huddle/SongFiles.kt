@@ -1029,6 +1029,8 @@ class SongFiles(
                     FileDone.NoAnswer -> return FileStep.RETRY
                 }
             }
+            // Without All files access the song reads 0 bytes, as one changed: tried again till it is back, as a save waits.
+            if (!phone.canSave()) return FileStep.RETRY
             val file = File(sent.path)
             val parallel = Semaphore(PARALLEL_PARTS)
             val uploaded = AtomicInteger(sent.parts - urls.size)
@@ -1039,9 +1041,9 @@ class SongFiles(
                     urls.map { (part, url) ->
                         async {
                             parallel.withPermit {
-                                // A song shrunk mid-run: the next run's size check fails it. One unreadable at the same size and
-                                // time (All files access taken back) is tried at the job's backoff till the server lets the file go,
-                                // with no cap: access given back sends it.
+                                // A song shrunk mid-run: the next run's size check fails it. A read that throws at the same size
+                                // and time is tried at the job's backoff till files/done answers Gone; access taken back waits on
+                                // canSave above.
                                 val (digest, body) = try {
                                     sealPart(file, key, sent.size, part)
                                 } catch (e: IOException) {
