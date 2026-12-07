@@ -835,14 +835,14 @@ fun PlayerView(settings: Settings) {
                                 // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
                                 // so the cover and everything under it sit where they do for such a song (fx10).
                                 if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                                PlayerChips(ui, extras)
+                                PlayerChips(ui, extras, inCamp)
                                 Spacer(Modifier.height(LINKS_GAP))
                             },
                             // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
                             // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
                             // starting and ending recomposes this slot alone.
                             seek = {
-                                PartHandles(ui, extras)
+                                if (!inCamp) PartHandles(ui, extras)
                                 ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui); ChapterTicks(ui) })
                             },
                         )
@@ -2010,7 +2010,7 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
-private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi) = ExtrasChips(ui, extras)
+private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = ExtrasChips(ui, extras, camp)
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f
