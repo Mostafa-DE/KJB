@@ -1029,12 +1029,13 @@ class SongFiles(
                     FileDone.NoAnswer -> return FileStep.RETRY
                 }
             }
-            // Without All files access the song reads 0 bytes, as one changed: tried again till it is back, as a save waits.
-            if (!phone.canSave()) return FileStep.RETRY
             val file = File(sent.path)
             val parallel = Semaphore(PARALLEL_PARTS)
             val uploaded = AtomicInteger(sent.parts - urls.size)
-            val answers = if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+            // Without All files access the song reads 0 bytes, as one changed: tried again till it is back, as a save waits.
+            // Asked after the stat, so access taken back before it is seen.
+            val changed = withContext(Dispatchers.IO) { (file.length() != sent.size || file.lastModified() != sent.modifiedAt).takeIf { phone.canSave() } } ?: return FileStep.RETRY
+            val answers = if (changed) {
                 listOf(CHANGED)
             } else {
                 coroutineScope {

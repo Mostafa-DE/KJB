@@ -3153,6 +3153,33 @@ class SongFilesTest {
     }
 
     @Test
+    fun `All files access taken back right after the upload's check never deletes the upload as a changed song (P-124, council r3)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val song = sender.song(Random(38).nextBytes(2 * Messages.FILE_PART_BYTES.toInt()))
+        sender.files(backgroundScope).send(song, listOf(wren.id))
+        val fileId = server.files.keys.single()
+        // Taken back as the upload asks: from then on the song's length reads 0, as for a file not there.
+        val file = File(song.path)
+        val away = File(file.parentFile, "away")
+        sender.phone.onCanSave = {
+            if (sender.phone.access) {
+                assertTrue(file.renameTo(away))
+                sender.phone.access = false
+            }
+        }
+        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        assertTrue(fileId in server.files)
+        assertTrue(server.puts.isEmpty())
+
+        sender.phone.onCanSave = {}
+        assertTrue(away.renameTo(file))
+        sender.phone.access = true
+        assertEquals(FileStep.DONE, sender.files(backgroundScope).upload(fileId))
+        assertEquals(listOf(wren.id), sender.friends.cards.map { it.first })
+    }
+
+    @Test
     fun `a part to be sealed again from other bytes, the song changed in place with its size and time kept, is never sent and the upload fails`() = runTest(timeout = 30.seconds) {
         // Finding 10: each record's nonce is its index under the file's one key, so a part sealed again from other bytes
         // reuses those nonces. A part whose answer was lost is sealed again at the next run, from the disk.
@@ -4885,6 +4912,9 @@ class SongFilesTest {
 
         /** All files access ([canSave]): without it no save goes. */
         var access = true
+
+        /** Heard after each [canSave] has read [access]: access taken back right after a check. */
+        var onCanSave: () -> Unit = {}
         var free = Long.MAX_VALUE
         var wifiOnly = false
         var askFirst = false
@@ -4946,7 +4976,7 @@ class SongFilesTest {
 
         override fun room(size: Long): Boolean = room && size <= free
 
-        override fun canSave(): Boolean = access
+        override fun canSave(): Boolean = access.also { onCanSave() }
 
         override fun receiveLater(fileId: String, wifiOnly: Boolean, follow: Boolean) {
             receives += fileId to wifiOnly
