@@ -434,7 +434,7 @@ class CampLogTest {
         val log = log()
         keep(log, rows)
         keep(log, CampHistory(listOf(CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, togetherMs = 60_000, friends = mapOf(wren.id to 60_000L), host = wren.id))))
-        keep(log, CampHistory(listOf(CampVisit("c-live", T0 + 3 * HOUR, hosted = false, endedAt = null, lastSeen = T0 + 3 * HOUR, host = wren.id)), moments = listOf(moment("break", wren.id, campId = "c-live"), moment("dedicated", HuddlePhotos.OWN, code = wren.id, campId = "c-live"))))
+        keep(log, CampHistory(listOf(CampVisit("c-live", T0 + 3 * HOUR, hosted = false, endedAt = null, lastSeen = T0 + 3 * HOUR, host = wren.id)), moments = listOf(moment("break", wren.id, campId = "c-live"), moment("dedicated", HuddlePhotos.OWN, code = wren.id, note = "for the drive home", campId = "c-live"), moment("dedicated", wren.id, code = HuddlePhotos.OWN, note = "this solo is yours", campId = "c-live"))))
         assertTrue(log.foldCamps(setOf("c-live")))
 
         assertTrue(log.forget(wren.id))
@@ -445,7 +445,9 @@ class CampLogTest {
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_recaps WHERE instr(recap, ?) > 0", wren.id) { it.next(); it.getInt(1) })
         assertEquals(listOf(null), log.campHistorySince(0)?.visits?.map { it.host })
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE friend = ? OR code = ?", wren.id, wren.id) { it.next(); it.getInt(1) })
-        assertEquals(2, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-live") { it.next(); it.getInt(1) })
+        assertEquals(3, log.db.query("SELECT count(*) FROM camp_moments WHERE camp_id = ?", "c-live") { it.next(); it.getInt(1) })
+        // Their dedications' notes go with who they were.
+        assertEquals(0, log.db.query("SELECT count(*) FROM camp_moments WHERE note IS NOT NULL") { it.next(); it.getInt(1) })
     }
 
     @Test

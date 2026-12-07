@@ -598,13 +598,13 @@ object PlaysSchema {
 
     const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"
 
-    /** A friend forgotten (KJB 4.5) is no Camp's host, and their moments are a stranger's; values: the friend's id. */
+    /** A friend forgotten (KJB 4.5) is no Camp's host, and their moments are a stranger's, with no note; values: the friend's id. */
     const val FORGET_FRIEND_HOST: String = "UPDATE camp_visits SET host = NULL WHERE host = ?"
 
-    const val FORGET_FRIEND_MOMENTS: String = "UPDATE camp_moments SET friend = NULL WHERE friend = ?"
+    const val FORGET_FRIEND_MOMENTS: String = "UPDATE camp_moments SET friend = NULL, note = NULL WHERE friend = ?"
 
-    /** A dedication to a friend forgotten; values: the dedication's kind, the friend's id. */
-    const val FORGET_FRIEND_DEDICATED: String = "UPDATE camp_moments SET code = NULL WHERE kind = ? AND code = ?"
+    /** A dedication to a friend forgotten, with its note; values: the dedication's kind, the friend's id. */
+    const val FORGET_FRIEND_DEDICATED: String = "UPDATE camp_moments SET code = NULL, note = NULL WHERE kind = ? AND code = ?"
 
     /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes ([storedPlayOf]). */
     const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms " +
