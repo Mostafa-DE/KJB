@@ -599,6 +599,15 @@ class CampScreenTest {
         assertNull("Wren hosts", campAddLimit(2, host(), older))
     }
 
+    /** Sense audit M-11: only a friend on 4.4 sees or joins an open Camp (ss1), as camp_invite_none says. */
+    @Test
+    fun `Who can join's lines name KJB 4_4, the KJB a friend needs to see and join Wren's Camp`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        fun words(name: String) = strings.substringAfter("name=\"$name\">").substringBefore("</string>")
+        assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.", words("camp_join_ask_text"))
+        assertEquals("Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.", words("camp_join_free_text"))
+    }
+
     @Test
     fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
         // fx14: stored at the start and at each change in Camp settings.

@@ -418,8 +418,8 @@
     <string name="camp_join_ask">Ask to join</string>
     <string name="camp_join_free">Free to join</string>
     <string name="camp_join_invite_text">Only the friends you pick.</string>
-    <string name="camp_join_ask_text">Friends with KJB 4.2 or newer see your Camp in KJB and ask to join. You let them in.</string>
-    <string name="camp_join_free_text">Friends with KJB 4.2 or newer see your Camp in KJB and join right away, up to 10 people.</string>
+    <string name="camp_join_ask_text">Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.</string>
+    <string name="camp_join_free_text">Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.</string>
     <string name="camp_is_open">Your Camp is on. Friends can join from KJB.</string>
     <!-- The host's answer to a friend asking to join an Ask to join Camp, and what the friend hears. -->
     <string name="camp_asks_join">%1$s asks to join</string>
