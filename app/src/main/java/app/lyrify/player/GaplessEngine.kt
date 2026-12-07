@@ -369,7 +369,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
 
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink =
             DefaultAudioSink.Builder(context)
-                .setAudioProcessors(AudioChain.processors(settings, levels, streams, LiveEq.of(context).sound::value).toTypedArray())
+                .setAudioProcessorChain(KjbAudioProcessorChain(AudioChain.processors(settings, levels, streams, LiveEq.of(context).sound::value)))
                 // Float output stays off: with it, Media3 bypasses the processors.
                 .setEnableFloatOutput(false)
                 .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)

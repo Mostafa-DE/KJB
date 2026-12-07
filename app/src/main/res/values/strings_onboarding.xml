@@ -108,6 +108,11 @@
     <string name="whats_new_share_text">A song a friend sends now shows as a card at once. If you already have it, the card says \"Already in your library\" and nothing downloads.</string>
     <string name="whats_new_camps_title">Your Camps in Insights</string>
     <string name="whats_new_camps_text">See the time you listened together, who you listened with most, and the songs played most in Camps. It stays on your phone.</string>
+    <!-- KJB 4.4.1's cards. -->
+    <string name="whats_new_smooth_title">Smoother Camps</string>
+    <string name="whats_new_smooth_text">Phones in a Camp now stay in step quietly, with far fewer of the clicks you could hear before. When the host skips or seeks, every phone follows sooner. Turn it up 🤘</string>
+    <string name="whats_new_sorted_title">Sent to you, your way</string>
+    <string name="whats_new_sorted_text">Tap Everyone at the top of Sent to you to see one friend\'s cards. Play or Shuffle them all, or touch and hold a card to pick a few.</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>
