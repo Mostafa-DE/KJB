@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.file.Files
+import java.sql.SQLException
 
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
@@ -222,9 +223,13 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_PLAYS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_PEOPLE, friend, friend)
         db.update(PlaysSchema.FORGET_FRIEND_CAMPS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_REACTIONS, friend)
-    }
+        db.update(PlaysSchema.FORGET_FRIEND_HOST, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_MOMENTS, friend)
+        db.update(PlaysSchema.FORGET_FRIEND_DEDICATED, CampRecap.DEDICATED, friend)
+    } && forgetInRecaps(friend)
 
     override suspend fun keepCamp(visit: CampVisit): Boolean = write {
         db.update(PlaysSchema.CAMP_VISIT, *campVisitArgs(visit))
@@ -237,11 +242,48 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
 
     override suspend fun closeCamps(): Boolean = write { db.update(PlaysSchema.CLOSE_CAMPS) }
 
-    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
-        campVisitsOf(read(PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
-        read(PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
-        read(PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
-    )
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = write { db.update(PlaysSchema.CAMP_MOMENT, *keptMomentArgs(moment)) }
+
+    override suspend fun foldCamps(skip: Set<String>): Boolean {
+        val camps = read(PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
+        return camps.filterNot(skip::contains).map { campId ->
+            // As SqlHuddleLog's write: a Camp that cannot be folded is false, its rows kept.
+            try {
+                write {
+                    val recap = campRecapsOf(campRows(campId)).singleOrNull()
+                    if (recap == null) {
+                        db.update(PlaysSchema.CAMP_MOMENTS_DROPPED, campId)
+                    } else {
+                        db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap))
+                        PlaysSchema.CAMP_FOLDED.forEach { db.update(it, campId) }
+                    }
+                }
+            } catch (e: SQLException) {
+                false
+            }
+        }.all { it }
+    }
+
+    override suspend fun recapOf(campId: String): CampRecap? = if (failing || readsFail) null else campRecapsOf(campRows(campId)).singleOrNull()
+
+    override suspend fun campHistorySince(from: Long): CampHistory? = if (failing || readsFail) null else campsSinceOf(from, ::rows)
+
+    private suspend fun forgetInRecaps(friend: String): Boolean {
+        val camps = read(PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
+        return camps.map { campId ->
+            write {
+                val recap = campRows(campId).recaps.singleOrNull()
+                if (recap == null) db.update(PlaysSchema.CAMP_RECAP_DROPPED, campId) else db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap.without(friend)))
+            }
+        }.all { it }
+    }
+
+    private fun campRows(campId: String): CampHistory = campRowsOf(campId, ::rows)
+
+    private fun rows(sql: String, args: Array<String>, each: (PlayRow) -> Unit) = db.query(sql, *args) { rows ->
+        val at = JdbcPlayLog.ResultRow(rows)
+        while (rows.next()) each(at)
+    }
 
     override fun close() = db.close()
 

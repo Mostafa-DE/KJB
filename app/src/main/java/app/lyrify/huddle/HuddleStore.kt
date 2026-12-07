@@ -771,7 +771,12 @@ interface HuddleLog {
 
     suspend fun opened(ids: List<String>): Boolean
 
-    /** Every card and play of [friend], and their time in Camps and reactions, let go: Delete history on a past friend's page, or a friend who could not be written. */
+    /**
+     * Every card and play of [friend] let go, and who they were in Camps: their time in each, their name on reactions, as
+     * host, in moments and dedications to them (with their notes), and in each recap ([CampRecap.without]; one that cannot
+     * be read goes), the counts kept. Delete history on a past friend's page, or a friend who could not be written. False
+     * when part of it could not be done: asked again, it finishes.
+     */
     suspend fun forget(friend: String): Boolean
 
     companion object {
@@ -876,9 +881,13 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_PEOPLE, arrayOf<Any?>(friend, friend))
         execSQL(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
         execSQL(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
-    }
+        execSQL(PlaysSchema.FORGET_FRIEND_HOST, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_MOMENTS, arrayOf<Any?>(friend))
+        execSQL(PlaysSchema.FORGET_FRIEND_DEDICATED, arrayOf<Any?>(CampRecap.DEDICATED, friend))
+    } && forgetInRecaps(friend)
 
     override suspend fun keepCamp(visit: CampVisit): Boolean = write("camp") {
         execSQL(PlaysSchema.CAMP_VISIT, campVisitArgs(visit))
@@ -891,11 +900,65 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
 
     override suspend fun closeCamps(): Boolean = write("camps closed") { execSQL(PlaysSchema.CLOSE_CAMPS) }
 
-    override suspend fun campsSince(from: Long): CampHistory? = CampHistory(
-        campVisitsOf(read("camps", PlaysSchema.CAMP_VISITS, from.toString(), row = ::campVisitOf) ?: return null),
-        read("reactions", PlaysSchema.CAMP_REACTIONS, from.toString(), row = ::keptReactionOf) ?: return null,
-        read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
-    )
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = write("moment") { execSQL(PlaysSchema.CAMP_MOMENT, keptMomentArgs(moment)) }
+
+    override suspend fun foldCamps(skip: Set<String>): Boolean {
+        val camps = read("camps to fold", PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
+        return camps.filterNot(skip::contains).map { campId ->
+            write("camp folded") {
+                val recap = campRecapsOf(campRows(campId)).singleOrNull()
+                if (recap == null) {
+                    execSQL(PlaysSchema.CAMP_MOMENTS_DROPPED, arrayOf<Any?>(campId))
+                } else {
+                    execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(recap))
+                    PlaysSchema.CAMP_FOLDED.forEach { execSQL(it, arrayOf<Any?>(campId)) }
+                }
+            }
+        }.all { it }
+    }
+
+    override suspend fun recapOf(campId: String): CampRecap? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recap and the rows it folds.
+            db.writableDatabase.transaction { campRecapsOf(campRows(campId)).singleOrNull() }
+        } catch (e: Exception) {
+            log("huddle: recap not read (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun campHistorySince(from: Long): CampHistory? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recaps and the raw rows.
+            db.writableDatabase.transaction { campsSinceOf(from) { sql, args, each -> rows(sql, args, each) } }
+        } catch (e: Exception) {
+            log("huddle: camps not read (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    /**
+     * Each recap naming [friend] rewritten without them ([CampRecap.without]), one recap a transaction. One that names them
+     * but cannot be read goes.
+     */
+    private suspend fun forgetInRecaps(friend: String): Boolean {
+        val camps = read("recaps to scrub", PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
+        return camps.map { campId ->
+            write("recap scrubbed") {
+                val recap = campRows(campId).recaps.singleOrNull()
+                if (recap == null) execSQL(PlaysSchema.CAMP_RECAP_DROPPED, arrayOf<Any?>(campId)) else execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(recap.without(friend)))
+            }
+        }.all { it }
+    }
+
+    /** The Camp [campId]'s raw rows and its recap ([campRowsOf]). */
+    private fun SQLiteDatabase.campRows(campId: String): CampHistory = campRowsOf(campId) { sql, args, each -> rows(sql, args, each) }
+
+    /** [sql]'s rows with [args], each given to [each]. */
+    private fun SQLiteDatabase.rows(sql: String, args: Array<String>, each: (PlayRow) -> Unit) = rawQuery(sql, args).use { rows ->
+        val at = SqlPlayLog.CursorRow(rows)
+        while (rows.moveToNext()) each(at)
+    }
 
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
     private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {

@@ -110,6 +110,7 @@ fun ListeningPage(page: Page.ListeningPages, root: Boolean = false) {
         Page.Listening -> InsightsPage(back.takeUnless { root }, nav::open)
         is Page.TopList -> TopListPage(page.kind, page.month, back, nav::open)
         Page.InsightsLeftOut -> LeftOutPage(back)
+        Page.CampRecaps -> CampRecapsPage(rememberPage(shownPeriod), stringResource(shownPeriod.named), back)
         is Page.MonthRecap -> RecapPage(page.month, back, nav::open)
     }
 }
@@ -408,6 +409,25 @@ private fun RecapPage(month: String, onBack: () -> Unit, onOpen: (Page) -> Unit)
     }
     picture?.let { kind -> page?.let { PictureSheet(kind, it, settings) { picture = null } } }
     SongSheetsHost(sheets)
+}
+
+/** "View all" of Insights' Camp recaps: every recap of the [period] shown ([page]'s, newest first), each row drawn as it scrolls in. */
+@Composable
+internal fun CampRecapsPage(page: InsightsPage?, period: String, onBack: () -> Unit) {
+    val camp = page?.cards?.camp
+    val recaps = camp?.recaps.orEmpty()
+    ListeningFrame(stringResource(R.string.insights_camp_recaps), onBack) { padding ->
+        val reduced = LocalReducedMotion.current
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
+            item(key = "head", contentType = "head") { Box(rowMotion(reduced)) { TopHead(period, recaps.size) } }
+            if (page != null && recaps.isEmpty()) {
+                item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(R.drawable.ic_local_fire_department), stringResource(R.string.stats_empty_title), rowMotion(reduced)) }
+            }
+            items(recaps, key = { "recap ${it.campId}" }, contentType = { "recap" }) { recap ->
+                CampRecapRow(recap, camp?.names.orEmpty(), rowMotion(reduced).padding(horizontal = ScreenPadding + 4.dp))
+            }
+        }
+    }
 }
 
 /** The months with a recap, read for the recap page as the card reads them. */

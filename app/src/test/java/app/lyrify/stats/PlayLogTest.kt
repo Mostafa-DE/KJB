@@ -127,8 +127,11 @@ class PlayLogTest {
             assertFalse(sql, "DROP " in words || "DELETE " in words)
             if (words.startsWith("CREATE ")) assertTrue(sql, "IF NOT EXISTS" in words)
             // A column added is left out where the table has it ([PlaysSchema.upgrade] with what it has): the plays', and
-            // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1).
-            if (words.startsWith("ALTER ")) assertTrue(sql, words.startsWith("ALTER TABLE PLAYS ADD COLUMN ") || words.startsWith("ALTER TABLE MOOD_OFFERS ADD COLUMN "))
+            // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1), and since version 11 a Camp's host,
+            // others and time in it (KJB 4.5).
+            if (words.startsWith("ALTER ")) {
+                assertTrue(sql, words.startsWith("ALTER TABLE PLAYS ADD COLUMN ") || words.startsWith("ALTER TABLE MOOD_OFFERS ADD COLUMN ") || words in CAMP_COLUMNS)
+            }
             // The only change to rows there are: an import's plays marked, which a new import does too.
             if (words.startsWith("UPDATE ")) assertEquals("UPDATE PLAYS SET IMPORTED = 1 WHERE HEARD_MS = 0 AND COUNTED != 0", words)
         }
@@ -137,13 +140,21 @@ class PlayLogTest {
     @Test
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
-        // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers.
-        assertEquals(15, added.size)
+        // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers, step
+        // 11 three to the Camps.
+        assertEquals(18, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
         val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
         assertEquals(
             PlaysSchema.upgrade(2, PlaysSchema.VERSION) - added.toSet(),
-            PlaysSchema.upgrade(2, PlaysSchema.VERSION) { if (it == "plays") all else if (it == "mood_offers") setOf("sim") else emptySet() },
+            PlaysSchema.upgrade(2, PlaysSchema.VERSION) {
+                when (it) {
+                    "plays" -> all
+                    "mood_offers" -> setOf("sim")
+                    "camp_visits" -> setOf("host", "others", "in_ms")
+                    else -> emptySet()
+                }
+            },
         )
         // One column there: only the others are added.
         assertEquals(PlaysSchema.upgrade(2, PlaysSchema.VERSION).filterNot { it.contains(" song_key ") }, PlaysSchema.upgrade(2, PlaysSchema.VERSION) { if (it == "plays") setOf("song_key") else emptySet() })
@@ -167,6 +178,65 @@ class PlayLogTest {
         assertEquals(step, PlaysSchema.upgrade(6, 7))
         assertEquals(emptyList<String>(), PlaysSchema.upgrade(6, 7) { if (it == "plays") setOf("output", "playlist_id") else emptySet() })
     }
+
+    @Test
+    fun `step 11 makes the Camp recaps' tables and adds a Camp's host and others, rewriting no row, and runs safely again`() {
+        val step = PlaysSchema.STEPS.getOrNull(10).orEmpty()
+        step.forEach { sql ->
+            val words = sql.uppercase()
+            assertTrue(sql, words.startsWith("CREATE TABLE IF NOT EXISTS ") || words.startsWith("CREATE INDEX IF NOT EXISTS ") || words in CAMP_COLUMNS)
+        }
+        val db = JdbcPlayLog(version = 10)
+        try {
+            db.update("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES (?, 1, 60000, 1)", path)
+            db.update("INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms) VALUES ('c-1', 5, 1, 9, 9, 4)")
+            db.update("INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES ('c-1', 'f-Wren', 4)")
+            db.update("INSERT INTO camp_reactions (id, camp_id, at, emoji, sent, friend, hash) VALUES ('r1', 'c-1', 6, '🔥', 1, NULL, 'h')")
+            db.update("INSERT INTO camp_songs (camp_id, at, hash, title, artist, album, duration_ms) VALUES ('c-1', 6, 'h', 'Orbit Song', 'Auk', NULL, 200000)")
+            val rows = { tables(db).associateWith { table -> db.query("SELECT * FROM $table") { all -> buildList { while (all.next()) add((1..all.metaData.columnCount).map(all::getObject)) } } } }
+            val before = rows()
+
+            db.upgrade(10, 11)
+            db.upgrade(10, 11)
+
+            val after = rows()
+            assertEquals(before.keys + setOf("camp_moments", "camp_recaps"), after.keys)
+            // Every row is still there, a Camp's with no host or others yet.
+            before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null) else it }, after[table]) }
+            assertEquals(setOf("camp_id", "at", "kind", "friend", "code", "note", "hash"), db.columns("camp_moments"))
+            assertEquals(setOf("camp_id", "started_at", "ended_at", "hosted", "recap"), db.columns("camp_recaps"))
+            val indexes = db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
+            assertTrue(indexes.toString(), indexes.containsAll(setOf("camp_moments_by_camp", "camp_recaps_by_start")))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `step 12 adds a Camp's time in it, so a file an earlier 4_5 build left at version 11 gains it, and every way ends at one schema`() {
+        assertEquals(listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"), PlaysSchema.STEPS.getOrNull(11))
+        assertEquals(12, PlaysSchema.VERSION)
+        val fresh = JdbcPlayLog()
+        val from10 = JdbcPlayLog(version = 10)
+        val from11 = JdbcPlayLog(version = 11)
+        try {
+            // Step 11 as the 4.5 builds from 180c2a42 to 4e708a14 ran it.
+            assertFalse("in_ms" in from11.columns("camp_visits"))
+            from10.upgrade(10, PlaysSchema.VERSION)
+            from11.upgrade(11, PlaysSchema.VERSION)
+            from11.upgrade(11, PlaysSchema.VERSION)
+            assertTrue("in_ms" in fresh.columns("camp_visits"))
+            assertEquals(schema(fresh), schema(from10))
+            assertEquals(schema(fresh), schema(from11))
+        } finally {
+            listOf(fresh, from10, from11).forEach(JdbcPlayLog::close)
+        }
+    }
+
+    private fun schema(db: JdbcPlayLog): Map<String, Set<String>> =
+        tables(db).associateWith(db::columns) + ("indexes" to db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } })
+
+    private fun tables(db: JdbcPlayLog): Set<String> = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
 
     // An unreadable plays.db (the open that finds it runs in PlaysDbDeviceTest)
 
@@ -229,5 +299,8 @@ class PlayLogTest {
         const val T0: Long = 1_800_000_000_000L
         const val NOW: Long = 1_762_800_000_000L
         val JUNK = ByteArray(8_192) { (it * 31 + 7).toByte() }
+
+        /** Step 11's columns (KJB 4.5): a Camp's host and how many in it were no friend. */
+        val CAMP_COLUMNS = setOf("ALTER TABLE CAMP_VISITS ADD COLUMN HOST TEXT", "ALTER TABLE CAMP_VISITS ADD COLUMN OTHERS INTEGER", "ALTER TABLE CAMP_VISITS ADD COLUMN IN_MS INTEGER")
     }
 }

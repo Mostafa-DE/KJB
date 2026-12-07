@@ -163,7 +163,7 @@ object StatsGraph {
                     shared = huddle.everyCard().filter { (it as? Sent)?.delivered != false }.flatMap { kept ->
                         kept.card.songs.map { song -> SharedSong(kept.id, kept.friend, kept.at, kept is Sent, song.title, song.artist, song.durationMs.takeIf { it > 0 }) }
                     },
-                    camps = HuddleGraph.campLog(app).campsSince(from ?: 0) ?: CampHistory(),
+                    camps = HuddleGraph.campLog(app).campHistorySince(from ?: 0) ?: CampHistory(),
                     playlists = lists.playlists,
                 )
             },

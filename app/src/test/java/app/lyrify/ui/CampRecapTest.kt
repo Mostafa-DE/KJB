@@ -1,0 +1,233 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddlePhotos
+import app.lyrify.huddle.RecapDedication
+import app.lyrify.huddle.RecapSong
+import app.lyrify.library.Library
+import app.lyrify.library.Song
+import app.lyrify.library.song
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
+import app.lyrify.stats.CampCard
+import app.lyrify.stats.FriendName
+import app.lyrify.stats.fakeInsightsPage
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The Camp recap screen (KJB 4.5, the owner's approved mockup): its title by who hosted, a section only when the Camp
+ * had something for it, and Save the setlist with the songs this phone holds. Made-up names.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class CampRecapTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val wren = FriendName("f-wren", "Wren", false)
+    private val auk = FriendName("f-auk", "Auk", false)
+    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+    private val bell = CardSong("Brass Bell", "Rook Vale", null, 180_000)
+    private val here = song("Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern")
+    private val library = Library.of(listOf(here), Settings())
+    private val quiet = CampRecap(
+        "c-1", T0, T0 + 600_000, hosted = false,
+        friends = mapOf(wren.id to 600_000L, auk.id to 300_000L),
+        songs = listOf(RecapSong("h-lantern", lantern, T0, 200_000), RecapSong("h-bell", bell, T0 + 200_000, 180_000)),
+    )
+
+    @Test
+    fun aQuietCampShowsItsCampAndHidesTheSectionsItHasNothingFor() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").assertExists()
+        compose.onNodeWithText("3 in the crowd").assertExists()
+        compose.onNodeWithText("Showed up: You, Wren, and Auk 🤘").assertExists()
+        for (hidden in listOf("Song of the night 🔥", "This one's for you 🎤", "Loudest cheers 🤘", "Backstage 🎸", "Relive it in Insights")) {
+            compose.onNodeWithText(hidden).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.").assertExists()
+    }
+
+    @Test
+    fun aCampYouHostedShowsItsMostLovedSongDedicationsReactionsAndComingsAndGoings() {
+        val recap = quiet.copy(
+            hosted = true,
+            sent = mapOf("🔥" to 3),
+            received = mapOf("🤘" to 2, "🔥" to 1),
+            loved = mapOf("h-lantern" to 4),
+            dedications = listOf(RecapDedication(wren.id, HuddlePhotos.OWN, "h-lantern", "this solo is yours")),
+            joins = 2,
+            breaks = 1,
+            newHost = auk.id,
+        )
+        compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, setOf(here.ref), onClose = {}, onSave = { _, _ -> }, onInsights = {}) } }
+        compose.onNodeWithText("You rocked it with Wren and Auk 🤘").assertExists()
+        compose.onNodeWithText("4 reactions").assertExists()
+        compose.onNodeWithText("in your Favourites").assertExists()
+        compose.onNodeWithText("Wren to You").assertExists()
+        compose.onNodeWithText("this solo is yours").assertExists()
+        compose.onNodeWithText("Loudest cheers 🤘").assertExists()
+        compose.onNodeWithText("You passed the mic to Auk 🎤").assertExists()
+        compose.onNodeWithText("2 grand entrances · 1 drink break 🍺").assertExists()
+        compose.onNodeWithText("Relive it in Insights").assertExists()
+    }
+
+    @Test
+    fun saveCampSongsGivesTheSongsThisPhoneHoldsOnceAndCountsTheRest() {
+        val replayed = quiet.copy(songs = quiet.songs + RecapSong("h-lantern", lantern, T0 + 380_000, 200_000))
+        var saved: Pair<List<Song>, Int>? = null
+        compose.setContent { LyrifyTheme { CampRecapScreen(replayed, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { songs, missing -> saved = songs to missing }, onInsights = null) } }
+        compose.onNodeWithText("Save the setlist 🎸").performScrollTo().performClick()
+        assertEquals(listOf(here) to 1, saved)
+        assertEquals(listOf(here) to 1, recapSongsHere(replayed, library))
+    }
+
+    @Test
+    fun aJoinedCampIsTitledByItsHostWhileTheyAreAFriend() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(host = auk.id), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Auk headlined 🎸").assertExists()
+    }
+
+    @Test
+    fun anInsightsRecapRowNeverShowsALengthBelowNothing() {
+        // The clock set back during the Camp: it ended before it started.
+        val back = quiet.copy(endedAt = T0 - 600_000)
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(back), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText(" · 2 songs", substring = true).assertExists()
+        compose.onNodeWithText(" min", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aCampLeftAndRejoinedHoursLaterShowsTheTimeYouWereInItNotTheWholeSpan() {
+        // 8:00 to 8:10, then 20:00 to 20:10.
+        val rejoined = quiet.copy(endedAt = T0 + 12 * HOUR + 600_000, inMs = 1_200_000)
+        compose.setContent { LyrifyTheme { CampRecapScreen(rejoined, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("20min").assertExists()
+        compose.onNodeWithText("12h10min").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInsightsRecapRowShowsTheTimeYouWereInTheCamp() {
+        val rejoined = quiet.copy(endedAt = T0 + 12 * HOUR + 600_000, inMs = 1_200_000)
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(rejoined), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText(" · 20 min · 2 songs", substring = true).assertExists()
+    }
+
+    /** A Camp from a 4.4 file, folded after the upgrade: 8:00 to 20:00 with Wren, no time in it kept. */
+    private val upgraded = CampRecap("c-old", T0, T0 + 12 * HOUR, hosted = false, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L))
+
+    @Test
+    fun aRecapFromBeforeTheTimeInItWasKeptHidesItsLengthNeverZeroNorTheWholeSpan() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(upgraded, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Jamming with Wren 🤘").assertExists()
+        for (length in listOf("0min", "12h0min", "10min")) compose.onNodeWithText(length).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecapWithNoTimeInItHidesItsLength() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(inMs = 0), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").assertExists()
+        for (length in listOf("0min", "10min")) compose.onNodeWithText(length).assertDoesNotExist()
+    }
+
+    @Test
+    fun aRecapUnderHalfAMinuteShowsUnderAMinuteNotZero() {
+        compose.setContent { LyrifyTheme { CampRecapScreen(quiet.copy(inMs = 20_000), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        compose.onNodeWithText("<1 min").assertExists()
+        compose.onNodeWithText("0min").assertDoesNotExist()
+    }
+
+    @Test
+    fun anInsightsRecapRowWithNoTimeInItShowsItsDayAndSongsOnly() {
+        val camp = CampCard(0, 2, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(quiet.copy(inMs = 0), upgraded), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText(" · 2 songs", substring = true).assertCountEquals(1)
+        compose.onAllNodesWithText(" · 0 songs", substring = true).assertCountEquals(1)
+        compose.onNodeWithText(" min", substring = true).assertDoesNotExist()
+    }
+
+    /** 51 Camps, newest first as Insights gives them, the oldest one Auk's. */
+    private val many = List(51) { i -> quiet.copy(campId = "c-$i", startedAt = T0 - i * HOUR, endedAt = T0 - i * HOUR + 600_000, host = if (i == 50) auk.id else null) }
+
+    @Test
+    fun theCardShowsTheLatestFiftyRecapsAndViewAllOpensThemAll() {
+        val camp = CampCard(0, 51, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many, names = mapOf(wren.id to wren, auk.id to auk))
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS))
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText("Jamming with Wren and Auk 🤘").assertCountEquals(50)
+        compose.onNodeWithText("Auk headlined 🎸").assertDoesNotExist()
+        compose.onNodeWithText("View all").performClick()
+        assertEquals(Page.CampRecaps, nav.state.pages.last())
+    }
+
+    @Test
+    fun aPeriodWithFiftyRecapsOrFewerHasNoViewAll() {
+        val camp = CampCard(0, 50, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many.take(50), names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onAllNodesWithText("Jamming with Wren and Auk 🤘").assertCountEquals(50)
+        compose.onNodeWithText("View all").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewAllListsEveryRecapAndDrawsOnlyTheRowsOnScreen() {
+        val camp = CampCard(0, 51, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many, names = mapOf(wren.id to wren, auk.id to auk))
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(fakeInsightsPage().let { it.copy(cards = it.cards.copy(camp = camp)) }, "All time", onBack = {}) } }
+        }
+        compose.onNodeWithText("Past shows 🎸").assertExists()
+        // A lazy list: the oldest is not drawn until it is scrolled to.
+        compose.onNodeWithText("Auk headlined 🎸").assertDoesNotExist()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Auk headlined 🎸"))
+        compose.onNodeWithText("Auk headlined 🎸").assertExists()
+    }
+
+    @Test
+    fun viewAllOfAPeriodWithNoRecapLeftSaysSo() {
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(fakeInsightsPage().let { it.copy(cards = it.cards.copy(camp = null)) }, "This month", onBack = {}) } }
+        }
+        compose.onNodeWithText("Past shows 🎸").assertExists()
+        compose.onNodeWithText("Nothing yet").assertExists()
+    }
+
+    private companion object {
+        const val T0 = 1_764_000_000_000L
+        const val HOUR = 3_600_000L
+    }
+}
