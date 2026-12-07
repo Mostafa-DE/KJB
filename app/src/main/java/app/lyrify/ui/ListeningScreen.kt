@@ -143,10 +143,6 @@ private fun InsightsPage(onBack: (() -> Unit)?, onOpen: (Page) -> Unit) {
             Box {
                 ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { menu = true })
                 LyrifyMenu(menu, { menu = false }) {
-                    MenuRow(stringResource(R.string.insights_story_play_yours), R.drawable.ic_play_arrow_fill, {
-                        menu = false
-                        story()
-                    })
                     if (page?.cards?.time != null) {
                         MenuRow(stringResource(R.string.insights_share), R.drawable.ic_share, {
                             menu = false
