@@ -107,7 +107,7 @@ class SettingsSectionsTest {
         ).forEach { assertTrue(it, advanced.contains(it)) }
         val words = strings("strings_settings.xml")
         assertEquals(
-            listOf("Only with Volume levelling off", "Only with the Equalizer off", "Not during a Camp"),
+            listOf("Only with Volume levelling off", "Only with the equalizer off", "Not during a Camp"),
             listOf("set_offload_levelling", "set_offload_eq", "set_offload_camp").map { words[it] },
         )
     }

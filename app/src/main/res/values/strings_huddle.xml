@@ -254,7 +254,7 @@
     <!-- A friend joined your invite. -->
     <string name="huddle_joined_title">%1$s joined your Huddle!</string>
     <string name="huddle_joined_text">You see each other\'s music now, and can send each other songs.</string>
-    <!-- The same line while you listen privately: they do not see yours until that ends. -->
+    <!-- The same line while they see none of yours: you listen privately, or your sharing is off. -->
     <string name="huddle_joined_text_private">You see their music now, and can send each other songs.</string>
     <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
     <!-- The same switch on while you listen privately: nothing is shared until that ends. -->

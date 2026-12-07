@@ -665,7 +665,8 @@ class HuddleScreenTest {
         val joined = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun JoinedDialog(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
         assertTrue(joined.contains("val now by rememberNow()"))
         assertTrue(joined.contains("val private = state?.privateUntil?.let { now < it } == true"))
-        assertTrue(joined.contains("stringResource(if (private) R.string.huddle_joined_text_private else R.string.huddle_joined_text)"))
+        // Auk sees none of Wren's music while private, or once Wren switches sharing off right there.
+        assertTrue(joined.contains("stringResource(if (private || !sharing) R.string.huddle_joined_text_private else R.string.huddle_joined_text)"))
         assertTrue(joined.contains("!sharing -> R.string.huddle_joined_sharing_off private -> R.string.huddle_joined_sharing_paused"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(">On, but paused: %1\$s sees nothing while you listen privately<" in strings)
