@@ -144,10 +144,11 @@ fun campCard(song: Song, decodedMs: Long): CardSong = Messages.song(song).let { 
 /**
  * A catch-up seek to [toMs] of the song at [index] heard as a dip on [engine]'s Camp gain ([campDip]) from where it stands,
  * back in once it plays after it (at once when the seek kept it playing). None once the player went on to another song
- * meanwhile (cs1 item 5).
+ * meanwhile (cs1 item 5), by its uid: a queue changed meanwhile can put another song at the same index.
  */
 suspend fun campDipSeek(engine: CrossfadeEngine, index: Int, toMs: Long) {
-    campDip({ engine.campGain = it }, { if (engine.index == index) engine.seek(index, toMs) }, engine.campGain) {
+    val uid = engine.loaded.getOrNull(index)
+    campDip({ engine.campGain = it }, { if (uid != null && engine.loaded.getOrNull(engine.index) == uid) engine.seek(engine.index, toMs) }, engine.campGain) {
         delay(DIP_LOOK_MS)
         while (!engine.isPlaying) delay(DIP_LOOK_MS)
     }
@@ -181,6 +182,8 @@ fun CoroutineScope.campPrepare(engine: CrossfadeEngine, follower: CampFollower, 
  * 4, fx6 item 1, findings fx6-F1 to F3). None once it went to another song, paused or was held by the phone meanwhile.
  */
 fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, timed: CampSeek = CampSeek.START, there: () -> Boolean = { true }): Job = launch {
+    // The move timed: a newer one made meanwhile takes none of this one's time ([CampFollower.moves]).
+    val move = follower.moves
     val from = SystemClock.elapsedRealtime()
     val heard = withTimeoutOrNull(CampFollower.PREPARE_LOOK_MS) {
         while (!there()) delay(DIP_LOOK_MS)
@@ -195,7 +198,7 @@ fun CoroutineScope.campSound(engine: CrossfadeEngine, follower: CampFollower, ti
         while (stays() && engine.playWhenReady && engine.positionMs == at) delay(DIP_LOOK_MS)
         (ready to played).takeIf { stays() && engine.playWhenReady }
     }
-    heard?.let { (ready, played) -> follower.sounded(timed, ready - from, SystemClock.elapsedRealtime() - played) }
+    heard?.let { (ready, played) -> follower.sounded(timed, ready - from, SystemClock.elapsedRealtime() - played, move) }
 }
 
 /**
@@ -804,14 +807,18 @@ internal class CampHands(
             when {
                 step.play != null -> {
                     // A host's own song playing already (its Camp's start, 5.1): carried on into the Camp's queue, never put on.
-                    val adopts = hosting && core.book.value.current?.current?.let { it.song.path == step.play.path && it.uid == engine.loaded.getOrNull(engine.index) } == true
+                    // Only while it plays on: a paused one, or a move held for a start, is put on as asked.
+                    val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == step.play.path && it.uid == engine.loaded.getOrNull(engine.index) } == true
                     // The Camp's song in over the music that played on for it (C), else over the short fade.
                     if (step.crossfade && !adopts) engine.fadeNextChange(crossfadeMs())
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
-                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now()) else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    var adopted = false
+                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    // Carried on, nothing loaded: no landing to dip, no put-on to time ([CampFollower.adopted]).
+                    if (adopted) follower.adopted()
                     // Its time to its first sound (findings fx6-F1 to F3).
-                    if (!step.held && !adopts) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
+                    if (!step.held && !adopted) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
                 }
                 step.seekTo != null && step.dip -> {
                     val index = engine.index
