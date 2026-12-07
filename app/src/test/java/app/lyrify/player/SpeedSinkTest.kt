@@ -305,7 +305,8 @@ class SpeedSinkTest {
         val changes = parts.runningFold(0.0) { out, part -> out + part.frames / part.speed }.drop(1).dropLast(1).map { it.toInt() }
         val near = RATE / 25
         // At each change, within 40 ms: the largest step between two frames, and the high band (the second difference's level
-        // over 5 ms), each against the song's own away from the changes.
+        // over 5 ms), each against the song's own away from the changes. The high band is where the click shows; the step
+        // only guards against a hard pop, which 5 ms of high band could hide.
         fun measure(chain: AudioProcessorChain): List<Pair<Double, Double>> {
             // A 440 Hz tone under a voice: a 150 Hz buzz of 12 harmonics in 5 syllables a second, loud at each change.
             val song = channel(play(chain, parts) { frame, _ ->
