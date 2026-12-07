@@ -202,6 +202,7 @@ fun SettingsScreen(
                     SettingItem.TOUR -> tour != null
                     SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> settings.suggestions.weeklyMix
                     SettingItem.BOOST -> settings.audio.levelling != Levelling.OFF
+                    SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0
                     else -> true
                 }
             }
@@ -380,7 +381,7 @@ fun SettingsScreen(
                         SwitchRow(SettingItem.OFFLOAD, stringResource(R.string.set_offload_detail), engine.audioOffload) { on -> setAdvanced { it.copy(audioOffload = on) } }
                         ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
                         if (settings.audio.levelling != Levelling.OFF) ValueRow(SettingItem.BOOST, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
-                        SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
+                        if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
                             setAdvanced { it.copy(keepAlbumsGapless = on) }
                         }
                     }

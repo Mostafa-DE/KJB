@@ -70,6 +70,14 @@ class SettingsSectionsTest {
         assertTrue(screen.contains("SettingItem.BOOST -> settings.audio.levelling != Levelling.OFF"))
     }
 
+    /** Sense audit M-6: the switch is read only when a song may crossfade (CrossfadeEngine.mayCrossfade). */
+    @Test
+    fun `Auk sees Keep albums gapless in Advanced, and finds it in search, only while Crossfade is on`() {
+        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("keepAlbumsGapless = on")
+        assertTrue(advanced.contains("if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS"))
+        assertTrue(screen.contains("SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0"))
+    }
+
     private fun strings(file: String): Map<String, String> =
         Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("src/main/res/values/$file").readText()).associate { it.groupValues[1] to it.groupValues[2].replace("\\'", "'") }
 }
