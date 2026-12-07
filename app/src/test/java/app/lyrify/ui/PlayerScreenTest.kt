@@ -171,6 +171,13 @@ class PlayerScreenTest {
     }
 
     @Test
+    fun `Wren's Repeat tap on the live Camp's queue keeps Repeat as they set it`() {
+        // Sense fix round 2 (G1): that queue plays as Repeat off, so a tap there would only change the mode kept for later.
+        val cycle = java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
+        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value"))
+    }
+
+    @Test
     fun `Smart shuffle's button is the suggestions teal, plain Shuffle's the coral, in light and dark, the compass badge kept`() {
         listOf(LightBrandColors, DarkBrandColors).forEach { brand ->
             assertEquals(brand.highlight, shuffleColor(ShuffleStep.SHUFFLE, brand))
