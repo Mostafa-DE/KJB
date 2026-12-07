@@ -371,7 +371,10 @@ class LyrifyPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    /** A controller's remove (Auto's queue view, say): those songs leave the queue playing, or the Camp's ([campEdit]). */
+    /**
+     * A controller's remove (Auto's queue view, say): those songs leave the queue playing, or the Camp's ([campEdit]); none
+     * leave a member's copy of its Camp queue, which [PlayerCore.change] leaves as it is.
+     */
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         if (campEdit((fromIndex until toIndex).map { it - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
         // The songs at the indices Media3 checked, in the session's last state: the engine may have moved on since.
@@ -380,7 +383,7 @@ class LyrifyPlayer(
         return Futures.immediateVoidFuture()
     }
 
-    /** A controller's move: the songs move in the queue playing; none in the host's copy of its Camp queue ([campEdit]). */
+    /** A controller's move: the songs move in the queue playing; none in a copy of its Camp queue, the host's ([campEdit]) or a member's ([PlayerCore.change]). */
     override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> {
         if (campEdit(emptyList())) return Futures.immediateVoidFuture()
         val loaded = engine.loaded

@@ -97,10 +97,13 @@ import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
+import app.lyrify.player.PlayNextTo
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.pickedSource
+import app.lyrify.player.playNextTo
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
@@ -400,6 +403,16 @@ fun campAddLimit(count: Int, view: CampView, huddle: HuddleState?): Int? = when 
  */
 fun campAdds(view: CampView, self: String?): Boolean =
     (view.phase == CampPhase.HOSTING || view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD in campPicks(view, self)
+
+/** Where Play next goes on this phone now ([playNextTo]), the queue playing read as it changes: every Play next reads it, and shows only when it is not null. */
+@Composable
+internal fun rememberPlayNextTo(): PlayNextTo? {
+    val view = rememberCampView()
+    val huddle = rememberHuddleState()
+    val context = LocalContext.current
+    val book by remember(context) { PlayerGraph.connection(context).book }.collectAsStateWithLifecycle()
+    return playNextTo(view, book.current, campAdds(view, huddle?.self))
+}
 
 /** What the Camp takes at once, said beside a selection's [count] once it holds more, while this phone [adds] (ma1); else null. */
 fun campSelectedCap(count: Int, adds: Boolean): Int? = Messages.CAMP_ADD_MAX.takeIf { adds && count > it }

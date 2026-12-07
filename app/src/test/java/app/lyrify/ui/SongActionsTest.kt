@@ -13,6 +13,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.NoPlayback
+import app.lyrify.player.PlayNextTo
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.QueueAdded
 import app.lyrify.player.QueueBook
@@ -311,6 +312,34 @@ class SongActionsTest {
         assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList())[1])
     }
 
+    @Test
+    fun `a member's Camp copy is no place while it may not add to the Camp, no Play next or Add to end while it plays, its own queue's kept stepped out (u3)`() {
+        val campQueue = QueueTarget("q4", "Wren's Camp", 2, playing = true, camp = "c1")
+        val older = QueueTarget("q3", "Road trip", 20, playing = false)
+        assertEquals(
+            listOf(AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = null, copy = "c1", playNext = null),
+        )
+        // Stepped out to its own music: Play next and Add to end on that one, the copy not among the others.
+        val own = older.copy(playing = true)
+        assertEquals(
+            listOf(AddTarget.PlayNext, AddTarget.AddToQueue(own), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(own, campQueue.copy(playing = false)), emptyList(), camp = null, copy = "c1"),
+        )
+        // A member that may add: Add to the Camp alone, as Play next would be Camp.add too (M-18), never Add to end of the copy.
+        assertEquals(
+            listOf(AddTarget.Camp, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", copy = "c1", playNext = PlayNextTo.CAMP),
+        )
+        // Listen on my own (STEPPED_OUT + OWN while playing the copy): Play next and Add to end act on that playing queue.
+        assertEquals(
+            listOf(AddTarget.PlayNext, AddTarget.AddToQueue(campQueue), AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = null, copy = "c1", playingCopy = null),
+        )
+        // An earlier Camp's queue is a queue like any other.
+        assertEquals(AddTarget.AddToQueue(campQueue), addTargets(listOf(campQueue), emptyList(), camp = null, copy = "c2")[1])
+    }
+
     /** Sense audit M-18: while Wren hosts on the Camp's timeline, Play next is Camp.add too (rememberSongActions). */
     @Test
     fun `while Wren hosts the Camp, Add to has no Play next beside Add to the Camp`() {
@@ -318,11 +347,11 @@ class SongActionsTest {
         val older = QueueTarget("q3", "Road trip", 20, playing = false)
         assertEquals(
             listOf(AddTarget.Camp, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
-            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", hosts = true),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", playNext = PlayNextTo.CAMP),
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        assertTrue(sheet.contains("remember(queues, ui.playlists.playlists, camp, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }"))
+        assertTrue(sheet.contains("val playNext = rememberPlayNextTo()\n    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }"))
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
 
@@ -333,6 +362,27 @@ class SongActionsTest {
         assertFalse(sheet.contains("R.plurals.lib_queue_playing"))
         assertTrue(sheet.contains("stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue)"))
         assertFalse("lib_queue_playing" in File("src/main/res/values/strings_library.xml").readText())
+    }
+
+    /** Every Play next reads one rule ([rememberPlayNextTo]); with none, no row shows it. */
+    @Test
+    fun `with no Play next on this phone, no song's, album's, artist's or queue's More shows one`() {
+        assertFalse(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true, playNext = false))
+        assertTrue(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true))
+        assertEquals(albumRows(artistPage = true, coversTags = true) - CollectionRow.PLAY_NEXT, albumRows(artistPage = true, coversTags = true, playNext = false))
+        assertEquals(artistRows() - CollectionRow.PLAY_NEXT, artistRows(playNext = false))
+        val host = File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
+        assertTrue(host.contains("val playNext = rememberPlayNextTo() != null"))
+        assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),"))
+        assertTrue(host.contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
+        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
+        assertTrue(collections.contains("playNext = playSongsNext != null),"))
+        assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null),"))
+        val more = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
+        assertTrue(more.contains("val playNext = rememberPlayNextTo()"))
+        assertTrue(more.contains("if (playNext != null) ActionRow(R.drawable.ic_queue_play_next"))
+        assertTrue(more.contains("if (playNext == PlayNextTo.CAMP) {"))
     }
 
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */

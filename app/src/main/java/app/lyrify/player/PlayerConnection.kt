@@ -317,7 +317,7 @@ class PlayerConnection(
     }
 
     /**
-     * A bookmark's jump to [song] at [positionMs] while the host's copy of its Camp queue plays: never inside the copy, it asks
+     * A bookmark's jump to [song] at [positionMs] while this phone's copy of its Camp queue plays: never inside the copy, it asks
      * first as a Play ([orCamp]); just here, the song alone from the mark.
      */
     fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
@@ -378,6 +378,9 @@ class PlayerConnection(
 
     fun rename(queueId: String, name: String) = core.change { it.rename(queueId, name) }
 
+    /** A member's "Listen on my own": the Camp's copy playing is this phone's own queue from now ([PlayerCore.ownCopy]). */
+    fun ownCopy() = core.ownCopy()
+
     /** "Delete": only the queue goes, never the one playing; Undo puts it back where it was. Null when nothing went. */
     fun delete(queueId: String): Undo? = core.edit { book ->
         book.deleted(queueId)?.let { gone -> gone.book to Undo { core.change { it.undelete(gone) } } }
@@ -432,24 +435,24 @@ class PlayerConnection(
         }
     }
 
-    /** "Save as playlist": a new playlist of the queue's songs, in its order; the playlist's name, or null when it could not be stored. */
-    fun saveAsPlaylist(queueId: String, name: String, done: (String?) -> Unit) {
-        // The host's copy of its Camp queue saves the Camp queue's songs, as its page shows them.
-        val songs = (if (hostsCopy(queueId)) HuddleGraph.camp(context).queue().mapNotNull { it.second } else core.book.value.queue(queueId)?.items?.map { it.song }) ?: return done(null)
+    /** "Save as playlist": a new playlist named [name] of [songs], in their order; [done] with its name, null when it could not be stored. */
+    fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) {
+        if (songs.isEmpty()) return done(null)
         scope.launch { done(LibraryGraph.playlists(context).create(name, songs)?.name) }
     }
 
     private fun picked(): QueueSource = pickedSource("")
 
-    private fun hostsCopy(queueId: String): Boolean = campCopy(HuddleGraph.camp(context).view.value, core.book.value.queue(queueId))
+    private fun isCampCopy(book: QueueBook, queueId: String): Boolean =
+        campCopy(HuddleGraph.camp(context).view.value, book.queue(queueId), playing = queueId == book.currentId)
 
     /**
      * [own] plays queue [queueId]: the queue playing at once, another as [orCamp] has it ([songs] of it what the Camp would
-     * take); never the host's copy of its Camp queue.
+     * take); never this phone's copy of its Camp queue (a host's or a member's).
      */
     private fun playQueue(queueId: String, songs: (Queue) -> List<QueueItem>, own: () -> Unit) {
         val book = core.book.value
-        val queue = book.queue(queueId)?.takeUnless { hostsCopy(queueId) } ?: return
+        val queue = book.queue(queueId)?.takeUnless { isCampCopy(book, queueId) } ?: return
         if (queueId == book.currentId) own() else orCamp(queue.source, { songs(queue).map { it.song } }, own)
     }
 

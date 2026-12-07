@@ -1550,6 +1550,157 @@ class CampPartTest {
     }
 
     @Test
+    fun `this phone's Camp copy is the host's on its Timeline and every live member's, never with no live Camp nor on a host's own queue`() {
+        val copy = Queue("q1", QueueSource(SourceKind.CAMP, "c", "Wren"), emptyList())
+        val other = Queue("q2", QueueSource(SourceKind.CAMP, "c0", "Wren"), emptyList())
+        val own = Queue("q3", ALBUM, emptyList())
+        val live = listOf(
+            CampView(phase = CampPhase.HOSTING, campId = "c"),
+            CampView(phase = CampPhase.HOSTING, campId = "c", away = StepOut.PAUSED),
+            CampView(phase = CampPhase.JOINING, campId = "c"),
+            CampView(phase = CampPhase.LISTENING, campId = "c"),
+            CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.PAUSED),
+            CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN),
+        )
+        live.forEach { view ->
+            assertEquals("$view", "c", campCopyId(view))
+            assertTrue("$view", campCopy(view, copy))
+            assertFalse("an earlier Camp's copy: $view", campCopy(view, other))
+            assertFalse("its own music: $view", campCopy(view, own))
+            assertFalse("no queue: $view", campCopy(view, null))
+        }
+        // Playing the Camp copy after "Listen on my own" (STEPPED_OUT + OWN) is the member's own playback till Rejoin.
+        val listenOnOwn = CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN)
+        assertNull(campCopyId(listenOnOwn, playing = true))
+        assertFalse(campCopy(listenOnOwn, copy, playing = true))
+        assertEquals("c", campCopyId(listenOnOwn, playing = false))
+        assertTrue(campCopy(listenOnOwn, copy, playing = false))
+        val gone = listOf(
+            CampView(phase = CampPhase.HOSTING, campId = "c", ownQueue = true),
+            CampView(phase = CampPhase.NONE, campId = "c"),
+            CampView(phase = CampPhase.INVITED, campId = "c"),
+            CampView(phase = CampPhase.LEFT, campId = "c"),
+            CampView(phase = CampPhase.ENDED, campId = "c"),
+            CampView(phase = CampPhase.NONE),
+        )
+        gone.forEach { view ->
+            assertNull("$view", campCopyId(view))
+            assertFalse("$view", campCopy(view, copy))
+            assertFalse("$view", campPlayNext(view))
+        }
+        // Play next goes to the Camp on its copy, paused just for itself too; never while joining (still on its own queue) or away on its own music.
+        assertEquals(listOf(true, true, false, true, true, false), live.map(::campPlayNext))
+        // A controller's moves stay the host's alone.
+        assertEquals(listOf(true, true, false, false, false, false), live.map(::campIntents))
+        // One rule for every Play next: a member's goes to the Camp only while its copy plays and it may add; none on its
+        // copy while it may not (the copy takes no edits, the Camp would refuse it); its own queue playing on takes it.
+        val listening = CampView(phase = CampPhase.LISTENING, campId = "c")
+        assertEquals(PlayNextTo.CAMP, playNextTo(listening, copy, adds = true))
+        assertNull(playNextTo(listening, copy, adds = false))
+        assertNull(playNextTo(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), copy, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(listening, own, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), copy, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(CampView(phase = CampPhase.NONE), copy, adds = false))
+        assertEquals("a host on its Timeline, whatever plays", PlayNextTo.CAMP, playNextTo(CampView(phase = CampPhase.HOSTING, campId = "c"), own, adds = true))
+        assertEquals("a host on its own queue", PlayNextTo.QUEUE, playNextTo(CampView(phase = CampPhase.HOSTING, campId = "c", ownQueue = true), copy, adds = true))
+    }
+
+    @Test
+    fun `a member's own edits of its Camp copy after Listen on my own make it a queue of its own, which a Rejoin keeps whole`() = runTest {
+        var view = CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN)
+        var core: PlayerCore? = null
+        fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
+        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { "Wren's Camp" } })
+        core = made
+        runCurrent()
+        val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
+        val songs = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Lantern Moss $it.mp3") }
+        made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
+        // Not edited, it stays the Camp's copy: a jump, a place, the app's own upkeep (a song gone) make nothing its own.
+        made.change { it.place(1, 5_000) }
+        made.upkeep { it.forget(setOf(SongRef("/elsewhere/none.mp3").path)) }
+        assertEquals(camp, made.book.value.current!!.source)
+        // An upkeep that does change its songs (a trashed one) leaves it the Camp's copy too.
+        made.trashed(setOf(songs[1].path))
+        assertEquals(camp, made.book.value.current!!.source)
+        assertEquals(listOf(songs[0]), made.book.value.current!!.items.map { it.song })
+        made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
+        // A Play next through edit() (its Undo with it) makes it its own as well.
+        val other = made.book.value.currentId!!
+        assertTrue(made.edit { book -> book.playNext(listOf(songs[3]), pickedSource(""), now = 1)?.let { it.book to Unit } } != null)
+        assertEquals(SourceKind.PICKED, made.book.value.queue(other)!!.source.kind)
+        made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
+        val id = made.book.value.currentId!!
+        assertTrue(made.switch { book -> book.addTo(id, songs.drop(2))?.let { Switched(it.book, toRecent = false) } })
+        val own = made.book.value.queue(id)!!
+        assertEquals(songs, own.items.map { it.song })
+        assertEquals("picked songs under a key of its own, this phone's own queue", QueueSource(SourceKind.PICKED, "c#$id", "Wren"), own.source)
+        assertEquals("the Camp's name kept, not Picked", "Wren's Camp", own.name)
+        assertFalse(campCopy(view, own, playing = false))
+        // Rejoin: the follower puts the Camp's song on in a new copy, the song after it next; the edited queue keeps all four.
+        view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) ?: it.book) } }
+        val book = made.book.value
+        assertTrue(book.currentId != id)
+        assertEquals(camp, book.current!!.source)
+        assertEquals(songs, book.queue(id)!!.items.map { it.song })
+        assertTrue(id in book.recent)
+        // Never split otherwise: no Listen on my own, the copy stays guarded.
+        assertNull(campSplit(view, book.current!!, playing = true) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN), book.current!!, playing = false) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.PAUSED), book.current!!, playing = true) { "" })
+        assertNull(campSplit(CampView(phase = CampPhase.HOSTING, campId = "c", away = StepOut.OWN), book.current!!, playing = true) { "" })
+    }
+
+    @Test
+    fun `Listen on my own makes Wren's Camp copy their own queue at the tap, named as it showed, so Shuffle works at once, a Rejoin keeps it whole and the next one reads apart`() = runTest {
+        // Shuffle, Repeat and Keep this mood stayed dead on the copy till its first edit split it.
+        var view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        var core: PlayerCore? = null
+        fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
+        val made = PlayerCore(Unstored, backgroundScope, wall = { testScheduler.currentTime }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { queueLabel(context, core?.book?.value ?: QueueBook(), it) } })
+        core = made
+        runCurrent()
+        val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
+        val songs = (1..4).map { SongRef("/storage/emulated/0/Music/KJB test/Lantern Moss $it.mp3") }
+        made.campWrite { it.play(songs.take(2), 0, camp, now = 1) }
+        val id = made.book.value.currentId!!
+        val shown = queueLabel(context, made.book.value, made.book.value.current!!)
+        assertTrue(shown, shown.startsWith("Wren's Camp · "))
+        made.ownCopy()
+        assertEquals("still listening: the Camp's copy", camp, made.book.value.current!!.source)
+        view = view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN)
+        made.ownCopy()
+        val own = made.book.value.queue(id)!!
+        assertEquals(QueueSource(SourceKind.PICKED, "c#$id", "Wren"), own.source)
+        assertEquals(shown, own.name)
+        assertEquals(songs.take(2), own.items.map { it.song })
+        assertFalse(onLiveCamp(own, "c"))
+        assertTrue(made.change { it.toggleShuffle(kotlin.random.Random(1), liveCamp = "c") })
+        assertTrue("shuffled at once", made.book.value.queue(id)!!.unshuffled != null)
+        // Rejoin: the follower puts the Camp's song on in a new copy; this one stays whole in Recent.
+        view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        made.campWrite(Move.PICK) { book -> book.playAlong(songs[0], 0, camp, now = 2).let { it.copy(book = it.book.campNext(it.book.currentId!!, songs[1]) ?: it.book) } }
+        val book = made.book.value
+        assertTrue(book.currentId != id)
+        assertEquals(camp, book.current!!.source)
+        assertEquals(songs.take(2).toSet(), book.queue(id)!!.items.map { it.song }.toSet())
+        assertEquals(shown, book.queue(id)!!.name)
+        assertTrue(id in book.recent)
+        // Listen on my own again in the same minute: this copy takes the next number, so Recent tells the two apart.
+        view = view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN)
+        made.ownCopy()
+        assertEquals("$shown 2", made.book.value.current!!.name)
+        assertEquals(shown, made.book.value.queue(id)!!.name)
+        // The tap's sheet splits before it moves on; the app names it as the Camp's copy read ("Wren's Camp · 21:30").
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) { connection.ownCopy() connection.next()"))
+        val graph = File("src/main/java/app/lyrify/player/PlayerGraph.kt").readText()
+        assertTrue(graph.contains("{ queueLabel(app, core?.book?.value ?: QueueBook(), it) } },"))
+    }
+
+    @Test
     fun `the queue bridge and the player hear the same Repeat`() {
         // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
         // comes. The rule itself: QueueBridgeTest (repeatPlayed).

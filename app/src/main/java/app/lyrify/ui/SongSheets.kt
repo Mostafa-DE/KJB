@@ -67,7 +67,7 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.campIntents
+import app.lyrify.player.campCopyId
 import app.lyrify.tones.SavedTone
 import app.lyrify.tones.ToneFiles
 import app.lyrify.tones.TonePlayer
@@ -394,9 +394,12 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val view = rememberCampView()
     val huddle = rememberHuddleState()
     val camp = view.campId?.takeIf { campAdds(view, huddle?.self) }
+    val copy = campCopyId(view, playing = false)
+    val playingCopy = campCopyId(view, playing = true)
     val context = LocalContext.current
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
-    val targets = remember(queues, ui.playlists.playlists, camp, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }
+    val playNext = rememberPlayNextTo()
+    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme

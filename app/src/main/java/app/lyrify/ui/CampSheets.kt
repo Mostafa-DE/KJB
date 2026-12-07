@@ -279,6 +279,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     lifecycle.launch {
                         // Nothing to step out of once the Camp ended meanwhile (or before the join): the song plays on.
                         if (camp.stepOut(StepOut.OWN)) {
+                            connection.ownCopy()
                             connection.next()
                             toasts.show(Toast(resources.getString(R.string.camp_stepped_out), R.drawable.ic_headphones))
                         }
@@ -344,6 +345,37 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * The Camp queue's songs on this phone, as [CampQueue] lists them, for its page's Add all and Save as playlist: a host's
+ * every song to come from the one playing, a member's the timeline's, the song playing first. Songs not on this phone are
+ * left out. Matched again as the Camp or the song playing changes, not on every tick of the clock.
+ */
+@Composable
+internal fun rememberCampSongs(): List<SongRef> {
+    val camp = rememberCamp()
+    val view = rememberCampView()
+    val matcher = rememberCardMatcher()
+    val now = rememberNow().value
+    val line by camp.lines.collectAsStateWithLifecycle()
+    val at = camp.serverNow() ?: now
+    return remember(view, line, matcher, view.state?.rebased(at)?.song) {
+        campSongs(view, at, { camp.queue(line, at).map { it.second } }) { (matcher?.match(it) as? Match.Found)?.song?.ref }
+    }
+}
+
+/**
+ * [rememberCampSongs] at [at]: a host on its Timeline, its Camp queue's songs ([hostRefs], each null or blank when not on
+ * this phone); anyone else, [view]'s timeline, the song playing first, each its verified copy here or as [match] finds it.
+ * Songs not here are left out, and each song is there once.
+ */
+internal fun campSongs(view: CampView, at: Long, hostRefs: () -> List<SongRef?>, match: (CardSong) -> SongRef?): List<SongRef> {
+    if (view.phase == CampPhase.HOSTING && !view.ownQueue) return hostRefs().mapNotNull { ref -> ref?.takeIf { it.path.isNotEmpty() } }.distinctBy { it.path }
+    val state = view.state?.rebased(at) ?: return emptyList()
+    // A song's verified copy here first (the one the player plays, [CampView.copies]), else as its tags find it.
+    val songs = listOfNotNull(state.song?.let { it to state.hash }) + state.next.map { it.song to it.hash }
+    return songs.mapNotNull { (song, hash) -> hash?.let(view.copies::get) ?: match(song) }.distinctBy { it.path }
 }
 
 /**
@@ -1074,6 +1106,8 @@ internal fun CampAnswerSheets(view: CampView) {
                             played.ahead?.invoke(played.songs)
                             played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
                         }
+                        // Still on the Camp's copy when no pick played: its own queue now, as at Listen on my own.
+                        connection.ownCopy()
                     }
                 } else {
                     val gone = connection.picked(play = false)

@@ -751,7 +751,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
         return
     }
     val core = PlayerGraph.core(context)
-    if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current)) return connection.markAlone(song, positionMs)
+    if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) return connection.markAlone(song, positionMs)
     PlayerExtras.of(context).jumpingTo = song.path
     if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }

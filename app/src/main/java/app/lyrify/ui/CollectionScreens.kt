@@ -380,7 +380,7 @@ private fun AlbumMenu(open: Boolean, album: Album, library: Library, list: PageS
     val first = album.songs.firstOrNull()
     val review = SongSheetSlots.coversTags
     val actions = object : CollectionActions {
-        override fun playNext() = playSongsNext(album.songs)
+        override fun playNext() = playSongsNext?.invoke(album.songs) ?: Unit
 
         override fun addTo() = list.addTo(album.songs)
 
@@ -408,7 +408,7 @@ private fun AlbumMenu(open: Boolean, album: Album, library: Library, list: PageS
         title = album.title,
         line = songsMeta(album.songs, album.artist),
         art = { SongCover(first?.let { SongArt(it.path, it.ref.mediaStoreId) }, size = MENU_ART, shape = MaterialTheme.shapes.medium) },
-        rows = albumRows(artistPage = artists.isNotEmpty(), coversTags = review != null && first != null),
+        rows = albumRows(artistPage = artists.isNotEmpty(), coversTags = review != null && first != null, playNext = playSongsNext != null),
         onDismiss = onClose,
     ) { row ->
         onClose()
@@ -422,7 +422,7 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
     val playSongsNext = rememberPlayNext()
     if (!open) return
     val actions = object : CollectionActions {
-        override fun playNext() = playSongsNext(artist.songs)
+        override fun playNext() = playSongsNext?.invoke(artist.songs) ?: Unit
 
         override fun addTo() = list.addTo(artist.songs)
 
@@ -445,7 +445,7 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
         title = artist.name,
         line = artistLine(artist),
         art = { ArtistAvatar(artist, size = MENU_ART) },
-        rows = artistRows(),
+        rows = artistRows(playNext = playSongsNext != null),
         onDismiss = onClose,
     ) { row ->
         onClose()
@@ -453,13 +453,17 @@ private fun ArtistMenu(open: Boolean, artist: app.lyrify.library.Artist, list: P
     }
 }
 
-/** Play next for a "⋯" sheet's songs, in the activity's scope as SongSheetsHost's: while hosting the add goes to the Camp, the page gone or not. */
+/**
+ * Play next for a "⋯" sheet's songs, in the activity's scope as SongSheetsHost's: while it goes to the Camp the add goes
+ * there, the page gone or not. Null while there is no Play next ([rememberPlayNextTo]).
+ */
 @Composable
-private fun rememberPlayNext(): (List<Song>) -> Unit {
+private fun rememberPlayNext(): ((List<Song>) -> Unit)? {
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val actions = rememberSongActions()
+    if (rememberPlayNextTo() == null) return null
     return { songs -> lasting.launch { toasts.say(resources, actions.playNext(songs.map { it.ref }, songs.firstOrNull()?.title.orEmpty())) } }
 }
 

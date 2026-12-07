@@ -686,10 +686,11 @@ class CampScreenTest {
 
     @Test
     fun `the host's copy's page adds and saves the Camp queue's songs as it shows them, not the copy's (u3-24)`() {
+        // The songs themselves: campSongs (the Camp queue page's test below), a member's copy's page too (PR #5).
         val page = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun OneQueuePage(").substringBefore("\n}\n")
-        assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(if (campCopy(view, queue)) camp.queue().mapNotNull { it.second } else queue.items.map { it.song }"))
-        val save = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun saveAsPlaylist(").substringBefore("\n    }\n")
-        assertTrue(save.contains("if (hostsCopy(queueId)) HuddleGraph.camp(context).queue().mapNotNull { it.second }"))
+        assertTrue(page.contains("val shown = queue?.let { if (campCopy(view, it, playing = id == book.currentId)) it.copy(items = rememberCampSongs()"))
+        assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }"))
+        assertTrue(page.contains("QueueDialogs(dialog, if (dialog == QueueDialog.SAVE_AS_PLAYLIST) saving ?: shown else queue,"))
     }
 
     @Test
@@ -772,10 +773,12 @@ class CampScreenTest {
         // The Camp queue is the host's Camp queue while it hosts on its Timeline, paused just for itself too (tl3).
         assertTrue(sheets.contains("val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }"))
         // Listen on my own skips and says so only once this phone is out of the Camp; Ask to skip says so once asked.
-        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.next()"))
+        assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.ownCopy()\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))
         // Play just for me steps out first, so the Play after a Pause does not rejoin the Camp.
         assertTrue(sheets.contains("camp.stepOut(StepOut.OWN)\n                        connection.picked(play = true)"))
+        // Then, still on the Camp's copy with no pick played, it is the member's own queue, as Listen on my own makes it.
+        assertTrue(sheets.substringAfter("connection.picked(play = true)?.let { played ->").substringBefore("} else {").contains("connection.ownCopy()"))
         // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
@@ -832,5 +835,25 @@ class CampScreenTest {
         assertEquals(R.string.camp_control_host, campControlWords(led.copy(state = state(members = listOf(moss))), "s-moss"))
         assertEquals(R.string.camp_control_all, campControlWords(led.copy(state = state(members = listOf(kit, moss), control = CampControl.EVERYONE)), "s-moss"))
         assertEquals(R.string.camp_control_all, campControlWords(host(state(control = CampControl.EVERYONE)), "s-wren"))
+    }
+
+    @Test
+    fun `the Camp queue page's Add all and Save as playlist take the Camp's songs on this phone, never the copy's two`() {
+        val card = { at: Int -> CardSong("Lantern Moss $at", "Made-up Band", null, 600_000) }
+        val ref = { at: Int -> SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $at.mp3") }
+        val state = Message.CampState("s1", 0, "camp-1", 1, 1_000, 0, true, card(1), "h-1", next = (2..4).map { CampSong(card(it), "h-$it") })
+        // Lantern Moss 3 is not on this phone.
+        val match = { song: CardSong -> song.title.removePrefix("Lantern Moss ").toInt().takeIf { it != 3 }?.let(ref) }
+        val member = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state)
+        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(member, 1_000, { error("a member has no host rows") }, match))
+        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(member.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), 1_000, { error("no host rows") }, match))
+        assertEquals(emptyList<SongRef>(), campSongs(member.copy(state = null), 1_000, { error("no host rows") }, match))
+        // A host on its Timeline: every song to come, those not on this phone left out.
+        val host = CampView(CampPhase.HOSTING, "camp-1", state = state)
+        assertEquals(listOf(ref(1), ref(2), ref(4)), campSongs(host, 1_000, { listOf(ref(1), ref(2), null, ref(4), SongRef(""), ref(2)) }) { error("a host reads its own rows") })
+        // A member's verified copy of a song (the one its player plays) counts though its tags find nothing, and each song once.
+        val copy3 = SongRef("/storage/emulated/0/Download/KJB/Lantern Moss 3 (copy).mp3")
+        val twice = member.copy(state = state.copy(next = state.next + CampSong(card(2), "h-2")), copies = mapOf("h-3" to copy3))
+        assertEquals(listOf(ref(1), ref(2), copy3, ref(4)), campSongs(twice, 1_000, { error("no host rows") }, match))
     }
 }

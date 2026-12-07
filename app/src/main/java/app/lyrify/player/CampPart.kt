@@ -101,11 +101,72 @@ fun pausedBy(reason: Int): PausedBy = when (reason) {
 fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !view.ownQueue && view.away != StepOut.OWN
 
 /**
- * Whether [queue] is this host's copy of its Camp queue, playing or not (u3 fix 2): it shows the Camp queue's rows, and the
- * Camp's commands edit and play it, never this phone's own queue edits, which the Camp would put back.
+ * The id of the Camp whose copy this phone keeps now ([SourceKind.CAMP], [app.lyrify.player.QueueBook.campNext]): a host
+ * on its Timeline, or a member joining, listening or stepped out (its copy kept for a Rejoin; while [playing] after
+ * "Listen on my own", [StepOut.OWN], the member plays that queue on its own till Rejoin). Null with no live Camp, or a
+ * host on its own queue, whose player leads.
  */
-fun campCopy(view: CampView, queue: Queue?): Boolean =
-    view.phase == CampPhase.HOSTING && !view.ownQueue && onLiveCamp(queue, view.campId)
+fun campCopyId(view: CampView, playing: Boolean = false): String? = view.campId?.takeIf {
+    when (view.phase) {
+        CampPhase.HOSTING -> !view.ownQueue
+        CampPhase.JOINING, CampPhase.LISTENING -> true
+        CampPhase.STEPPED_OUT -> !playing || view.away != StepOut.OWN
+        CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED -> false
+    }
+}
+
+/**
+ * Whether [queue] is this phone's copy of its Camp queue, [playing] or not, the host's or a member's ([campCopyId], u3
+ * fix 2): it shows the Camp queue's rows, and the Camp's commands edit and play it, never this phone's own queue edits,
+ * which the Camp's next song would put back.
+ */
+fun campCopy(view: CampView, queue: Queue?, playing: Boolean = false): Boolean =
+    campCopyId(view, playing) != null && onLiveCamp(queue, view.campId)
+
+/**
+ * [queue] as this phone's own ([PlayerCore]): its copy of its Camp queue while a member plays it on its own after
+ * "Listen on my own" ([StepOut.OWN], [playing]), split at that tap ([PlayerCore.ownCopy]) or, played on its own another
+ * way, at its first edit here. Picked songs under a key of its own (`<campId>#<queue id>`, kept as it is when stored)
+ * and the [name] it showed ("Wren's Camp · 21:30", [queueLabel]) unless it has one, so no two read the same in Recent;
+ * it is no longer the Camp's copy but this phone's own queue, as a restored copy is: Shuffle, Repeat, Keep this mood
+ * and the Camp's ask first treat it as any own queue at once; a Rejoin plays the Camp in a copy of its own again and
+ * leaves this one, the songs added and moved here kept, in Recent, never pruned by the Camp's next song. Null for any
+ * other queue.
+ */
+fun campSplit(view: CampView, queue: Queue, playing: Boolean, name: () -> String): Queue? = queue.source.takeIf {
+    playing && view.phase == CampPhase.STEPPED_OUT && view.away == StepOut.OWN && onLiveCamp(queue, view.campId)
+}?.let { queue.copy(source = QueueSource(SourceKind.PICKED, "${it.key}#${queue.id}", it.name), name = queue.name ?: name()) }
+
+/**
+ * Whether Play next on this phone goes to its Camp ([app.lyrify.huddle.Camp.add]) rather than a local queue: while it is
+ * on its Camp's copy, host or listening member, paused just for itself too; never while joining (still on its own queue),
+ * stepped out to its own music, nor a host on its own queue.
+ */
+fun campPlayNext(view: CampView): Boolean = when (view.phase) {
+    CampPhase.HOSTING -> !view.ownQueue && view.away != StepOut.OWN
+    CampPhase.LISTENING -> true
+    CampPhase.STEPPED_OUT -> view.away != StepOut.OWN
+    CampPhase.NONE, CampPhase.INVITED, CampPhase.JOINING, CampPhase.LEFT, CampPhase.ENDED -> false
+}
+
+/** Where Play next goes on this phone ([playNextTo]). */
+enum class PlayNextTo { QUEUE, CAMP }
+
+/**
+ * Where Play next goes on this phone now, the one rule every Play next reads (a song's, a queue's, an album's or an
+ * artist's, Add to's): to the Camp while [campPlayNext] holds and this phone [adds] to it, a member's only while its copy
+ * plays ([onCopy]; its own queue playing on, the Camp's song not here yet, takes it as ever). Null, no Play next at all,
+ * while its copy plays and the Camp takes nothing from it: the copy takes no edits of its own and the Camp would refuse
+ * the songs. Else to the queue playing.
+ */
+fun playNextTo(view: CampView, onCopy: Boolean, adds: Boolean): PlayNextTo? = when {
+    campPlayNext(view) && (view.phase == CampPhase.HOSTING || onCopy) -> PlayNextTo.CAMP.takeIf { adds }
+    onCopy -> null
+    else -> PlayNextTo.QUEUE
+}
+
+/** [playNextTo] with the queue playing now ([current]). */
+fun playNextTo(view: CampView, current: Queue?, adds: Boolean): PlayNextTo? = playNextTo(view, campCopy(view, current, playing = true), adds)
 
 /**
  * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat
@@ -1007,7 +1068,8 @@ class CampPart : ServicePart, CampPlayer {
         // The host's queue changed after the song playing: the Camp's next songs; and the follower steps at once, so a move
         // waiting whose song left goes to the one after it now, its read not held back till the next step (fx5's finding, fx6).
         scope.launch {
-            core.book.map { book -> book.current?.let { queue -> queue.id to queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path } } }
+            // Its source too: a member's copy made its own ([campSplit]) is off the Camp at once, before a Rejoin's turn.
+            core.book.map { book -> book.current?.let { queue -> Triple(queue.id, queue.source, queue.items.drop(queue.index).take(Messages.CAMP_NEXT_MAX + 1).map { it.song.path }) } }
                 .distinctUntilChanged().drop(1).collect {
                     hostMoved()
                     stirred.value++

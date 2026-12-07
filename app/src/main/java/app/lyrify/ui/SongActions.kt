@@ -76,7 +76,7 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SourceKind
-import app.lyrify.player.campIntents
+import app.lyrify.player.PlayNextTo
 import app.lyrify.player.Undo
 import app.lyrify.player.moodSource
 import app.lyrify.player.pickedSource
@@ -161,11 +161,13 @@ enum class SheetRow(val part: SheetPart) {
  * for a song KJB can [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked
  * from it for a song with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a
  * [suggested] song's own choices (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there),
- * under the big buttons. Remove from playlist only in a playlist, Remove from queue only in a queue.
+ * under the big buttons. Remove from playlist only in a playlist, Remove from queue only in a queue. Play next while there is
+ * one ([playNext], [rememberPlayNextTo]).
  */
-fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Boolean, cut: Boolean = false, suggested: Boolean = place is SheetPlace.Suggestion): List<SheetRow> =
+fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Boolean, cut: Boolean = false, suggested: Boolean = place is SheetPlace.Suggestion, playNext: Boolean = true): List<SheetRow> =
     SheetRow.entries.filter { row ->
         when (row) {
+            SheetRow.PLAY_NEXT -> playNext
             SheetRow.ALBUM -> album
             SheetRow.ARTIST -> artist
             SheetRow.CUT -> cut
@@ -183,10 +185,11 @@ enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVER
 
 /**
  * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Covers & tags when
- * its slot is filled.
+ * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]).
  */
-fun albumRows(artistPage: Boolean, coversTags: Boolean): List<CollectionRow> = CollectionRow.entries.filter { row ->
+fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
     when (row) {
+        CollectionRow.PLAY_NEXT -> playNext
         CollectionRow.GO_TO_ARTIST -> artistPage
         CollectionRow.COVERS_TAGS -> coversTags
         CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH -> false
@@ -194,9 +197,9 @@ fun albumRows(artistPage: Boolean, coversTags: Boolean): List<CollectionRow> = C
     }
 }
 
-/** An artist's "⋯". */
-fun artistRows(): List<CollectionRow> =
-    listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH)
+/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]). */
+fun artistRows(playNext: Boolean = true): List<CollectionRow> =
+    listOfNotNull(CollectionRow.PLAY_NEXT.takeIf { playNext }, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH)
 
 /** What the rows of an album's or an artist's "⋯" do, each on the page's collection. */
 interface CollectionActions {
@@ -256,16 +259,18 @@ sealed interface AddTarget {
  * The Add to sheet's places, the queues first: Play next and Add to end of the queue playing (without one they make a
  * queue of the songs), then the other queues in [queues]' order (the Queues page's) and New queue, then
  * Favourites, then the user's [playlists] by name and New playlist. In a Camp this phone may add to ([camp], its id), the
- * Camp queue before them all (ma1), and no Add to end while the queue playing is that Camp's own (tl3), nor that queue
- * among the others (u3 fix 2). While this phone [hosts] it, no Play next either: that is Add to the Camp too
- * (rememberSongActions).
+ * Camp queue before them all (ma1). This phone's copy of its Camp queue ([copy] among other queues, [playingCopy] while
+ * playing; [camp] by default) is never a place: no Add to end while it plays (tl3), nor that queue among the others (u3
+ * fix 2). Play next only where it goes to the queue playing ([playNext], [playNextTo]): none while the copy plays and this
+ * phone may not add to the Camp, and none while it goes to the Camp, as that is Add to the Camp too (M-18).
  */
-fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null, hosts: Boolean = false): List<AddTarget> {
+fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null, copy: String? = camp, playingCopy: String? = copy, playNext: PlayNextTo? = PlayNextTo.QUEUE): List<AddTarget> {
     val collator = Collator.getInstance()
     val playing = queues.firstOrNull { it.playing }
+    val onCopy = playingCopy != null && playing?.camp == playingCopy
     // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
-    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeUnless { camp != null && hosts }, AddTarget.AddToQueue(playing).takeUnless { camp != null && playing?.camp == camp }) +
-        queues.filterNot { it.playing || camp != null && it.camp == camp }.map(AddTarget::Queue) +
+    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeIf { playNext == PlayNextTo.QUEUE }, AddTarget.AddToQueue(playing).takeUnless { onCopy }) +
+        queues.filterNot { it.playing || copy != null && it.camp == copy }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
         AddTarget.NewPlaylist
@@ -387,7 +392,7 @@ class SongActions(
     private val favourites: FavouritesPort = playlists,
     private val camp: suspend (List<SongRef>) -> Boolean? = { null },
 ) {
-    /** Play next; while this phone hosts its Camp ([camp] not null) the songs go to the Camp queue, as Add to Camp takes them. */
+    /** Play next; while this phone is on its Camp copy, host or member ([camp] not null), the songs go to the Camp queue, as Add to Camp takes them. */
     suspend fun playNext(songs: List<SongRef>, title: String): Outcome? {
         val added = camp(songs) ?: return playback.playNext(songs)?.let { Outcome(Said.PlaysNext, it.asUndo()) }
         return Outcome(Said.CampAdded(added, minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title))
@@ -652,7 +657,8 @@ fun rememberSongSheets(): SongSheets = rememberSaveable(saver = SongSheetsSaver)
 fun rememberSongActions(): SongActions {
     val context = LocalContext.current
     val camp = rememberCamp()
-    return remember(context, camp) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) { songs -> camp.takeIf { campIntents(it.view.value) }?.add(songs) } }
+    val playNext = rememberUpdatedState(rememberPlayNextTo())
+    return remember(context, camp) { SongActions(Lyrify.playback(context), LibraryGraph.playlists(context)) { songs -> camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs) } }
 }
 
 /** Shows what [outcome] says, with Undo when it has one; an Undo that could not be stored says so. */
@@ -769,6 +775,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
+    val playNext = rememberPlayNextTo() != null
     val settings = rememberSettingsStore()
     val trash = rememberDuplicates().trash
     val phoneTrash = rememberPhoneTrash(trash, toasts)
@@ -829,7 +836,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     song = song,
                     title = ui.title(song),
                     artists = artists,
-                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested),
+                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),
                     onArtist = { name -> sheets.close(); nav.open(Page.Artist(name), SheetReturn(at, step)) },
                     onAlbum = album?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
                     onShareLyrics = lyrics?.let { share -> { sheets.show(OpenSheet.ShareLyrics(song.ref, share == LyricsShare.SYNCED)) } },
