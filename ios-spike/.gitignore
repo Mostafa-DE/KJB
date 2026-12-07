@@ -1,0 +1,3 @@
+# Made on CI by XcodeGen; never committed (build folders are in the root .gitignore).
+iosApp/KJBSpike.xcodeproj/
+iosApp/Info.plist

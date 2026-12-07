@@ -1,0 +1,35 @@
+# Versions for the i0 spike only, each checked on 2026-12-07 against its repository's metadata (Maven Central, Google
+# Maven) or the project's docs, as named.
+[versions]
+# KJB's own Kotlin (gradle/libs.versions.toml at 59b2f230), so the spike proves the version A1 will use. "The latest
+# Compose Multiplatform is always compatible with the latest version of Kotlin" (kotlinlang.org, Compose compatibility).
+kotlin = "2.4.21"
+# Compose Multiplatform 1.13.0, the latest on Maven Central (2026-12-01); iOS 14+ (design.md F-K1).
+compose = "1.13.0"
+# cryptography-kotlin 0.6.0, the latest on Maven Central (2026-04-02; design.md F-K6). Its Gradle plugin adds the Swift
+# library path of the Xcode xcrun finds, which the CryptoKit provider needs (its docs, xcode-compatibility.md; F-K6b).
+cryptography = "0.6.0"
+# androidx.sqlite 2.7.1, the latest stable on Google Maven (2.8 is alpha), with BundledSQLiteDriver (F-K5, F-K5b).
+sqlite = "2.7.1"
+# Ktor 3.6.2, the latest on Maven Central (2026-11-26); the Darwin engine's WebSocket is NSURLSessionWebSocketTask (F-K7, F-K9).
+ktor = "3.6.2"
+# KJB's own coroutines (1.11.0, the latest on Maven Central).
+coroutines = "1.11.0"
+
+[libraries]
+compose-runtime = { group = "org.jetbrains.compose.runtime", name = "runtime", version.ref = "compose" }
+compose-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "compose" }
+compose-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "compose" }
+compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "compose" }
+cryptography-core = { group = "dev.whyoleg.cryptography", name = "cryptography-core", version.ref = "cryptography" }
+cryptography-provider-optimal = { group = "dev.whyoleg.cryptography", name = "cryptography-provider-optimal", version.ref = "cryptography" }
+sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
+ktor-client-darwin = { group = "io.ktor", name = "ktor-client-darwin", version.ref = "ktor" }
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+
+[plugins]
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose = { id = "org.jetbrains.compose", version.ref = "compose" }
+cryptography = { id = "dev.whyoleg.cryptography", version.ref = "cryptography" }
