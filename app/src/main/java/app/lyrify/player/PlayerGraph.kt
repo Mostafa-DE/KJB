@@ -432,16 +432,14 @@ object PlayerGraph {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         val io = Dispatchers.IO.limitedParallelism(1)
         val store = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
-        var coreRef: PlayerCore? = null
         PlayerCore(
             QueueFiles(store, PlaceFile(File(app.filesDir, "playback.json"), log), io, log),
             scope,
             System::currentTimeMillis,
             log = log,
-            copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) },
-            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == coreRef?.book?.value?.currentId) { sourceLabel(app, it.source, it.items.size) } },
+            copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) },
+            split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) { sourceLabel(app, it.source, it.items.size) } },
         ).also { created ->
-            coreRef = created
             // Each library read: moved songs take their new path, and songs gone leave the saved queues.
             scope.launch {
                 created.ready.first { it }
