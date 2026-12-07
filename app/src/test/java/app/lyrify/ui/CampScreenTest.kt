@@ -737,7 +737,7 @@ class CampScreenTest {
         assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, or pick a song.<")) assertTrue(words, words in strings)
+        for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, pick a song, or add songs.<")) assertTrue(words, words in strings)
     }
 
     @Test
