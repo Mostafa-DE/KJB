@@ -605,6 +605,20 @@ class CampPartTest {
         assertTrue(rig.engine.positionMs >= 40_000)
     }
 
+    @Test
+    fun `a catch-up seek's dip seeks nothing once another song took its place in the queue at the same index (Codex follow-up)`() = runTest {
+        val rig = FadeRig(this, crossfadeSeconds = 0)
+        rig.run(10_000)
+        launch { campDipSeek(rig.engine, 0, 30_000) }
+        rig.run(50)
+        // The queue changed in the fade out: the song after it now first, at the same index.
+        rig.engine.load(listOf(rig.uids[1], rig.uids[0], rig.uids[2], rig.uids[3]).map { Projected(it, rig.songOf(it)) }, 0, 5_000)
+        rig.run(CampFollower.DIP_OUT_MS + 300)
+        assertEquals(0, rig.engine.index)
+        assertEquals(rig.uids[1], rig.engine.loaded[0])
+        assertTrue("no seek to the old song's place: ${rig.engine.positionMs}", rig.engine.positionMs < 30_000)
+    }
+
     // A live Camp's loop, turn by turn ([CampTurns], [CampHands]), on fake players
 
     /** Queues kept nowhere: the loop's queues live for the test. */
@@ -957,6 +971,46 @@ class CampPartTest {
         loop.follow(view, 1_500)
         assertEquals(listOf("played"), loop.asked)
         assertEquals(0L, loop.heardOffMs)
+        loop.assertInStep(0, state)
+    }
+
+    @Test
+    fun `a host's own song playing is carried on into its Camp's queue, never dipped at a landing though its speaker is 150 ms late (host adopts)`() = runTest {
+        // camp_audio_cut_plan Cause #3: the timeline names the host's place without "My speaker is late", so the put-on the
+        // follower asked for landed 150 ms off and was dipped ~1.5 s into the Camp, though nothing was loaded.
+        val loop = Loop(this)
+        loop.core.campWrite { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(10_000)
+        val state = loop.state(positionMs = loop.positionMs, atMs = loop.clock())
+        val view = loop.view(state).copy(phase = CampPhase.HOSTING)
+        val before = loop.slot.calls.size
+        loop.follow(view, 6_000, lateMs = 150)
+        assertEquals(SourceKind.CAMP, loop.core.book.value.current?.source?.kind)
+        assertEquals("the same song, carried on", 0, loop.song)
+        val moves = loop.slot.calls.drop(before).filter { it.startsWith("seek") || it.startsWith("load") }
+        assertEquals("no load, no seek: $moves", emptyList<String>(), moves)
+        assertEquals("never dipped: ${loop.quiet}", emptyList<Pair<Long, Float>>(), loop.quiet)
+        assertTrue(loop.engine.isPlaying)
+    }
+
+    @Test
+    fun `a host's own song paused is put on into its Camp's queue once, as a member's is, never carried on (host adopts)`() = runTest {
+        // Codex P1: carried on only while it plays on; a paused one is put on and timed as a put-on, once.
+        val loop = Loop(this)
+        loop.core.campWrite { it.play(loop.songs.map { song -> song.ref }, 0, PLAYLIST, loop.clock()) }
+        loop.engine.setPlayWhenReady(true)
+        loop.run(10_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.run(100)
+        val state = loop.state(positionMs = 20_000, atMs = loop.clock())
+        val view = loop.view(state).copy(phase = CampPhase.HOSTING)
+        val before = loop.slot.calls.size
+        loop.follow(view, 4_000)
+        assertEquals(SourceKind.CAMP, loop.core.book.value.current?.source?.kind)
+        assertEquals("put on once: ${loop.slot.calls.drop(before)}", 1, loop.core.book.value.queues.count { it.source.kind == SourceKind.CAMP })
+        assertEquals(0, loop.song)
+        assertTrue(loop.engine.isPlaying)
         loop.assertInStep(0, state)
     }
 

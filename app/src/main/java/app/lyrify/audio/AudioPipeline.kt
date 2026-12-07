@@ -43,15 +43,16 @@ fun offloadAllowed(audioOffload: Boolean, pipeline: AudioPipelineSettings): Bool
 
 /**
  * A new chain for one player, in the spec's order ("One audio chain" in v3-extras-spec.md): ReplayGain, the equalizer's
- * bands then bass boost, balance and mono, then the pre-amp with a soft limiter. For `DefaultAudioSink.Builder
- * .setAudioProcessors`; processors are never shared between players (a Media3 rule), so each player gets its own chain.
+ * bands then bass boost, balance and mono, then the pre-amp with a soft limiter. For the sink's processor chain
+ * (app.lyrify.player.KjbAudioProcessorChain); processors are never shared between players (a Media3 rule), so each player
+ * gets its own chain.
  *
  * [settings] is read once per buffer on the playback thread, so it must be a plain read of a volatile snapshot.
  * [songLevels] is asked once per stream (a new song or a seek), also on the playback thread: a map lookup, no I/O.
  *
  * The stages hand float PCM to each other, so a +12 dB band cannot clip before the limiter, and the last one hands 16-bit
- * PCM on: DefaultAudioSink runs its silence skipping (16-bit only) and Sonic (speed) after this chain, and skips the chain
- * altogether when its float output is on.
+ * PCM on: DefaultAudioSink runs its silence skipping (16-bit only) and the speed stage ([CleanSonicProcessor]) after this
+ * chain, and skips the chain altogether when its float output is on.
  */
 fun audioChain(settings: () -> AudioPipelineSettings, songLevels: (StreamMetadata) -> SongLevels): List<AudioProcessor> {
     val chain = ChainState()

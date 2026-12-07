@@ -343,12 +343,22 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * A start ahead (ss1): the start ([Message.CampState.startMs]) whose wait the music faded out over, and the move of the
-     * Camp's song held for a start, by its start and its place then, till it plays ([ready]) or the song changes: another
-     * move to a place near it in the same song is sought there, never started at the old place (council round 4, GPT P2,
-     * fx6 item 2).
+     * Camp's song held for a start ([StartKey]), till it plays ([ready]) or the song changes: another move to a place near
+     * it in the same song is sought there, never started at the old place (council round 4, GPT P2, fx6 item 2).
+     * [startedFor], the held start that played ([ready]): till its start comes, a step woken meanwhile (a song decoded, a
+     * state sent) leaves it playing, though its time to the start now reads longer than a start's lead (a lead [sounded]
+     * shorter, a clock sample a few ms back). Faded out or held again, its first notes were cut and heard twice. Another
+     * song, a move or a pause lets it go.
      */
     private var fadedFor: Long? = null
-    private var heldFor: Pair<Long?, Long>? = null
+    private var heldFor: StartKey? = null
+    private var startedFor: StartKey? = null
+
+    /**
+     * A start ahead by the timeline's entry and start number ([Message.CampState.c], [Message.CampState.cn]), its time and
+     * its place: a retargeted move ([Timeline]: on to the next song at the same time) is another start.
+     */
+    private data class StartKey(val c: Long?, val cn: Long?, val startMs: Long?, val targetMs: Long)
 
     /**
      * The Camp's song (by hash) put on and not playing yet, and when (cs1 item 3): it is not put on again till the player
@@ -389,6 +399,11 @@ class CampFollower(private val ticks: () -> Long) {
     fun ready() {
         playedAt = nowMs()
         putOn = null
+        // A held start plays: it is not faded out or held again before its start ([startedFor]).
+        heldFor?.let {
+            startedFor = it
+            fadedFor = null
+        }
         heldFor = null
         val kind = measuring?.takeIf { it != CampSeek.START && it != CampSeek.PUT_ON } ?: return
         measuring = null
@@ -408,7 +423,9 @@ class CampFollower(private val ticks: () -> Long) {
      * the timeline or the output moved meanwhile ([moved], [rerouted]; Grok review, fx6), and only of the kind [timed]: a
      * hold let go that was no start never stands for a put-on never heard (Grok review round 2).
      */
-    fun sounded(timed: CampSeek, readyMs: Long, soundMs: Long) {
+    fun sounded(timed: CampSeek, readyMs: Long, soundMs: Long, move: Long = moves) {
+        // Timed for a move before the one measured now: no time of this one's.
+        if (move != moves) return
         val kind = measuring?.takeIf { it == timed && (it == CampSeek.START || it == CampSeek.PUT_ON) } ?: return
         measuring = null
         fun take(lead: CampSeek, ms: Long) {
@@ -477,6 +494,8 @@ class CampFollower(private val ticks: () -> Long) {
             slipAt = null
             reads.clear()
             correctUntil = null
+            startedFor = null
+            fadedFor = null
         }
         if (place.hash != lastHash) {
             lastHash?.let { gone ->
@@ -493,6 +512,8 @@ class CampFollower(private val ticks: () -> Long) {
             putOn = null
             slipAt = null
             heldFor = null
+            startedFor = null
+            fadedFor = null
             reads.clear()
             correctUntil = null
         }
@@ -509,9 +530,12 @@ class CampFollower(private val ticks: () -> Long) {
         // A put-on on its way: the queue's change reaches the player a moment later, and it plays once there (CampPart).
         val putting = copy != null && putOn == place.hash && now - putOnAt < if (copy.path.startsWith(ARRIVING)) ARRIVING_LEAD_MAX_MS else STALL_MS
         if (!state.playing) {
-            // A correction is for the music as it played: a pause ends it, and a Play reads afresh (sync441 r2).
+            // A correction is for the music as it played: a pause ends it, and a Play reads afresh (sync441 r2). A start
+            // that played is over too: the Play after the pause is a start of its own.
             reads.clear()
             correctUntil = null
+            startedFor = null
+            fadedFor = null
             return when {
                 copy == null -> CampStep(playing = false, done = done)
                 !onIt && putting -> CampStep(playing = false, done = done)
@@ -548,18 +572,20 @@ class CampFollower(private val ticks: () -> Long) {
         val ahead = start?.let { it - serverNow } ?: 0
         if (ahead > 0) {
             val target = place.positionMs
+            val key = StartKey(state.c, state.cn, start, target)
             val goMs = ahead - leadMs(CampSeek.START) - lateMs
             val prepareMs = goMs - leadMs(if (onIt) CampSeek.IN_SONG else if (arriving) CampSeek.ARRIVING else CampSeek.PREPARE)
             fillingFor = null
-            when {
+            // This start, held, already played ([startedFor]): it plays on into its start, not faded out or held again.
+            if (startedFor != key || !at.playing && !at.buffering) when {
                 // Held at its place (a seek that did not land on the ms too): it waits, then plays once, measured as a start. One
                 // paused a little off it (its pause for everyone heard a moment late) is sought there first, once (fx3 item 3).
                 // Its song put on still loading at its time to play (its start came with less time than its load,
                 // in2-2 11a), it is not let go: held, looked at again a frame on, then played on or put at the live place
                 // past the start (below), never heard from its held place late (council round 5, the member's twin of
                 // Opus F1). Only while the put-on is on its way ([putting]): one stalled goes as before (Grok review).
-                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == start to target) -> {
-                    heldFor = start to target
+                onIt && !at.playing && abs(at.positionMs - target) <= SEEK_OVER_MS && (abs(at.positionMs - target) <= SPEED_FROM_MS || heldFor == key) -> {
+                    heldFor = key
                     if (goMs > 0 || at.buffering && putting) return CampStep(playing = false, next = next, done = done, wakeMs = if (goMs > 0) goMs else DIP_FRAME_MS, held = true)
                     if (measuring != CampSeek.START) {
                         sought(CampSeek.START)
@@ -580,7 +606,7 @@ class CampFollower(private val ticks: () -> Long) {
                 // to fade for whose dip would land before the song's start (a move to near it): held there, cut, for its start
                 // (council round 3, fx2 item 3).
                 goMs > 0 && (!onIt || !at.playing || fadedFor == start || aim - ahead + leadMs(CampSeek.IN_SONG) + DIP_OUT_MS < 0) -> {
-                    heldFor = start to target
+                    heldFor = key
                     measuring = null
                     if (!onIt) {
                         putOn = place.hash
@@ -780,10 +806,11 @@ class CampFollower(private val ticks: () -> Long) {
             return CampStep(speed = correct.speed, next = next, done = done, runsOn = runsOn)
         }
         // Over [SEEK_OVER_MS] off: a seek only once a step [STEP_MS] on, from a fresh read, still finds it so; a passing slip
-        // (another app opening, an underrun) is gone by then, and meanwhile the player catches up by speed.
+        // (another app opening, an underrun) is gone by then.
         val since = slipAt ?: now.also { slipAt = it }
-        // During a correction its speed holds till then: one read just past 400 ms never flips it (Opus r3).
-        if (!landed && now - since < STEP_MS) return CampStep(speed = if (correctUntil != null) correcting else catchUp, next = next, done = done)
+        // Its speed holds meanwhile, a correction's or 1: one read just past 400 ms never flips it (Opus r3), and one passing
+        // slip at rest changes no speed, as each change is a drain of the speed stage (twice for nothing within 20 ms).
+        if (!landed && now - since < STEP_MS) return CampStep(speed = if (correctUntil != null) correcting else if (corrected) 1f else at.speed, next = next, done = done)
         // A dip ([campDip]): the seek goes once the music faded out, that much further on.
         sought(kind, dip = true)
         checking = true
@@ -810,6 +837,24 @@ class CampFollower(private val ticks: () -> Long) {
 
     /** The host's own player, held since its own move, plays at its start (ss1): its time to play moves a start's lead. */
     fun started() = sought(CampSeek.START)
+
+    /**
+     * The song put on was the host's own, playing already, carried on into the Camp's queue ([app.lyrify.player.QueueBook
+     * .adopt]): no load, so no landing to dip ([landing]; the timeline names its place without "My speaker is late") and
+     * no put-on time to measure. It settles from now as after a move. Its put-on ([putOn]) stands, so it is not put on
+     * again meanwhile.
+     */
+    fun adopted() {
+        landing = false
+        measuring = null
+        val now = nowMs()
+        seekAt = now
+        playedAt = now
+    }
+
+    /** The moves this follower made so far ([sought]): a time measured for an older one is no time of the move now ([sounded]). */
+    var moves: Long = 0
+        private set
 
     /**
      * A move held for its start (ss1) was ready in [ms], put on: its time moves [CampSeek.PREPARE]'s lead, at once when
@@ -842,6 +887,7 @@ class CampFollower(private val ticks: () -> Long) {
 
     /** A move of [kind] goes now, or after a [dip]'s fade out: its time to play is measured from then. It places the player. */
     private fun sought(kind: CampSeek, dip: Boolean = false) {
+        moves++
         seekAt = nowMs() + if (dip) DIP_OUT_MS else 0
         landing = false
         measuring = kind
@@ -1092,6 +1138,13 @@ private fun Message.CampState.face(serverNow: Long): Timeline.Start? {
     val at = campPlace(this, serverNow)?.index ?: ids.lastIndex
     return ids.getOrNull(at)?.let { Timeline.Start(it, (cn ?: 0) + at) }
 }
+
+/**
+ * A handed-over host's player decoded its song of [hash] [durationMs] long ([Camp.decoded]): the length for the entry its
+ * [state] shows at [serverNow] on [line], or none once that entry holds another song (the timeline moved on meanwhile).
+ */
+internal fun decodedLength(line: Timeline, state: Message.CampState?, serverNow: Long, hash: String, durationMs: Long): Timeline.Command.Length? =
+    state?.face(serverNow)?.takeIf { face -> line.entries.firstOrNull { it.id == face.entryId }?.hash == hash }?.let { Timeline.Command.Length(it.entryId, durationMs) }
 
 /**
  * Where the one of these songs of [hash] with [nth] more of it after it is among them (0 the last; counted from the end, as
@@ -2396,7 +2449,8 @@ class Camp(
         // An end this near the Timeline's only drifts, which the follower corrects (14.8).
         if (durationMs <= place.positionMs && place.song.durationMs > 0 && place.song.durationMs - durationMs <= EARLY_END_MS) return
         // A length on its Timeline (section 7, 14.8): one at or below the live place ends the song now.
-        if (v.phase == CampPhase.HOSTING && !v.ownQueue) fold { _, at -> _view.value.state?.face(at)?.let { Timeline.Command.Length(it.entryId, durationMs) } }
+        // Under the lock, the entry's song read again ([decodedLength]): one the timeline moved on to meanwhile keeps its own length.
+        if (v.phase == CampPhase.HOSTING && !v.ownQueue) fold { line, at -> decodedLength(line, _view.value.state, at, hash, durationMs) }
         if (v.phase == CampPhase.LISTENING) state.face(now)?.let { lock.withLock { heardLength = Timeline.Command.Length(it.entryId, durationMs) } }
     }
 

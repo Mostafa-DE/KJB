@@ -1392,6 +1392,29 @@ class CampSimTest {
     }
 
     @Test
+    fun `members whose speakers are late hear each start of the host's Nexts once, never cut and played again from its hold (start re-hold)`() = runTest(timeout = 60.seconds) {
+        // camp_audio_cut_plan Cause #2: a held start let go a start's lead and "My speaker is late" before its time was faded
+        // out or held again by a step woken before it, once its lead was timed shorter (a phone's first start) or its clock
+        // moved a little back: its first notes cut, then heard again from its place. A late Bluetooth speaker widens that wait.
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lateMs = mapOf("kit" to 250L, "auk" to 450L))
+        sim.run(5_000)
+        for (hash in listOf("h-bell", "h-ferry")) {
+            val next = sim.now
+            sim["wren"].userNext()
+            sim.run(10_000)
+            sim.story(next - 500, next + 3_000, "the host taps Next, its members' speakers late")
+            for (name in listOf("kit", "auk")) {
+                val phone = sim[name]
+                assertEquals("$name: $hash's start heard once", emptyList<Long>(), replays(phone, next, next + 10_000))
+                val first = phone.span(next, next + 10_000).first { it.hash == hash }
+                assertEquals("$name: no gap once $hash sounds", 0L, gapMs(phone, sim["wren"], first.atMs, next + 10_000))
+            }
+            // The host's first start in its Camp may sound before its members' (its own start not timed yet), as ever.
+            sim.assertTogether(hash, next, first = hash == "h-bell")
+        }
+    }
+
+    @Test
     fun `a host back from its own Pause comes in at the Camp's place, never pulling its members back (council round 4, Fable P2-2)`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Fable P2-2): the host's queue went to the Camp's place as it was at its Play, and sounded a seek's
         // time later, behind it: its next state pulled every member back by that much.
