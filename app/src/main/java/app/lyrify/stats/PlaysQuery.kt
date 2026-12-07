@@ -163,7 +163,11 @@ object StatsGraph {
                     shared = huddle.everyCard().filter { (it as? Sent)?.delivered != false }.flatMap { kept ->
                         kept.card.songs.map { song -> SharedSong(kept.id, kept.friend, kept.at, kept is Sent, song.title, song.artist, song.durationMs.takeIf { it > 0 }) }
                     },
-                    camps = HuddleGraph.campLog(app).campsSince(from ?: 0) ?: CampHistory(),
+                    camps = HuddleGraph.campLog(app).let { log ->
+                        // The recaps first: a sweep between the two reads then leaves a Camp out once, never counts it twice.
+                        val recaps = log.recapsSince(from ?: 0).orEmpty()
+                        log.campsSince(from ?: 0)?.copy(recaps = recaps) ?: CampHistory(recaps = recaps)
+                    },
                     playlists = lists.playlists,
                 )
             },

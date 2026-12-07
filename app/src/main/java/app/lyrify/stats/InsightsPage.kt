@@ -357,6 +357,7 @@ data class CampCard(
     val received: Int,
     val songs: List<CampPlayed>,
     val recaps: List<CampRecap> = emptyList(),
+    val names: Map<String, FriendName> = emptyMap(),
 )
 
 /**
