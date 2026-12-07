@@ -1103,12 +1103,15 @@ internal fun CampAnswerSheets(view: CampView) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
                     scope.launch {
                         camp.stepOut(StepOut.OWN)
-                        connection.picked(play = true)?.let { played ->
+                        val played = connection.picked(play = true)
+                        // No pick played: still on the Camp's copy, its own queue now as at Listen on my own. A pick's
+                        // Resume may still be looking up a cached Opened file, and a split then would strand the copy.
+                        if (played != null) {
                             played.ahead?.invoke(played.songs)
                             played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) }
+                        } else {
+                            connection.ownCopy()
                         }
-                        // Still on the Camp's copy when no pick played: its own queue now, as at Listen on my own.
-                        connection.ownCopy()
                     }
                 } else {
                     val gone = connection.picked(play = false)
