@@ -253,8 +253,9 @@ class SpikeEngine(
                 }
             }
             file.writeFromBuffer(buffer, error = error.ptr)
-            // Writes the file's header and the encoder's last packets now, not whenever the object is freed (iOS 18+).
-            file.close()
+            // Writes the file's header and the encoder's last packets now, not whenever the object is freed. close() is
+            // iOS 18.0+ (Apple's AVAudioFile.close() page) and Q8's target is iOS 17, where freeing the file writes them.
+            if (file.respondsToSelector(NSSelectorFromString("close"))) file.close()
             error.value?.localizedDescription
         }
     }
