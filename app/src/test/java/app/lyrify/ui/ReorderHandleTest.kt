@@ -1011,13 +1011,13 @@ class ReorderHandleTest {
                     settle()
                 }
             },
-            "Add to, while the member may add: Add to the Camp and Play next, no Add to end nor the copy" to {
+            "Add to, while the member may add: Add to the Camp alone (Play next would be Camp.add too), no Add to end nor the copy" to {
                 state(listening.copy(state = state.copy(membersAdd = true)), null)
                 adding = true
                 settle()
                 try {
                     compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
-                    compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
+                    absent(words(R.string.lib_play_next))
                     absent(words(R.string.lib_add_to_end))
                     absent(words(R.string.lib_add_to_queue))
                     absent(activity.getString(R.string.camp_queue, "Wren"))

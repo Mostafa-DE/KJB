@@ -325,10 +325,10 @@ class SongActionsTest {
             listOf(AddTarget.PlayNext, AddTarget.AddToQueue(own), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
             addTargets(listOf(own, campQueue.copy(playing = false)), emptyList(), camp = null, copy = "c1"),
         )
-        // A member that may add: Add to the Camp and Play next (the Camp takes it), never Add to end of the copy.
+        // A member that may add: Add to the Camp alone, as Play next would be Camp.add too (M-18), never Add to end of the copy.
         assertEquals(
-            listOf(AddTarget.Camp, AddTarget.PlayNext, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
-            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", copy = "c1"),
+            listOf(AddTarget.Camp, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", copy = "c1", campNext = true),
         )
         // Listen on my own (STEPPED_OUT + OWN while playing the copy): Play next and Add to end act on that playing queue.
         assertEquals(
@@ -346,11 +346,11 @@ class SongActionsTest {
         val older = QueueTarget("q3", "Road trip", 20, playing = false)
         assertEquals(
             listOf(AddTarget.Camp, AddTarget.Queue(older), AddTarget.NewQueue, AddTarget.Favourites, AddTarget.NewPlaylist),
-            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", hosts = true),
+            addTargets(listOf(campQueue, older), emptyList(), camp = "c1", campNext = true),
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        assertTrue(sheet.contains("remember(queues, ui.playlists.playlists, camp, copy, playingCopy, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, hosts = campIntents(view)) }"))
+        assertTrue(sheet.contains("addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, campNext = campPlayNext(view, PlayerGraph.core(context).book.value.current))"))
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
 

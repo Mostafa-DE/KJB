@@ -259,14 +259,15 @@ sealed interface AddTarget {
  * Camp queue before them all (ma1). This phone's copy of its Camp queue ([copy] among other queues, [playingCopy] while
  * playing; [camp] by default) is never a place: no Add to end while it plays (tl3), nor that queue among the others (u3
  * fix 2), and no Play next while it plays and this phone may not add to the Camp, as the Camp's next song would drop it.
- * While this phone [hosts] it, no Play next either: that is Add to the Camp too (rememberSongActions).
+ * While Play next goes to the Camp ([campNext], a host's or a member's, [campPlayNext]), no Play next either: that is Add
+ * to the Camp too (rememberSongActions).
  */
-fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null, copy: String? = camp, playingCopy: String? = copy, hosts: Boolean = false): List<AddTarget> {
+fun addTargets(queues: List<QueueTarget>, playlists: List<Playlist>, camp: String? = null, copy: String? = camp, playingCopy: String? = copy, campNext: Boolean = false): List<AddTarget> {
     val collator = Collator.getInstance()
     val playing = queues.firstOrNull { it.playing }
     val onCopy = playingCopy != null && playing?.camp == playingCopy
     // The Camp's own queue takes its songs from the Camp: Add to the Camp is the way in.
-    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeUnless { camp == null && onCopy || camp != null && hosts }, AddTarget.AddToQueue(playing).takeUnless { onCopy }) +
+    return listOfNotNull(AddTarget.Camp.takeIf { camp != null }, AddTarget.PlayNext.takeUnless { camp == null && onCopy || camp != null && campNext }, AddTarget.AddToQueue(playing).takeUnless { onCopy }) +
         queues.filterNot { it.playing || copy != null && it.camp == copy }.map(AddTarget::Queue) +
         listOf(AddTarget.NewQueue, AddTarget.Favourites) +
         playlists.sortedWith(compareBy(collator) { it.name }).map(AddTarget::ToPlaylist) +
