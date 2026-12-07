@@ -3252,7 +3252,7 @@ class CampTest {
         advanceTimeBy(200)
         assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
         assertEquals(StepOut.OWN, kit.view.away)
-        assertEquals(CampMemberState.STEPPED_OUT, net["wren"].view.state!!.members.first().state)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("kit").state)
         // Play after Listen on my own is the member's own music: no rejoin.
         kit.camp.played()
         assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
@@ -3260,7 +3260,7 @@ class CampTest {
         advanceTimeBy(200)
         assertEquals(CampPhase.LISTENING, kit.view.phase)
         assertNull(kit.view.away)
-        assertEquals(CampMemberState.LISTENING, net["wren"].view.state!!.members.first().state)
+        assertEquals(CampMemberState.LISTENING, net.listed("kit").state)
         // A member's Pause is their own, and Play rejoins.
         kit.camp.paused()
         advanceTimeBy(200)
@@ -4221,6 +4221,129 @@ class CampTest {
         val after = campPlace(net["auk"].view.state!!, now)!!
         assertEquals(before.song, after.song)
         assertTrue(abs(before.positionMs - after.positionMs) <= 5)
+    }
+
+    @Test
+    fun `a host lists its listening members first, each group in join order, so one stepped out or quiet goes to the back (Q14)`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"))
+        fun names(to: String) = net.states(to).last().members.map { it.name }
+        assertEquals(listOf("kit", "auk", "rook"), names("auk"))
+        net["kit"].camp.stepOut(StepOut.OWN)
+        wait(1_000)
+        assertEquals(listOf("auk", "rook", "kit"), names("auk"))
+        assertEquals(listOf("auk", "rook", "kit"), names("kit"))
+        net["rook"].camp.stepOut(StepOut.OWN)
+        wait(1_000)
+        assertEquals("the away ones in join order too", listOf("auk", "kit", "rook"), names("kit"))
+        net["kit"].camp.rejoin()
+        net["rook"].camp.rejoin()
+        wait(1_000)
+        assertEquals("back in join order", listOf("kit", "auk", "rook"), names("rook"))
+        // Auk's phone dies without Leave: quiet for three HEREs, it goes to the back.
+        net["auk"].link.online = false
+        wait(95_000)
+        assertEquals(CampMemberState.STEPPED_OUT, net.listed("auk").state)
+        assertEquals(listOf("kit", "rook", "auk"), names("kit"))
+        assertEquals(listOf("kit", "rook", "auk"), net["wren"].view.state!!.members.map { it.name })
+    }
+
+    @Test
+    fun `a member first on its list but stepped out of its own, the list naming a listening member, hosts 30 s after it would have, if no one did (Q14)`() = runTest {
+        val net = camped()
+        val kit = net["kit"]
+        val auk = net["auk"]
+        // The host's phone dies, then Kit pauses: its STEP_OUT reaches no one, so both still list Kit first and listening.
+        net["wren"].link.online = false
+        kit.camp.paused()
+        wait(Camp.HAND_OVER_MS + 5_000)
+        assertEquals(listOf("kit", "auk"), kit.view.state!!.members.map { it.name })
+        assertEquals("kit waits for a listener's take-over", CampPhase.STEPPED_OUT, kit.view.phase)
+        assertEquals("auk is not first", CampPhase.LISTENING, auk.view.phase)
+        wait(Camp.DEFER_MS)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals(CampPhase.LISTENING, auk.view.phase)
+        assertEquals("f-kit", auk.view.hostId)
+    }
+
+    @Test
+    fun `a stepped-out first member that missed its host's reorder follows the listener that takes over, and never hosts (Q14)`() = runTest {
+        val net = camped()
+        val kit = net["kit"]
+        val auk = net["auk"]
+        net["wren"].link.failStates["f-kit"] = 1_000
+        kit.camp.paused()
+        wait(1_000)
+        assertEquals("auk heard the new order", listOf("auk", "kit"), auk.view.state!!.members.map { it.name })
+        assertEquals("kit holds the old one", listOf("kit", "auk"), kit.view.state!!.members.map { it.name })
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertEquals("f-auk", kit.view.hostId)
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        wait(Camp.DEFER_MS + 10_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertEquals(CampPhase.STEPPED_OUT, kit.view.phase)
+        assertTrue("kit sent no state of its own", net.sent.none { it.from == "kit" && it.message is Message.CampState })
+    }
+
+    @Test
+    fun `a stepped-out first member whose list names no one listening takes over at 60 s, as before (Q14)`() = runTest {
+        val net = camped()
+        val kit = net["kit"]
+        kit.camp.paused()
+        net["auk"].camp.paused()
+        wait(1_000)
+        assertEquals(listOf(CampMemberState.STEPPED_OUT, CampMemberState.STEPPED_OUT), kit.view.state!!.members.map { it.state })
+        assertEquals(listOf("kit", "auk"), kit.view.state!!.members.map { it.name })
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals("f-kit", net["auk"].view.hostId)
+    }
+
+    @Test
+    fun `a take-over keeps its host's listening-first order as the new join order (Q14)`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"))
+        val kit = net["kit"]
+        val auk = net["auk"]
+        kit.camp.paused()
+        wait(1_000)
+        assertEquals(listOf("auk", "rook", "kit"), auk.view.state!!.members.map { it.name })
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertEquals("f-auk", kit.view.hostId)
+        // Kit back: listening again, after Rook now, as Wren's last list had them.
+        kit.camp.played()
+        wait(1_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(listOf(CampMember("rook", CampMemberState.LISTENING, "s-rook"), CampMember("kit", CampMemberState.LISTENING, "s-kit")), auk.view.state!!.members.map { it.copy(getting = false, controls = false) })
+        assertEquals(listOf("rook", "kit"), net.states("rook").last().members.map { it.name })
+    }
+
+    @Test
+    fun `three members, the first one's phone dying with its host's, end at GONE_MS on the other two, dead long enough before for its host to list it away, the second hosts (T-A11-9, Q14)`() = runTest {
+        // T-A11-9 pinned R20 as it was: only the first member takes over. With the listening ones first, a member its host saw
+        // go quiet no longer blocks the take-over; one gone at the same moment as its host still does.
+        val members = listOf("kit", "auk", "rook")
+        val net = camped(members, v43 = setOf("wren") + members)
+        net["kit"].link.online = false
+        net["wren"].link.online = false
+        wait(Camp.GONE_MS + 5_000)
+        assertEquals(CampPhase.ENDED, net["auk"].view.phase)
+        assertEquals(CampPhase.ENDED, net["rook"].view.phase)
+        assertTrue("no one took over", net.sent.none { it.from != "wren" && it.message is Message.CampState })
+        val again = camped(members, v43 = setOf("wren") + members)
+        again["kit"].link.online = false
+        wait(95_000)
+        assertEquals(listOf("auk", "rook", "kit"), again["wren"].view.state!!.members.map { it.name })
+        again["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, again["auk"].view.phase)
+        assertEquals("f-auk", again["rook"].view.hostId)
+        wait(Camp.GONE_MS)
+        assertEquals(CampPhase.HOSTING, again["auk"].view.phase)
+        assertEquals(CampPhase.LISTENING, again["rook"].view.phase)
     }
 
     @Test

@@ -206,6 +206,12 @@ class CampSimTest {
             /** The next posts of this phone's to each friend (by name) whose answer, once made, is null: that friend's key read no more. */
             val nullAnswers = HashMap<String, Int>()
 
+            /** Gone without a word while set (its battery dead, out of network): nothing it posts gets out, nothing reaches it, no server clock. */
+            var down = false
+
+            /** An older KJB host while set: the Camp states it posts list the members in this order of their selves (join order). */
+            var joinOrder: List<String>? = null
+
             /** The next reads of what plays ([playing]) cut short (a read of the library failing): each throws. */
             var failReads = 0
 
@@ -220,13 +226,15 @@ class CampSimTest {
             val link = object : CampLink {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
                     if (friends.none { it.id == friendId }) return null
+                    if (down) return PostAnswer.NO_ANSWER
                     // Its post time on the phone's own clock, as Huddle.post makes it, before it goes.
                     val at = boot()
                     val gone = (nullAnswers[friendId.removePrefix("f-")] ?: 0) > 0
                     if (gone) nullAnswers[friendId.removePrefix("f-")] = nullAnswers.getValue(friendId.removePrefix("f-")) - 1
                     delay(line.upMs + jitter(line.jitterMs) + (slowTo[friendId.removePrefix("f-")] ?: 0))
                     if (gone) return null
-                    val message = make("m-$name-${posts++}", at)
+                    val order = joinOrder
+                    val message = make("m-$name-${posts++}", at).let { made -> if (made is Message.CampState && order != null) made.copy(members = made.members.sortedBy { order.indexOf(it.self) }) else made }
                     val to = phones.getValue(friendId.removePrefix("f-"))
                     if (message is Message.CampState && (failStates[to.name] ?: 0) > 0) {
                         failStates[to.name] = failStates.getValue(to.name) - 1
@@ -238,13 +246,15 @@ class CampSimTest {
                     val reconnect = if (message is Message.CampState && (forced || lost(to.line))) RECONNECT_MS + jitter(RECONNECT_MS) else 0
                     scope.backgroundScope.launch {
                         delay(to.line.downMs + jitter(to.line.jitterMs) + reconnect)
+                        if (to.down) return@launch
                         sent?.arrivedAt = now
                         to.camp.received(to.friends.first { it.id == "f-$name" }, message)
                     }
                     return PostAnswer.POSTED
                 }
 
-                override suspend fun serverClock(): ClockSample {
+                override suspend fun serverClock(): ClockSample? {
+                    if (down) return null
                     val sent = boot() * 1_000_000
                     delay(line.upMs + jitter(line.jitterMs))
                     val server = SERVER + now
@@ -2057,6 +2067,171 @@ class CampSimTest {
     fun `a member's Play after a Pause plays no stale place for more than one follow step (target)`() = runTest(timeout = 60.seconds) {
         val (sim, back) = pausedAway()
         assertTrue("${staleMs(sim["kit"], sim["wren"], back, back + 15_000)} ms", staleMs(sim["kit"], sim["wren"], back, back + 15_000) <= CampFollower.STEP_MS)
+    }
+
+    // 11. The host stops without a word: who takes the Camp over (R20, Q14, T-A11-19)
+
+    /**
+     * Wren's Camp on the ferry and the tin roof, Kit joined first, then Auk; [before] runs, then Wren is gone without a word
+     * ([Sim.Phone.down]) at the time returned.
+     */
+    private fun TestScope.hostGone(before: (Sim) -> Unit = {}): Pair<Sim, Long> {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 0)
+        before(sim)
+        sim["wren"].down = true
+        return sim to sim.now
+    }
+
+    /** [name]'s Camp, as its phone has it now. */
+    private fun Sim.view(name: String): CampView = this[name].camp.view.value
+
+    /** The members' selves in the order the last state [name] holds lists them. */
+    private fun Sim.order(name: String): List<String?> = view(name).state!!.members.map { it.self }
+
+    /** When [this] phone first hosted, if it did (Wren from its start). */
+    private fun Sim.Phone.hostedAt(): Long? = phases.firstOrNull { it.second == CampPhase.HOSTING }?.first
+
+    /** How long after the last state that reached [this] phone before it hosted, it hosted: its quiet at the take-over. */
+    private fun Sim.Phone.quietAtTakeOver(): Long = hostedAt()!!.let { at -> at - sentHere.mapNotNull { it.arrivedAt }.filter { it <= at }.max() }
+
+    private fun Sim.hosts(): List<String> = phones.values.filter { !it.down && it.camp.view.value.phase == CampPhase.HOSTING }.map { it.name }
+
+    /** [phone] plays the Camp's music throughout the last [ms]. */
+    private fun Sim.plays(phone: Sim.Phone, ms: Long = 5_000): Boolean = phone.span(now - ms, now - TICK_MS).all { it.hash != null }
+
+    @Test
+    fun `a host gone without a word, every member listening, the first takes over at 60 s, the other follows it, as today (T-A11-19)`() = runTest(timeout = 120.seconds) {
+        val (sim, gone) = hostGone()
+        sim.run(Camp.HAND_OVER_MS + 20_000)
+        assertEquals(listOf("kit"), sim.hosts())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
+        assertEquals(CampPhase.LISTENING, sim.view("auk").phase)
+        assertEquals("kit", sim.view("auk").hostName)
+        assertTrue("kit plays on", sim.plays(sim["kit"]))
+        assertTrue("before ${gone + Camp.HAND_OVER_MS}", sim["kit"].hostedAt()!! < gone + Camp.HAND_OVER_MS + 3_000)
+    }
+
+    @Test
+    fun `a stepped-out first member and a listening second, the second takes over at 60 s, the first, second on its new list, never hosts, as an older KJB reading it would not (T-A11-19, Q14) (target)`() = runTest(timeout = 120.seconds) {
+        val (sim, _) = hostGone { sim ->
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(CampPhase.STEPPED_OUT, sim.view("kit").phase)
+            assertEquals("the listener first", listOf("s-auk", "s-kit"), sim.order("auk"))
+            assertEquals(listOf("s-auk", "s-kit"), sim.order("kit"))
+        }
+        sim.run(Camp.HAND_OVER_MS + 20_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertTrue("${sim["auk"].quietAtTakeOver()} ms", sim["auk"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim.view("kit").phase)
+        assertEquals("auk", sim.view("kit").hostName)
+        assertTrue("auk plays on", sim.plays(sim["auk"]))
+        sim.run(Camp.DEFER_MS + 10_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertNull("kit never hosted", sim["kit"].hostedAt())
+    }
+
+    @Test
+    fun `a first member gone quiet, then the host gone too, the listening second takes over and plays on past GONE_MS, where today the Camp ends (T-A11-19, Q14) (target)`() = runTest(timeout = 120.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 0)
+        sim["kit"].down = true
+        sim.run(95_000)
+        assertEquals("kit away, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+        sim["wren"].down = true
+        val gone = sim.now
+        sim.run(Camp.HAND_OVER_MS + 20_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertTrue("${sim["auk"].quietAtTakeOver()} ms", sim["auk"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
+        sim.run(gone + Camp.GONE_MS + 5_000 - sim.now)
+        assertEquals(CampPhase.HOSTING, sim.view("auk").phase)
+        assertTrue("auk plays on past GONE_MS", sim.plays(sim["auk"]))
+    }
+
+    @Test
+    fun `every member stepped out, then the host gone, the first takes over at 60 s, as today (T-A11-19)`() = runTest(timeout = 120.seconds) {
+        val (sim, _) = hostGone { sim ->
+            sim["kit"].userPause()
+            sim["auk"].userPause()
+            sim.run(3_000)
+            assertEquals("no listener: join order", listOf("s-kit", "s-auk"), sim.order("kit"))
+            assertTrue(sim.view("kit").state!!.members.all { it.state == CampMemberState.STEPPED_OUT })
+        }
+        sim.run(Camp.HAND_OVER_MS + 20_000)
+        assertEquals(listOf("kit"), sim.hosts())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
+        assertEquals("kit", sim.view("auk").hostName)
+    }
+
+    @Test
+    fun `a stepped-out first member that missed its host's reorder waits, hears the listener's take-over and follows it, one host (T-A11-19, Q14) (target)`() = runTest(timeout = 120.seconds) {
+        val (sim, _) = hostGone { sim ->
+            sim["wren"].failStates["kit"] = 1_000
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals("auk has the new order", listOf("s-auk", "s-kit"), sim.order("auk"))
+            assertEquals("kit holds the old one, auk listening", listOf(CampMemberState.LISTENING, CampMemberState.LISTENING), sim.view("kit").state!!.members.map { it.state })
+            assertEquals(listOf("s-kit", "s-auk"), sim.order("kit"))
+        }
+        sim.run(Camp.HAND_OVER_MS + 20_000)
+        assertEquals(listOf("auk"), sim.hosts())
+        assertEquals("auk", sim.view("kit").hostName)
+        assertEquals(CampPhase.STEPPED_OUT, sim.view("kit").phase)
+        sim.run(Camp.DEFER_MS + 10_000)
+        assertEquals("exactly one host, the listener", listOf("auk"), sim.hosts())
+        assertNull(sim["kit"].hostedAt())
+    }
+
+    @Test
+    fun `both members missed the host's reorder, the stepped-out first one takes over at 90 s, before GONE_MS, one host (T-A11-19, Q14)`() = runTest(timeout = 120.seconds) {
+        val (sim, gone) = hostGone { sim ->
+            sim["wren"].failStates["kit"] = 1_000
+            sim["wren"].failStates["auk"] = 1_000
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(listOf("s-kit", "s-auk"), sim.order("auk"))
+            assertEquals(listOf("s-kit", "s-auk"), sim.order("kit"))
+        }
+        sim.run(Camp.HAND_OVER_MS + 10_000)
+        assertEquals("kit waits, auk is not first", emptyList<String>(), sim.hosts())
+        sim.run(gone + Camp.HAND_OVER_MS + Camp.DEFER_MS + 10_000 - sim.now)
+        assertEquals(listOf("kit"), sim.hosts())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
+        assertEquals("kit", sim.view("auk").hostName)
+        assertEquals(CampPhase.LISTENING, sim.view("auk").phase)
+        assertTrue(sim["kit"].hostedAt()!! < gone + Camp.GONE_MS)
+    }
+
+    @Test
+    fun `the listener took over at 60 s but none of its states reached the stepped-out first member by 90 s, both host, Q14's stated two-host cost (T-A11-19)`() = runTest(timeout = 120.seconds) {
+        val (sim, gone) = hostGone { sim ->
+            sim["wren"].failStates["kit"] = 1_000
+            sim["auk"].failStates["kit"] = 1_000
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(listOf("s-auk", "s-kit"), sim.order("auk"))
+            assertEquals(listOf("s-kit", "s-auk"), sim.order("kit"))
+        }
+        sim.run(Camp.HAND_OVER_MS + Camp.DEFER_MS + 10_000)
+        assertNotNull(sim["auk"].hostedAt())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
+        assertTrue("nothing reached kit since its host went", sim["kit"].sentHere.none { (it.arrivedAt ?: 0) > gone })
+        assertEquals("two hosts, pinned as the stated cost", listOf("kit", "auk"), sim.hosts())
+    }
+
+    @Test
+    fun `under an older KJB host that never reorders, a stepped-out first member takes over at 90 s, not 60 s (T-A11-19, Q14)`() = runTest(timeout = 120.seconds) {
+        val (sim, _) = hostGone { sim ->
+            sim["wren"].joinOrder = listOf("s-kit", "s-auk")
+            sim["kit"].userPause()
+            sim.run(3_000)
+            assertEquals(listOf(CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+        }
+        sim.run(Camp.HAND_OVER_MS + 10_000)
+        assertEquals(emptyList<String>(), sim.hosts())
+        sim.run(Camp.DEFER_MS + 10_000)
+        assertEquals(listOf("kit"), sim.hosts())
+        assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
+        assertEquals("kit", sim.view("auk").hostName)
     }
 
     private companion object {

@@ -3758,6 +3758,12 @@ class Camp(
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
 
+        /**
+         * A member first on its list but stepped out, whose list names one listening, waits this much more before it hosts:
+         * a list from before its host put the listening ones first (one missed, or an older host's), Q14.
+         */
+        const val DEFER_MS: Long = 30_000
+
         /** A member takes its Camp over only with a clock sample from the server this recent (fx3 item 6). */
         private const val SERVER_HEARD_MS: Long = 10_000
 
