@@ -285,7 +285,7 @@ fun SettingsScreen(
                 )
                 if (ai.supported) ValueRow(SettingItem.AI_DOWNLOAD, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
             }
-            downloadsSettings(sections)
+            downloadsSettings(sections, onOpen)
             section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
                 val wifiOnly = settings.huddle.wifiOnly

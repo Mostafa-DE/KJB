@@ -683,23 +683,24 @@ private fun openSaved(context: Context, item: DownloadItem, path: String) {
 
 /**
  * Settings' Downloads section (VidGrab's settings that still mean something in KJB): the audio quality, the original
- * language, where songs and videos go, the copy warning, the clipboard, and yt-dlp's update with its version. Its rows,
- * and their questions to the add-on, are there only while the section is open.
+ * language, where songs and videos go, the copy warning, the clipboard, and yt-dlp's update with its version (with no
+ * add-on, it opens the Downloads page to get it, [onOpen]). Its rows, and their questions to the add-on, are there only
+ * while the section is open.
  */
-internal fun LazyListScope.downloadsSettings(sections: SettingsSections) {
+internal fun LazyListScope.downloadsSettings(sections: SettingsSections, onOpen: (Page) -> Unit) {
     item(key = SettingsSection.DOWNLOADS.name, contentType = "section") {
         // yt-dlp's update beside the section, not in its rows: closing the section leaves it running, its message to come,
         // and opening it again starts no second one meanwhile.
         val scope = rememberCoroutineScope()
         var updating by remember { mutableStateOf(false) }
-        SettingsSectionCard(SettingsSection.DOWNLOADS, sections) { DownloadsSettings(scope, updating) { updating = it } }
+        SettingsSectionCard(SettingsSection.DOWNLOADS, sections) { DownloadsSettings(scope, updating, onOpen) { updating = it } }
     }
 }
 
 private enum class DownloadsSheet { QUALITY, AUDIO_FOLDER, VIDEO_FOLDER }
 
 @Composable
-private fun DownloadsSettings(scope: CoroutineScope, updating: Boolean, onUpdating: (Boolean) -> Unit) {
+private fun DownloadsSettings(scope: CoroutineScope, updating: Boolean, onOpen: (Page) -> Unit, onUpdating: (Boolean) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -726,7 +727,9 @@ private fun DownloadsSettings(scope: CoroutineScope, updating: Boolean, onUpdati
         SettingSwitchRow(SettingItem.DL_CLIPBOARD, R.string.set_dl_clipboard_detail, settings.checkClipboard) { on -> change { it.copy(checkClipboard = on) } }
         val update = version?.let { stringResource(R.string.set_dl_update_value, it) } ?: stringResource(R.string.set_dl_update_none)
         SettingValueRow(SettingItem.DL_UPDATE, update) {
-            if (!updating) {
+            if (addon?.state == AddonState.Missing) {
+                onOpen(Page.Downloads)
+            } else if (!updating) {
                 onUpdating(true)
                 scope.launch {
                     val outcome = withContext(Dispatchers.IO) { DlAddon.withPort(context) { it.update() } }
