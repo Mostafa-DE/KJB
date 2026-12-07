@@ -266,16 +266,10 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     private suspend fun forgetInRecaps(friend: String): Boolean {
         val camps = read(PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
         return camps.map { campId ->
-            var scrubbed = true
             write {
                 val recap = campRows(campId).recaps.singleOrNull()
-                if (recap == null) {
-                    db.update(PlaysSchema.CAMP_RECAP_DROPPED, campId)
-                    scrubbed = false
-                } else {
-                    db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap.without(friend)))
-                }
-            } && scrubbed
+                if (recap == null) db.update(PlaysSchema.CAMP_RECAP_DROPPED, campId) else db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(recap.without(friend)))
+            }
         }.all { it }
     }
 

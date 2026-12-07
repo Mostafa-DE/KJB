@@ -940,21 +940,15 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
 
     /**
      * Each recap naming [friend] rewritten without them ([CampRecap.without]), one recap a transaction. One that names them
-     * but cannot be read goes, and the forget is false, so it is asked again.
+     * but cannot be read goes.
      */
     private suspend fun forgetInRecaps(friend: String): Boolean {
         val camps = read("recaps to scrub", PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
         return camps.map { campId ->
-            var scrubbed = true
             write("recap scrubbed") {
                 val recap = campRows(campId).recaps.singleOrNull()
-                if (recap == null) {
-                    execSQL(PlaysSchema.CAMP_RECAP_DROPPED, arrayOf<Any?>(campId))
-                    scrubbed = false
-                } else {
-                    execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(recap.without(friend)))
-                }
-            } && scrubbed
+                if (recap == null) execSQL(PlaysSchema.CAMP_RECAP_DROPPED, arrayOf<Any?>(campId)) else execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(recap.without(friend)))
+            }
         }.all { it }
     }
 

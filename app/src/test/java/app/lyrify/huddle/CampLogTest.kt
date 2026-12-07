@@ -269,14 +269,13 @@ class CampLogTest {
     }
 
     @Test
-    fun `a recap naming a friend forgotten that cannot be read goes, and forgetting them is asked again`() = runBlocking {
+    fun `a recap naming a friend forgotten that cannot be read goes, and the forget is done`() = runBlocking {
         val log = log()
         log.db.update("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('c-bad', 7, 8, 0, ?)", "{\"campId\":\"c-bad\",\"friends\":{\"${wren.id}\":1")
 
-        assertEquals(false, log.forget(wren.id))
+        assertTrue(log.forget(wren.id))
 
         assertEquals(0, log.db.query("SELECT count(*) FROM camp_recaps WHERE instr(recap, ?) > 0", wren.id) { it.next(); it.getInt(1) })
-        assertTrue(log.forget(wren.id))
     }
 
     // The sweep (KJB 4.5): each Camp ended is folded into its recap, its raw rows deleted
