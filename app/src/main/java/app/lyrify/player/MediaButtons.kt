@@ -260,8 +260,10 @@ class ButtonsPart : ServicePart {
 
     override fun onCommand(command: SessionCommand, args: Bundle): SessionResult? {
         val core = core ?: return null
-        // A book never shuffles or repeats: an old notification's button or another app's command changes nothing.
-        if (inBook(core.book.value.current) && !bookAllows(command.customAction)) return SessionResult(SessionError.ERROR_NOT_SUPPORTED)
+        // A book never shuffles or repeats, nor does the live Camp's queue: an old notification's button or another
+        // app's command changes nothing.
+        val current = core.book.value.current
+        if ((inBook(current) || onLiveCamp(current, CampPart.liveCamp.value)) && !bookAllows(command.customAction)) return SessionResult(SessionError.ERROR_NOT_SUPPORTED)
         when (command.customAction) {
             COMMAND_FAVOURITE -> {
                 val song = core.book.value.current?.current?.song ?: return SessionResult(SessionError.ERROR_BAD_VALUE)

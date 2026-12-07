@@ -209,5 +209,7 @@ class MediaButtonsTest {
         )
         val part = File("src/main/java/app/lyrify/player/MediaButtons.kt").readText().substringAfter("class ButtonsPart")
         assertTrue(part.contains("camp = onLiveCamp(book.current, live)"))
+        // An old notification's button or another app's command on that queue changes nothing, as in a book.
+        assertTrue(part.contains("if ((inBook(current) || onLiveCamp(current, CampPart.liveCamp.value)) && !bookAllows(command.customAction)) return SessionResult(SessionError.ERROR_NOT_SUPPORTED)"))
     }
 }

@@ -1505,6 +1505,38 @@ class CampPartTest {
     }
 
     @Test
+    fun `on the live Camp's queue a car's Repeat or Shuffle press changes neither the setting nor the queue`() = runTest {
+        // Sense fix round 1 (F1): the session offers neither, as for a book; the Camp's Previous and Next stay.
+        val loop = Loop(this)
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), loop.clock()) }
+        loop.core.setRepeat(Repeat.ALL)
+        loop.engine.setPlayWhenReady(true)
+        loop.run(5_000)
+        var live: String? = "camp-1"
+        val player = LyrifyPlayer(Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {}, liveCamp = { live })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE))
+        assertFalse(player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE))
+        assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT))
+        assertEquals(Player.REPEAT_MODE_OFF, player.repeatMode)
+        player.setRepeatMode(Player.REPEAT_MODE_ONE)
+        player.setShuffleModeEnabled(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(Repeat.ALL, loop.core.repeat.value)
+        assertFalse(loop.core.book.value.current!!.shuffled)
+        // Once that Camp is over its queue is like any other.
+        live = null
+        player.changed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE))
+        assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        player.release()
+        // The service hands its player the live Camp; the Repeat rule's collect above reads the session again as it changes.
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(service.contains("liveCamp = { CampPart.liveCamp.value }"))
+    }
+
+    @Test
     fun `only the live Camp's own queue is on the live Camp, and every rule asks that one check`() {
         // Sense fix round 1 (F6): Shuffle, Keep this mood, Repeat as off, the session, the notification and the widget.
         val queue = QueueBook().play(tones(2).map { it.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Auk"), 1).book.current!!

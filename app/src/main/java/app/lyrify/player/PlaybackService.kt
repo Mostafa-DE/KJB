@@ -228,7 +228,7 @@ class PlaybackService : MediaLibraryService() {
                     scope.launch { ahead.sortedDescending().forEach { at -> rows.getOrNull(at)?.let { (entry) -> camp.remove(entry.id, now = at == 0) } } }
                 }
             }
-        }) { CampPart.waiting.value }
+        }, liveCamp = { CampPart.liveCamp.value }) { CampPart.waiting.value }
         engine.addListener(Follower())
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         thumbnails = ThumbnailLoader(this)
