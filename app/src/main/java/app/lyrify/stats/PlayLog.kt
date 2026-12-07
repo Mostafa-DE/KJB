@@ -274,6 +274,9 @@ object PlaysSchema {
      * Version 10: the Camp log (huddle/CampLog.kt, KJB 4.4 ci1): each Camp this phone was in, one row per Camp id ([CampVisit]),
      * each friend's time in it, the reactions sent and received (one row per reaction id) and the songs it played. On the
      * phone only: never in a backup, never sent.
+     * Version 11: Camp recaps (KJB 4.5): each Camp's moments ([KeptMoment]) and, once it ended, its recap ([CampRecap]), one
+     * row per Camp id, which a sweep folds the Camp's raw rows into; and a Camp's host and how many in it were no friend.
+     * Tables and columns only: no row is rewritten here.
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
@@ -332,6 +335,15 @@ object PlaysSchema {
             "CREATE TABLE IF NOT EXISTS camp_songs (camp_id TEXT NOT NULL, at INTEGER NOT NULL, hash TEXT NOT NULL, title TEXT NOT NULL, artist TEXT, " +
                 "album TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (camp_id, at)) WITHOUT ROWID",
             "CREATE INDEX IF NOT EXISTS camp_songs_by_time ON camp_songs (at)",
+        ),
+        listOf(
+            "CREATE TABLE IF NOT EXISTS camp_moments (camp_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, friend TEXT, code TEXT, note TEXT, hash TEXT)",
+            "CREATE INDEX IF NOT EXISTS camp_moments_by_camp ON camp_moments (camp_id)",
+            "CREATE TABLE IF NOT EXISTS camp_recaps (camp_id TEXT NOT NULL PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, hosted INTEGER NOT NULL DEFAULT 0, " +
+                "recap TEXT NOT NULL) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS camp_recaps_by_start ON camp_recaps (started_at)",
+            "ALTER TABLE camp_visits ADD COLUMN host TEXT",
+            "ALTER TABLE camp_visits ADD COLUMN others INTEGER",
         ),
     )
 
