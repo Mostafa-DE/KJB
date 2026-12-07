@@ -653,6 +653,19 @@ class HuddleScreenTest {
         assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("read.camp, sheet.friend, onDismiss = close"))
     }
 
+    /** Sense audit M-15: nothing is shared while listening privately (Huddle.listening), whatever a friend's switch says. */
+    @Test
+    fun `while Wren listens privately, Auk's menu says only Friends since, and the Joined dialog says sharing is paused`() {
+        val menu = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun FriendMenuSheet(").substringBefore("private fun PrivatelySheet(")
+        assertTrue(menu.contains("val private = rememberHuddleState()?.privateUntil?.let { System.currentTimeMillis() < it } == true"))
+        assertTrue(menu.contains("if (sharing && !private) R.string.huddle_friends_since_sees else R.string.huddle_friends_since,"))
+        val joined = File("src/main/java/app/lyrify/ui/HuddleInvite.kt").readText().substringAfter("internal fun JoinedDialog(").substringBefore("\n}\n")
+        assertTrue(joined.contains("!sharing -> R.string.huddle_joined_sharing_off"))
+        assertTrue(joined.contains("state?.privateUntil?.let { System.currentTimeMillis() < it } == true -> R.string.huddle_joined_sharing_paused"))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertTrue(">On, but paused: %1\$s sees nothing while you listen privately<" in strings)
+    }
+
     @Test
     fun `a friend's song and their menu open the history, and Sent to you has View all`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()

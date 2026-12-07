@@ -255,6 +255,8 @@
     <string name="huddle_joined_title">%1$s joined your Huddle!</string>
     <string name="huddle_joined_text">You see each other\'s music now, and can send each other songs.</string>
     <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
+    <!-- The same switch on while you listen privately: nothing is shared until that ends. -->
+    <string name="huddle_joined_sharing_paused">On, but paused: %1$s sees nothing while you listen privately</string>
     <!-- A friend playing what you play: the player's line and the Now bar's face ("Wren is playing this too"). -->
     <string name="huddle_on_song">%1$s is playing this too</string>
     <!-- "Ouzel is playing Kestrel too": the same artist. -->
