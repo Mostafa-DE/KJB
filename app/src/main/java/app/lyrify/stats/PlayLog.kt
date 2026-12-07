@@ -526,11 +526,13 @@ object PlaysSchema {
     /**
      * A Camp this phone is in, written again as it goes ([CampLog.keepCamp]): one of the same Camp id is the same Camp (rejoined
      * after Leave too), which keeps its first start and whether this phone started it, takes the end as last written (none
-     * while it goes on again) and the latest look, and adds the time together. Its values: [campVisitArgs].
+     * while it goes on again) and the latest look, and adds the time together; it keeps the first host it knew and the most
+     * others it saw. Its values: [campVisitArgs].
      */
-    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms) VALUES (?, ?, ?, ?, ?, ?) " +
+    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms, host, others) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (camp_id) DO UPDATE SET started_at = min(started_at, excluded.started_at), ended_at = excluded.ended_at, " +
-        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms"
+        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms, host = coalesce(host, excluded.host), " +
+        "others = max(coalesce(others, 0), coalesce(excluded.others, 0))"
 
     /** A friend's time in a Camp (its Camp id, the friend id, the time), added to what that Camp kept of them. */
     const val CAMP_FRIEND: String = "INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES (?, ?, ?) " +
@@ -545,10 +547,12 @@ object PlaysSchema {
     /** The Camps still going when the app last stopped (a crash, a kill): each ends at its last look. */
     const val CLOSE_CAMPS: String = "UPDATE camp_visits SET ended_at = last_seen WHERE ended_at IS NULL"
 
+    private const val CAMP_VISIT_COLUMNS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, " +
+        "v.last_seen AS last_seen, v.together_ms AS together_ms, v.host AS host, v.others AS others, f.friend AS friend, f.together_ms AS friend_ms " +
+        "FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id"
+
     /** The Camps started from a time on (inclusive), each row with one friend of it (none: NULL), the oldest first ([campVisitsOf]). */
-    const val CAMP_VISITS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, v.last_seen AS last_seen, " +
-        "v.together_ms AS together_ms, f.friend AS friend, f.together_ms AS friend_ms FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id " +
-        "WHERE v.started_at >= CAST(? AS INTEGER) ORDER BY v.started_at, v.camp_id, f.friend"
+    const val CAMP_VISITS: String = "$CAMP_VISIT_COLUMNS WHERE v.started_at >= CAST(? AS INTEGER) ORDER BY v.started_at, v.camp_id, f.friend"
 
     /** The reactions from a time on (inclusive), the oldest first ([keptReactionOf]). */
     const val CAMP_REACTIONS: String = "SELECT id, camp_id, at, emoji, sent, friend, hash FROM camp_reactions WHERE at >= CAST(? AS INTEGER) ORDER BY at, id"
@@ -556,11 +560,33 @@ object PlaysSchema {
     /** The songs Camps played from a time on (inclusive), the oldest first ([keptCampSongOf]). */
     const val CAMP_SONGS: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE at >= CAST(? AS INTEGER) ORDER BY at, camp_id"
 
+    /** A moment of a Camp (KJB 4.5). Its values: [keptMomentArgs]. */
+    const val CAMP_MOMENT: String = "INSERT INTO camp_moments (camp_id, at, kind, friend, code, note, hash) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
     /** A Camp's recap, written over the one it had. Its values: [campRecapArgs]. */
     const val CAMP_RECAP: String = "INSERT OR REPLACE INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES (?, ?, ?, ?, ?)"
 
-    /** The recaps of the Camps started from a time on (inclusive), the oldest first ([campRecapOf]). */
-    const val CAMP_RECAPS: String = "SELECT recap FROM camp_recaps WHERE started_at >= CAST(? AS INTEGER) ORDER BY started_at, camp_id"
+    /**
+     * The recaps of the Camps started from a time on (inclusive), and of each Camp rejoined from then (its raw rows started
+     * then), both bounds the same time; the oldest first ([campRecapOf]).
+     */
+    const val CAMP_RECAPS: String = "SELECT recap FROM camp_recaps WHERE started_at >= CAST(? AS INTEGER) " +
+        "OR camp_id IN (SELECT camp_id FROM camp_visits WHERE started_at >= CAST(? AS INTEGER)) ORDER BY started_at, camp_id"
+
+    /** The Camps with raw rows and none still going: what a sweep folds. */
+    const val CAMPS_TO_FOLD: String = "SELECT camp_id FROM (SELECT camp_id FROM camp_visits UNION SELECT camp_id FROM camp_friends UNION " +
+        "SELECT camp_id FROM camp_reactions UNION SELECT camp_id FROM camp_songs UNION SELECT camp_id FROM camp_moments) " +
+        "WHERE camp_id NOT IN (SELECT camp_id FROM camp_visits WHERE ended_at IS NULL) ORDER BY camp_id"
+
+    /** One Camp's rows, by its id ([campRowsOf]): its visit with each friend, its reactions, songs and moments, the oldest first, and its recap. */
+    const val CAMP_VISIT_OF: String = "$CAMP_VISIT_COLUMNS WHERE v.camp_id = ? ORDER BY f.friend"
+    const val CAMP_REACTIONS_OF: String = "SELECT id, camp_id, at, emoji, sent, friend, hash FROM camp_reactions WHERE camp_id = ? ORDER BY at, id"
+    const val CAMP_SONGS_OF: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE camp_id = ? ORDER BY at"
+    const val CAMP_MOMENTS_OF: String = "SELECT camp_id, at, kind, friend, code, note, hash FROM camp_moments WHERE camp_id = ? ORDER BY at, rowid"
+    const val CAMP_RECAP_OF: String = "SELECT recap FROM camp_recaps WHERE camp_id = ?"
+
+    /** A Camp folded: its raw rows go, its recap kept. Each statement's value: the Camp's id. */
+    val CAMP_FOLDED: List<String> = listOf("camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments").map { "DELETE FROM $it WHERE camp_id = ?" }
 
     const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
 

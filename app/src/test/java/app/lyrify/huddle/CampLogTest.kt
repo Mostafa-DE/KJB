@@ -56,7 +56,7 @@ class CampLogTest {
         val db = JdbcPlayLog(version = 9)
         try {
             db.upgrade(9, PlaysSchema.VERSION)
-            assertEquals(setOf("camp_id", "started_at", "hosted", "ended_at", "last_seen", "together_ms"), db.columns("camp_visits"))
+            assertEquals(setOf("camp_id", "started_at", "hosted", "ended_at", "last_seen", "together_ms", "host", "others"), db.columns("camp_visits"))
             assertEquals(setOf("camp_id", "friend", "together_ms"), db.columns("camp_friends"))
             assertEquals(setOf("id", "camp_id", "at", "emoji", "sent", "friend", "hash"), db.columns("camp_reactions"))
             assertEquals(setOf("camp_id", "at", "hash", "title", "artist", "album", "duration_ms"), db.columns("camp_songs"))
@@ -172,7 +172,7 @@ class CampLogTest {
         songs = listOf(KeptCampSong(CAMP, T0 + 300_000, "h-lantern", lantern), KeptCampSong(CAMP, T0, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 60_000, "h-bell", bell)),
         moments = listOf(
             moment("joined", auk.id),
-            moment("dedicated", YOU, code = wren.id, note = "this solo is yours 🎸", hash = "h-bell"),
+            moment("dedicated", HuddlePhotos.OWN, code = wren.id, note = "this solo is yours 🎸", hash = "h-bell"),
             moment("thanked", wren.id, hash = "h-bell"),
             moment("dedicated", null, code = auk.id, hash = "h-lantern"),
             moment("break", wren.id),
@@ -181,7 +181,7 @@ class CampLogTest {
             moment("left", auk.id, code = "rock"),
             moment("left", null, code = "peace"),
             moment("new_host", auk.id),
-            moment("closed", YOU, code = "goodnight"),
+            moment("closed", HuddlePhotos.OWN, code = "goodnight"),
         ),
     )
 
@@ -190,7 +190,7 @@ class CampLogTest {
         sent = mapOf("🔥" to 2), received = mapOf("❤️" to 1, "😂" to 1), loved = mapOf("h-lantern" to 2, "h-bell" to 1),
         // Each until the next song or the Camp's end, never more than the song: a minute, then the bell and the lantern whole.
         songs = listOf(RecapSong("h-lantern", lantern, T0, 60_000), RecapSong("h-bell", bell, T0 + 60_000, bell.durationMs), RecapSong("h-lantern", lantern, T0 + 300_000, lantern.durationMs)),
-        dedications = listOf(RecapDedication(YOU, wren.id, "h-bell", "this solo is yours 🎸", thanked = true)),
+        dedications = listOf(RecapDedication(HuddlePhotos.OWN, wren.id, "h-bell", "this solo is yours 🎸", thanked = true)),
         otherDedications = 1,
         goodbyes = listOf(RecapGoodbye(auk.id, "rock")),
         joins = 1, breaks = 1, lost = 1, celebrations = 1, newHost = auk.id, closing = "goodnight",
@@ -226,7 +226,7 @@ class CampLogTest {
     fun `each Camp is one recap, its recap with its later rows, and moments of a Camp neither kept nor folded are left out`() {
         val folded = recap.copy(closing = null)
         val other = CampVisit("c-2", T0 + HOUR, hosted = false, endedAt = T0 + 2 * HOUR, lastSeen = T0 + 2 * HOUR, host = auk.id)
-        val history = CampHistory(visits = listOf(other), moments = listOf(moment("closed", YOU, at = T0 + 700_000, code = "goodnight"), moment("closed", wren.id, code = "show", campId = "c-3")), recaps = listOf(folded))
+        val history = CampHistory(visits = listOf(other), moments = listOf(moment("closed", HuddlePhotos.OWN, at = T0 + 700_000, code = "goodnight"), moment("closed", wren.id, code = "show", campId = "c-3")), recaps = listOf(folded))
 
         assertEquals(listOf(recap, CampRecap("c-2", T0 + HOUR, T0 + 2 * HOUR, hosted = false, host = auk.id)), campRecapsOf(history))
     }
@@ -238,7 +238,7 @@ class CampLogTest {
         db.update("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('c-new', 5, 6, 0, '{\"campId\":\"c-new\",\"startedAt\":5,\"endedAt\":6,\"hosted\":false,\"mood\":\"loud\"}')")
         db.update("INSERT INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES ('c-bad', 7, 8, 0, 'not a recap')")
 
-        val read = db.query(PlaysSchema.CAMP_RECAPS, "0") { rows ->
+        val read = db.query(PlaysSchema.CAMP_RECAPS, "0", "0") { rows ->
             val at = JdbcPlayLog.ResultRow(rows)
             buildList { while (rows.next()) campRecapOf(at)?.let(::add) }
         }
@@ -302,7 +302,7 @@ class CampLogTest {
         val log = log()
         keep(log, rows.copy(moments = rows.moments.filter { it.kind != "closed" }))
         assertTrue(log.foldCamps(emptySet()))
-        assertTrue(log.keepMoment(moment("closed", YOU, at = T0 + 700_000, code = "goodnight")))
+        assertTrue(log.keepMoment(moment("closed", HuddlePhotos.OWN, at = T0 + 700_000, code = "goodnight")))
         assertTrue(log.keepMoment(moment("closed", wren.id, code = "show", campId = "c-gone")))
 
         assertTrue(log.foldCamps(emptySet()))
@@ -411,7 +411,7 @@ class CampLogTest {
     fun `a host is together with its members listening who are friends, never one stepped out or a stranger, and plays its song`() {
         val seen = campSeenOf(hosting(listOf(member(kit), member(rook, CampMemberState.STEPPED_OUT), member(null, self = "s-stranger"))), you)
 
-        assertEquals(CampSeen(CAMP, hosts = true, together = setOf(kit.id), hash = "h-lantern", song = lantern), seen)
+        assertEquals(CampSeen(CAMP, hosts = true, together = setOf(kit.id), hash = "h-lantern", song = lantern, others = 1), seen)
     }
 
     @Test
@@ -423,14 +423,14 @@ class CampLogTest {
     fun `a member is together with its host and the other friends listening, itself never counted`() {
         val seen = campSeenOf(listening(listOf(member(rook), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))), you)
 
-        assertEquals(CampSeen(CAMP, hosts = false, together = setOf(kit.id, rook.id), hash = "h-lantern", song = lantern), seen)
+        assertEquals(CampSeen(CAMP, hosts = false, together = setOf(kit.id, rook.id), hash = "h-lantern", song = lantern, host = kit.id), seen)
         // The host away: the others are still together.
         assertEquals(setOf(rook.id), campSeenOf(listening(listOf(member(rook)), hostAway = true), you)?.together)
     }
 
     @Test
     fun `a member stepped out is in its Camp but with no one, and nothing plays there`() {
-        assertEquals(CampSeen(CAMP, hosts = false, together = emptySet(), hash = null, song = null), campSeenOf(listening(listOf(member(rook)), CampPhase.STEPPED_OUT), you))
+        assertEquals(CampSeen(CAMP, hosts = false, together = emptySet(), hash = null, song = null, host = kit.id), campSeenOf(listening(listOf(member(rook)), CampPhase.STEPPED_OUT), you))
     }
 
     @Test
@@ -473,12 +473,15 @@ class CampLogTest {
         watched.views.value = CampView(CampPhase.ENDED, CAMP)
         runCurrent()
 
-        val history = watched.log.campsSince(0)
+        // Ended, it is folded into its recap.
         assertEquals(
-            listOf(CampVisit(CAMP, T0, hosted = true, endedAt = T0 + 300_000, lastSeen = T0 + 300_000, togetherMs = 270_000, friends = mapOf(kit.id to 270_000L, rook.id to 150_000L))),
-            history?.visits,
+            CampRecap(
+                CAMP, T0, T0 + 300_000, hosted = true, togetherMs = 270_000, friends = mapOf(kit.id to 270_000L, rook.id to 150_000L),
+                songs = listOf(RecapSong("h-lantern", lantern, T0, 130_000), RecapSong("h-bell", bell, T0 + 130_000, 170_000)),
+            ),
+            watched.log.recapOf(CAMP),
         )
-        assertEquals(listOf(KeptCampSong(CAMP, T0, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 130_000, "h-bell", bell)), history?.songs)
+        assertEquals(CampHistory(), watched.log.campsSince(0))
     }
 
     @Test
@@ -488,7 +491,7 @@ class CampLogTest {
         runCurrent()
         after(150_000)
 
-        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L))), watched.log.campsSince(0)?.visits)
+        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 120_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L, rook.id to 120_000L), host = kit.id)), watched.log.campsSince(0)?.visits)
     }
 
     @Test
@@ -521,7 +524,8 @@ class CampLogTest {
         watched.views.value = hosting()
         runCurrent()
 
-        assertEquals(listOf(T0 - HOUR + 60_000, null), watched.log.campsSince(0)?.visits?.map { it.endedAt })
+        assertEquals(T0 - HOUR + 60_000, watched.log.recapOf("c-old")?.endedAt)
+        assertEquals(listOf(null), watched.log.campsSince(0)?.visits?.map { it.endedAt })
     }
 
     @Test
@@ -535,7 +539,14 @@ class CampLogTest {
         watched.views.value = listening()
         after(60_000)
 
-        assertEquals(listOf(CampVisit(CAMP, T0, hosted = false, endedAt = null, lastSeen = T0 + 720_000, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L))), watched.log.campsSince(0)?.visits)
+        // The song played again long after its length: a play of its own.
+        assertEquals(
+            CampRecap(
+                CAMP, T0, null, hosted = false, host = kit.id, togetherMs = 120_000, friends = mapOf(kit.id to 120_000L),
+                songs = listOf(RecapSong("h-lantern", lantern, T0, 60_000), RecapSong("h-lantern", lantern, T0 + 660_000, 60_000)),
+            ),
+            watched.log.recapOf(CAMP),
+        )
     }
 
     @Test
@@ -561,10 +572,10 @@ class CampLogTest {
         watched.views.value = hosting()
         runCurrent()
 
-        assertEquals(
-            listOf(KeptCampSong(CAMP, T0, "h-lantern", lantern), KeptCampSong(CAMP, T0 + 70_000, "h-bell", bell), KeptCampSong(CAMP, T0 + 80_000, "h-lantern", lantern)),
-            watched.log.campsSince(0)?.songs,
-        )
+        // The leave folded the Camp; the rejoin logged the song again, and its recap joins the two.
+        val songs = watched.log.recapOf(CAMP)?.songs
+        assertEquals(listOf("h-lantern" to T0, "h-bell" to T0 + 70_000, "h-lantern" to T0 + 80_000), songs?.map { it.hash to it.at })
+        assertEquals(60_000L, songs?.first()?.heardMs)
     }
 
     private companion object {

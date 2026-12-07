@@ -898,13 +898,37 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
         read("camp songs", PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
     )
 
-    override suspend fun keepMoment(moment: KeptMoment): Boolean = false
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = write("moment") { execSQL(PlaysSchema.CAMP_MOMENT, keptMomentArgs(moment)) }
 
-    override suspend fun foldCamps(skip: Set<String>): Boolean = false
+    override suspend fun foldCamps(skip: Set<String>): Boolean {
+        val camps = read("camps to fold", PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
+        return camps.filterNot(skip::contains).map { campId ->
+            write("camp folded") {
+                campRecapsOf(campRows(campId)).singleOrNull()?.let { execSQL(PlaysSchema.CAMP_RECAP, campRecapArgs(it)) }
+                PlaysSchema.CAMP_FOLDED.forEach { execSQL(it, arrayOf<Any?>(campId)) }
+            }
+        }.all { it }
+    }
 
-    override suspend fun recapOf(campId: String): CampRecap? = null
+    override suspend fun recapOf(campId: String): CampRecap? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recap and the rows it folds.
+            db.writableDatabase.transaction { campRecapsOf(campRows(campId)).singleOrNull() }
+        } catch (e: Exception) {
+            log("huddle: recap not read (${e.javaClass.simpleName})")
+            null
+        }
+    }
 
-    override suspend fun recapsSince(from: Long): List<CampRecap>? = null
+    override suspend fun recapsSince(from: Long): List<CampRecap>? = read("recaps", PlaysSchema.CAMP_RECAPS, from.toString(), from.toString(), row = ::campRecapOf)
+
+    /** The Camp [campId]'s raw rows and its recap ([campRowsOf]). */
+    private fun SQLiteDatabase.campRows(campId: String): CampHistory = campRowsOf { sql, each ->
+        rawQuery(sql, arrayOf(campId)).use { rows ->
+            val at = SqlPlayLog.CursorRow(rows)
+            while (rows.moveToNext()) each(at)
+        }
+    }
 
     /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
     private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {

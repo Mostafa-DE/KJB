@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.file.Files
+import java.sql.SQLException
 
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
@@ -238,13 +239,33 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
         read(PlaysSchema.CAMP_SONGS, from.toString(), row = ::keptCampSongOf) ?: return null,
     )
 
-    override suspend fun keepMoment(moment: KeptMoment): Boolean = false
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = write { db.update(PlaysSchema.CAMP_MOMENT, *keptMomentArgs(moment)) }
 
-    override suspend fun foldCamps(skip: Set<String>): Boolean = false
+    override suspend fun foldCamps(skip: Set<String>): Boolean {
+        val camps = read(PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
+        return camps.filterNot(skip::contains).map { campId ->
+            // As SqlHuddleLog's write: a Camp that cannot be folded is false, its rows kept.
+            try {
+                write {
+                    campRecapsOf(campRows(campId)).singleOrNull()?.let { db.update(PlaysSchema.CAMP_RECAP, *campRecapArgs(it)) }
+                    PlaysSchema.CAMP_FOLDED.forEach { db.update(it, campId) }
+                }
+            } catch (e: SQLException) {
+                false
+            }
+        }.all { it }
+    }
 
-    override suspend fun recapOf(campId: String): CampRecap? = null
+    override suspend fun recapOf(campId: String): CampRecap? = if (failing || readsFail) null else campRecapsOf(campRows(campId)).singleOrNull()
 
-    override suspend fun recapsSince(from: Long): List<CampRecap>? = null
+    override suspend fun recapsSince(from: Long): List<CampRecap>? = read(PlaysSchema.CAMP_RECAPS, from.toString(), from.toString(), row = ::campRecapOf)
+
+    private fun campRows(campId: String): CampHistory = campRowsOf { sql, each ->
+        db.query(sql, campId) { rows ->
+            val at = JdbcPlayLog.ResultRow(rows)
+            while (rows.next()) each(at)
+        }
+    }
 
     override fun close() = db.close()
 
