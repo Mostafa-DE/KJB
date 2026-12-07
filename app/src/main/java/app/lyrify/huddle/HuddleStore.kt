@@ -774,9 +774,9 @@ interface HuddleLog {
 
     /**
      * Every card and play of [friend] let go, and who they were in Camps: their time in each, their name on reactions, as
-     * host and in moments (with their notes), and in each recap ([CampRecap.without]), the counts kept. Delete history on a
-     * past friend's page, or a friend who could not be written. False when part of it could not be done: asked again, it
-     * finishes.
+     * host, in moments and dedications to them (with their notes), and in each recap ([CampRecap.without]; one that cannot
+     * be read goes), the counts kept. Delete history on a past friend's page, or a friend who could not be written. False
+     * when part of it could not be done: asked again, it finishes.
      */
     suspend fun forget(friend: String): Boolean
 
