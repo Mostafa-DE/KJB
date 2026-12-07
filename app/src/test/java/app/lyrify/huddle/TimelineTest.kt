@@ -194,6 +194,20 @@ class TimelineTest {
     }
 
     @Test
+    fun `a song's dedication rides its entry through a fold, the wire and a new host's rebuild, the state's own once it plays (4_5)`() {
+        val note = CampDedication(WREN, "this solo is yours")
+        val sent = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", ROOK, dedication = note)), next = true), 2_000).wire(2_000)
+        assertEquals(note, sent.state.next.first().dedication)
+        assertNull(sent.state.dedication)
+        val rebuilt = Timeline.rebuilt(WREN, sent, seq = 100, rev = 1, serverNow = 2_500)
+        assertEquals(note, rebuilt.entries.first { it.hash == "h-f" }.dedication)
+        val playing = rebuilt.wire(2_500 + SONG_MS).state
+        assertEquals("h-f", playing.hash)
+        assertEquals(note, playing.dedication)
+        assertNull(playing.next.firstNotNullOfOrNull { it.dedication })
+    }
+
+    @Test
     fun `a new host rebuilds a start still waiting as the wire has it, with no song running`() {
         val last = camp().copy(pending = Place(4, 2, 3_000, 8_000)).wire(5_000)
         val rebuilt = Timeline.rebuilt(WREN, last, seq = 100, rev = 1, serverNow = 6_000)
