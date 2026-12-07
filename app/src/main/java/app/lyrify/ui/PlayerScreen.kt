@@ -1872,7 +1872,8 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
                 }
                 is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, quote, enabled)
                 PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)
-                PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics)) { onRoute(PlayerRoute.SEARCH_LYRICS) }
+                // Search myself needs the library's song, as on full screen.
+                PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics), action = if (ui.song != null) ({ onRoute(PlayerRoute.SEARCH_LYRICS) }) else null)
                 PanelLyrics.Book -> PanelState(stringResource(R.string.book_no_lyrics), action = null)
                 null -> Unit
             }
