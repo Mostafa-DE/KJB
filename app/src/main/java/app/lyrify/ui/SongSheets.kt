@@ -397,7 +397,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val camp = view.campId?.takeIf { campAdds(view, huddle?.self) }
     val context = LocalContext.current
     val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
-    val targets = remember(queues, ui.playlists.playlists, camp, view) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }
+    val targets = remember(queues, ui.playlists.playlists, camp, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
     val paths = remember(songs) { songs.mapTo(HashSet()) { it.path } }
     val colors = MaterialTheme.colorScheme

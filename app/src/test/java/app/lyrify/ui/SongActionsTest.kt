@@ -322,7 +322,7 @@ class SongActionsTest {
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
         val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        assertTrue(sheet.contains("addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view))"))
+        assertTrue(sheet.contains("remember(queues, ui.playlists.playlists, camp, campIntents(view)) { addTargets(queues, ui.playlists.playlists, camp, hosts = campIntents(view)) }"))
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
 
