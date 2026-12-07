@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -305,6 +306,21 @@ class CampLogTest {
         assertTrue(log.foldCamps(emptySet()))
 
         assertEquals(CampRecap("c-old", T0, T0 + 12 * HOUR, hosted = false, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L)), log.recapOf("c-old"))
+    }
+
+    @Test
+    fun `a file an earlier 4_5 build left at version 11 logs, folds and forgets Camps once step 12 gives it the time in them`() = runBlocking {
+        val db = JdbcPlayLog(version = 11)
+        val log = JdbcHuddleLog(db).also(logs::add)
+        assertFalse("in_ms" in db.columns("camp_visits"))
+        db.upgrade(11, PlaysSchema.VERSION)
+
+        assertTrue(log.keepCamp(CampVisit(CAMP, T0, hosted = false, endedAt = T0 + 600_000, lastSeen = T0 + 600_000, togetherMs = 600_000, friends = mapOf(wren.id to 600_000L), inMs = 600_000)))
+        assertEquals(listOf(600_000L), log.campHistorySince(0)?.visits?.map { it.inMs })
+        assertTrue(log.foldCamps(emptySet()))
+        assertEquals(CampRecap(CAMP, T0, T0 + 600_000, hosted = false, togetherMs = 600_000, inMs = 600_000, friends = mapOf(wren.id to 600_000L)), log.recapOf(CAMP))
+        assertTrue(log.forget(wren.id))
+        assertEquals(emptyMap<String, Long>(), log.recapOf(CAMP)?.friends)
     }
 
     @Test

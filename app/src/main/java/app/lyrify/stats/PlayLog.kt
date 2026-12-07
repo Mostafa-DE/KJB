@@ -276,6 +276,8 @@ object PlaysSchema {
      * phone only: never in a backup, never sent.
      * Version 11: Camp recaps (KJB 4.5): each Camp's moments ([KeptMoment]) and, once it ended, its recap ([CampRecap]), one
      * row per Camp id, which a sweep folds the Camp's raw rows into; and a Camp's host and how many in it were no friend.
+     * Version 12: the time this phone was in each Camp ([CampVisit.inMs]); its own step because debug builds of 4.5 already
+     * left files at version 11 without it. The Camps from before keep NULL there.
      * Tables and columns only: no row is rewritten here.
      */
     val STEPS: List<List<String>> = listOf(
@@ -344,8 +346,8 @@ object PlaysSchema {
             "CREATE INDEX IF NOT EXISTS camp_recaps_by_start ON camp_recaps (started_at)",
             "ALTER TABLE camp_visits ADD COLUMN host TEXT",
             "ALTER TABLE camp_visits ADD COLUMN others INTEGER",
-            "ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER",
         ),
+        listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"),
     )
 
     val VERSION: Int = STEPS.size

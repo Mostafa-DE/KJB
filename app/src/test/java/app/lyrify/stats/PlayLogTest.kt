@@ -180,9 +180,8 @@ class PlayLogTest {
     }
 
     @Test
-    fun `step 11 makes the Camp recaps' tables and adds a Camp's host, others and time in it, rewriting no row, and runs safely again`() {
+    fun `step 11 makes the Camp recaps' tables and adds a Camp's host and others, rewriting no row, and runs safely again`() {
         val step = PlaysSchema.STEPS.getOrNull(10).orEmpty()
-        assertEquals(11, PlaysSchema.VERSION)
         step.forEach { sql ->
             val words = sql.uppercase()
             assertTrue(sql, words.startsWith("CREATE TABLE IF NOT EXISTS ") || words.startsWith("CREATE INDEX IF NOT EXISTS ") || words in CAMP_COLUMNS)
@@ -202,8 +201,8 @@ class PlayLogTest {
 
             val after = rows()
             assertEquals(before.keys + setOf("camp_moments", "camp_recaps"), after.keys)
-            // Every row is still there, a Camp's with no host, others or time in it yet.
-            before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null, null) else it }, after[table]) }
+            // Every row is still there, a Camp's with no host or others yet.
+            before.forEach { (table, kept) -> assertEquals(table, kept.map { if (table == "camp_visits") it + listOf(null, null) else it }, after[table]) }
             assertEquals(setOf("camp_id", "at", "kind", "friend", "code", "note", "hash"), db.columns("camp_moments"))
             assertEquals(setOf("camp_id", "started_at", "ended_at", "hosted", "recap"), db.columns("camp_recaps"))
             val indexes = db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
@@ -212,6 +211,30 @@ class PlayLogTest {
             db.close()
         }
     }
+
+    @Test
+    fun `step 12 adds a Camp's time in it, so a file an earlier 4_5 build left at version 11 gains it, and every way ends at one schema`() {
+        assertEquals(listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"), PlaysSchema.STEPS.getOrNull(11))
+        assertEquals(12, PlaysSchema.VERSION)
+        val fresh = JdbcPlayLog()
+        val from10 = JdbcPlayLog(version = 10)
+        val from11 = JdbcPlayLog(version = 11)
+        try {
+            // Step 11 as the 4.5 builds from 180c2a42 to 4e708a14 ran it.
+            assertFalse("in_ms" in from11.columns("camp_visits"))
+            from10.upgrade(10, PlaysSchema.VERSION)
+            from11.upgrade(11, PlaysSchema.VERSION)
+            from11.upgrade(11, PlaysSchema.VERSION)
+            assertTrue("in_ms" in fresh.columns("camp_visits"))
+            assertEquals(schema(fresh), schema(from10))
+            assertEquals(schema(fresh), schema(from11))
+        } finally {
+            listOf(fresh, from10, from11).forEach(JdbcPlayLog::close)
+        }
+    }
+
+    private fun schema(db: JdbcPlayLog): Map<String, Set<String>> =
+        tables(db).associateWith(db::columns) + ("indexes" to db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } })
 
     private fun tables(db: JdbcPlayLog): Set<String> = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
 
