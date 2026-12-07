@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import app.lyrify.library.SongRef
+import kotlinx.serialization.Serializable
 import kotlin.random.Random
 
 /** "Repeat": one setting for the whole app, kept in `playback.json`. */
@@ -21,6 +22,22 @@ enum class Suggested { AUTOPLAY, SMART_SHUFFLE, MOOD }
 
 /** The Shuffle button's steps: off, Shuffle, Smart shuffle (Smart shuffle option A, user 2026-11-22). */
 enum class ShuffleStep { OFF, SHUFFLE, SMART }
+
+/**
+ * What a list in the app is, as the source of a queue; OPENED: files another app opened in KJB (player/OpenedFiles.kt).
+ * A [BOOK] queue (its key the book's id) plays in book mode (books/). [SUGGESTIONS]: a list KJB suggested (For you, More
+ * like this; suggestions/), its [QueueSource.name] the page's title. [HUDDLE]: a card a friend sent (huddle/), its key the
+ * card's id and its name the friend's, as you see it ("From Wren"). [CAMP]: a Camp a member listens along to (huddle/Camp.kt,
+ * spec 2.7), its key the Camp's id and its name the host's.
+ */
+enum class SourceKind { SONGS, ALBUM, ARTIST, FOLDER, GENRE, PLAYLIST, FAVOURITES, MOST_PLAYED, RECENTLY_PLAYED, RECENTLY_ADDED, SEARCH, PICKED, OPENED, BOOK, SUGGESTIONS, HUDDLE, NOT_PLAYED, CAMP }
+
+/**
+ * The place in the app a queue was made from. [kind] and [key] tell one place from another ([Queue.from]: a book's own
+ * queue, the car's lists as the app's). [name] is shown after the kind ("Album · Harbour Glass").
+ */
+@Serializable
+data class QueueSource(val kind: SourceKind, val key: String, val name: String)
 
 /**
  * A queue: its songs in play order, each song once (by path), the [index] of the current one and the [positionMs] in it,
@@ -62,6 +79,12 @@ data class Queue(
     /** Whether this queue came from the place [other] names: the same kind and key, whatever the name says now. */
     fun from(other: QueueSource): Boolean = source.kind == other.kind && source.key == other.key
 }
+
+/**
+ * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat
+ * off, so nothing offers Shuffle, Repeat or Keep this mood on it. Once that Camp is over it is a queue like any other.
+ */
+fun onLiveCamp(queue: Queue?, liveCamp: String?): Boolean = queue?.source?.let { it.kind == SourceKind.CAMP && it.key == liveCamp } == true
 
 /** A change that may have moved the queue left into Recent ([toRecent]), for the one-time "Your last queue is in Recent". */
 data class Switched(val book: QueueBook, val toRecent: Boolean)
@@ -721,7 +744,7 @@ data class QueueBook(
  * [QueueBook.MAX_RECENT_SONGS] songs in all ([songs] of each), the oldest going first; the newest always stays. The
  * queue playing and the saved ones are not in it, so they never count. The same rule for a switch, a read and a restore.
  */
-internal fun <T> recentKept(recent: List<T>, songs: (T) -> Int): List<T> {
+fun <T> recentKept(recent: List<T>, songs: (T) -> Int): List<T> {
     val total = recent.runningFold(0) { sum, queue -> sum + songs(queue) }.drop(1)
     return recent.take(minOf(QueueBook.MAX_RECENT, total.count { it <= QueueBook.MAX_RECENT_SONGS }.coerceAtLeast(1)))
 }

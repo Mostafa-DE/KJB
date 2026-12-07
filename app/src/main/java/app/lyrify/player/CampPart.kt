@@ -108,12 +108,6 @@ fun campCopy(view: CampView, queue: Queue?): Boolean =
     view.phase == CampPhase.HOSTING && !view.ownQueue && onLiveCamp(queue, view.campId)
 
 /**
- * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat
- * off, so nothing offers Shuffle, Repeat or Keep this mood on it. Once that Camp is over it is a queue like any other.
- */
-fun onLiveCamp(queue: Queue?, liveCamp: String?): Boolean = queue?.source?.let { it.kind == SourceKind.CAMP && it.key == liveCamp } == true
-
-/**
  * Whether a following player is asked to play or to pause for [step] now, as [playWhenReady] is: a Play goes once the
  * player is [onQueueSong] (the queue's change, a song put on, reaches it a moment later; a Play before would start the song
  * it was on, at a song's end the next one from its start); a pause at once. Null leaves it as it is.
