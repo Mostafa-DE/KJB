@@ -92,12 +92,12 @@ class SpikeSession(private val engine: SpikeEngine, private val socket: SpikeSoc
      * [LEAD_MS] away, as the Android half (ClickTrackTest) starts the same track. Nothing plays without a server clock.
      */
     suspend fun playOnServerTime(url: NSURL, host: String) {
-        val offset = socket.serverOffsetMs(host) ?: return Report.add("heard", "no server clock from $host, not started")
+        val (offset, roundTrip) = socket.serverClock(host) ?: return Report.add("heard", "no server clock from $host, not started")
         val serverNow = Clocks.awakeMs() + offset
         val start = (floor((serverNow + LEAD_MS) / START_STEP_MS) + 1) * START_STEP_MS
         engine.play(listOf(url), gapless = true, at = AVAudioTime(hostTime = AVAudioTime.hostTimeForSeconds((start - offset) / 1000)))
         serverOffsetMs = offset
-        Report.add("heard", "click track scheduled at server ${start.toLong()} ms, in ${(start - serverNow).toLong()} ms, rate ${engine.timePitch.rate}")
+        Report.add("heard", "click track scheduled at server ${start.toLong()} ms, in ${(start - serverNow).toLong()} ms, clock round trip $roundTrip ms, rate ${engine.timePitch.rate}")
     }
 
     /** Starts the ladder's numbers: from here, awake against boot time and the longest gap between two ticks. */

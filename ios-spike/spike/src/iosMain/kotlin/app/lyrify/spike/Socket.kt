@@ -68,10 +68,11 @@ class SpikeSocket {
     }
 
     /**
-     * How far the server's clock is ahead of the awake clock, in ms (API.md `POST /api/v1/clock`): of [CLOCK_SAMPLES]
-     * readings, the one with the shortest round trip, taken as read at its middle. Null when none came back.
+     * How far the server's clock is ahead of the awake clock, in ms (API.md `POST /api/v1/clock`), and that reading's
+     * round trip in ms: of [CLOCK_SAMPLES] readings, the one with the shortest round trip, taken as read at its middle.
+     * Null when none came back.
      */
-    suspend fun serverOffsetMs(host: String): Double? = List(CLOCK_SAMPLES) {
+    suspend fun serverClock(host: String): Pair<Double, Long>? = List(CLOCK_SAMPLES) {
         runCatching {
             val sent = Clocks.awakeMs()
             val answer = client.post("https://$host/api/v1/clock") {
@@ -81,7 +82,7 @@ class SpikeSocket {
             val back = Clocks.awakeMs()
             NOW.find(answer)!!.groupValues[1].toDouble() - (sent + back) / 2.0 to back - sent
         }.onFailure { Report.add("heard", "clock sample failed: ${it::class.simpleName}") }.getOrNull()
-    }.filterNotNull().minByOrNull { it.second }?.first
+    }.filterNotNull().minByOrNull { it.second }
 
     /** 32 random bytes as base64url, a mailbox id's shape (API.md: Id). */
     private fun mailbox(): String = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(Random.nextBytes(32))

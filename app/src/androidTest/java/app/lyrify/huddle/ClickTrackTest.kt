@@ -45,7 +45,7 @@ class ClickTrackTest {
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
-        val lines = mutableListOf("click track scheduled at server $start ms, ${BuildConfig.HUDDLE_HOST}")
+        val lines = mutableListOf("click track scheduled at server $start ms, clock round trip ${clock.rttMs} ms, ${BuildConfig.HUDDLE_HOST}")
         try {
             // Filled before play, so the first click goes out at the start, not after the first write.
             val filled = track.write(samples, 0, samples.size, AudioTrack.WRITE_NON_BLOCKING).coerceAtLeast(0)
