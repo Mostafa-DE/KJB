@@ -532,4 +532,58 @@
     </plurals>
     <string name="insights_picture_owl">%1$d%% of my listening was after 9 pm</string>
     <string name="insights_picture_busiest">Busiest at %1$s</string>
+
+    <!-- Camp recaps (KJB 4.5). DRAFTS for the owner's OK. -->
+    <string name="recap_title">Camp recap</string>
+    <string name="recap_when">%1$s · %2$s to %3$s</string>
+    <string name="recap_your_camp">Your Camp with %1$s</string>
+    <string name="recap_hosts_camp">%1$s\'s Camp</string>
+    <string name="recap_a_camp">A Camp with %1$s</string>
+    <string name="recap_people">%1$s people</string>
+    <plurals name="recap_songs_played">
+        <item quantity="one">song played</item>
+        <item quantity="other">songs played</item>
+    </plurals>
+    <string name="recap_joined">joined: %1$s</string>
+    <plurals name="recap_reactions">
+        <item quantity="one">reaction</item>
+        <item quantity="other">reactions</item>
+    </plurals>
+    <plurals name="recap_dedications">
+        <item quantity="one">dedication</item>
+        <item quantity="other">dedications</item>
+    </plurals>
+    <string name="recap_most_loved">Most loved song</string>
+    <string name="recap_most_loved_line">The one that got the most reactions</string>
+    <plurals name="recap_loved_reactions">
+        <item quantity="one">%1$s reaction</item>
+        <item quantity="other">%1$s reactions</item>
+    </plurals>
+    <string name="recap_in_favourites">in your Favourites</string>
+    <string name="recap_dedications_title">Dedications</string>
+    <string name="recap_dedication">%1$s to %2$s</string>
+    <string name="recap_top_reactions">Top reactions</string>
+    <string name="recap_comings">Comings and goings</string>
+    <string name="recap_passed_mic">You passed the mic to %1$s 🎤</string>
+    <plurals name="recap_joins">
+        <item quantity="one">%1$s join</item>
+        <item quantity="other">%1$s joins</item>
+    </plurals>
+    <plurals name="recap_breaks">
+        <item quantity="one">%1$s drink break</item>
+        <item quantity="other">%1$s drink breaks</item>
+    </plurals>
+    <plurals name="recap_lost">
+        <item quantity="one">%1$s lost connection</item>
+        <item quantity="other">%1$s lost connections</item>
+    </plurals>
+    <string name="recap_save">Save Camp songs as a playlist</string>
+    <string name="recap_see_insights">See in Insights</string>
+    <string name="recap_lock">Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone.</string>
+    <string name="insights_camp_recaps">Camp recaps</string>
+    <plurals name="insights_recap_row">
+        <item quantity="one">%1$s · %2$s · %3$s song</item>
+        <item quantity="other">%1$s · %2$s · %3$s songs</item>
+    </plurals>
+    <string name="insights_recaps_foot">Only recaps are kept. Everything else from a Camp is deleted when it ends.</string>
 </resources>

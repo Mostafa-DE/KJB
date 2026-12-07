@@ -92,6 +92,7 @@ import app.lyrify.stats.PagePeriod
 import app.lyrify.stats.PlaylistsCard
 import app.lyrify.stats.SearchesCard
 import app.lyrify.stats.Top
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -507,6 +508,38 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
                 }
             }
         }
+        if (camp.recaps.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 18.dp, bottom = 2.dp)) {
+                Text(stringResource(R.string.insights_camp_recaps).uppercase(), style = CardKicker, color = colors.onSurfaceVariant)
+                PlaceChange(0, null, true)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 6.dp)) {
+                camp.recaps.forEach { recap ->
+                    val ended = recap.endedAt ?: recap.startedAt
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                            recap.friends.keys.mapNotNull { camp.names[it] }.take(RECAP_FACES).forEach { FriendFace(it.name, friendColor(it.id), 32.dp, ring = if (it.past) FaceRing.IDLE else FaceRing.NONE, gap = colors.surfaceContainerLow, id = it.id) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(recapTitle(recap, camp.names), style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(ended - recap.startedAt), formatCount(recap.songs.size)),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+            Text(stringResource(R.string.insights_recaps_foot), style = FigureLabel, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
     }
 }
 
@@ -809,6 +842,9 @@ private const val STACK_FONT_SCALE = 1.3f
 
 /** Top playlists shows this many, as the mockup. */
 private const val PLAYLISTS_SHOWN = 3
+
+/** A Camp recap's row shows this many friends' faces. */
+private const val RECAP_FACES = 3
 
 // Moments
 

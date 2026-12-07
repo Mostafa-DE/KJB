@@ -7,9 +7,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
-import app.lyrify.huddle.YOU
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.song
@@ -63,7 +63,7 @@ class CampRecapTest {
             sent = mapOf("🔥" to 3),
             received = mapOf("🤘" to 2, "🔥" to 1),
             loved = mapOf("h-lantern" to 4),
-            dedications = listOf(RecapDedication(wren.id, YOU, "h-lantern", "this solo is yours")),
+            dedications = listOf(RecapDedication(wren.id, HuddlePhotos.OWN, "h-lantern", "this solo is yours")),
             joins = 2,
             breaks = 1,
             newHost = auk.id,
