@@ -1654,7 +1654,7 @@ class CampPartTest {
 
     @Test
     fun `Listen on my own makes Wren's Camp copy their own queue at the tap, named as it showed, so Shuffle works at once, a Rejoin keeps it whole and the next one reads apart`() = runTest {
-        // Council r1: Shuffle, Repeat and Keep this mood stayed dead on the copy till its first edit split it.
+        // Shuffle, Repeat and Keep this mood stayed dead on the copy till its first edit split it.
         var view = CampView(phase = CampPhase.LISTENING, campId = "c")
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         var core: PlayerCore? = null

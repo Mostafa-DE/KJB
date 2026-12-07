@@ -355,7 +355,7 @@ class SongActionsTest {
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
 
-    /** Council r1 blocker 1: every Play next reads one rule ([rememberPlayNextTo]); with none, no row shows it. */
+    /** Every Play next reads one rule ([rememberPlayNextTo]); with none, no row shows it. */
     @Test
     fun `with no Play next on this phone, no song's, album's, artist's or queue's More shows one`() {
         assertFalse(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true, playNext = false))
