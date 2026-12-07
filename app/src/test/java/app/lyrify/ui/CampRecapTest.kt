@@ -24,6 +24,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
+import app.lyrify.stats.fakeInsightsPage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -202,17 +203,27 @@ class CampRecapTest {
     }
 
     @Test
-    fun viewAllListsEveryRecapNewestFirstAndDrawsOnlyTheRowsOnScreen() {
+    fun viewAllListsEveryRecapAndDrawsOnlyTheRowsOnScreen() {
         val camp = CampCard(0, 51, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = many, names = mapOf(wren.id to wren, auk.id to auk))
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
-            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(camp, "All time", onBack = {}) } }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(fakeInsightsPage().let { it.copy(cards = it.cards.copy(camp = camp)) }, "All time", onBack = {}) } }
         }
         compose.onNodeWithText("Past shows 🎸").assertExists()
         // A lazy list: the oldest is not drawn until it is scrolled to.
         compose.onNodeWithText("Auk headlined 🎸").assertDoesNotExist()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Auk headlined 🎸"))
         compose.onNodeWithText("Auk headlined 🎸").assertExists()
+    }
+
+    @Test
+    fun viewAllOfAPeriodWithNoRecapLeftSaysSo() {
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.INSIGHTS)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(fakeInsightsPage().let { it.copy(cards = it.cards.copy(camp = null)) }, "This month", onBack = {}) } }
+        }
+        compose.onNodeWithText("Past shows 🎸").assertExists()
+        compose.onNodeWithText("Nothing yet").assertExists()
     }
 
     private companion object {
