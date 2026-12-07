@@ -242,7 +242,8 @@ fun TonesScreen(ledger: LedgerState, contentPadding: PaddingValues, toasts: Toas
     val player = remember(context, scope) { TonePlayer(context, scope) }
     val state by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
     val playing by player.playing.collectAsStateWithLifecycle()
-    var active by remember { mutableStateOf(ActiveDefaults(emptyMap())) }
+    // Null until first read: a tone's menu offers no Set as before it knows which defaults the tone already is.
+    var active by remember { mutableStateOf<ActiveDefaults?>(null) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = DefaultSheet.Saver) { mutableStateOf<DefaultSheet?>(null) }
@@ -289,7 +290,7 @@ fun TonesScreen(ledger: LedgerState, contentPadding: PaddingValues, toasts: Toas
                 val preview = PreviewSource.Tone(tone.id)
                 ToneRow(
                     tone = tone,
-                    pills = active.of(tone),
+                    pills = active?.of(tone),
                     playing = playing?.key == preview.key,
                     onPlay = { if (playing?.key == preview.key) player.stop() else player.play(preview) { say(R.string.tones_not_played) } },
                     onSetAs = { kind ->
@@ -363,7 +364,7 @@ fun TonesScreen(ledger: LedgerState, contentPadding: PaddingValues, toasts: Toas
 @Composable
 private fun ToneRow(
     tone: SavedTone,
-    pills: Set<ToneKind>,
+    pills: Set<ToneKind>?,
     playing: Boolean,
     onPlay: () -> Unit,
     onSetAs: (ToneKind) -> Unit,
@@ -387,7 +388,7 @@ private fun ToneRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (pills.isNotEmpty()) {
+            if (!pills.isNullOrEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                     ToneKind.entries.filter { it in pills }.forEach { DefaultPill(it) }
                 }
@@ -411,7 +412,7 @@ private fun ToneRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-                ToneKind.entries.filterNot { it in pills }.forEach { kind ->
+                ToneKind.entries.filterNot { pills == null || it in pills }.forEach { kind ->
                     MenuRow(
                         stringResource(setAsLabel(kind)),
                         kindIcon(kind),

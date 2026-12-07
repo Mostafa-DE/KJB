@@ -155,7 +155,11 @@ class TonesUiTest {
     @Test
     fun `Wren's tone menu offers Set as only for the kinds it is not already the default of`() {
         val row = File("src/main/java/app/lyrify/ui/TonesScreen.kt").readText().substringAfter("private fun ToneRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("ToneKind.entries.filterNot { it in pills }.forEach { kind ->"))
+        // None before the defaults are first read (Grok's review, round 1): an empty set would offer them all.
+        assertTrue(row.contains("ToneKind.entries.filterNot { pills == null || it in pills }.forEach { kind ->"))
+        val screen = File("src/main/java/app/lyrify/ui/TonesScreen.kt").readText()
+        assertTrue(screen.contains("var active by remember { mutableStateOf<ActiveDefaults?>(null) }"))
+        assertTrue(screen.contains("pills = active?.of(tone),"))
     }
 
     @Test
