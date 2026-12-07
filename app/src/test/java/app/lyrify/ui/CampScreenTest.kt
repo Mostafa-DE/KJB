@@ -776,9 +776,12 @@ class CampScreenTest {
         assertTrue(sheets.contains("if (camp.stepOut(StepOut.OWN)) {\n                            connection.ownCopy()\n                            connection.next()"))
         assertTrue(sheets.contains("if (camp.askSkip()) toasts.show("))
         // Play just for me steps out first, so the Play after a Pause does not rejoin the Camp.
-        assertTrue(sheets.contains("camp.stepOut(StepOut.OWN)\n                        connection.picked(play = true)"))
-        // Then, still on the Camp's copy with no pick played, it is the member's own queue, as Listen on my own makes it.
-        assertTrue(sheets.substringAfter("connection.picked(play = true)?.let { played ->").substringBefore("} else {").contains("connection.ownCopy()"))
+        assertTrue(sheets.contains("camp.stepOut(StepOut.OWN)\n                        val played = connection.picked(play = true)"))
+        // Its copy is the member's own queue only when no pick played: a pick's Resume may still be looking up a cached
+        // Opened file, the copy playing meanwhile, and a split then would leave it in Recent for Rejoin to pass by.
+        val justMe = sheets.substringAfter("} else if (chosen == CampPick.JUST_ME) {").substringBefore("\n                } else {").replace(Regex("\\s+"), " ")
+        assertEquals(1, justMe.split("connection.ownCopy()").size - 1)
+        assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, R.drawable.ic_info)) } } else { connection.ownCopy() } }"))
         // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("internal fun CampAnswerSheets(")

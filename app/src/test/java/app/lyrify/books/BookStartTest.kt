@@ -1,5 +1,8 @@
 package app.lyrify.books
 
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -9,12 +12,15 @@ import app.lyrify.player.Move
 import app.lyrify.player.Openable
 import app.lyrify.player.PlaybackPlace
 import app.lyrify.player.PlayerCore
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueStorage
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Switched
+import app.lyrify.player.campCopy
+import app.lyrify.player.campSplit
 import app.lyrify.player.openedSong
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
@@ -618,6 +624,47 @@ class BookStartTest {
         assertFalse(late)
         assertEquals(folder, other.book.value.current!!.source)
         assertEquals(state.placeOf(oneFile), otherBooks.state.value.placeOf(oneFile))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `Auk's Play just for me in Wren's Camp, with no pick their copy is their own, and a cached Opened file's Resume leaves it the Camp's for Rejoin`() = runTest {
+        val camp = QueueSource(SourceKind.CAMP, "c", "Wren")
+        val copy = SongRef("/data/user/0/app.lyrify/cache/opened/1800000000000/0/Quiet Orchard.m4b")
+        val left = openedLeft(listOf(copy), 0, 700_000, at = 100)
+        val openedId = left.currentId!!
+        val listening = left.play(listOf(lantern.ref, tin.ref), 0, camp, now = 150).book
+        val campId = listening.currentId!!
+        // Stepped out by the sheet's tap, before it plays the pick.
+        var view = CampView(phase = CampPhase.STEPPED_OUT, campId = "c", away = StepOut.OWN)
+        fun auk(): PlayerCore {
+            var core: PlayerCore? = null
+            fun playing(queue: Queue) = queue.id == core?.book?.value?.currentId
+            return PlayerCore(Stored(listening), backgroundScope, wall = { 300 }, copy = { campCopy(view, it, playing(it)) }, split = { campSplit(view, it, playing(it)) { "Wren's Camp · 0:00" } }).also { core = it }
+        }
+        // No pick played: the copy playing is Auk's own queue at once.
+        val alone = auk()
+        runCurrent()
+        alone.ownCopy()
+        assertEquals(SourceKind.PICKED, alone.book.value.queue(campId)!!.source.kind)
+        // The pick was a Resume of an Opened file still a cache copy: the copy plays on while it is looked up.
+        val resumed = auk()
+        val books = storedBooks()
+        runCurrent()
+        val looked = CompletableDeferred<Song?>()
+        val resuming = launch { resumed.resumeIntoBook(openedId, library, books) { looked.await() } }
+        runCurrent()
+        assertEquals(campId, resumed.book.value.currentId)
+        looked.complete(orchard)
+        runCurrent()
+        assertTrue(resuming.isCompleted)
+        assertEquals(bookSource(oneFile), resumed.book.value.current!!.source)
+        assertEquals(camp, resumed.book.value.queue(campId)!!.source)
+        assertNull(resumed.book.value.queue(campId)!!.name)
+        // Rejoin: the follower plays the Camp again in the copy Auk left.
+        view = CampView(phase = CampPhase.LISTENING, campId = "c")
+        resumed.campWrite(Move.PICK) { it.playAlong(lantern.ref, 0, camp, now = 400) }
+        assertEquals(campId, resumed.book.value.currentId)
     }
 
     @Test
