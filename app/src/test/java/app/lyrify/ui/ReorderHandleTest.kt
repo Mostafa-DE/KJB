@@ -36,6 +36,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
@@ -850,6 +851,7 @@ class ReorderHandleTest {
         override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
     fun everyWayAMemberEditsOrPlaysFromItsCampCopyGoesToTheCampOrAsksFirstTillItLeaves() {
         // A member's player follows the Camp on its own copy of the Camp queue (the song playing and one next, campNext):
@@ -876,14 +878,19 @@ class ReorderHandleTest {
         val listening = CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state)
         var page by mutableStateOf<String?>(null)
         var adding by mutableStateOf(false)
+        var queues by mutableStateOf(false)
         val ui = LibraryUi(LibraryState.Ready(Library.of(emptyList(), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        // A song's sheet needs the song in the library.
+        val listed = LibraryUi(LibraryState.Ready(Library.of(listOf(song("Music/KJB test/Old songs/Paper Lantern 1.mp3")), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        val songSheets = SongSheets()
         camp(listening)
         compose.setContent {
             Shell {
                 Box {
                     ToastSlot()
-                    page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {})
+                    if (queues) QueuePage(Page.Queues) else page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {})
                     if (adding) AddToSheet(listOf(old[0]), "Paper Lantern 1", ui, onDismiss = {}) {}
+                    SongSheetsHost(songSheets, listed)
                 }
             }
         }
@@ -1023,6 +1030,43 @@ class ReorderHandleTest {
                     absent(activity.getString(R.string.camp_queue, "Wren"))
                 } finally {
                     adding = false
+                    settle()
+                }
+            },
+            "a song's sheet while the member may not add: no Play next, as the Camp would refuse it and the copy takes none" to {
+                state(listening, null)
+                songSheets.show(OpenSheet.Menu(old[0]))
+                settle()
+                try {
+                    compose.onNodeWithText(words(R.string.lib_add_to), useUnmergedTree = true).assertExists()
+                    absent(words(R.string.lib_play_next))
+                } finally {
+                    songSheets.close()
+                    settle()
+                }
+            },
+            "a song's sheet while the member may add: Play next, which goes to the Camp" to {
+                state(listening.copy(state = state.copy(membersAdd = true)), null)
+                songSheets.show(OpenSheet.Menu(old[0]))
+                settle()
+                try {
+                    compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
+                } finally {
+                    songSheets.close()
+                    settle()
+                }
+            },
+            "another queue's More while the member may not add: no Play next" to {
+                state(listening, null)
+                queues = true
+                settle()
+                try {
+                    compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(words(R.string.lib_more))
+                    settle()
+                    compose.onNodeWithText(words(R.string.queue_rename)).assertExists()
+                    absent(words(R.string.lib_play_next))
+                } finally {
+                    queues = false
                     settle()
                 }
             },

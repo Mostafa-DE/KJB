@@ -147,12 +147,24 @@ fun campPlayNext(view: CampView): Boolean = when (view.phase) {
     CampPhase.NONE, CampPhase.INVITED, CampPhase.JOINING, CampPhase.LEFT, CampPhase.ENDED -> false
 }
 
+/** Where Play next goes on this phone ([playNextTo]). */
+enum class PlayNextTo { QUEUE, CAMP }
+
 /**
- * [campPlayNext] with the queue playing now ([current]): a member's Play next goes to the Camp only while its copy plays;
- * its own queue playing on (the Camp's song not here yet) takes it as ever.
+ * Where Play next goes on this phone now, the one rule every Play next reads (a song's, a queue's, an album's or an
+ * artist's, Add to's): to the Camp while [campPlayNext] holds and this phone [adds] to it, a member's only while its copy
+ * plays ([onCopy]; its own queue playing on, the Camp's song not here yet, takes it as ever). Null, no Play next at all,
+ * while its copy plays and the Camp takes nothing from it: the copy takes no edits of its own and the Camp would refuse
+ * the songs. Else to the queue playing.
  */
-fun campPlayNext(view: CampView, current: Queue?): Boolean =
-    campPlayNext(view) && (view.phase == CampPhase.HOSTING || campCopy(view, current, playing = true))
+fun playNextTo(view: CampView, onCopy: Boolean, adds: Boolean): PlayNextTo? = when {
+    campPlayNext(view) && (view.phase == CampPhase.HOSTING || onCopy) -> PlayNextTo.CAMP.takeIf { adds }
+    onCopy -> null
+    else -> PlayNextTo.QUEUE
+}
+
+/** [playNextTo] with the queue playing now ([current]). */
+fun playNextTo(view: CampView, current: Queue?, adds: Boolean): PlayNextTo? = playNextTo(view, campCopy(view, current, playing = true), adds)
 
 /**
  * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat

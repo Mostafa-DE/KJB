@@ -124,6 +124,7 @@ import app.lyrify.R
 import app.lyrify.huddle.CampPhase
 import app.lyrify.library.Library
 import app.lyrify.library.displayTitle
+import app.lyrify.player.PlayNextTo
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -134,7 +135,6 @@ import app.lyrify.player.ShuffleStep
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
 import app.lyrify.player.campCopy
-import app.lyrify.player.campPlayNext
 import app.lyrify.player.pickedSource
 import app.lyrify.player.queueLabel
 import app.lyrify.player.queueLabels
@@ -379,6 +379,7 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val camp = rememberCamp()
     val actions = rememberSongActions()
+    val playNext = rememberPlayNextTo()
     val names = rememberNames()
     var renaming by remember { mutableStateOf(false) }
     val playing = queue.id == book.currentId
@@ -397,9 +398,9 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerConn
                     connection.pin(queue.id, on = !pinned)
                     say(resources.getString(if (pinned) R.string.queue_unpinned_toast else R.string.queue_pinned_toast), R.drawable.ic_push_pin, null)
                 }
-                ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
+                if (playNext != null) ActionRow(R.drawable.ic_queue_play_next, stringResource(R.string.lib_play_next), supporting = stringResource(R.string.queue_play_next_line)) {
                     onDismiss()
-                    if (campPlayNext(camp.view.value, connection.book.value.current)) {
+                    if (playNext == PlayNextTo.CAMP) {
                         lifecycle.launch { toasts.say(resources, actions.playNext(queue.items.map { it.song }, queue.items.firstOrNull()?.let { item -> connection.library.value?.resolver?.find(item.song)?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/') }.orEmpty())) }
                     } else {
                         connection.playNext(queue.items.map { it.song })?.let { say(resources.getString(R.string.queue_play_next_done), R.drawable.ic_queue_play_next, it) }

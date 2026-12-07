@@ -1538,11 +1538,17 @@ class CampPartTest {
         assertEquals(listOf(true, true, false, true, true, false), live.map(::campPlayNext))
         // A controller's moves stay the host's alone.
         assertEquals(listOf(true, true, false, false, false, false), live.map(::campIntents))
-        // A member's Play next goes to the Camp only while its copy plays; its own queue playing on takes it.
+        // One rule for every Play next: a member's goes to the Camp only while its copy plays and it may add; none on its
+        // copy while it may not (the copy takes no edits, the Camp would refuse it); its own queue playing on takes it.
         val listening = CampView(phase = CampPhase.LISTENING, campId = "c")
-        assertTrue(campPlayNext(listening, copy))
-        assertFalse(campPlayNext(listening, own))
-        assertTrue("a host on its Timeline, whatever plays", campPlayNext(CampView(phase = CampPhase.HOSTING, campId = "c"), own))
+        assertEquals(PlayNextTo.CAMP, playNextTo(listening, copy, adds = true))
+        assertNull(playNextTo(listening, copy, adds = false))
+        assertNull(playNextTo(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), copy, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(listening, own, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), copy, adds = false))
+        assertEquals(PlayNextTo.QUEUE, playNextTo(CampView(phase = CampPhase.NONE), copy, adds = false))
+        assertEquals("a host on its Timeline, whatever plays", PlayNextTo.CAMP, playNextTo(CampView(phase = CampPhase.HOSTING, campId = "c"), own, adds = true))
+        assertEquals("a host on its own queue", PlayNextTo.QUEUE, playNextTo(CampView(phase = CampPhase.HOSTING, campId = "c", ownQueue = true), copy, adds = true))
     }
 
     @Test
