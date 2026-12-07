@@ -12,6 +12,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The AI tab's ring, centre, line, sheet and action for every state of the spec's table (5.6), and the Now tile. */
 class AiGlanceTest {
@@ -37,6 +38,26 @@ class AiGlanceTest {
     private fun text(res: Int, vararg args: GlanceArg) = GlanceText(res, args.toList())
 
     private val empty = Ring(0f, RingColor.HIGHLIGHT)
+
+    /** Sense audit M-19: KJB asks for Keep running and Run when locked only once the AI was switched on (aiAsks). */
+    @Test
+    fun `with AI lyrics off, Wren's AI page has no battery or locked-phone row, and the notifications row stays`() {
+        assertEquals(LockedRow.NOT_ALLOWED, state().locked.row)
+        assertNull(state(enabled = false).locked.row)
+        assertNull(state(enabled = false, addonExempt = true).locked.row)
+        // A download the phone paused goes on with the AI off, and its Allow is the row's.
+        assertEquals(LockedRow.NOT_ALLOWED, state(enabled = false, models = ModelState.Downloading(QUARTER, TOTAL, waiting = true), downloadPaused = true).locked.row)
+        // The battery row is drawn in the composable, so its place is read from the source (no Robolectric here).
+        val rows = File("src/main/java/app/lyrify/ui/AiScreen.kt").readText().substringAfter("private fun AiRows(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        val battery = rows.indexOf("if (state.enabled) { val battery = tones[")
+        val locked = rows.indexOf("} state.locked.row?.let { row -> LockedPhoneRow(")
+        val notifications = rows.indexOf("if (state.notifications == NotificationGrant.OFF) {")
+        assertTrue(battery in 0 until locked)
+        assertTrue(locked in 0 until notifications)
+        // The first row drawn has no hairline above it.
+        assertTrue(rows.contains("onTile = off.onContainer, first = models == null && !state.enabled,"))
+        assertTrue(rows.contains("onTile = colors.onSurfaceVariant, first = models == null && !state.enabled && state.notifications != NotificationGrant.OFF,"))
+    }
 
     // Phones the AI does not run on
 

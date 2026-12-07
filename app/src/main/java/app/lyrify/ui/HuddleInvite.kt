@@ -450,6 +450,9 @@ internal fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit
     val state = rememberHuddleState()
     val name = friend.shownName
     val sharing = state?.friends?.firstOrNull { it.id == friend.id }?.sharePlays ?: friend.sharePlays
+    val now by rememberNow()
+    // Nothing is shared while listening privately (Huddle.listening).
+    val private = state?.privateUntil?.let { now < it } == true
     val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
     val title = stringResource(R.string.huddle_joined_title, name)
     Dialog(onDismissRequest = onDone, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -473,7 +476,7 @@ internal fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 16.dp)) {
                         JoinedFaces(state?.name.orEmpty(), name, friendColor(friend.id), id = friend.id)
                         Text(title, style = JoinedTitle, textAlign = TextAlign.Center, color = colors.onSurface, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp).semantics { heading() })
-                        Text(stringResource(R.string.huddle_joined_text), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 14.dp))
+                        Text(stringResource(if (private || !sharing) R.string.huddle_joined_text_private else R.string.huddle_joined_text), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 14.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -487,7 +490,18 @@ internal fun JoinedDialog(friend: Friend, onSend: () -> Unit, onDone: () -> Unit
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(stringResource(R.string.huddle_share_plays), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
-                                Text(stringResource(if (sharing) R.string.huddle_joined_sharing_on else R.string.huddle_joined_sharing_off, name), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                Text(
+                                    stringResource(
+                                        when {
+                                            !sharing -> R.string.huddle_joined_sharing_off
+                                            private -> R.string.huddle_joined_sharing_paused
+                                            else -> R.string.huddle_joined_sharing_on
+                                        },
+                                        name,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
                             }
                             LyrifySwitch(sharing)
                         }

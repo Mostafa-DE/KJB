@@ -47,7 +47,7 @@ class SettingsSearchTest {
         // The sections' rows in Settings' order: Suggestions and Downloads are drawn by their own files at their places.
         val drawn = screen.substring(screen.indexOf("section(SettingsSection.PLAYBACK"), screen.indexOf("val close = { sheet = null }"))
             .replace("suggestionSettings(sections, onOpen)", files[1].substring(files[1].indexOf("private fun SuggestionSettingsRows("), files[1].indexOf("fun NeverSuggestPage(")))
-            .replace("downloadsSettings(sections)", files[2].substring(files[2].indexOf("private fun DownloadsSettings("), files[2].indexOf("/** A Settings row that opens a sheet")))
+            .replace("downloadsSettings(sections, onOpen)", files[2].substring(files[2].indexOf("private fun DownloadsSettings("), files[2].indexOf("/** A Settings row that opens a sheet")))
         // A row drawn by hand names its item for its icon, title and mark in a row: one row each.
         val used = Regex("""SettingItem\.([A-Z_]+)""").findAll(drawn).map { it.groupValues[1] }.toList().fold(emptyList<String>()) { rows, name -> if (rows.lastOrNull() == name) rows else rows + name }
         assertEquals(SettingItem.entries.filter { it.page == null }.map { it.name }, used)

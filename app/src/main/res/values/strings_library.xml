@@ -214,10 +214,6 @@
     <string name="lib_add_to_title">Add to</string>
     <string name="lib_add_to_queue">Add to queue</string>
     <string name="lib_add_to_end">Add to end</string>
-    <plurals name="lib_queue_playing">
-        <item quantity="one">Playing now · %d song</item>
-        <item quantity="other">Playing now · %d songs</item>
-    </plurals>
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
     <string name="lib_name">Name</string>

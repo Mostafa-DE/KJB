@@ -207,6 +207,8 @@
     <string name="sleep_time_left">left</string>
     <string name="sleep_songs_left">songs to go, this one too</string>
     <string name="sleep_song_left">to the end of this song</string>
+    <!-- A folder book's End of chapter (sleepToChapter). -->
+    <string name="sleep_chapter_left">to the end of this chapter</string>
     <string name="sleep_custom_time">Custom timer</string>
     <string name="sleep_custom_songs">Stop after songs</string>
     <string name="sleep_custom_time_sentence">Pick how long to play. The music fades out at the end.</string>
@@ -228,6 +230,8 @@
         <item quantity="other">Sleep timer, %d songs left</item>
     </plurals>
     <string name="sleep_chip_end">Sleep timer, at the end of this song</string>
+    <!-- A folder book's End of chapter (sleepToChapter). -->
+    <string name="sleep_chip_end_chapter">Sleep timer, at the end of this chapter</string>
     <string name="sleep_chip_fading">%1$s, fading out</string>
 
     <!-- Speed and pitch -->

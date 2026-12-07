@@ -254,7 +254,11 @@
     <!-- A friend joined your invite. -->
     <string name="huddle_joined_title">%1$s joined your Huddle!</string>
     <string name="huddle_joined_text">You see each other\'s music now, and can send each other songs.</string>
+    <!-- The same line while they see none of yours: you listen privately, or your sharing is off. -->
+    <string name="huddle_joined_text_private">You see their music now, and can send each other songs.</string>
     <string name="huddle_joined_sharing_on">On. %1$s sees each song you play</string>
+    <!-- The same switch on while you listen privately: nothing is shared until that ends. -->
+    <string name="huddle_joined_sharing_paused">On, but paused: %1$s sees nothing while you listen privately</string>
     <!-- A friend playing what you play: the player's line and the Now bar's face ("Wren is playing this too"). -->
     <string name="huddle_on_song">%1$s is playing this too</string>
     <!-- "Ouzel is playing Kestrel too": the same artist. -->
@@ -418,8 +422,8 @@
     <string name="camp_join_ask">Ask to join</string>
     <string name="camp_join_free">Free to join</string>
     <string name="camp_join_invite_text">Only the friends you pick.</string>
-    <string name="camp_join_ask_text">Friends with KJB 4.2 or newer see your Camp in KJB and ask to join. You let them in.</string>
-    <string name="camp_join_free_text">Friends with KJB 4.2 or newer see your Camp in KJB and join right away, up to 10 people.</string>
+    <string name="camp_join_ask_text">Friends with KJB 4.4 or newer see your Camp in KJB and ask to join. You let them in.</string>
+    <string name="camp_join_free_text">Friends with KJB 4.4 or newer see your Camp in KJB and join right away, up to 10 people.</string>
     <string name="camp_is_open">Your Camp is on. Friends can join from KJB.</string>
     <!-- The host's answer to a friend asking to join an Ask to join Camp, and what the friend hears. -->
     <string name="camp_asks_join">%1$s asks to join</string>

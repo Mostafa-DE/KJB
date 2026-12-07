@@ -326,6 +326,15 @@ class SongActionsTest {
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
 
+    /** Sense audit M-20: the queue playing's row and Add to end were both AddToQueue(playing). */
+    @Test
+    fun `Wren's Add to offers the queue playing once, as Add to end, with no row of its own`() {
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        assertFalse(sheet.contains("R.plurals.lib_queue_playing"))
+        assertTrue(sheet.contains("stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue)"))
+        assertFalse("lib_queue_playing" in File("src/main/res/values/strings_library.xml").readText())
+    }
+
     /** The player's queue commands on a real [QueueBook], as player/PlayerConnection.kt runs them on the core. */
     private class BookPlayback(var book: QueueBook) : PlaybackCommands {
         private val picked = QueueSource(SourceKind.PICKED, "picked:9", "")

@@ -1035,11 +1035,11 @@ internal fun RowScope.PeekTile(@DrawableRes icon: Int, text: String, modifier: M
 }
 
 /**
- * A friend's "⋯" (the mockup's 5.1): their face and name, since when you are friends and whether they see what you play,
- * then Send <name> a song, Start a Camp with <name> ([onCamp], fx16: greyed with "Needs KJB 4.2" for a KJB that cannot
- * join; none in a Camp), "Shared between you" (the history, [onPage]), Stop sharing with them (or Share with them again;
- * songs go both ways either way), Rename (on this phone only) and Remove (asked first). A friend under a stand-in name says
- * so.
+ * A friend's "⋯" (the mockup's 5.1): their face and name, since when you are friends and whether they see what you play
+ * (never while you listen privately), then Send <name> a song, Start a Camp with <name> ([onCamp], fx16: greyed with
+ * "Needs KJB 4.2" for a KJB that cannot join; none in a Camp), "Shared between you" (the history, [onPage]), Stop
+ * sharing with them (or Share with them again; songs go both ways either way), Rename (on this phone only) and Remove
+ * (asked first). A friend under a stand-in name says so.
  */
 @Composable
 internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: (() -> Unit)?, onSheet: (HuddleSheet?) -> Unit) {
@@ -1050,6 +1050,9 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
     val huddle = rememberHuddle()
     val name = friend.shownName
     val sharing = friend.sharePlays
+    val now by rememberNow()
+    // Listening privately, no friend sees a play, whatever their switch (Huddle.listening).
+    val private = rememberHuddleState()?.privateUntil?.let { now < it } == true
     LyrifySheet(onDismiss = { onSheet(null) }, spacing = 4.dp, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(start = 8.dp, bottom = 8.dp).semantics(mergeDescendants = true) { heading() }) {
             FriendFace(name, friendColor(friend.id), 48.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
@@ -1057,7 +1060,7 @@ internal fun FriendMenuSheet(friend: Friend, onPage: ((Page) -> Unit)?, onCamp: 
                 Text(name, style = PeekName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     stringResource(
-                        if (sharing) R.string.huddle_friends_since_sees else R.string.huddle_friends_since,
+                        if (sharing && !private) R.string.huddle_friends_since_sees else R.string.huddle_friends_since,
                         DateUtils.formatDateTime(context, friend.addedAt, DateUtils.FORMAT_SHOW_DATE),
                     ),
                     style = MaterialTheme.typography.bodyMedium,

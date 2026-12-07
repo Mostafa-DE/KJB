@@ -1,6 +1,12 @@
 package app.lyrify.ui
 
 import app.lyrify.R
+import app.lyrify.audio.EqSound
+import app.lyrify.player.offloadWanted
+import app.lyrify.settings.AdvancedSettings
+import app.lyrify.settings.AudioSettings
+import app.lyrify.settings.Levelling
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +82,34 @@ class SettingsSectionsTest {
         val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("keepAlbumsGapless = on")
         assertTrue(advanced.contains("if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS"))
         assertTrue(screen.contains("SettingItem.ALBUMS_GAPLESS -> settings.audio.crossfadeSeconds > 0"))
+    }
+
+    /** Sense audit M-12: offload never runs while a stage processes the sound or a Camp is live (offloadWanted). */
+    @Test
+    fun `Wren's Audio offload is greyed out with its reason while Volume levelling, the equalizer or a live Camp keeps it off`() {
+        // A reason shows exactly when the engine would keep offload off with the switch on.
+        for (levelling in Levelling.entries) for (eqOn in listOf(false, true)) for (camp in listOf(false, true)) {
+            val settings = Settings(audio = AudioSettings(levelling = levelling), advanced = AdvancedSettings(audioOffload = true))
+            val eq = EqSound(enabled = eqOn)
+            assertEquals("$levelling $eqOn $camp", offloadWanted(settings, eq, camp), offloadOff(settings, eq, camp) == null)
+        }
+        // The first that applies, levelling (on by default) before the equalizer before the Camp.
+        assertEquals(R.string.set_offload_levelling, offloadOff(Settings(), EqSound(enabled = true), camp = true))
+        assertEquals(R.string.set_offload_eq, offloadOff(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound(enabled = true), camp = true))
+        assertEquals(R.string.set_offload_camp, offloadOff(Settings(audio = AudioSettings(levelling = Levelling.OFF)), EqSound(), camp = true))
+        // The row reads the equalizer and the Camp the engine reads (PlaybackService), greyed and off while a reason holds.
+        val advanced = screen.substringAfter("if (advanced) CompositionLocalProvider").substringBefore("SettingItem.NOTIFICATION_BUTTONS")
+        listOf(
+            "val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()",
+            "val camp by CampPart.live.collectAsStateWithLifecycle()",
+            "val whyOff = offloadOff(settings, eq, camp)",
+            "SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null)",
+        ).forEach { assertTrue(it, advanced.contains(it)) }
+        val words = strings("strings_settings.xml")
+        assertEquals(
+            listOf("Only with Volume levelling off", "Only with the equalizer off", "Not during a Camp"),
+            listOf("set_offload_levelling", "set_offload_eq", "set_offload_camp").map { words[it] },
+        )
     }
 
     private fun strings(file: String): Map<String, String> =

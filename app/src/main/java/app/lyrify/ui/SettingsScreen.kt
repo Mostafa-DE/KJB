@@ -63,7 +63,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
+import app.lyrify.audio.EqSound
+import app.lyrify.audio.LiveEq
 import app.lyrify.models.ModelState
+import app.lyrify.player.CampPart
 import app.lyrify.player.StartWhenConnected
 import app.lyrify.player.connectNames
 import app.lyrify.settings.AdvancedSettings
@@ -283,7 +286,7 @@ fun SettingsScreen(
                 )
                 if (ai.supported) ValueRow(SettingItem.AI_DOWNLOAD, aiDownloadText(ai.models)) { onOpen(Page.Ai) }
             }
-            downloadsSettings(sections)
+            downloadsSettings(sections, onOpen)
             section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
                 val wifiOnly = settings.huddle.wifiOnly
@@ -378,7 +381,12 @@ fun SettingsScreen(
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
                         SwitchRow(SettingItem.GAPLESS, stringResource(R.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
-                        SwitchRow(SettingItem.OFFLOAD, stringResource(R.string.set_offload_detail), engine.audioOffload) { on -> setAdvanced { it.copy(audioOffload = on) } }
+                        val eq by remember(context) { LiveEq.of(context.applicationContext).sound }.collectAsStateWithLifecycle()
+                        val camp by CampPart.live.collectAsStateWithLifecycle()
+                        val whyOff = offloadOff(settings, eq, camp)
+                        SwitchRow(SettingItem.OFFLOAD, stringResource(whyOff ?: R.string.set_offload_detail), engine.audioOffload && whyOff == null, enabled = whyOff == null) { on ->
+                            setAdvanced { it.copy(audioOffload = on) }
+                        }
                         ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
                         if (settings.audio.levelling != Levelling.OFF) ValueRow(SettingItem.BOOST, stringResource(R.string.set_boost_value, engine.levellingBoostDb)) { sheet = SettingsSheet.BOOST }
                         if (settings.audio.crossfadeSeconds > 0) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(R.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
@@ -452,6 +460,19 @@ fun SettingsScreen(
         )
         null -> Unit
     }
+}
+
+/**
+ * Why Audio offload's switch would do nothing now, the first that applies: what keeps
+ * [app.lyrify.player.offloadWanted] off besides the switch itself, from the same inputs (Volume levelling, the equalizer
+ * [eq] of the output playing, a live [camp]); null when nothing does.
+ */
+@StringRes
+internal fun offloadOff(settings: Settings, eq: EqSound, camp: Boolean): Int? = when {
+    settings.audio.levelling != Levelling.OFF -> R.string.set_offload_levelling
+    eq.enabled -> R.string.set_offload_eq
+    camp -> R.string.set_offload_camp
+    else -> null
 }
 
 /**

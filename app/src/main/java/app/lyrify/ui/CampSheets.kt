@@ -89,7 +89,6 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
-import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campQueueTaps
 import app.lyrify.huddle.rebased
@@ -1050,7 +1049,7 @@ internal fun CampAnswerSheets(view: CampView) {
         val title = song?.title ?: ref.path.substringAfterLast('/')
         val huddle = rememberHuddleState()
         val picks = campPicks(view, huddle?.self)
-        val limit = campAddLimit(refs.size, huddle?.let { campAddsMany(view, it) } ?: true).takeIf { CampPick.ADD in picks }
+        val limit = campAddLimit(refs.size, view, huddle).takeIf { CampPick.ADD in picks }
         CampPickSheet(
             if (refs.size == 1) title else pluralStringResource(R.plurals.lib_songs, refs.size, refs.size),
             song?.artist?.takeIf { refs.size == 1 },

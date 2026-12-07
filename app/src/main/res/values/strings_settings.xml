@@ -81,7 +81,7 @@
     <string name="set_filenames_detail">Instead of titles</string>
 
     <!-- Lyrics -->
-    <string name="set_notifications_detail">Other apps only</string>
+    <string name="set_notifications_detail">Other apps and tag changes</string>
     <string name="set_lock">Show when locked</string>
     <string name="set_lock_on">Automatically</string>
     <string name="set_lock_off">From the notification</string>
@@ -108,6 +108,10 @@
     <string name="set_gapless_detail">No pause between songs</string>
     <string name="set_offload">Audio offload</string>
     <string name="set_offload_detail">Saves battery</string>
+    <!-- Audio offload greyed out: what keeps it from running now (offloadWanted), the first that applies. -->
+    <string name="set_offload_levelling">Only with Volume levelling off</string>
+    <string name="set_offload_eq">Only with the equalizer off</string>
+    <string name="set_offload_camp">Not during a Camp</string>
     <string name="set_nbtn">Notification buttons</string>
     <string name="set_nbtn_sheet">Your phone draws the music controls in notifications and on the lock screen. KJB picks the extra buttons.</string>
     <string name="set_nbtn_favourite">Favourite</string>
