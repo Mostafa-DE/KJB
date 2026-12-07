@@ -118,13 +118,16 @@ import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.huddle.StepOut
+import app.lyrify.player.AbPart
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.CampSettings
@@ -636,6 +639,34 @@ class CampPlayerLayoutTest {
         rules = CampSettings(autoSend = false)
         compose.waitForIdle()
         compose.onNodeWithText(keep).assertDoesNotExist()
+    }
+
+    @Test
+    fun friendsCanAddSongsShowsOnlyWhileOnlyTheHostControlsAndKeepsItsChoiceThroughEveryone() {
+        var started: CampSettings? = null
+        var settings by mutableStateOf(false)
+        compose.setContent {
+            Shell(1f) {
+                if (settings) {
+                    CampSettingsSheet(true, who = compose.activity.getString(R.string.camp_control_all), rules = CampSettings(control = CampControl.EVERYONE), lateMs = 0, keep = true, hostName = "", onRules = {}, onKeep = {}, onLate = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                } else {
+                    StartCampSheet(listOf(friend), emptyList(), "Paper Lantern", CampSettings(), null, onDismiss = {}) { _, picked -> started = picked }
+                }
+            }
+        }
+        val activity = compose.activity
+        val add = activity.getString(R.string.camp_members_add)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(add)).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(add).performScrollTo().performClick()
+        // Everyone adds songs already: no switch, and Wren's choice waits for Only me.
+        compose.onNodeWithText(activity.getString(R.string.camp_everyone)).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(add).assertDoesNotExist()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(CampSettings(control = CampControl.EVERYONE, membersAdd = true), started) }
+        settings = true
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_auto_send))).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText(add).assertDoesNotExist()
     }
 
     @Test
@@ -1701,6 +1732,32 @@ class CampPlayerLayoutTest {
     private fun incoming(files: Map<String, IncomingFile>) {
         runBlocking { HuddleGraph.files(compose.activity).putIncoming(files.values.toList()) }
         compose.waitForIdle()
+    }
+
+    /** Sense audit M-7: a live Camp plays at its own speed and never moves to or loops a part (PlaybackExtras.kt). */
+    @Test
+    fun inACampWrensOwnSpeedAndAbChipsAreLeftOut() {
+        val extras = PlayerExtras.of(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            extras.ready.value
+        }
+        val ui = ui(own)
+        var camp by mutableStateOf(false)
+        try {
+            compose.runOnUiThread { extras.change { it.copy(usual = Speed(1.25f), part = AbPart(own, 10_000, 20_000)) } }
+            compose.setContent { Shell(1f) { ExtrasChips(ui, rememberPlayerExtras(), camp) } }
+            val speed = compose.activity.getString(R.string.speed_value, speedNumber(1.25f))
+            val part = compose.activity.getString(R.string.part_chip)
+            compose.onNodeWithText(speed).assertExists()
+            compose.onNodeWithText(part).assertExists()
+            camp = true
+            compose.waitForIdle()
+            compose.onNodeWithText(speed).assertDoesNotExist()
+            compose.onNodeWithText(part).assertDoesNotExist()
+        } finally {
+            compose.runOnUiThread { extras.change { it.copy(usual = Speed(), part = null) } }
+        }
     }
 
     @After

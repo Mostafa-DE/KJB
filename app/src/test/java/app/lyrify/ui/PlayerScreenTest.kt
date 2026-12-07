@@ -148,14 +148,33 @@ class PlayerScreenTest {
 
     @Test
     fun `the second row is Shuffle, Queue, the heart, Library and Repeat, and a book keeps the heart in the middle`() {
-        val music = secondaryButtons(book = false, chapters = false)
+        val music = secondaryButtons(book = false, chapters = false, camp = false)
         assertEquals(listOf(PlayerButton.SHUFFLE, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.REPEAT), music)
         // A book never shuffles or repeats: Chapters in Shuffle's place when it has some, room for the rest.
-        assertEquals(listOf(PlayerButton.CHAPTERS, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM), secondaryButtons(book = true, chapters = true))
-        assertEquals(listOf(PlayerButton.ROOM, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM), secondaryButtons(book = true, chapters = false))
-        assertEquals(music, secondaryButtons(book = false, chapters = true))
+        assertEquals(listOf(PlayerButton.CHAPTERS, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM), secondaryButtons(book = true, chapters = true, camp = false))
+        assertEquals(listOf(PlayerButton.ROOM, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM), secondaryButtons(book = true, chapters = false, camp = false))
+        assertEquals(music, secondaryButtons(book = false, chapters = true, camp = false))
         // Five places whatever plays, the heart in the middle one; the sleep timer is in the "⋯" now.
-        for (book in listOf(false, true)) for (chapters in listOf(false, true)) assertEquals(PlayerButton.FAVOURITE, secondaryButtons(book, chapters)[2])
+        for (book in listOf(false, true)) for (chapters in listOf(false, true)) assertEquals(PlayerButton.FAVOURITE, secondaryButtons(book, chapters, camp = false)[2])
+    }
+
+    @Test
+    fun `on the live Camp's queue, stepped out to listen on their own, Wren's second row keeps room for Shuffle and Repeat`() {
+        // Sense fix round 2 (G1): the queue keeps the Camp's order and plays as Repeat off (onLiveCamp), so neither would
+        // do anything; the row is the usual one, not the Camp's, once Wren listens on their own (campPlayer).
+        val room = listOf(PlayerButton.ROOM, PlayerButton.QUEUE, PlayerButton.FAVOURITE, PlayerButton.LIBRARY, PlayerButton.ROOM)
+        assertEquals(room, secondaryButtons(book = false, chapters = false, camp = true))
+        assertEquals(room, secondaryButtons(book = false, chapters = true, camp = true))
+        val controls = java.io.File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("internal fun SecondaryRow(")
+        assertTrue(controls.contains("val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()"))
+        assertTrue(controls.contains("secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp))"))
+    }
+
+    @Test
+    fun `Wren's Repeat tap on the live Camp's queue keeps Repeat as they set it`() {
+        // Sense fix round 2 (G1): that queue plays as Repeat off, so a tap there would only change the mode kept for later.
+        val cycle = java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
+        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value"))
     }
 
     @Test
@@ -276,7 +295,7 @@ class PlayerScreenTest {
         assertTrue(SheetRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
         // The sheet asks the queue playing against the live Camp, as Queues.moodOn does: a host's own queue keeps its tile.
         val sheet = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("private fun PlayerMenuSheet(")
-        assertTrue(sheet.contains("mood = !(ui.queue.source.kind == SourceKind.CAMP && ui.queue.source.key == liveCamp)"))
+        assertTrue(sheet.contains("mood = !onLiveCamp(ui.queue, liveCamp)"))
     }
 
     @Test

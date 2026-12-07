@@ -147,9 +147,12 @@ internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
 
 // The chips row
 
-/** The chips row while something is on: the speed (not 1×, or a moved pitch), the part repeating, and the sleep timer running. */
+/**
+ * The chips row while something is on: the speed (not 1×, or a moved pitch), the part repeating, and the sleep timer
+ * running. In a [camp] neither the speed nor the part: a live Camp plays at its own speed and never moves to or loops a part.
+ */
 @Composable
-internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi) {
+internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     val context = LocalContext.current
     val state = extras.extras.state.collectAsStateWithLifecycle().value
     // Keep this mood (4.2): its chip stops it; the recovery chips show after early skips in a row.
@@ -159,13 +162,13 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi) {
     val path = ui.path()
     // A book's own speed (BooksScreen.kt).
     val speed = rememberBookSpeed(ui)?.speed ?: state.speedOf(path)
-    val part = partShown(state.part, path)
+    val part = partShown(state.part, path) && !camp
     val reduced = LocalReducedMotion.current
     // The timer that just ended stays in its chip while the chip goes.
     val kept = remember { Kept(timer) }
     if (timer != null) kept.value = timer
     // The row opens its room and each chip pops in and out on its own, so the title and the bar never jump.
-    AnimatedVisibility(speed.shows || part || timer != null || mood, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
+    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val stop = stringResource(R.string.suggest_keep_mood_stop)
@@ -186,7 +189,7 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi) {
             AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.CHANGE_IT_UP) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_change)) }
             }
-            AnimatedVisibility(speed.shows, enter = chipIn(reduced), exit = chipOut(reduced)) {
+            AnimatedVisibility(speed.shows && !camp, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
                 val text = chipPitch(speed)?.let { stringResource(R.string.speed_value_pitch, number, it) } ?: stringResource(R.string.speed_value, number)
                 LyrifyChip(selected = true, onClick = { extras.open = ExtrasSheet.SPEED }, role = Role.Button, icon = R.drawable.ic_speed) { Text(text, style = MaterialTheme.typography.labelLarge.tabular()) }
@@ -309,16 +312,19 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
     }
 }
 
-/** On the progress bar: the bookmarks' ticks and the part repeating. Drawn under the thumb; touches go to the bar. */
+/**
+ * On the progress bar: the bookmarks' ticks and the part repeating, never in a [camp], which does not loop it. Drawn
+ * under the thumb; touches go to the bar.
+ */
 @Composable
-internal fun BarMarks(ui: PlayerUi) {
+internal fun BarMarks(ui: PlayerUi, camp: Boolean) {
     val context = LocalContext.current
     val extras = remember(context) { PlayerExtras.of(context) }
     val state = extras.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val duration = ui.durationMs
     val ticks = bookmarkTicks(state.bookmarksOf(path), duration)
-    val part = state.part?.takeIf { partShown(it, path) && duration > 0 }
+    val part = state.part?.takeIf { partShown(it, path) && !camp && duration > 0 }
     if (ticks.isEmpty() && part == null) return
     val highlight = LocalBrandColors.current.highlight
     val ink = MaterialTheme.colorScheme.onSurface

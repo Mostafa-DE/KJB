@@ -71,6 +71,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -717,8 +718,13 @@ class SongFiles(
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
 
-    /** The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]). */
-    val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all -> all.mapValues { (_, it) -> it.card ?: it } }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    /**
+     * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
+     * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5).
+     */
+    val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all ->
+        all.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
 
@@ -817,26 +823,38 @@ class SongFiles(
         lock.withLock { kept?.let(::show) }
         // The Camp's own token given back, never the one its card still needs (c5), as [ended] does.
         held.filter { it.file.token != it.card?.file?.token }.forEach { entry -> entry.file.token?.let { server.ackFile(entry.fileId, it) } }
-        val live = book.incoming.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
-        withContext(Dispatchers.IO) {
-            // A friend's card a Camp held never plays from the Camp's part (c5).
-            arrivals.keys.filter { it !in live }.forEach { arrivals.remove(it)?.delete() }
-            dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
-            temporaryDir.listFiles().orEmpty().forEach { it.delete() }
+        // Under the landing and the book's lock, from the book as it is then: a card or a Camp fetch that came since the
+        // change above never loses its part or its copy (c5).
+        landing.withLock {
+            lock.withLock {
+                val current = (loaded() ?: book).incoming
+                val live = current.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId } + here
+                val camp = current.filter { it.temporary }.mapTo(HashSet()) { it.fileId }
+                withContext(Dispatchers.IO) {
+                    // A friend's card a Camp held never plays from the Camp's part (c5).
+                    arrivals.keys.filter { it !in live }.forEach { arrivals.remove(it)?.delete() }
+                    dir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in live }.forEach { it.delete() }
+                    temporaryDir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in camp }.forEach { it.delete() }
+                }
+            }
         }
-        book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
         resume()
     }
 
     /**
-     * The friends' song files still under way queued again now (a Camp's are the Camp's): at [start], and each time KJB
-     * comes to the front (fx8), so a save that waited for All files access goes on at once, not at the job's backoff.
+     * The friends' song files still under way queued again now (a Camp's are the Camp's), and this phone's uploads: at
+     * [start], and each time KJB comes to the front (fx8), so a save or an upload that waited for All files access goes on
+     * at once, not at the job's backoff.
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
         // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
         // One all here already is only saved, on any network (council).
-        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) } }
+        withContext(Dispatchers.IO) {
+            val book = book()
+            book.incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) }
+            book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
+        }
     }
 
     /**
@@ -912,7 +930,7 @@ class SongFiles(
                     val kept = (unsent.isEmpty() && went.isEmpty()) || change { book ->
                         book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
                     } != null || unsent.isEmpty()
-                    phone.sendLater(made.file)
+                    withContext(Dispatchers.IO) { phone.sendLater(made.file) }
                     // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
                     if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
                 }
@@ -1018,14 +1036,25 @@ class SongFiles(
             val file = File(sent.path)
             val parallel = Semaphore(PARALLEL_PARTS)
             val uploaded = AtomicInteger(sent.parts - urls.size)
-            val answers = if (withContext(Dispatchers.IO) { file.length() != sent.size || file.lastModified() != sent.modifiedAt }) {
+            // Without All files access the song reads 0 bytes, as one changed: tried again till it is back, as a save waits.
+            // Asked after the stat, so access taken back before it is seen.
+            val changed = withContext(Dispatchers.IO) { (file.length() != sent.size || file.lastModified() != sent.modifiedAt).takeIf { phone.canSave() } } ?: return FileStep.RETRY
+            val answers = if (changed) {
                 listOf(CHANGED)
             } else {
                 coroutineScope {
                     urls.map { (part, url) ->
                         async {
                             parallel.withPermit {
-                                val (digest, body) = sealPart(file, key, sent.size, part)
+                                // A song shrunk mid-run: the next run's size check fails it. A read that throws at the same size
+                                // and time is tried at the job's backoff till files/done answers Gone; access taken back waits on
+                                // canSave above.
+                                val (digest, body) = try {
+                                    sealPart(file, key, sent.size, part)
+                                } catch (e: IOException) {
+                                    log("song file: a part could not be read (${e.javaClass.simpleName})")
+                                    return@withPermit null
+                                }
                                 // The part's bytes as first sealed, kept before it goes (fx17): only those ever go under its nonces.
                                 val first = change { book -> book.copy(sent = book.sent.map { if (it.fileId == fileId && part !in it.sealed) it.copy(sealed = it.sealed + (part to digest)) else it }) }?.sent?.firstOrNull { it.fileId == fileId }?.sealed?.get(part)
                                 when (first) {
@@ -1368,6 +1397,8 @@ class SongFiles(
     private suspend fun finish(entry: IncomingFile, arrival: Arrival): FileStep {
         val part = File(dir, "${entry.fileId}.${entry.file.ext}")
         arrival.keepMap()
+        // A library not read: tried again before the whole part is read for its hash (c5), as below.
+        if (!entry.temporary && entry.saved == null && phone.songs() == null) return FileStep.RETRY
         // Not read to the end now (u6): tried again, its part kept; only another audio than the card's is deleted.
         val hash = phone.hash(part.path, entry.file.size) ?: return FileStep.RETRY
         if (hash != entry.file.hash) {
@@ -1458,7 +1489,7 @@ class SongFiles(
                         it.copy(
                             stage = FileStage.SAVED, saved = saved, got = arrival.records, file = it.file.copy(key = null, token = it.file.token.takeUnless { acked }), lyrics = it.lyrics.takeIf { temporary }, had = had != null, temporary = temporary,
                             friendId = if (temporary) it.friendId else it.card?.friendId ?: it.friendId,
-                            card = if (temporary) it.card?.let { held -> if (held.stage in UNDER_WAY) held.copy(stage = FileStage.OTHER_COPY) else held } else null,
+                            card = if (temporary) it.card?.let { held -> if (other && held.stage in UNDER_WAY) held.copy(stage = FileStage.OTHER_COPY) else held } else null,
                         )
                     },
                 )
@@ -1610,11 +1641,12 @@ class SongFiles(
 
     /**
      * Sends [ask]'s song to its friend (a RESEND's: a grant of the file while it lasts, else a new one; a want's: this
-     * phone's copy as the card names it); the ask goes.
+     * phone's copy as the card names it); the ask goes. Null when it was answered already, so nothing is said.
      */
-    suspend fun sendAgain(ask: ResendAsk): Boolean = answering.getOrPut(ask) { Mutex() }.withLock {
-        // A second tap, or the notification's Send, while the first went: that one answered it (u6). A book not read: tried as before.
-        if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock true
+    suspend fun sendAgain(ask: ResendAsk): Boolean? = answering.getOrPut(ask) { Mutex() }.withLock {
+        // A second tap, or the notification's Send or Not now, while the first went: that one answered it (u6). A book not
+        // read: tried as before.
+        if (lock.withLock { loaded() }?.asks?.contains(ask) == false) return@withLock null
         val to = friends.friends().filter { it.id == ask.friendId }.map(::asker)
         val answer = if (ask.fileId == null) {
             phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null, askers = mapOf(ask.friendId to ask.song)) }
@@ -1667,7 +1699,7 @@ class SongFiles(
      */
     fun reply(friendId: String, song: CardSong, send: Boolean, done: (Boolean) -> Unit): Job = scope.launch {
         val ask = book().asks.firstOrNull { it.friendId == friendId && it.fileId == null && it.song == song }
-        done(ask == null || if (send) sendAgain(ask) else dismiss(ask))
+        done(ask == null || if (send) sendAgain(ask) != false else dismiss(ask))
     }
 
     /**
@@ -1805,7 +1837,7 @@ class SongFiles(
                         // held aside as it was till the Camp is over ([IncomingFile.card], c5), its own answer to another version kept (Opus).
                         before.stage in setOf(FileStage.HELD, FileStage.OTHER_COPY, FileStage.FAILED, FileStage.NO_ROOM) || (before.stage == FileStage.SAVED && stat(before).let { !it.there && !it.kept }) -> {
                             taken = before
-                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it })
+                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it })
                         }
                         else -> book
                     }
@@ -1854,7 +1886,8 @@ class SongFiles(
      * ([campRecords]), fetched from there first meanwhile.
      */
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
-        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED } }
+        // None a Camp end takes back, as [playable] (c5 r11).
+        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED && entry.fileId !in going } }
             ?: return playable(hash) != null
         return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
     }
@@ -2025,7 +2058,11 @@ class SongFiles(
         val aside = File(book.path + ".new")
         return try {
             book.parentFile?.mkdirs()
-            aside.writeText(JSON.encodeToString(FileBook.serializer(), next))
+            // On storage before the move: a power cut after it must not leave an empty file.
+            FileOutputStream(aside).use { out ->
+                out.write(JSON.encodeToString(FileBook.serializer(), next).encodeToByteArray())
+                out.fd.sync()
+            }
             Files.move(aside.toPath(), book.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             true
         } catch (e: IOException) {
@@ -2215,9 +2252,12 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
             work.enqueueUniqueWork(name, policy, request(fileId, send = false, network))
         }
 
-        /** [fileId]'s upload as a job, on any network. */
+        /** [fileId]'s upload as a job, on any network: one waiting starts again now, its backoff over; one running goes on. */
         fun send(context: Context, fileId: String) {
-            WorkManager.getInstance(context).enqueueUniqueWork("song-send-$fileId", ExistingWorkPolicy.KEEP, request(fileId, send = true, NetworkType.CONNECTED))
+            val work = WorkManager.getInstance(context)
+            val name = "song-send-$fileId"
+            val policy = if (work.getWorkInfosForUniqueWork(name).get().none { it.state == WorkInfo.State.RUNNING }) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+            work.enqueueUniqueWork(name, policy, request(fileId, send = true, NetworkType.CONNECTED))
         }
 
         private fun request(fileId: String, send: Boolean, network: NetworkType) = OneTimeWorkRequestBuilder<SongFileWorker>()

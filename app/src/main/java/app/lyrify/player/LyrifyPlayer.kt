@@ -17,22 +17,25 @@ import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * What the media session shows: the songs the player holds (by uid), the current one and its position, and the toggles;
- * [book] while a book's queue plays (book mode, books/BookPlayback.kt).
+ * [book] while a book's queue plays (book mode, books/BookPlayback.kt), [camp] while the live Camp's does
+ * ([onLiveCamp]).
  */
-data class SessionView(val uids: List<Long>, val index: Int, val positionMs: Long, val playing: Boolean, val shuffled: Boolean, val repeat: Repeat, val book: Boolean = false)
+data class SessionView(val uids: List<Long>, val index: Int, val positionMs: Long, val playing: Boolean, val shuffled: Boolean, val repeat: Repeat, val book: Boolean = false, val camp: Boolean = false)
 
 /**
  * The session's view of KJB's player: the songs and place come from the player ([port]), Shuffle from the queue playing
- * (KJB shuffles the queue itself, never the player), Repeat from the app's setting. Nothing loaded never plays.
+ * (KJB shuffles the queue itself, never the player), Repeat from the app's setting as the player plays it
+ * ([repeatPlayed]), the Camp live now being [liveCamp]. Nothing loaded never plays.
  */
-fun sessionView(port: PlayerPort, playing: Boolean, book: QueueBook, repeat: Repeat): SessionView =
+fun sessionView(port: PlayerPort, playing: Boolean, book: QueueBook, repeat: Repeat, liveCamp: String? = null): SessionView =
     if (port.loaded.isEmpty()) {
         SessionView(emptyList(), -1, 0, playing = false, shuffled = false, repeat = repeat)
     } else {
-        // A book never shuffles or repeats (books/BookPlayback.kt): the session says so whatever the queue and Repeat hold.
-        inBook(book.current).let { inBook ->
-            SessionView(port.loaded, port.index, port.positionMs, playing, !inBook && book.current?.shuffled == true, if (inBook) Repeat.OFF else repeat, book = inBook)
-        }
+        // A book never shuffles or repeats (books/BookPlayback.kt), nor does the live Camp's queue: the session says so
+        // whatever the queue and Repeat hold.
+        val inBook = inBook(book.current)
+        val camp = onLiveCamp(book.current, liveCamp)
+        SessionView(port.loaded, port.index, port.positionMs, playing, !inBook && !camp && book.current?.shuffled == true, repeatPlayed(book.current, repeat, liveCamp), book = inBook, camp = camp)
     }
 
 /**
@@ -98,11 +101,16 @@ fun sessionSeek(mediaItemIndex: Int, seekCommand: Int, current: Int): SessionSee
 /**
  * The player commands the session offers for [view] (Player.COMMAND_*): the seeks once a song is loaded, Next on the
  * last song too ([sessionSeek]), so the app, the notification, a headset, the widget and the car all go round to the first.
- * In a book, 30 s back and forward take the place of Previous and Next, and a book never shuffles or repeats.
+ * In a book, 30 s back and forward take the place of Previous and Next, and a book never shuffles or repeats; nor does
+ * the live Camp's queue, whose Previous and Next are the Camp's.
  */
 fun sessionCommands(view: SessionView): List<Int> {
     val offered = ALWAYS_OFFERED + if (view.uids.isNotEmpty()) SEEKS_OFFERED else emptyList()
-    return if (view.book) offered - NOT_IN_A_BOOK else offered
+    return when {
+        view.book -> offered - NOT_IN_A_BOOK
+        view.camp -> offered - NOT_ON_A_LIVE_CAMP
+        else -> offered
+    }
 }
 
 /** What a book's session leaves out ([sessionCommands]). */
@@ -114,6 +122,9 @@ private val NOT_IN_A_BOOK: Set<Int> = setOf(
     Player.COMMAND_SET_SHUFFLE_MODE,
     Player.COMMAND_SET_REPEAT_MODE,
 )
+
+/** What the live Camp's queue's session leaves out ([sessionCommands]). */
+private val NOT_ON_A_LIVE_CAMP: Set<Int> = setOf(Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE)
 
 private val ALWAYS_OFFERED: List<Int> = listOf(
     Player.COMMAND_PLAY_PAUSE,
@@ -180,6 +191,8 @@ class LyrifyPlayer(
      * queue left as it is.
      */
     private val campEdit: (ahead: List<Int>) -> Boolean = { false },
+    /** The Camp live now ([CampPart.liveCamp]), whose queue the session offers no Shuffle or Repeat on. */
+    private val liveCamp: () -> String? = { null },
     /** The host's own move waiting for its start in a live Camp ([CampPart.waiting]). */
     private val campWaiting: () -> HostMove? = { null },
 ) : SimpleBasePlayer(looper) {
@@ -232,7 +245,7 @@ class LyrifyPlayer(
     }
 
     override fun getState(): State {
-        val view = sessionView(engine, engine.isPlaying, core.book.value, core.repeat.value)
+        val view = sessionView(engine, engine.isPlaying, core.book.value, core.repeat.value, liveCamp())
         val items = engine.items
         val skips = skips()
         val state = State.Builder()

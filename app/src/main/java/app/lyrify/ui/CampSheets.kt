@@ -463,8 +463,8 @@ internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: In
  * Start a Camp (flow 1): the song it starts with ([song]; none, and it asks for one first), Who can join (cm1: Invite
  * only, Ask to join, Free to join), for Invite only every friend whose KJB can join ticked (up to 9, "4 of 10 people";
  * from a friend's "⋯", that [friend] alone, fx16) and the others greyed with "Needs KJB 4.4" (an open Camp picks no one:
- * every friend whose KJB can join sees it), Who controls, Friends can add songs, Send songs friends don't have and, while it sends them,
- * Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
+ * every friend whose KJB can join sees it), Who controls, while only the host does, Friends can add songs, Send songs friends
+ * don't have and, while it sends them, Friends can keep the songs (fx14), from the host's last choices ([defaults]); Start a Camp hands them on.
  */
 @Composable
 internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: String?, defaults: CampSettings, friend: String?, onDismiss: () -> Unit, onStart: (Set<String>, CampSettings) -> Unit) {
@@ -504,7 +504,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
         Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = control.ordinal, onSelect = { control = CampControl.entries[it] })
         Text(stringResource(if (control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
+        if (control == CampControl.HOST) SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), add) { add = it }
         SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), send) { send = it }
         if (send) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), keep) { keep = it }
     }
@@ -565,7 +565,8 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 
 /**
  * Camp settings (flow 3): "My speaker is late" (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
- * ([rules], changed while the Camp runs; Friends can keep the songs while it sends them, fx14), then Leave and End the
+ * ([rules], changed while the Camp runs; Friends can add songs while only the host controls, Friends can keep the songs
+ * while it sends them, fx14), then Leave and End the
  * Camp; for a member, while the host sends songs, whether it [keep]s them ([onKeep], from the next song), or that the host
  * ([hostName]) keeps them temporary, then Leave the Camp.
  */
@@ -622,7 +623,7 @@ internal fun CampSettingsSheet(
             Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = rules.control.ordinal, onSelect = { onRules(rules.copy(control = CampControl.entries[it])) })
             Text(stringResource(if (rules.control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
+            if (rules.control == CampControl.HOST) SheetSwitch(R.drawable.ic_playlist_add, stringResource(R.string.camp_members_add), stringResource(R.string.camp_members_add_text), rules.membersAdd) { onRules(rules.copy(membersAdd = it)) }
             SheetSwitch(R.drawable.ic_send, stringResource(R.string.camp_auto_send), stringResource(R.string.camp_auto_send_text), rules.autoSend) { onRules(rules.copy(autoSend = it)) }
             if (rules.autoSend) SheetSwitch(R.drawable.ic_library_music, stringResource(R.string.camp_members_keep), stringResource(R.string.camp_members_keep_text), rules.membersKeep) { onRules(rules.copy(membersKeep = it)) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -852,9 +853,9 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the host
  * first, then the members the longest present first, each with their face and, in plain words, where they are: away
  * (their own Pause or music, or not heard from for a while), getting the song (yours as this phone knows it, [getting];
- * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl])
- * a member on KJB 4.3 has Let them control, or Take back; and under everyone, Invite a friend ([onInvite], cj1). Names
- * wrap, never cut; TalkBack reads each row as one.
+ * a member's as the host lists them), or listening, and whether they can control (cm1). On the host's phone ([onControl]),
+ * while only the host controls, a member has Let them control, or Take back; and below them all, Invite a friend
+ * ([onInvite], cj1). Names wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
 internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDismiss: () -> Unit) {
@@ -886,7 +887,6 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // The host's: Let them control, or Take back, for a member on KJB 4.3 (cm1).
                 if (onControl != null && face.canControl) {
                     LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }

@@ -12,6 +12,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.QueueBook
 import app.lyrify.player.Repeat
+import app.lyrify.player.onLiveCamp
 import app.lyrify.player.openedCoverKey
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
@@ -61,6 +62,11 @@ sealed interface WidgetState {
         val forwardSeconds: Int = 10,
         /** Whether the queue is a book's, whose session takes no Previous or Next: the jumps stand in for them. */
         val book: Boolean = false,
+        /**
+         * Whether the queue is the live Camp's, which keeps the Camp's order and plays as Repeat off: no Shuffle or Repeat,
+         * as in a book.
+         */
+        val camp: Boolean = false,
         /** Shuffle and Repeat as the player has them: the queue's Shuffle, the app's Repeat; a book never does either. */
         val shuffled: Boolean = false,
         val repeat: Repeat = Repeat.OFF,
@@ -94,7 +100,8 @@ const val QUEUE_ROWS: Int = 50
  * version among the covers' [versions] by path, whether the player plays, whether that song is a favourite, the queue
  * and Large's list of it ([QUEUE_ROWS] songs from the one before the song playing), the seek buttons' jumps as the
  * player's ("Skip amounts" in [playback], 30 s in a book), the queue's Shuffle and the player's [repeat] (neither in a
- * book). Nothing is loaded without a queue, or before the library is read (the player waits for it too).
+ * book, nor on the queue of the Camp live now, [liveCamp]). Nothing is loaded without a queue, or before the library is
+ * read (the player waits for it too).
  */
 fun widgetState(
     book: QueueBook,
@@ -105,6 +112,7 @@ fun widgetState(
     versions: Map<String, Int> = emptyMap(),
     playback: PlaybackSettings = PlaybackSettings(),
     repeat: Repeat = Repeat.OFF,
+    liveCamp: String? = null,
 ): WidgetState {
     val queue = book.current
     val ref = queue?.current?.song ?: return WidgetState.Empty
@@ -126,6 +134,7 @@ fun widgetState(
         backSeconds = (skips.backMs / 1_000).toInt(),
         forwardSeconds = (skips.forwardMs / 1_000).toInt(),
         book = inBook(queue),
+        camp = onLiveCamp(queue, liveCamp),
         shuffled = !inBook(queue) && queue.shuffled,
         repeat = if (inBook(queue)) Repeat.OFF else repeat,
         rows = queue.items.subList(from, min(queue.items.size, from + QUEUE_ROWS)).mapIndexed { i, item ->
@@ -153,8 +162,9 @@ fun widgetStates(
     versions: Flow<Map<String, Int>> = flowOf(emptyMap()),
     playback: Flow<PlaybackSettings> = flowOf(PlaybackSettings()),
     repeat: Flow<Repeat> = flowOf(Repeat.OFF),
-): Flow<WidgetState> = combine(book, library, playing, favourites, combine(settings, versions, combine(playback, repeat, ::Pair), ::Triple)) { queues, songs, on, hearts, (shown, covers, player) ->
-    widgetState(queues, songs, on, hearts, shown, covers, player.first, player.second)
+    liveCamp: Flow<String?> = flowOf(null),
+): Flow<WidgetState> = combine(book, library, playing, favourites, combine(settings, versions, combine(playback, repeat, liveCamp, ::Triple), ::Triple)) { queues, songs, on, hearts, (shown, covers, player) ->
+    widgetState(queues, songs, on, hearts, shown, covers, player.first, player.second, player.third)
 }.distinctUntilChanged()
 
 /**
@@ -278,7 +288,7 @@ data class WidgetControls(val top: List<WidgetControl>, val row: List<WidgetCont
  */
 fun widgetControls(state: WidgetState, layout: GlowLayout, widthDp: Float, heightDp: Float, settings: WidgetSettings): WidgetControls {
     val loaded = state as? WidgetState.Loaded ?: return WidgetControls(emptyList(), listOf(WidgetControl.PLAY), emptySet())
-    return fitted(layout, widthDp, heightDp, settings, book = loaded.book, queue = loaded.queue != null)
+    return fitted(layout, widthDp, heightDp, settings, book = loaded.book, camp = loaded.camp, queue = loaded.queue != null)
 }
 
 /**
@@ -286,10 +296,13 @@ fun widgetControls(state: WidgetState, layout: GlowLayout, widthDp: Float, heigh
  * [widgetControls] lets them step aside: Settings says so beside each.
  */
 fun stepsAside(layout: GlowLayout, widthDp: Float, settings: WidgetSettings): Set<WidgetControl> =
-    fitted(layout, widthDp, layout.shapeHeightDp.toFloat(), settings, book = false, queue = true).aside
+    fitted(layout, widthDp, layout.shapeHeightDp.toFloat(), settings, book = false, camp = false, queue = true).aside
 
-/** [widgetControls] for a song playing, in a [book] or not, with a [queue] to open or not. */
-private fun fitted(layout: GlowLayout, widthDp: Float, heightDp: Float, settings: WidgetSettings, book: Boolean, queue: Boolean): WidgetControls {
+/**
+ * [widgetControls] for a song playing, in a [book] or not, on the live Camp's queue ([camp]) or not, with a [queue] to
+ * open or not.
+ */
+private fun fitted(layout: GlowLayout, widthDp: Float, heightDp: Float, settings: WidgetSettings, book: Boolean, camp: Boolean, queue: Boolean): WidgetControls {
     val main = if (book) listOf(WidgetControl.REWIND, WidgetControl.PLAY, WidgetControl.FORWARD) else listOf(WidgetControl.PREVIOUS, WidgetControl.PLAY, WidgetControl.NEXT)
     if (layout == GlowLayout.SIMPLE) {
         val row = when {
@@ -300,9 +313,9 @@ private fun fitted(layout: GlowLayout, widthDp: Float, heightDp: Float, settings
         }
         return WidgetControls(emptyList(), row, emptySet())
     }
-    // A book never shuffles or repeats, and its jumps are its Previous and Next ([main]).
+    // A book never shuffles or repeats, nor does the live Camp's queue; a book's jumps are its Previous and Next ([main]).
     fun on(control: WidgetControl) = control.optional && control in settings.controls && control !in main &&
-        (control != WidgetControl.QUEUE || queue) && !(book && (control == WidgetControl.SHUFFLE || control == WidgetControl.REPEAT))
+        (control != WidgetControl.QUEUE || queue) && !((book || camp) && (control == WidgetControl.SHUFFLE || control == WidgetControl.REPEAT))
     fun width(controls: List<WidgetControl>) = controls.sumOf { controlDp(it, layout) } + CONTROL_GAP_DP * (controls.size - 1).coerceAtLeast(0)
     val cover = if (settings.cover) glowCoverDp(layout, heightDp) + layout.gapDp else 0
     val ends = listOf(WidgetControl.SHUFFLE, WidgetControl.REPEAT).filter(::on)

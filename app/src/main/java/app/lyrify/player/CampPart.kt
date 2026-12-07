@@ -105,7 +105,13 @@ fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !v
  * Camp's commands edit and play it, never this phone's own queue edits, which the Camp would put back.
  */
 fun campCopy(view: CampView, queue: Queue?): Boolean =
-    view.phase == CampPhase.HOSTING && !view.ownQueue && queue?.source?.let { it.kind == SourceKind.CAMP && it.key == view.campId } == true
+    view.phase == CampPhase.HOSTING && !view.ownQueue && onLiveCamp(queue, view.campId)
+
+/**
+ * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat
+ * off, so nothing offers Shuffle, Repeat or Keep this mood on it. Once that Camp is over it is a queue like any other.
+ */
+fun onLiveCamp(queue: Queue?, liveCamp: String?): Boolean = queue?.source?.let { it.kind == SourceKind.CAMP && it.key == liveCamp } == true
 
 /**
  * Whether a following player is asked to play or to pause for [step] now, as [playWhenReady] is: a Play goes once the

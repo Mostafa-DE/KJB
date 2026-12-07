@@ -260,8 +260,9 @@ class PlayerConnection(
         seekTo(seekTarget(now.positionAt(SystemClock.elapsedRealtime()), now.durationMs, deltaMs))
     }
 
-    /** Repeat: off, all, one, and round again. */
+    /** Repeat: off, all, one, and round again. The live Camp's queue plays as Repeat off, so a tap there keeps the mode. */
     fun cycleRepeat(): Repeat {
+        if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value
         val next = Repeat.entries[(core.repeat.value.ordinal + 1) % Repeat.entries.size]
         core.setRepeat(next)
         return next

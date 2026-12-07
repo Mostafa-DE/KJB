@@ -159,6 +159,26 @@ class CampScreenTest {
     }
 
     @Test
+    fun `the host lets a friend control or takes it back only while only it controls`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
+        assertTrue(campFaces(host(state(members = listOf(auk))), me)[1].let { it.canControl && it.controls })
+        // Everyone controls already: a grant changes nothing, so Wren has nothing to tap.
+        assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].canControl)
+        assertFalse("a member's phone", campFaces(member(state = state(members = listOf(auk))), me)[1].canControl)
+        // Only a friend can be let (letControl looks them up): not Pip, nor your own row in the old host's list after a take-over.
+        val others = listOf(CampMember("Pip", CampMemberState.LISTENING, "s-pip"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        assertEquals(listOf(false, false), campFaces(host(state(members = others)), me).drop(1).map { it.canControl })
+    }
+
+    @Test
+    fun `no member reads Can control while everyone controls, on the host's phone or a member's`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
+        assertFalse(campFaces(host(state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
+        assertFalse(campFaces(member(state = state(members = listOf(auk), control = CampControl.EVERYONE)), me)[1].controls)
+        assertTrue(campFaces(member(state = state(members = listOf(auk))), me)[1].controls)
+    }
+
+    @Test
     fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
         val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
@@ -333,7 +353,13 @@ class CampScreenTest {
         // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
         // them clear of the picker their stems stood in the bar's empty place.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        assertTrue(Regex("""seek = \{\s*PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        // Not in a Camp, whose songs never move to or loop a part (sense audit M-7).
+        assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\)\s*ProgressBar\(""").containsMatchIn(player))
+        // Nor its band on the bar, nor the speed and part chips (sense fix round 1, F3 and F4).
+        assertTrue(player.contains("marks = { BarMarks(ui, inCamp); ChapterTicks(ui) }"))
+        assertTrue(player.contains("PlayerChips(ui, extras, inCamp)"))
+        val chips = File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().substringAfter("internal fun BarMarks(")
+        assertTrue(chips.contains("state.part?.takeIf { partShown(it, path) && !camp && duration > 0 }"))
         assertEquals(1, Regex("""PartHandles\(ui, extras\)""").findAll(player).count())
     }
 
@@ -711,7 +737,7 @@ class CampScreenTest {
         assertEquals(CampSync.Live(1), campSync(host(ownQueue = false), me, missing = false))
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
-        for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, or pick a song.<")) assertTrue(words, words in strings)
+        for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, pick a song, or add songs.<")) assertTrue(words, words in strings)
     }
 
     @Test

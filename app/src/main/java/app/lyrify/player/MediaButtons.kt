@@ -133,11 +133,12 @@ const val COMMAND_REPEAT: String = "app.lyrify.player.REPEAT"
 
 /**
  * The notification's extra buttons beside Next ("Notification buttons"): the heart for the song playing, or Shuffle
- * and Repeat as they are now, none of those two in a [book]. The same buttons draw Android 11 and 12's own notification.
+ * and Repeat as they are now, none of those two in a [book] or on the live Camp's queue ([camp]), which keeps the Camp's
+ * order and plays as Repeat off. The same buttons draw Android 11 and 12's own notification.
  */
 @OptIn(UnstableApi::class)
-fun notificationButtons(choice: NotificationButtons, favourite: Boolean, shuffled: Boolean, repeat: Repeat, book: Boolean = false): List<NotificationButton> = when {
-    choice == NotificationButtons.SHUFFLE_REPEAT && book -> emptyList()
+fun notificationButtons(choice: NotificationButtons, favourite: Boolean, shuffled: Boolean, repeat: Repeat, book: Boolean = false, camp: Boolean = false): List<NotificationButton> = when {
+    choice == NotificationButtons.SHUFFLE_REPEAT && (book || camp) -> emptyList()
     choice == NotificationButtons.FAVOURITE -> listOf(
         if (favourite) {
             NotificationButton(COMMAND_FAVOURITE, CommandButton.ICON_HEART_FILLED, heartLabel(on = true))
@@ -225,10 +226,10 @@ class ButtonsPart : ServicePart {
         favouriteSongs = favourites.songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
         headset = HeadsetButtons(scope, enabled = { settings.value.playback.headsetButtons }, book = { inBook(core.book.value.current) })
         scope.launch {
-            combine(settings.map { it.advanced.notificationButtons }.distinctUntilChanged(), favouriteSongs, core.book, core.repeat) { choice, favourite, book, repeat ->
+            combine(settings.map { it.advanced.notificationButtons }.distinctUntilChanged(), favouriteSongs, core.book, core.repeat, CampPart.liveCamp) { choice, favourite, book, repeat, live ->
                 val path = book.current?.current?.song?.path
                 val bookMode = inBook(book.current)
-                notificationButtons(choice, favourite = path != null && favourite.any { it.path == path }, shuffled = book.current?.shuffled == true, repeat = repeat, book = bookMode) to bookMode
+                notificationButtons(choice, favourite = path != null && favourite.any { it.path == path }, shuffled = book.current?.shuffled == true, repeat = repeat, book = bookMode, camp = onLiveCamp(book.current, live)) to bookMode
             }.distinctUntilChanged().collect { (buttons, book) ->
                 // A book: 30 s back and forward where Previous and Next are, for the notification, the lock screen and the car.
                 val seeks = if (book) {
@@ -259,8 +260,10 @@ class ButtonsPart : ServicePart {
 
     override fun onCommand(command: SessionCommand, args: Bundle): SessionResult? {
         val core = core ?: return null
-        // A book never shuffles or repeats: an old notification's button or another app's command changes nothing.
-        if (inBook(core.book.value.current) && !bookAllows(command.customAction)) return SessionResult(SessionError.ERROR_NOT_SUPPORTED)
+        // A book never shuffles or repeats, nor does the live Camp's queue: an old notification's button or another
+        // app's command changes nothing.
+        val current = core.book.value.current
+        if ((inBook(current) || onLiveCamp(current, CampPart.liveCamp.value)) && !bookAllows(command.customAction)) return SessionResult(SessionError.ERROR_NOT_SUPPORTED)
         when (command.customAction) {
             COMMAND_FAVOURITE -> {
                 val song = core.book.value.current?.current?.song ?: return SessionResult(SessionError.ERROR_BAD_VALUE)

@@ -329,9 +329,11 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
     val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
-        SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
-            store.change { it.startOver(book) }
-            onDismiss()
+        if (bookStatus(book, state) !is BookStatus.NotStarted) {
+            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
+                store.change { it.startOver(book) }
+                onDismiss()
+            }
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
