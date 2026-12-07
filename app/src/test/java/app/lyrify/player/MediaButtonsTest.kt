@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** Headset presses (one, two, three, the timing window, other keys) and the notification's extra buttons. */
 @OptIn(UnstableApi::class)
@@ -196,5 +197,17 @@ class MediaButtonsTest {
         assertFalse(bookAllows(COMMAND_SHUFFLE))
         assertFalse(bookAllows(COMMAND_REPEAT))
         assertTrue(bookAllows(COMMAND_FAVOURITE))
+    }
+
+    /** Sense audit M-8: the live Camp's queue keeps the Camp's order (Queues.toggleShuffle) and plays as Repeat off (repeatPlayed). */
+    @Test
+    fun `while Wren's phone plays the live Camp's queue, its notification has no Shuffle or Repeat and keeps the heart`() {
+        assertEquals(emptyList<NotificationButton>(), notificationButtons(NotificationButtons.SHUFFLE_REPEAT, favourite = false, shuffled = false, repeat = Repeat.ALL, camp = true))
+        assertEquals(
+            notificationButtons(NotificationButtons.FAVOURITE, favourite = true, shuffled = false, repeat = Repeat.OFF),
+            notificationButtons(NotificationButtons.FAVOURITE, favourite = true, shuffled = false, repeat = Repeat.OFF, camp = true),
+        )
+        val part = File("src/main/java/app/lyrify/player/MediaButtons.kt").readText().substringAfter("class ButtonsPart")
+        assertTrue(part.contains("camp = book.current?.source?.let { it.kind == SourceKind.CAMP && it.key == live } == true"))
     }
 }
