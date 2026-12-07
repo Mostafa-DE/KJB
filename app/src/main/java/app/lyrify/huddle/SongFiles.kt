@@ -838,19 +838,23 @@ class SongFiles(
                 }
             }
         }
-        book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
         resume()
     }
 
     /**
-     * The friends' song files still under way queued again now (a Camp's are the Camp's): at [start], and each time KJB
-     * comes to the front (fx8), so a save that waited for All files access goes on at once, not at the job's backoff.
+     * The friends' song files still under way queued again now (a Camp's are the Camp's), and this phone's uploads: at
+     * [start], and each time KJB comes to the front (fx8), so a save or an upload that waited for All files access goes on
+     * at once, not at the job's backoff.
      */
     suspend fun resume() {
         val wifiOnly = phone.wifiOnly()
         // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
         // One all here already is only saved, on any network (council).
-        withContext(Dispatchers.IO) { book().incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) } }
+        withContext(Dispatchers.IO) {
+            val book = book()
+            book.incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) }
+            book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
+        }
     }
 
     /**
@@ -926,7 +930,7 @@ class SongFiles(
                     val kept = (unsent.isEmpty() && went.isEmpty()) || change { book ->
                         book.copy(sent = book.sent.map { if (it.fileId == made.file) it.copy(waiting = it.waiting - went.toSet() + unsent.filter { card -> card.campId != null }, asked = it.asked - unsent.map { card -> card.friendId }.toSet()) else it })
                     } != null || unsent.isEmpty()
-                    phone.sendLater(made.file)
+                    withContext(Dispatchers.IO) { phone.sendLater(made.file) }
                     // Neither gone nor kept for the upload (Grok review): no send, so the Camp sends it again.
                     if (kept) SendAnswer.SENT else SendAnswer.NO_ANSWER
                 }
@@ -2248,9 +2252,12 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
             work.enqueueUniqueWork(name, policy, request(fileId, send = false, network))
         }
 
-        /** [fileId]'s upload as a job, on any network. */
+        /** [fileId]'s upload as a job, on any network: one waiting starts again now, its backoff over; one running goes on. */
         fun send(context: Context, fileId: String) {
-            WorkManager.getInstance(context).enqueueUniqueWork("song-send-$fileId", ExistingWorkPolicy.KEEP, request(fileId, send = true, NetworkType.CONNECTED))
+            val work = WorkManager.getInstance(context)
+            val name = "song-send-$fileId"
+            val policy = if (work.getWorkInfosForUniqueWork(name).get().none { it.state == WorkInfo.State.RUNNING }) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+            work.enqueueUniqueWork(name, policy, request(fileId, send = true, NetworkType.CONNECTED))
         }
 
         private fun request(fileId: String, send: Boolean, network: NetworkType) = OneTimeWorkRequestBuilder<SongFileWorker>()

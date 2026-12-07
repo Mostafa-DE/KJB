@@ -3180,6 +3180,29 @@ class SongFilesTest {
     }
 
     @Test
+    fun `back in KJB, an upload that waited for All files access is queued again at once, not at the job's backoff (P-124, council r3)`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        files.send(sender.song(Random(39).nextBytes(2 * Messages.FILE_PART_BYTES.toInt())), listOf(wren.id))
+        val fileId = server.files.keys.single()
+        sender.phone.access = false
+        assertEquals(FileStep.RETRY, files.upload(fileId))
+        sender.phone.uploads.clear()
+        sender.phone.access = true
+
+        files.resume()
+        assertEquals(listOf(fileId), sender.phone.uploads)
+        // Sent: nothing left to queue.
+        assertEquals(FileStep.DONE, files.upload(fileId))
+        sender.phone.uploads.clear()
+        files.resume()
+        assertTrue(sender.phone.uploads.isEmpty())
+        // In the app a job not running is replaced, so its backoff starts over, as a download's is.
+        assertTrue(File("src/main/java/app/lyrify/huddle/SongFiles.kt").readText().substringAfter("fun send(context: Context").substringBefore("private fun request(").let { it.contains("none { it.state == WorkInfo.State.RUNNING }") && it.contains("ExistingWorkPolicy.REPLACE") })
+    }
+
+    @Test
     fun `a part to be sealed again from other bytes, the song changed in place with its size and time kept, is never sent and the upload fails`() = runTest(timeout = 30.seconds) {
         // Finding 10: each record's nonce is its index under the file's one key, so a part sealed again from other bytes
         // reuses those nonces. A part whose answer was lost is sealed again at the next run, from the disk.
