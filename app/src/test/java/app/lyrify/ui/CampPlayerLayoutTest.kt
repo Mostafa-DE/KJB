@@ -3547,6 +3547,70 @@ class CampPlayerLayoutTest {
         compose.mainClock.autoAdvance = true
     }
 
+    @Test
+    fun aRecapWaitingAsTheCampEndedWithThePlayerShutNeverOpensOnceTheNextCampIsJoined() {
+        // 4.5 (design 3.8): the end's look is cut short by joining Camp B; a rotation in B opens nothing of Camp A.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        // No id as it plays, so no visit in the log (watchCamp) and the end's look waits.
+        camp(member.copy(campId = null))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-a", phase = CampPhase.ENDED))
+        walk(500)
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-a", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+        camp(member.copy(campId = "camp-b"))
+        walk(500)
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.autoAdvance = false
+        // Past the rain, so a recap of Camp A would have opened.
+        walk(4_000)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aRecapWaitingWithThePlayerShutIsDroppedOnceThePlayerOpensAndShutsWithoutIt() {
+        // 4.5 (design 3.8): the player came and went without the recap, so its moment is gone; a later rotation opens nothing.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        // No id as it plays, so no visit in the log (watchCamp) and the end's look waits.
+        camp(member.copy(campId = null))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-shut", phase = CampPhase.ENDED))
+        walk(500)
+        // Gone from this phone while its recap is still being looked for: the id waits.
+        camp(CampView())
+        walk(500)
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-shut", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        walk(500)
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        walk(500)
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.autoAdvance = false
+        walk(4_000)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        compose.mainClock.autoAdvance = true
+    }
+
     /**
      * [test] in the app's Camp with its social side at hand: this phone is Wren (s-wren) with [friends], and the server's
      * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. What
