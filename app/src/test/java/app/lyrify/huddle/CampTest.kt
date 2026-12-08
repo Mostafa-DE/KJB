@@ -3787,10 +3787,11 @@ class CampTest {
     @Test
     fun `Ask to skip shows the host who asks for 10 s, and Skip moves the Camp on`() = runTest {
         val net = camped(members = listOf("kit"))
+        val seen = net["kit"].view.state!!.seq
         net["kit"].camp.askSkip()
         runCurrent()
         val ask = net.signals(CampSignalType.ASK_SKIP).single().message as Message.CampSignal
-        assertEquals(net["kit"].view.state!!.seq, ask.seq)
+        assertEquals(seen, ask.seq)
         assertEquals(CampAsk("f-kit", "kit", ask.seq!!, CampSong(lantern, "h-lantern")), net["wren"].view.asking)
         assertEquals(listOf<CampSaid>(CampSaid.AsksToSkip("kit")), net["wren"].said)
         advanceTimeBy(10_500)
@@ -5009,12 +5010,12 @@ class CampTest {
         assertFalse("a drink is its own toggle", net["auk"].camp.cue("drink"))
         assertTrue(net["auk"].camp.cue("riff"))
         runCurrent()
-        assertEquals(listOf(CampMoment.Said(id, "s-auk", "riff")), net["auk"].moments)
+        assertEquals(listOf(CampMoment.Said(id, "s-auk", "riff")), net.moments<CampMoment.Said>("auk"))
         wait(1_500)
         val react = net.sent.single { it.message is Message.CampReact }
         assertEquals("auk" to "wren", react.from to react.to)
         assertEquals(listOf("riff" to null), (react.message as Message.CampReact).cues.map { it.code to it.self })
-        listOf("wren", "auk", "kit").forEach { assertEquals(it, listOf(CampMoment.Said(id, "s-auk", "riff")), net[it].moments) }
+        listOf("wren", "auk", "kit").forEach { assertEquals(it, listOf(CampMoment.Said(id, "s-auk", "riff")), net.moments<CampMoment.Said>(it)) }
         assertTrue(net.states("kit").any { state -> state.cues.any { it.code == "riff" && it.self == "s-auk" } })
         assertTrue("what a member keeps of a state carries none", net["kit"].view.state!!.cues.isEmpty())
         assertTrue(net["rook"].moments.isEmpty())
@@ -5328,7 +5329,7 @@ class CampTest {
         wait(2_000)
         assertTrue(net["kit"].camp.join(id))
         wait(5_000)
-        assertEquals(listOf(CampMoment.Left(id, "s-auk", "peace")), net.moments<CampMoment.Left>("kit"))
+        assertEquals("Auk's, then Kit's own", listOf(CampMoment.Left(id, "s-auk", "peace"), CampMoment.Left(id, "s-kit", null)), net.moments<CampMoment.Left>("kit"))
         // Rook steps out; Kit's goodbye meanwhile shows to Rook, back or not.
         assertTrue(net["rook"].camp.stepOut(StepOut.PAUSED))
         wait(1_000)
@@ -5397,6 +5398,7 @@ class CampTest {
         val last = heres().last()
         assertTrue(auk.camp.drink(true))
         assertFalse("one toggle each 30 s", auk.camp.drink(false))
+        runCurrent()
         assertEquals(CampMoment.Break(id, "s-auk"), auk.moments.last())
         wait(30_000)
         val told = heres().first { it.drink }

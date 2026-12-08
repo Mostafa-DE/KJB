@@ -1364,8 +1364,15 @@ class CardsTest {
         assertEquals(full.members, back.members)
         assertEquals(full.suggestAnswer, back.suggestAnswer)
         assertTrue("the cues and reactions went first", back.cues.isEmpty() && back.reactions.isEmpty())
-        assertEquals("then the next songs' notes, each still naming who it is for", full.next.map { it.dedication?.copy(note = null) }, back.next.map { it.dedication })
-        assertTrue("then the tags", back.song!!.title.length < longest.title.length)
+        assertTrue("the tags", back.song!!.title.length < longest.title.length)
+        assertTrue("with every entry and name at its longest, last of all the next songs' dedications", back.next.all { it.dedication == null })
+        // Names a little shorter: the next songs' notes go before the tags are cut, each still naming who it is for.
+        val named = full.copy(members = full.members.map { it.copy(name = "Auk") })
+        val cut = Messages.decode(Messages.encode(named)) as Message.CampState
+        assertTrue(cut.cues.isEmpty() && cut.reactions.isEmpty())
+        assertEquals(full.next.map { it.dedication?.copy(note = null) }, cut.next.map { it.dedication })
+        assertTrue(cut.song!!.title.length < longest.title.length)
+        assertEquals(full.dedication, cut.dedication)
         // Room once its cues and reactions are out: every note rides, every tag whole.
         val fits = full.copy(song = bell, next = full.next.take(15).map { it.copy(song = bell) }, members = emptyList())
         val kept = Messages.decode(Messages.encode(fits)) as Message.CampState

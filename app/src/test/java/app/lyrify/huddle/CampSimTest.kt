@@ -2159,7 +2159,7 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, tinTune), startMs = 0)
         sim["kit"].down = true
         sim.run(95_000)
-        assertEquals("kit away, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+        assertEquals("kit away and lost, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", lost = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
         sim["wren"].down = true
         val gone = sim.now
         sim.run(Camp.HAND_OVER_MS + 20_000)

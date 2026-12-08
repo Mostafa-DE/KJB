@@ -73,11 +73,11 @@ private fun pastEndMs(state: Message.CampState, serverNow: Long): Long? =
  */
 fun Message.CampState.rebased(serverNow: Long): Message.CampState {
     if (startMs?.let { serverNow < it } == true) return this
-    val place = campPlace(this, serverNow) ?: return copy(serverMs = serverNow, startMs = null, positionMs = 0, song = null, hash = null, fileId = null, next = emptyList(), c = null, cn = null)
+    val place = campPlace(this, serverNow) ?: return copy(serverMs = serverNow, startMs = null, positionMs = 0, song = null, hash = null, fileId = null, next = emptyList(), c = null, cn = null, dedication = null)
     val told = next.getOrNull(place.index - 1)
     return copy(
         serverMs = serverNow, startMs = null, positionMs = place.positionMs, song = place.song, hash = place.hash, fileId = fileId.takeIf { place.index == 0 },
-        by = if (told == null) by else told.by, favourite = told?.favourite ?: favourite, next = next.drop(place.index),
+        by = if (told == null) by else told.by, favourite = told?.favourite ?: favourite, dedication = if (told == null) dedication else told.dedication, next = next.drop(place.index),
         c = if (told == null) c else told.id, cn = cn?.plus(place.index),
     )
 }
@@ -1046,7 +1046,7 @@ sealed interface CampSaid {
 
 /**
  * What happened in a Camp, as this phone saw it (4.5, social; [Camp.moments]): each of the Camp [campId], whoever it was
- * named by their [HuddleState.self]. The Camp screen shows them; the Camp log keeps all but [Said].
+ * named by their [HuddleState.self] (the Camp log maps it to a friend id). The Camp screen shows them; the log keeps all but [Said].
  */
 sealed interface CampMoment {
     val campId: String
@@ -1173,7 +1173,8 @@ fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
  * Whether [view]'s Camp has its social side (4.5): cues, the heart row, dedications, suggestions and goodbyes. The host's;
  * a member's while its host is on 4.5 ([huddle]'s friend at [Messages.SOCIAL_LEVEL]); with a host before, today's Camp.
  */
-fun campSocial(view: CampView, huddle: HuddleState): Boolean = false
+fun campSocial(view: CampView, huddle: HuddleState): Boolean =
+    view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.SOCIAL_LEVEL }
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -1183,7 +1184,7 @@ fun campJoins(invite: CampInvite, huddle: HuddleState): Boolean = huddle.friends
 
 /** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. A start of no number (18.5). */
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
-    next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, fileId = null, positionMs = 0, next = next.drop(at + 1), c = it.id, cn = null) }
+    next.getOrNull(at)?.let { copy(song = it.song, hash = it.hash, by = it.by, favourite = it.favourite, dedication = it.dedication, fileId = null, positionMs = 0, next = next.drop(at + 1), c = it.id, cn = null) }
 
 /**
  * The start this state shows at [serverNow] (17.1, 18.21 item 6): its entry run forward, in the start the state names; past
@@ -1668,6 +1669,46 @@ class Camp(
     private var reactAgain = false
 
     /**
+     * The social side (4.5): the cues riding the reactions' sends ([ridingCues], as [riding]), each sender's room for lines
+     * ([cueSenders]) and Celebrate ([celebrated], the Camp's last at [rainedAt]), and this member's drink, told in its HERE.
+     */
+    private var ridingCues = emptyList<CampCue>()
+    private val cueSenders = HashMap<String, Tokens>()
+    private val celebrated = HashMap<String, Long>()
+    private var rainedAt = Long.MIN_VALUE / 2
+    private var drinking = false
+    private var toldDrink = false
+    private var drankAt = Long.MIN_VALUE / 2
+
+    /** The members (by self) the members' list moments go against: none till the first state after a join or a host change. */
+    private var baseline: Map<String, CampMember>? = null
+
+    /** When this phone started listening, on the server's clock: only goodbyes after it show, each once ([goneSeen]). */
+    private var enteredAt: Long? = null
+    private val goneSeen = HashSet<Pair<String, Long>>()
+
+    /** The host's gone list, as its states carry it. */
+    private var gone = emptyList<CampGone>()
+
+    /** The entry (or the song, on a host's own queue) whose dedication was told last. */
+    private var dedicatedFor: Pair<Long?, String>? = null
+
+    /** This member's suggestion waiting for its answer (its ADD's id, and when it went), and when the last answer came. */
+    private var suggesting: Pair<String, Long>? = null
+    private var suggestAnsweredAt = Long.MIN_VALUE / 2
+
+    /** The host's answer to each member's suggestion (by friend id), and when it was made. */
+    private val suggestAnswers = HashMap<String, Pair<CampSuggestAnswer, Long>>()
+
+    /**
+     * The host's asks to skip the song playing (one a member) and the start the newest one saw ([skipFrom]); the song this
+     * member last asked to skip ([skipAskedFor]).
+     */
+    private var skipping = emptyList<CampAsk>()
+    private var skipFrom: Timeline.Start? = null
+    private var skipAskedFor: Pair<Timeline.Start?, String?>? = null
+
+    /**
      * A member's addition the host waits for ([adds]): its [song] and who added it ([name]), when its ADD came ([at], ms),
      * the one before it in that ADD it waits for ([after]), and the host's [copy] when it had one. Each its own, never
      * equal to another (the same song may be added twice).
@@ -1682,9 +1723,9 @@ class Camp(
      * none yet, so never away for being quiet); the song they are [getting], by hash, as their last HERE said; whether the
      * host lets them [control][campControls] (cm1); and how long a move takes to reach and start on their phone, as their
      * last HERE said ([leadMs], ss1; null before one) and a seek in the song playing ([seekLeadMs], sync441; null from a
-     * 4.4.0 phone), and when (ms) it said so ([leadAt]).
+     * 4.4.0 phone), and when (ms) it said so ([leadAt]); whether they grab a [drink] (4.5).
      */
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null)
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null, val drink: Boolean = false)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     internal fun putView(view: CampView) {
@@ -1822,6 +1863,8 @@ class Camp(
         lock.withLock {
             if (_view.value.phase in LIVE) return false
             reset()
+            // A host's first members' list is its own empty Camp: each who joins is told.
+            baseline = emptyMap()
             rules = settings
             if (settings.join == CampJoin.INVITE) invited = friends.mapTo(HashSet()) { it.id } else opened = friends.mapTo(HashSet()) { it.id }
             startedAt = serverNow
@@ -1879,7 +1922,7 @@ class Camp(
             joinsAgain = 0
             lastHeard = joinedAt
             startedAt = invite.startedAt
-            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null) }
+            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null, suggestAnswer = null) }
             goLive()
             invite
         }
@@ -1942,6 +1985,7 @@ class Camp(
      */
     suspend fun leave(handTo: String? = null, bye: String? = null): Boolean {
         val v = _view.value
+        val goodbye = bye?.takeIf { it in Messages.CAMP_BYES }
         if (v.phase == CampPhase.HOSTING && handTo == null) {
             end()
             return true
@@ -1958,13 +2002,16 @@ class Camp(
             keepIn = now.takeIf { it.away == StepOut.OWN }
             stop()
             files.ended()
-            _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null, knocks = emptyList()) }
+            _view.update { it.copy(phase = CampPhase.LEFT, away = null, waiting = false, asking = null, knocks = emptyList(), skipAsks = emptyList(), suggestions = emptyList()) }
             if (now.phase == CampPhase.HOSTING) handTo else now.hostId
         } ?: return true
         playOn(rest, keepIn)
         val type = if (v.phase == CampPhase.HOSTING) CampSignalType.HAND_OVER else CampSignalType.LEAVE
         log("camp: left, ${type.name.lowercase()}")
-        link.post(to) { id, at -> Message.CampSignal(id, at, campId, type) }
+        val huddle = link.huddle()
+        huddle.self?.let { _moments.tryEmit(CampMoment.Left(campId, it, goodbye)) }
+        if (type == CampSignalType.HAND_OVER) _moments.tryEmit(CampMoment.NewHost(campId, huddle.friends.firstOrNull { it.id == to }?.self, goodbye))
+        link.post(to) { id, at -> Message.CampSignal(id, at, campId, type, bye = goodbye) }
         return true
     }
 
@@ -2025,7 +2072,8 @@ class Camp(
             leave()
             return
         }
-        sendState(ended = true)
+        val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
+        sendState(ended = true, closing = line)
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         val (campId, told) = lock.withLock {
@@ -2035,12 +2083,13 @@ class Camp(
             keepIn = v.takeIf { it.away == StepOut.OWN }
             stop()
             files.ended()
-            _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList()) }
+            _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList(), skipAsks = emptyList(), suggestions = emptyList()) }
             v.campId!! to (invited + opened + joined.map { it.friendId })
         }
         playOn(rest, keepIn)
         log("camp: ended, ${told.size} told")
-        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END) } }
+        line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
+        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) } }
     }
 
     /**
@@ -2101,26 +2150,98 @@ class Camp(
      * This phone's cue [code], one of [Messages.CAMP_CUES], in the Camp it hosts or listens to while [campSocial] (4.5): it
      * shows here at once ([moments]) and rides the reactions' sends. False for another, out of a Camp, or past its limits.
      */
-    suspend fun cue(code: String): Boolean = false
+    suspend fun cue(code: String): Boolean = code != DRINK && code != BACK && sendCue(code)
 
     /** This member grabs a drink ([on]) or is back (4.5, social): its cue, and its next HERE says so. False within a toggle's wait. */
-    suspend fun drink(on: Boolean): Boolean = false
+    suspend fun drink(on: Boolean): Boolean {
+        val social = campSocial(_view.value, link.huddle())
+        lock.withLock {
+            val v = _view.value
+            if (!social || v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || on == drinking || nowMs() - drankAt < DRINK_MS) return false
+            drinking = on
+            drankAt = nowMs()
+        }
+        sendCue(if (on) DRINK else BACK)
+        return true
+    }
+
+    /**
+     * This phone's cue [code] (4.5): its moment here at once ([moments]), then on to the others with the reactions
+     * ([sendReactions]). False out of a Camp with its social side ([campSocial]), before the server's clock, or past its limits.
+     */
+    private suspend fun sendCue(code: String): Boolean {
+        if (code !in Messages.CAMP_CUES) return false
+        val huddle = link.huddle()
+        val moment = lock.withLock {
+            val v = _view.value
+            if (v.phase !in LIVE || v.phase == CampPhase.JOINING || !campSocial(v, huddle)) return false
+            val serverNow = serverNow() ?: return false
+            if (!cueRoom(code, huddle.self, serverNow, serverNow)) return false
+            val cue = CampCue(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), code, serverNow, huddle.self)
+            firstSeen(cue.id)
+            ride(emptyList(), listOf(cue))
+            momentOf(v, cue, serverNow)
+        }
+        _moments.tryEmit(moment)
+        sendReactions()
+        return true
+    }
 
     /**
      * A member who may not add suggests [song] to a host on 4.5 (social): an ADD that asks, answered in its state. False
      * when it cannot: one waiting, or within the wait after an answer.
      */
-    suspend fun suggest(song: SongRef): Boolean = false
+    suspend fun suggest(song: SongRef): Boolean {
+        val v = _view.value
+        val player = player ?: return false
+        val state = v.state ?: return false
+        val host = v.hostId ?: return false
+        if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
+        val huddle = link.huddle()
+        if (!campSocial(v, huddle) || state.membersAdd || campControls(state, huddle.self)) return false
+        val camp = player.campSong(song) ?: return false
+        lock.withLock {
+            if (suggesting != null || nowMs() - suggestAnsweredAt < SUGGEST_WAIT_MS) return false
+            mine[camp.hash] = song
+            // Held from now, so a second one never goes while this one is on its way.
+            suggesting = "" to nowMs()
+        }
+        var sentId: String? = null
+        val sent = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = camp.song, hash = camp.hash, favourite = camp.favourite, suggest = true).also { sentId = id } } != null
+        lock.withLock { suggesting = sentId?.takeIf { sent }?.let { it to nowMs() } }
+        return sent
+    }
 
     /** The host's answer to the first suggestion listed ([CampView.suggestions]): Add puts the song in as a member's ADD does, or Not now. */
-    suspend fun answerSuggestion(add: Boolean) = Unit
+    suspend fun answerSuggestion(add: Boolean) {
+        val friends = link.huddle().friends
+        val (suggestion, friend) = lock.withLock {
+            val v = _view.value
+            if (v.phase != CampPhase.HOSTING) return
+            val suggestion = v.suggestions.firstOrNull() ?: return
+            _view.update { it.copy(suggestions = it.suggestions.drop(1)) }
+            suggestAnswers[suggestion.friendId] = CampSuggestAnswer(suggestion.id, add) to nowMs()
+            // Only one still in the Camp: Add for one gone would ask them for the song (NEED).
+            suggestion to friends.firstOrNull { friend -> friend.id == suggestion.friendId && joined.any { it.friendId == friend.id } }
+        }
+        if (add && friend != null) added(friend, listOf(suggestion.song), suggestion.name)
+        sendState()
+    }
 
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
         val v = _view.value
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
-        val seq = v.state?.seq ?: return false
-        return link.post(v.hostId ?: return false) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ASK_SKIP, seq = seq) } != null
+        val state = v.state ?: return false
+        val host = v.hostId ?: return false
+        // Once a song to a host on 4.5, which counts the asks (design 2.5), with the cue Skip?.
+        val social = campSocial(v, link.huddle())
+        val song = serverNow()?.let { now -> state.face(now) to campPlace(state, now)?.hash }
+        if (social && !lock.withLock { (song != skipAskedFor).also { if (it) skipAskedFor = song } }) return false
+        val asked = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ASK_SKIP, seq = state.seq) } != null
+        if (social && !asked) lock.withLock { skipAskedFor = null }
+        if (social && asked) sendCue(SKIP)
+        return asked
     }
 
     /**
@@ -2129,9 +2250,11 @@ class Camp(
      */
     suspend fun answerSkip(skip: Boolean) {
         val from = lock.withLock {
-            _view.value.asking ?: return
-            _view.update { it.copy(asking = null) }
-            asked
+            val v = _view.value
+            if (v.asking == null && v.skipAsks.isEmpty()) return
+            _view.update { it.copy(asking = null, skipAsks = emptyList()) }
+            skipping = emptyList()
+            if (v.skipAsks.isEmpty()) asked else skipFrom
         }
         if (skip) apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
     }
@@ -2142,10 +2265,12 @@ class Camp(
      * or past [REACT_TAPS] a second.
      */
     suspend fun react(emoji: String): Boolean {
-        if (emoji !in Messages.CAMP_REACTIONS) return false
-        val self = link.huddle().self
+        if (emoji !in Messages.CAMP_REACTIONS && emoji !in Messages.CAMP_HEARTS) return false
+        val huddle = link.huddle()
+        val self = huddle.self
         val reaction = lock.withLock {
             if (_view.value.phase !in LIVE || _view.value.phase == CampPhase.JOINING) return false
+            if (emoji in Messages.CAMP_HEARTS && !campSocial(_view.value, huddle)) return false
             val at = serverNow() ?: return false
             if (!taps.take(nowMs())) return false
             CampReaction(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), emoji, at, self).also { reaction ->
@@ -2213,15 +2338,21 @@ class Camp(
         val v = _view.value
         val player = player ?: return false
         val adding = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
+        val huddle = link.huddle()
+        // One song's, to one in the Camp, while none of this phone's dedicated songs is still to come (design 2.3).
+        val host = if (v.phase == CampPhase.HOSTING) huddle.self else huddle.friends.firstOrNull { it.id == v.hostId }?.self
+        if (dedication != null && (adding.size != 1 || !campSocial(v, huddle) || !lock.withLock { mayDedicate(huddle.self, dedication.to, host) })) return false
         if (v.phase == CampPhase.HOSTING) {
             if (adding.isEmpty()) return false
             if (ownLeads()) {
+                // Its own queue names who added a song and its dedication by the song ([CampView.addedBy]).
+                if (dedication != null) player.campSong(adding.single())?.let { song -> _view.update { view -> view.copy(addedBy = view.addedBy + listOf(song.hash, adding.single().path).associateWith { song.copy(by = huddle.self, dedication = dedication) }) } }
                 player.playNext(adding, ranOut())
                 changed()
                 return true
             }
-            val self = link.huddle().self
-            val found = adding.mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self) to ref } }
+            val self = huddle.self
+            val found = adding.mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self, dedication = dedication) to ref } }
             if (found.isEmpty()) return false
             // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
             _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
@@ -2230,11 +2361,10 @@ class Camp(
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
-        val huddle = link.huddle()
         if (!state.membersAdd && !campControls(state, huddle.self)) return false
         if (adding.size > 1 && !campAddsMany(v, huddle)) return false
         // Two files of the same audio are one song to the host.
-        val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it } }.distinctBy { it.second.hash }
+        val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedication) } }.distinctBy { it.second.hash }
         if (added.isEmpty()) return false
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
@@ -2253,7 +2383,7 @@ class Camp(
         val one = songs.singleOrNull()
         return link.post(host) { id, at ->
             if (one != null) {
-                Message.CampSignal(id, at, campId, CampSignalType.ADD, song = one.song, hash = one.hash, favourite = one.favourite)
+                Message.CampSignal(id, at, campId, CampSignalType.ADD, song = one.song, hash = one.hash, favourite = one.favourite, dedication = one.dedication)
             } else {
                 Message.CampSignal(id, at, campId, CampSignalType.ADD, songs = songs)
             }
@@ -2596,7 +2726,8 @@ class Camp(
 
     /** A member hears a state of its Camp: newer than the last, from its host or one it was handed to. */
     private suspend fun heard(friend: Friend, state: Message.CampState) {
-        val own = if (state.reactions.isEmpty()) null else link.huddle().self
+        val huddle = link.huddle()
+        val own = huddle.self
         var resend = emptyList<CampSong>()
         var lateHere: Message.CampSignal? = null
         val floats = lock.withLock {
@@ -2623,14 +2754,15 @@ class Camp(
                 line = null
                 refs.clear()
                 lineSent.clear()
-                _view.update { it.copy(knocks = emptyList(), asking = null) }
+                _view.update { it.copy(knocks = emptyList(), asking = null, skipAsks = emptyList(), suggestions = emptyList()) }
                 log("camp: its host plays on, listening")
             }
             if (state.ended) {
                 waitingT = null
                 stop()
                 files.ended()
-                _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList()), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
+                _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList(), cues = emptyList()), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
+                state.closing?.let { _moments.tryEmit(CampMoment.Closed(state.campId, it)) }
                 return
             }
             lastHeard = nowMs()
@@ -2662,6 +2794,7 @@ class Camp(
             if ((real ?: v.state)?.playing == false && state.playing) resample()
             // Back from hosting while away (its own Pause, its own music): stepped out, its Play or Rejoin brings it in (Grok review).
             val phase = if (back && v.away != null) CampPhase.STEPPED_OUT else if (back || v.phase == CampPhase.JOINING && clock.settled) CampPhase.LISTENING else v.phase
+            if (v.phase == CampPhase.JOINING && phase == CampPhase.LISTENING) enteredAt = serverNow
             // A new host's first state ends every tap still waiting (18.3): no answer to it can come; a Timeline host's `k` answers one.
             if (v.hostId != friend.id) {
                 waitingT = null
@@ -2670,8 +2803,8 @@ class Camp(
             answered(state.k?.takeIf { k -> state.rev != null && waitingT?.let { k.t >= it } == true })
             // A host on its own queue answers none: a tap made under it chains on nothing (18.27 item 6).
             if (state.rev == null || state.k?.let { it.t >= (waitingT ?: Long.MAX_VALUE) && it.outcome != Timeline.Outcome.HELD } == true) waitingT = null
-            // Kept without its reactions: they float once, and a member who comes to host never sends them on.
-            val bare = state.copy(reactions = emptyList())
+            // Kept without its reactions and cues: they show once, and a member who comes to host never sends them on.
+            val bare = state.copy(reactions = emptyList(), cues = emptyList())
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
             // Out of the update, which may run again: it keeps when this start was first seen past its end.
             val waits = pastWake(bare, serverNow)
@@ -2688,7 +2821,21 @@ class Camp(
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
                 resend = unplaced.toList()
+                // A new host's first members' list is the baseline; its answers are to no suggestion of this member's.
+                baseline = null
+                suggesting = null
             }
+            // Its gone list: each goodbye since this phone came in, once (design 2.6), the old host's with the new host.
+            val left = state.gone.filter { gone -> enteredAt?.let { gone.at > it } == true && gone.self != own && goneSeen.add(gone.self to gone.at) }
+            left.forEach { _moments.tryEmit(CampMoment.Left(state.campId, it.self, it.bye)) }
+            if (v.hostId != friend.id) _moments.tryEmit(CampMoment.NewHost(state.campId, friend.self, left.firstOrNull { gone -> gone.self == huddle.friends.firstOrNull { it.id == v.hostId }?.self }?.bye))
+            listMoments(state.campId, state.members, own)
+            state.suggestAnswer?.takeIf { it.id == suggesting?.first }?.let { answer ->
+                suggesting = null
+                suggestAnsweredAt = nowMs()
+                _view.update { it.copy(suggestAnswer = answer) }
+            }
+            arrivedCues(state.cues, own).forEach { _moments.tryEmit(momentOf(v, it, serverNow)) }
             arrived(state.reactions, own)
         }
         floats.forEach(_reactions::tryEmit)
@@ -2700,13 +2847,17 @@ class Camp(
 
     /** A member's reactions to this phone's Camp: they float here, named by who sent them, and go on with the next states. */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
-        val floats = lock.withLock {
+        val (floats, cues) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || joined.none { it.friendId == friend.id }) return
-            arrived(react.reactions.map { it.copy(self = friend.self) }, own = null).also(::ride)
+            val floats = arrived(react.reactions.map { it.copy(self = friend.self) }, own = null)
+            val cues = arrivedCues(react.cues.map { it.copy(self = friend.self) }, own = null)
+            ride(floats, cues)
+            floats to cues.map { momentOf(v, it, serverNow()) }
         }
         floats.forEach(_reactions::tryEmit)
-        if (floats.isNotEmpty()) sendReactions()
+        cues.forEach(_moments::tryEmit)
+        if (floats.isNotEmpty() || cues.isNotEmpty()) sendReactions()
     }
 
     /**
@@ -2730,10 +2881,82 @@ class Camp(
         return true
     }
 
-    /** [reactions] ride the next sends with those of the last [REACT_RIDE_MS], the newest [Messages.CAMP_REACTIONS_MAX]. Under [lock]. */
-    private fun ride(reactions: List<CampReaction>) {
+    /**
+     * Of [cues] as they come, those to show, oldest first, as [arrived] takes reactions, each within its limits
+     * ([cueRoom]). Under [lock].
+     */
+    private fun arrivedCues(cues: List<CampCue>, own: String?): List<CampCue> {
+        val serverNow = serverNow() ?: return emptyList()
+        return cues.sortedBy { it.at }.filter { cue -> firstSeen(cue.id) && (own == null || cue.self != own) && abs(serverNow - cue.at) <= REACT_STALE_MS && cueRoom(cue.code, cue.self, cue.at, serverNow) }
+    }
+
+    /**
+     * Whether [self]'s cue [code] made at [at] (on the server's clock, now [serverNow]) is within its limits (design 2.7),
+     * taken when it is: Celebrate once a sender each [CELEBRATE_MS] and once in the Camp each [RAIN_MS]; a drink or back
+     * always (its sender's toggle waits [DRINK_MS]); any other [CUE_TAPS] a sender, one more each [CUE_TAP_MS]. Under [lock].
+     */
+    private fun cueRoom(code: String, self: String?, at: Long, serverNow: Long): Boolean = when (code) {
+        DRINK, BACK -> true
+        CHEERS, ROCK_OUT -> (at - (celebrated[self.orEmpty()] ?: Long.MIN_VALUE / 2) >= CELEBRATE_MS && at - rainedAt >= RAIN_MS).also {
+            if (it) {
+                celebrated[self.orEmpty()] = at
+                rainedAt = at
+            }
+        }
+        else -> cueSenders.getOrPut(self.orEmpty()) { Tokens(CUE_TAPS, CUE_TAP_MS) }.take(nowMs() - (serverNow - at).coerceAtLeast(0))
+    }
+
+    /** What [cue] is in [v]'s Camp ([moments]): Thanks for the song playing at [serverNow]. */
+    private fun momentOf(v: CampView, cue: CampCue, serverNow: Long?): CampMoment {
+        val campId = v.campId.orEmpty()
+        return when (cue.code) {
+            DRINK -> CampMoment.Break(campId, cue.self)
+            BACK -> CampMoment.Back(campId, cue.self)
+            CHEERS, ROCK_OUT -> CampMoment.Celebrated(campId, cue.self, cue.code)
+            THANKS -> CampMoment.Thanked(campId, cue.self, v.state?.let { state -> serverNow?.let { campPlace(state, it) } }?.hash)
+            else -> CampMoment.Said(campId, cue.self, cue.code)
+        }
+    }
+
+    /**
+     * The members' list moments of [members] against the [baseline] (design 2.6), not this phone's own ([self]): each new
+     * one Joined, one listed lost Lost, and back from it Found; none from the first list after a join or a host change.
+     * Under [lock].
+     */
+    private fun listMoments(campId: String, members: List<CampMember>, self: String?) {
+        val now = members.filter { it.self != null && it.self != self }.associateBy { it.self!! }
+        val before = baseline
+        baseline = now
+        if (before == null) return
+        now.forEach { (who, member) ->
+            val was = before[who]
+            when {
+                was == null -> _moments.tryEmit(CampMoment.Joined(campId, who))
+                !was.lost && member.lost -> _moments.tryEmit(CampMoment.Lost(campId, who))
+                was.lost && !member.lost -> _moments.tryEmit(CampMoment.Found(campId, who))
+            }
+        }
+    }
+
+    /**
+     * Whether [self] may dedicate a song to [to] (design 2.3): one in the Camp, a member or its [host], not themselves, with
+     * none of their dedicated songs still to come (in the Camp's next songs, or on their way). Under [lock].
+     */
+    private fun mayDedicate(self: String?, to: String, host: String?): Boolean {
+        val state = _view.value.state ?: return false
+        val inCamp = to == host || state.members.any { it.self == to }
+        val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.dedication != null }
+        return to != self && inCamp && !waiting
+    }
+
+    /**
+     * [reactions] and [cues] ride the next sends with those of the last [REACT_RIDE_MS], the newest
+     * [Messages.CAMP_REACTIONS_MAX] and [Messages.CAMP_CUES_MAX]. Under [lock].
+     */
+    private fun ride(reactions: List<CampReaction>, cues: List<CampCue> = emptyList()) {
         val serverNow = serverNow() ?: return
         riding = (riding + reactions).filter { serverNow - it.at < REACT_RIDE_MS }.takeLast(Messages.CAMP_REACTIONS_MAX)
+        ridingCues = (ridingCues + cues).filter { serverNow - it.at < REACT_RIDE_MS }.takeLast(Messages.CAMP_CUES_MAX)
     }
 
     /**
@@ -2760,18 +2983,20 @@ class Camp(
                         val to = if (v.phase == CampPhase.HOSTING) joined.map { it.friendId } else listOfNotNull(v.hostId)
                         ride(emptyList())
                         val reads = to.any { id -> friends.any { it.id == id && it.level >= Messages.LYRICS_LEVEL } }
-                        if (riding.isEmpty() || !reads || !sends.take(nowMs(), maxOf(to.size, REACT_SEND_LEAST))) {
+                        // A member's cues only to a host on 4.5, the only one that reads them (design 2.1).
+                        val cues = ridingCues.takeIf { v.phase == CampPhase.HOSTING || friends.any { it.id == v.hostId && it.level >= Messages.SOCIAL_LEVEL } }.orEmpty()
+                        if (riding.isEmpty() && cues.isEmpty() || !reads || !sends.take(nowMs(), maxOf(to.size, REACT_SEND_LEAST))) {
                             reacting = null
                             return@launch
                         }
                         reactedAt = nowMs()
-                        if (v.phase == CampPhase.HOSTING) null else Triple(v.hostId!!, v.campId!!, riding.map { it.copy(self = null) })
+                        if (v.phase == CampPhase.HOSTING) null else v.hostId!! to Message.CampReact("", 0, v.campId!!, riding.map { it.copy(self = null) }, cues.map { it.copy(self = null) })
                     }
                     if (toHost == null) {
                         sendState()
                     } else {
-                        val (host, campId, reactions) = toHost
-                        link.post(host) { id, at -> Message.CampReact(id, at, campId, reactions) }
+                        val (host, react) = toHost
+                        link.post(host) { id, at -> react.copy(id = id, at = at) }
                     }
                 } while (lock.withLock { reactAgain || run { reacting = null; false } })
             }
@@ -2782,10 +3007,10 @@ class Camp(
         val v = _view.value
         when {
             signal.type == CampSignalType.INVITE -> invited(friend, signal)
-            signal.type == CampSignalType.END -> ended(signal.campId)
+            signal.type == CampSignalType.END -> ended(signal.campId, signal.closing)
             signal.campId == null || signal.campId != v.campId -> Unit
             v.phase == CampPhase.HOSTING -> hostHeard(friend, signal)
-            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> takeOver(handedOver = true)
+            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> takeOver(handedOver = true, bye = signal.bye)
             signal.type == CampSignalType.NOT_IN && friend.id == v.hostId && v.phase == CampPhase.JOINING -> lock.withLock {
                 stop()
                 _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
@@ -2826,7 +3051,7 @@ class Camp(
         if (keeps) changed(player = false)
     }
 
-    private suspend fun ended(campId: String?) {
+    private suspend fun ended(campId: String?, closing: String?) {
         lock.withLock {
             val v = _view.value
             val left = v.invites.filterNot { it.campId == campId }
@@ -2837,6 +3062,7 @@ class Camp(
             if (over) {
                 stop()
                 files.ended()
+                closing?.let { _moments.tryEmit(CampMoment.Closed(campId!!, it)) }
             }
             val phase = when {
                 over -> CampPhase.ENDED
@@ -2886,7 +3112,7 @@ class Camp(
                     val member = joined.firstOrNull { it.friendId == friend.id } ?: return
                     // Once a member said HERE, anything from them says they are here; the tick lists what changed.
                     val here = signal.type == CampSignalType.HERE
-                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt) else it }
+                    if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt, drink = if (here) signal.drink else it.drink) else it }
                     member
                 }
             }
@@ -2897,24 +3123,65 @@ class Camp(
                 // One who joins while the host is away sees it away.
                 if (_view.value.away != null) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.STEP_OUT) }
             }
-            CampSignalType.LEAVE -> lock.withLock { joined = joined.filterNot { it.friendId == friend.id } }.also { changed(player = false) }
+            CampSignalType.LEAVE -> {
+                lock.withLock {
+                    joined = joined.filterNot { it.friendId == friend.id }
+                    // On its gone list for a while (design 2.6); their suggestion and its answer go at once.
+                    val at = serverNow()
+                    if (friend.self != null && at != null) {
+                        gone = (gone + CampGone(friend.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
+                        _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
+                    }
+                    suggestAnswers.remove(friend.id)
+                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }) }
+                }
+                changed(player = false)
+            }
             CampSignalType.STEP_OUT, CampSignalType.REJOIN -> {
                 val state = if (signal.type == CampSignalType.STEP_OUT) CampMemberState.STEPPED_OUT else CampMemberState.LISTENING
                 lock.withLock { joined = joined.map { if (it.friendId == friend.id) it.copy(state = state) else it } }
                 changed(player = false)
             }
-            CampSignalType.ASK_SKIP -> lock.withLock {
-                askedAt = nowMs()
-                // On the Timeline, the start the member saw: the one the send it names showed, run forward to now (18.11).
-                asked = serverNow()?.let { now -> lineSent.lastOrNull { it.seq == signal.seq }?.face(now) }
-                val song = _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) } }?.let { CampSong(it.song, it.hash) }
-                _view.update { it.copy(asking = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)) }
-                _said.tryEmit(CampSaid.AsksToSkip(member!!.name))
+            CampSignalType.ASK_SKIP -> {
+                val levels = link.huddle().friends.associate { it.id to it.level }
+                lock.withLock {
+                    askedAt = nowMs()
+                    val serverNow = serverNow()
+                    // On the Timeline, the start the member saw: the one the send it names showed, run forward to now (18.11).
+                    asked = serverNow?.let { now -> lineSent.lastOrNull { it.seq == signal.seq }?.face(now) }
+                    val song = _view.value.state?.let { state -> serverNow?.let { campPlace(state, it) } }?.let { CampSong(it.song, it.hash) }
+                    val ask = CampAsk(friend.id, member!!.name, signal.seq ?: return, song)
+                    _view.update { it.copy(asking = ask) }
+                    _said.tryEmit(CampSaid.AsksToSkip(member.name))
+                    // Counted for the song playing only (design 2.5): on the Timeline, one asked from the start playing now.
+                    val playing = _view.value.state?.let { state -> serverNow?.let { state.face(it) } }
+                    if (song != null && (written() == null || asked != null && asked == playing)) {
+                        skipping = skipping.filterNot { it.friendId == friend.id } + ask.copy(song = song.copy(id = playing?.entryId))
+                        skipFrom = asked
+                        _view.update { it.copy(skipAsks = skipsShown(levels)) }
+                    }
+                }
             }
-            // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's.
-            CampSignalType.ADD -> if (rules.membersAdd || campControls(_view.value.state, friend.self)) {
-                val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite)) }
-                added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self) }, member!!.name)
+            // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
+            // three at most, one more answered Not now at once.
+            CampSignalType.ADD -> if (signal.suggest) {
+                val song = CampSong(signal.song ?: return, signal.hash ?: return, by = friend.self, favourite = signal.favourite)
+                val full = lock.withLock {
+                    suggestAnswers.remove(friend.id)
+                    val others = _view.value.suggestions.filterNot { it.friendId == friend.id }
+                    (others.size >= SUGGESTIONS_MAX).also { full ->
+                        if (full) suggestAnswers[friend.id] = CampSuggestAnswer(signal.id, added = false) to nowMs()
+                        _view.update { it.copy(suggestions = if (full) others else others + CampSuggestion(signal.id, friend.id, member!!.name, song)) }
+                    }
+                }
+                if (full) sendState()
+            } else if (rules.membersAdd || campControls(_view.value.state, friend.self)) {
+                // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's, a
+                // dedication only as one may be made (design 2.3).
+                val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite, dedication = signal.dedication)) }
+                val host = link.huddle().self
+                val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(friend.self, it.to, host) } == true }
+                added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
             }
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
             // On the Timeline every tap folds, let in or not, the gate read at the fold (18.11); a host on its own queue hears only
@@ -3164,7 +3431,7 @@ class Camp(
      * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1).
      */
     private suspend fun insert(songs: List<CampSong>) {
-        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite) }, next = true) }
+        fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite, dedication = it.dedication) }, next = true) }
     }
 
     /**
@@ -3290,7 +3557,7 @@ class Camp(
      * again, with a wake-up, every friend on 4.4 not in it, as [start] does (cf2): their card for it, the one for its id,
      * and a join from a face go to this phone now, not to the old host, which no longer answers.
      */
-    private suspend fun takeOver(handedOver: Boolean = false) {
+    private suspend fun takeOver(handedOver: Boolean = false, bye: String? = null) {
         val huddle = link.huddle()
         // The Camp's song as it was handed over: its invites name it, though its timeline may have run out of songs since.
         var told: CardSong? = null
@@ -3309,6 +3576,13 @@ class Camp(
             // Its Timeline from the old host's last state, the members' additions it put in first (Grok review, cf2); a seq gap only
             // for a hand-over that came while that host was still heard (13.6).
             rebuild(base, huddle.self.orEmpty(), huddle.friends.firstOrNull { it.id == v.hostId }?.self, if (handedOver && nowMs() - lastHeard < HAND_OVER_MS) SEQ_HANDOVER_GAP else 0)
+            // The old host's goodbye on its gone list after the ones it had (design 2.6), and here as the heir hears it.
+            val old = huddle.friends.firstOrNull { it.id == v.hostId }?.self?.takeIf { handedOver }
+            val at = serverNow()
+            gone = (base.gone + listOfNotNull(old?.let { self -> at?.let { CampGone(self, bye, it) } })).takeLast(Messages.CAMP_GONE_MAX)
+            old?.let { _moments.tryEmit(CampMoment.Left(base.campId, it, bye)) }
+            _moments.tryEmit(CampMoment.NewHost(base.campId, huddle.self, bye))
+            suggesting = null
             lastSent = nowMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
             tookOver = true
@@ -3336,12 +3610,14 @@ class Camp(
      * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
      */
-    private suspend fun sendState(ended: Boolean = false, change: Boolean = false) {
+    private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null) {
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
         var gen = 0L
         var answers = emptyMap<String, Timeline.Answer>()
+        var cues = emptyList<CampCue>()
+        var suggested = emptyMap<String, CampSuggestAnswer>()
         val (state, to, reactions) = sending.withLock {
             // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
             val player = player
@@ -3393,16 +3669,16 @@ class Camp(
                     // not the stalled place, which would move everyone back by the stall; members still hear from the host.
                     // Held by the phone (a call), any state: the timeline, never the place the call holds it at (cs1 item 15).
                     !own || now?.playing == false && !pausedAll || now?.held == true && !ended || now?.buffering == true && !change && !ended -> base.rebased(serverNow).copy(playing = !pausedAll)
-                    now == null -> base.copy(serverMs = serverNow, startMs = null, song = null, hash = null, fileId = null, positionMs = 0, next = emptyList())
+                    now == null -> base.copy(serverMs = serverNow, startMs = null, song = null, hash = null, fileId = null, positionMs = 0, next = emptyList(), dedication = null)
                     else -> {
                         // Each song of the host's own queue: a member's addition as their add told it, any other this
                         // host's.
-                        fun own(song: CampSong) = v.addedBy[song.hash]?.let { song.copy(by = it.by, favourite = it.favourite) } ?: song.copy(by = self)
+                        fun own(song: CampSong) = v.addedBy[song.hash]?.let { song.copy(by = it.by, favourite = it.favourite, dedication = it.dedication) } ?: song.copy(by = self)
                         val current = own(CampSong(now.song, now.hash, favourite = now.favourite))
                         // The host's own move (ss1): it starts ahead, at the start its player waits for ([startOf]); its
                         // place is the place then.
                         val startsAt = now.move?.let { startOf(it, serverNow) }
-                        base.copy(startMs = startsAt, song = now.song, hash = now.hash, by = current.by, favourite = current.favourite, fileId = null, positionMs = if (startsAt != null) now.positionMs else now.placeMs(), playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX).map(::own))
+                        base.copy(startMs = startsAt, song = now.song, hash = now.hash, by = current.by, favourite = current.favourite, dedication = current.dedication, fileId = null, positionMs = if (startsAt != null) now.positionMs else now.placeMs(), playing = !pausedAll, next = now.next.take(Messages.CAMP_NEXT_MAX).map(::own))
                     }
                 }
                 // A move's start (ss1), in this one place: every state till then names it, its song and its place then,
@@ -3420,6 +3696,10 @@ class Camp(
                 }
                 starting = moving.takeIf { sent == null && it.startMs != null }
                 seq = written?.seq ?: (seq + 1)
+                gone = gone.filter { serverNow - it.at < GONE_KEEP_MS }
+                // A suggestion's answer goes in its member's states for a while, or till they leave (design 2.4).
+                suggestAnswers.entries.removeAll { (friend, answer) -> nowMs() - answer.second >= SUGGEST_KEEP_MS || joined.none { it.friendId == friend } }
+                suggested = suggestAnswers.mapValues { it.value.first }
                 val state = moving.copy(
                     seq = seq,
                     serverMs = serverNow,
@@ -3430,7 +3710,12 @@ class Camp(
                     members = listed(timeline.hash, nowMs()),
                     join = rules.join,
                     ended = ended,
+                    cues = emptyList(),
+                    gone = gone,
+                    closing = closing,
+                    suggestAnswer = null,
                 )
+                listMoments(state.campId, state.members, huddle.self)
                 lastSent = nowMs()
                 gen = generation
                 if (sent != null) {
@@ -3442,15 +3727,22 @@ class Camp(
                     lineSent += state
                     while (lineSent.first().serverMs < serverNow - Timeline.LOG_MS) lineSent.removeFirst()
                 }
-                // An ask to skip is for its song: once another plays it goes.
-                _view.update { it.copy(state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
+                // An ask to skip is for its song: once another plays it goes, the asks counted for it too.
+                skipping = skipping.filter { ask -> ask.song?.let { it.hash == state.hash && it.id == state.c } == true }
+                _view.update {
+                    it.copy(
+                        state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }, skipAsks = skipsShown(levels),
+                        suggestions = it.suggestions.filter { suggestion -> joined.any { member -> member.friendId == suggestion.friendId } },
+                    )
+                }
                 ride(emptyList())
+                cues = ridingCues
                 Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
-        val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend]) } }
+        val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend], cues = cues, suggestAnswer = suggested[friend]) } }
         // Each member's post on its own (council round 3: one member's answer taking 15 s held every later state back for
         // everyone): in its order ([posting]), the newest only, one a newer state replaced while it waited not at all. This
         // returns once all are on their way; End's waits for its posts, the last the members get.
@@ -3504,27 +3796,38 @@ class Camp(
     /**
      * The host's members as its state lists them at [now] with the song of [hash] playing: the listening ones whose last
      * HERE is on time first, so a take-over goes to one of them (Q14), each group in join order; one not heard from for
-     * [QUIET_HERES] HEREs since their last away, and each getting that song as their last HERE said. Under [lock].
+     * [QUIET_HERES] HEREs since their last away and [lost][CampMember.lost], and each getting that song and grabbing a drink
+     * as their last HERE said. Under [lock].
      */
     private fun listed(hash: String?, now: Long): List<CampMember> {
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
         return joined.sortedBy { it.state != CampMemberState.LISTENING || it.heardAt?.let { at -> now - at > period + HERE_LATE_MS } == true }.map { member ->
             val quiet = member.heardAt?.let { now - it >= QUIET_HERES * period } == true
-            CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls)
+            CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls, drink = member.drink, lost = quiet)
         }
     }
 
     /**
+     * The asks to skip the host's banner shows (design 2.5): all counted once [minOf] 2 and the members listening asked, or
+     * at once one from a KJB before 4.5 ([levels]), told "asked" as before; else none. Under [lock].
+     */
+    private fun skipsShown(levels: Map<String, Int>): List<CampAsk> {
+        val listening = joined.count { it.state == CampMemberState.LISTENING }
+        return skipping.takeIf { asks -> asks.size >= minOf(2, listening).coerceAtLeast(1) || asks.any { (levels[it.friendId] ?: 0) < Messages.SOCIAL_LEVEL } }.orEmpty()
+    }
+
+    /**
      * This member's HERE to its host, told now: the song it is [getting] (cm1) and its lead (ss1), its states' delivery and
-     * its player's time from a move to its sound. Under [lock].
+     * its player's time from a move to its sound, and whether it grabs a drink (4.5). Under [lock].
      */
     private fun told(v: CampView, getting: String?): Message.CampSignal {
         toldAt = nowMs()
         toldGetting = getting
+        toldDrink = drinking
         toldLeadMs = leadMs
         val length = heardLength.takeIf { it != toldLength }
         toldLength = heardLength
-        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, seekLeadMs = seekLeadMs, length = length)
+        return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, seekLeadMs = seekLeadMs, length = length, drink = drinking)
     }
 
     /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
@@ -3538,6 +3841,7 @@ class Camp(
             if (!doubted && clock.doubted) resample()
             val v = _view.value
             val listening = v.phase == CampPhase.JOINING && v.state != null && clock.settled
+            if (listening) enteredAt = serverNow()
             _view.update { it.copy(weak = clock.weak, phase = if (listening) CampPhase.LISTENING else it.phase) }
         }
         return kept
@@ -3566,6 +3870,15 @@ class Camp(
         val missing = seen.state?.takeIf { seen.phase == CampPhase.LISTENING }?.let { state -> serverNow()?.let { campPlace(state, it) } }?.hash?.takeIf { it !in seen.copies && files.playable(it) == null }
         lock.withLock {
             val v = _view.value
+            // A dedicated song as it starts playing, told once (design 2.6), on every phone in the Camp.
+            val place = v.state?.takeIf { v.phase in LIVE && v.phase != CampPhase.JOINING }?.let { state -> serverNow()?.let { campPlace(state, it) }?.let { state to it } }
+            place?.let { (state, at) ->
+                val song = if (at.index == 0) CampSong(at.song, at.hash, state.by, id = state.c, dedication = state.dedication) else state.next[at.index - 1]
+                if (song.id to song.hash != dedicatedFor) {
+                    dedicatedFor = song.id to song.hash
+                    song.dedication?.let { _moments.tryEmit(CampMoment.Dedicated(v.campId!!, song.by, it.to, it.note, song.hash)) }
+                }
+            }
             when (v.phase) {
                 CampPhase.HOSTING -> {
                     if (v.asking != null && now - askedAt >= ASK_MS) _view.update { it.copy(asking = null) }
@@ -3604,6 +3917,8 @@ class Camp(
                     }
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
+                    // A suggestion with no answer for a while is let go (design 2.4).
+                    if (suggesting?.let { now - it.second >= SUGGEST_KEEP_MS } == true) suggesting = null
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
                         val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
@@ -3611,7 +3926,8 @@ class Camp(
                         // Its lead up by more than a coalescing since its last HERE (a slow phone's first put-on timed, a slower
                         // delivery): told at once, so its host's next start leaves it the time (finding fx6-F4).
                         val slower = leadMs?.let { it > (toldLeadMs ?: 0) + COALESCE_MS } == true
-                        if (now - toldAt >= maxOf(HERE_MS, gap) || getting != toldGetting && now - toldAt >= gap || slower || heardLength != toldLength) {
+                        // A drink toggled waits for the same gap as a song change, so it adds no HEREs (design 2.7).
+                        if (now - toldAt >= maxOf(HERE_MS, gap) || (getting != toldGetting || drinking != toldDrink) && now - toldAt >= gap || slower || heardLength != toldLength) {
                             hostId = v.hostId
                             here = told(v, getting)
                         }
@@ -3836,6 +4152,24 @@ class Camp(
         senders.clear()
         reactionIds.clear()
         resendRoom.clear()
+        ridingCues = emptyList()
+        cueSenders.clear()
+        celebrated.clear()
+        rainedAt = Long.MIN_VALUE / 2
+        drinking = false
+        toldDrink = false
+        drankAt = Long.MIN_VALUE / 2
+        baseline = null
+        enteredAt = null
+        goneSeen.clear()
+        gone = emptyList()
+        dedicatedFor = null
+        suggesting = null
+        suggestAnsweredAt = Long.MIN_VALUE / 2
+        suggestAnswers.clear()
+        skipping = emptyList()
+        skipFrom = null
+        skipAskedFor = null
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -3971,6 +4305,34 @@ class Camp(
         private const val ID_BYTES = 16
         private const val SAID_BUFFER = 16
         private const val MOMENTS_BUFFER = 256
+
+        /**
+         * Cues (4.5, design 2.7): a sender's lines, Say hi, Skip? and Thanks [CUE_TAPS] at once, one more each [CUE_TAP_MS];
+         * Celebrate once a sender each [CELEBRATE_MS] and once in the Camp each [RAIN_MS]; a member's drink toggle once each
+         * [DRINK_MS]. Their codes as the engine reads them.
+         */
+        private const val CUE_TAPS = 3
+        private const val CUE_TAP_MS: Long = 2_000
+        private const val CELEBRATE_MS: Long = 30_000
+        private const val RAIN_MS: Long = 10_000
+        private const val DRINK_MS: Long = 30_000
+        private const val DRINK = "drink"
+        private const val BACK = "back"
+        private const val CHEERS = "cheers"
+        private const val ROCK_OUT = "rockout"
+        private const val THANKS = "thanks"
+        private const val SKIP = "skip"
+
+        /** A goodbye stays on the host's gone list this long (4.5, design 2.6). */
+        private const val GONE_KEEP_MS: Long = 120_000
+
+        /**
+         * Suggestions (4.5, design 2.4): the host lists [SUGGESTIONS_MAX]; a member's waits [SUGGEST_KEEP_MS] at most for its
+         * answer, which the host keeps that long, and the next goes [SUGGEST_WAIT_MS] after an answer.
+         */
+        private const val SUGGESTIONS_MAX = 3
+        private const val SUGGEST_KEEP_MS: Long = 600_000
+        private const val SUGGEST_WAIT_MS: Long = 120_000
 
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
         private val MEMBER = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT)
