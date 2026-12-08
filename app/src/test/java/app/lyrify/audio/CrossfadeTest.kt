@@ -72,6 +72,36 @@ class CrossfadeTest {
         assertEquals(1f, shortUp.played(SHORT_FADE_MS).gain, 1e-6f)
     }
 
+    @Test
+    fun `the curves, ramps and fade lengths give exactly today's values`() {
+        mapOf(
+            0f to (0f to 1f),
+            0.1f to (0.15643448f to 0.98768836f),
+            0.25f to (0.38268346f to 0.9238795f),
+            0.5f to (0.70710677f to 0.70710677f),
+            0.75f to (0.9238795f to 0.38268343f),
+            0.9f to (0.98768836f to 0.15643449f),
+            1f to (1f to 0f),
+        ).forEach { (share, gains) ->
+            assertEquals("in at $share", gains.first, fadeInGain(share), 0f)
+            assertEquals("out at $share", gains.second, fadeOutGain(share), 0f)
+        }
+        assertEquals(0.38268346f, Ramp(up = true, lengthMs = 6_000, playedMs = 1_500).gain, 0f)
+        assertEquals(0.38268343f, Ramp(up = false, lengthMs = 6_000, playedMs = 4_500).gain, 0f)
+        assertEquals(0.7660445f, Ramp(up = true, lengthMs = 300, fromGain = 0.5f, playedMs = 100).gain, 0f)
+        assertEquals(0.3041998f, Ramp(up = false, lengthMs = 300, fromGain = 0.8f, playedMs = 200).gain, 0f)
+        assertEquals(1f, Ramp(up = true, lengthMs = 0, fromGain = 0.3f).gain, 0f)
+        assertEquals(3_365L, naturalFadeMs(6_000, 200_000, 1f, 7_000, 1.04f))
+        assertEquals(4_326L, naturalFadeMs(12_000, 9_001, 1.04f, 200_000, 1f))
+        // A speed below the floor (0.1) counts as the floor: 100 s at 0.1, not at 0.01.
+        assertEquals(1_000_000L, naturalFadeMs(5_000_000, 200_000, 0.01f, 10_000_000, 1f))
+        assertEquals(
+            listOf(300L, 5_000L, 1_000L, 25L, 1_000L, 60_000L, 1_000L),
+            listOf(SHORT_FADE_MS, PREPARE_LEAD_MS, NEXT_READY_AFTER_MS, FADE_STEP_MS, LOOK_EVERY_MS, FROZEN_FADE_MS, READS_AHEAD_MS),
+        )
+        assertEquals(3, SONGS_HELD)
+    }
+
     // When a fade is planned
 
     @Test

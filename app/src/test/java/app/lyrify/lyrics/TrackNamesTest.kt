@@ -424,6 +424,27 @@ class TrackNamesTest {
     // Comparison
 
     @Test
+    fun `normalize folds compatibility forms, marks and case to the same keys as today`() {
+        mapOf(
+            "\uFB01re & Ice" to "fire and ice",
+            "\uFF37\uFF52\uFF45\uFF4E" to "wren",
+            "Auk\u00B2" to "auk2",
+            "\uD835\uDC00uk" to "auk",
+            "Cr\u00E8me Br\u00FBl\u00E9e" to "creme brulee",
+            "Cre\u0300me" to "creme",
+            "\u0645\u064E\u0631\u0652\u062D\u064E\u0628\u064B\u0627" to "\u0645\u0631\u062D\u0628\u0627",
+            "\uFEFB \u0663" to "\u0644\u0627 \u0663",
+            "Stra\u00DFe" to "strasse",
+            "\u0130stanbul \u0131" to "istanbul \u0131",
+            "\u216B" to "xii",
+            "\u00BD" to "1 2",
+            "\u01C5ivko" to "dzivko",
+            "R&B" to "r and b",
+            "\u039F\u0394\u039F\u03A3 \u03A3\u039F\u03A6\u0399\u0391" to "\u03BF\u03B4\u03BF\u03C2 \u03C3\u03BF\u03C6\u03B9\u03B1",
+        ).forEach { (name, key) -> assertEquals(name, key, TrackNames.normalize(name)) }
+    }
+
+    @Test
     fun `normalize folds case, accents, punctuation and ampersands`() {
         assertEquals("sala de ux", TrackNames.normalize("Säla de Ux"))
         assertEquals("odile and brandt", TrackNames.normalize("Odile & Brandt"))

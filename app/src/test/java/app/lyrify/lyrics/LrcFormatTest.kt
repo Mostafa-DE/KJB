@@ -85,6 +85,36 @@ class LrcFormatTest {
     }
 
     @Test
+    fun `the written text and its bytes stay as KJB writes them, every field padded and minutes past 99 in full`() {
+        val lines = listOf(
+            LrcLine(0, ""),
+            LrcLine(1_005, "Wren"),
+            LrcLine(59_999, "Auk"),
+            LrcLine(9 * 60_000L + 7_050, "\u064A\u0627 \u0644\u064A\u0644"),
+            LrcLine(99 * 60_000L + 59_999, "Gr\u00F6\u00DFe"),
+            LrcLine(100 * 60_000L + 1, "late"),
+            LrcLine(1_234 * 60_000L + 5_600, "\uD83C\uDFB5 x"),
+        )
+        assertEquals(
+            "[00:00.000]\n[00:01.005]Wren\n[00:59.999]Auk\n[09:07.050]\u064A\u0627 \u0644\u064A\u0644\n[99:59.999]Gr\u00F6\u00DFe\n" +
+                "[100:00.001]late\n[1234:05.600]\uD83C\uDFB5 x\n",
+            LrcFormat.render(lines),
+        )
+        assertEquals(
+            "5b30303a30312e3030305dc39f20d98a20f09f8eb50a",
+            LrcFormat.encode("[00:01.000]\u00DF \u064A \uD83C\uDFB5\n").joinToString("") { "%02x".format(it) },
+        )
+    }
+
+    @Test
+    fun `a negative time keeps the text String format gave it, the sign before the zeros`() {
+        assertEquals(
+            "[00:00.-05]Wren\n[00:-1.-05]Auk\n[-1:00.000]\n",
+            LrcFormat.render(listOf(LrcLine(-5, "Wren"), LrcLine(-1_005, "Auk"), LrcLine(-60_000, ""))),
+        )
+    }
+
+    @Test
     fun `conversion turns LRCLIB centiseconds into Samsung milliseconds`() {
         val text = ready("[00:01.13]one\n[00:02]two\n[00:03.5]three")
         assertEquals("[00:01.130]one\n[00:02.000]two\n[00:03.500]three\n", text)
