@@ -51,6 +51,8 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleStorage
@@ -668,7 +670,8 @@ class CampPlayerLayoutTest {
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
         val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(kit, friend))
         val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
-        fun playing(by: String?, dedication: CampDedication?) = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state.copy(by = by, dedication = dedication, members = members))
+        // Paused, so the song stays where it is whatever the clock reads.
+        fun playing(by: String?, dedication: CampDedication?) = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state.copy(playing = false, by = by, dedication = dedication, members = members))
         var view by mutableStateOf(playing("s-kit", CampDedication("s-auk", "this solo is yours 🎸")))
         compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { CampDedicationChip(view, wren) } } }
         val forAuk = activity.getString(R.string.camp_dedicated, "Auk", "Kit")
@@ -1906,33 +1909,32 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aMembersSkipAsksOnceASongGreyedUntilAnotherPlaysAndTheHostHasNone() {
-        // 4.5 (design 2.5): one ask per member per song; the chip greys until the song changes.
+        // 4.5 (design 2.5): one ask per member per song; the chip greys until the song changes. The app's Camp sends it.
         val activity = compose.activity
-        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
-        val before = runBlocking { storage.state.first() }
-        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
         var open by mutableStateOf(true)
-        var view by mutableStateOf(member)
-        try {
-            runBlocking { assertTrue(storage.change { it.copy(friends = listOf(kit)) }) }
+        inTheAppsCamp(listOf(kit)) {
+            val now = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())
+            camp(member.copy(campId = CAMP_ID, state = now))
             compose.setContent {
                 Shell(1f) {
-                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(view, social = true, open, more = false, {}, { open = false }, Modifier) }
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open, more = false, {}, { open = false }, Modifier) }
                 }
             }
             val skip = activity.getString(R.string.camp_cue_skip)
             compose.onNodeWithText(skip).performScrollTo().assertIsEnabled().performClick()
             compose.runOnIdle { assertFalse(open) }
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sentTo(kit).any { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP }
+            }
             open = true
             compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
-            view = member.copy(state = state.copy(song = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000), hash = "h-bell"))
+            camp(member.copy(campId = CAMP_ID, state = now.copy(song = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 180_000), hash = "h-bell")))
             compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
-            view = hosting
-            compose.waitForIdle()
+            camp(hosting)
             compose.onNodeWithText(skip).assertDoesNotExist()
             compose.onNodeWithText(activity.getString(R.string.camp_cue_riff)).assertExists()
-        } finally {
-            runBlocking { storage.change { before } }
         }
     }
 
@@ -2393,8 +2395,10 @@ class CampPlayerLayoutTest {
         val resources = compose.activity.resources
         val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
         val wren = CampFace("Wren", "s-wren", you = true, host = true, away = false)
-        fun note(moment: CampMoment, clean: Boolean = false) = campNote(moment, "s-wren", clean, { self -> mapOf("s-auk" to auk, "s-wren" to wren)[self] }, resources)
+        fun note(moment: CampMoment, clean: Boolean = false, social: Boolean = true) = campNote(moment, "s-wren", clean, social, { self -> mapOf("s-auk" to auk, "s-wren" to wren)[self] }, resources)
         assertEquals(CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello"), note(CampMoment.Joined("camp-1", "s-auk")))
+        // Say hi only where its cue goes: a Camp whose host is on 4.4 has no social side.
+        assertEquals(CampNote("Auk's in 🤘", auk, 3_400, announce = true), note(CampMoment.Joined("camp-1", "s-auk"), social = false))
         assertEquals(CampNote("Auk left: Rock on 🤘", auk, 3_400, announce = true), note(CampMoment.Left("camp-1", "s-auk", "rock")))
         assertEquals(CampNote("Auk left", auk, 3_400, announce = true), note(CampMoment.Left("camp-1", "s-auk", null)))
         // An unknown code reads as none.
@@ -2590,8 +2594,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun theHostSeesTheAppsCampsAsksToSkipInTheBannerOnceMin2OfThoseListeningAskedAndKeepOrSkipAnswersThem() {
-        // 4.5 (design 2.5 and 5.3): the asks the Camp counted (CampView.skipAsks), answered by Camp.answerSkip; no sheet asks too.
+    fun theHostSeesTheAsksToSkipTheAppsCampShowsInTheBannerAndKeepOrSkipAnswersThem() {
+        // 4.5 (design 2.5 and 5.3): the asks the Camp counted and shows (CampView.skipAsks), answered by Camp.answerSkip; no
+        // sheet asks too.
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
         val noted = NotedPlayer()
@@ -2610,7 +2615,7 @@ class CampPlayerLayoutTest {
                 }
             }
             asked(auk)
-            compose.onNodeWithText(activity.getString(R.string.camp_skip_wants, 1, 4)).assertDoesNotExist()
+            compose.onNodeWithText(activity.getString(R.string.camp_skip_wants, 1, 4)).assertExists()
             asked(auk, kit)
             compose.onNodeWithText(wants).assertExists()
             compose.onNodeWithText(activity.getString(R.string.camp_skip_asked, ListFormatter.getInstance().format(listOf("Auk", "Kit")))).assertExists()
@@ -3191,6 +3196,254 @@ class CampPlayerLayoutTest {
         compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
     }
 
+    @Test
+    fun aJoinInACampWithoutItsSocialSideShowsItsBubbleWithNoSayHi() {
+        // 4.5 (design 2.1): Kit is on 4.4, so Wren's hello would go nowhere; the join still shows.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
+        inTheAppsCamp(listOf(kit)) {
+            camp(member)
+            compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            said(CampMoment.Joined("camp-1", "s-auk"))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Auk's in 🤘"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(activity.getString(R.string.camp_say_hi)), useUnmergedTree = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun thanksOnADedicationToYouSendsItsCueAndFloatsAHeart() {
+        // 4.5 (design 2.3, the owner's mockup's thank()): the cue thanks, and a ❤️ as a reaction, through the app's Camp.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val floated = CopyOnWriteArrayList<String>()
+        inTheAppsCamp { moments ->
+            val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.reactions.collect { floated += it.emoji } }
+            try {
+                camp(hosting)
+                compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+                said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
+                val thanks = hasText(activity.getString(R.string.camp_thanks)) and hasClickAction()
+                compose.waitUntil(5_000) { compose.onAllNodes(thanks).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(thanks).performClick()
+                compose.waitUntil(5_000) { moments.any { it is CampMoment.Thanked } }
+                assertEquals(listOf("❤️"), floated)
+            } finally {
+                heard.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun theDedicationChipIsTheSongReallyPlayingsOnceTheCampWalksOnWithoutANewState() {
+        // 4.5 (design 3.2): a member walks on to the next song at its time, as the Camp queue does; Kit sends no new state.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        val wren = CampMember("Wren", CampMemberState.LISTENING, "s-wren")
+        fun bell(to: String?) = CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell", "s-wren", dedication = to?.let { CampDedication(it) })
+        inTheAppsCamp(listOf(kit)) {
+            // Paper Lantern, for Wren from Kit, ended 10 s ago.
+            fun walked(next: CampSong) = member.copy(state = state.copy(serverMs = System.currentTimeMillis() - 210_000, by = "s-kit", dedication = CampDedication("s-wren"), next = listOf(next), members = state.members + wren))
+            camp(walked(bell("s-auk")))
+            compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { rememberHuddleState()?.let { CampDedicationChip(rememberCampView(), it) } } } }
+            val forYou = activity.getString(R.string.camp_dedicates_you, "Kit")
+            val forAuk = activity.getString(R.string.camp_dedicated, "Auk", activity.getString(R.string.camp_you))
+            compose.waitUntil(5_000) { listOf(forYou, forAuk).any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
+            compose.onNodeWithText(forYou).assertDoesNotExist()
+            compose.onNodeWithText(forAuk).assertExists()
+            camp(walked(bell(null)))
+            compose.onNodeWithText(forAuk).assertDoesNotExist()
+            compose.onNodeWithText(forYou).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun withADedicatedSongOfWrensStillToComeThePickSheetOffersNoDedicationAndAddAddsTheSong() {
+        // 4.5 (design 2.3): one dedication at a time; the app's Camp would refuse a second, and the Add with it.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val noted = NotedPlayer()
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        val cards = listOf(ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/$TITLE"))))
+        val waiting = CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell", "s-wren", dedication = CampDedication("s-auk"))
+        inTheAppsCamp(listOf(friend)) {
+            camp.attach(noted)
+            camp(hosting.copy(state = state.copy(next = listOf(waiting))))
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.camp_dedicate_to)).assertDoesNotExist()
+            compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
+            compose.waitUntil(10_000) { noted.next.isNotEmpty() }
+            assertTrue(noted.next.single().path.endsWith(TITLE))
+        }
+    }
+
+    @Test
+    fun aSecondDedicationTheAppsCampRefusesGoesInWithoutItAndSaysOneAtATime() {
+        // 4.5 (design 2.3): Wren's first is on its way to Kit, not in Kit's state yet, so the sheet still offers one.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        // No space in its name, so the hash NotedPlayer makes of it is one a message carries.
+        val cards = listOf(ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/Brass-Bell.mp3"))))
+        inTheAppsCamp(listOf(kit)) {
+            camp.attach(NotedPlayer())
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, membersAdd = true), keep = false))
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            repeat(2) {
+                toasts.current?.dismiss()
+                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+                compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    toasts.current != null
+                }
+            }
+            assertEquals(activity.getString(R.string.camp_dedicate_one, "Brass-Bell.mp3"), toasts.current?.toast?.text)
+            val adds = sentTo(kit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.ADD }
+            assertEquals(listOf(CampDedication("s-auk"), null), adds.map { it.dedication })
+        }
+    }
+
+    @Test
+    fun aDoubleTapOnTheSuggestionBannersAddAnswersOnlyTheSuggestionItShows() {
+        // 4.5 (design 2.4 and 5.3): Camp.answerSuggestion answers the first listed, so a second tap before the banner shows
+        // Tide Bell would add it too, for everyone.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val bell = CampSuggestion("sg-1", "f-auk", "Auk", CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell"))
+        val tide = CampSuggestion("sg-2", "f-kit", "Kit", CampSong(CardSong("Tide Bell", "Rook Ellery", null, 190_000), "h-tide"))
+        compose.setContent { Shell(1f) { CampBars() } }
+        camp(hosting.copy(suggestions = listOf(bell, tide)))
+        val add = compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction())
+        // Both taps before the next frame.
+        compose.mainClock.autoAdvance = false
+        add.performClick()
+        add.performClick()
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(5_000) { camp.view.value.suggestions.size < 2 }
+        compose.waitForIdle()
+        assertEquals(listOf(tide), camp.view.value.suggestions)
+        compose.onNodeWithText(activity.getString(R.string.camp_suggests, "Kit", "Tide Bell")).assertExists()
+        // The next one shown has its own answer.
+        add.performClick()
+        compose.waitUntil(5_000) { camp.view.value.suggestions.isEmpty() }
+    }
+
+    @Test
+    fun aSkipAskThatDoesNotGetThroughSaysSoAndSkipStaysLive() {
+        // 4.5 (design 2.5): the server never answers, so Kit never hears it; Wren may ask again.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        var open by mutableStateOf(true)
+        inTheAppsCamp(listOf(kit), answer = PostAnswer.NO_ANSWER) {
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())))
+            compose.setContent {
+                Shell(1f) {
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open, more = false, {}, { open = false }, Modifier) }
+                }
+            }
+            val skip = activity.getString(R.string.camp_cue_skip)
+            compose.onNodeWithText(skip).performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current != null
+            }
+            assertEquals("Your skip didn't reach Kit. Hit it again 🤘", toasts.current?.toast?.text)
+            open = true
+            compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
+        }
+    }
+
+    @Test
+    fun skipAsksOnceForTheSongReallyPlayingAndIsLiveAgainOnceTheCampWalksOnWithoutANewState() {
+        // 4.5 (design 2.5): two taps in one frame ask once; the Camp counts asks by its place, so Skip? does too.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        var open by mutableStateOf(true)
+        fun asks() = sentTo(kit).count { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP }
+        inTheAppsCamp(listOf(kit)) {
+            // Paper Lantern ends in 10 s, then Brass Bell.
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis() - 190_000, next = listOf(CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell")))))
+            compose.setContent {
+                Shell(1f) {
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open, more = false, {}, { open = false }, Modifier) }
+                }
+            }
+            val skip = activity.getString(R.string.camp_cue_skip)
+            val chip = compose.onNodeWithText(skip).performScrollTo()
+            compose.mainClock.autoAdvance = false
+            chip.performClick()
+            chip.performClick()
+            compose.mainClock.autoAdvance = true
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                asks() == 1
+            }
+            compose.waitForIdle()
+            assertNull("no second ask, nor a word that it failed", toasts.current)
+            open = true
+            compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+            compose.mainClock.advanceTimeBy(31_000)
+            compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
+            assertEquals(1, asks())
+        }
+    }
+
+    @Test
+    fun aRotationWhileTheClosingLineRainsStillOpensTheRecapAtOnceAndSaysTheCampEndedOnce() {
+        // 4.5 (design 3.8): in the player the recap waits for the rain; a screen rebuilt meanwhile opens it at once.
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-1", now - 600_000, hosted = false, endedAt = null, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(member)
+        camp(member.copy(phase = CampPhase.ENDED))
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_ended_by, "Kit") }
+        val ended = toasts.current
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")), nav.state.views)
+        assertSame("said once", ended, toasts.current)
+    }
+
+    @Test
+    fun aRecapNotYetHereAsTheCampEndsIsLookedForOnceMoreAndItsCardShows() {
+        // 4.5 (design 3.8): the Camp's first look may not be written yet as it ends (CampLog's watch writes it); the card
+        // and the recap over the player (CampHost) look again once.
+        val activity = compose.activity
+        compose.setContent { Shell(1f) { CampCardHost(Modifier, start = true) } }
+        camp(CampView(CampPhase.ENDED, "camp-late", "f-kit", "Kit"))
+        // A second of the clock: the card has looked, and found none.
+        repeat(10) {
+            Thread.sleep(50)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        assertTrue(compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isEmpty())
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-late", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isNotEmpty() }
+    }
+
     /**
      * [test] in the app's Camp with its social side at hand: this phone is Wren (s-wren) with [friends], and the server's
      * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. What
@@ -3232,6 +3485,13 @@ class CampPlayerLayoutTest {
             clock.clear()
             Camp::class.java.getDeclaredMethod("reset").apply { isAccessible = true }.invoke(camp)
         }
+    }
+
+    /** [moment] said by the app's Camp, as one a friend's state or cue brings. */
+    private fun said(moment: CampMoment) {
+        @Suppress("UNCHECKED_CAST")
+        val moments = Camp::class.java.getDeclaredField("_moments").apply { isAccessible = true }.get(HuddleGraph.camp(compose.activity)) as MutableSharedFlow<CampMoment>
+        assertTrue(moments.tryEmit(moment))
     }
 
     /** Huddle's sends in [inTheAppsCamp]: each mailbox and the sealed message put in it. */

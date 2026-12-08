@@ -432,7 +432,7 @@ data class CampNote(val words: String, val face: CampFace?, val ms: Long, val an
  * reader's words ([cueWords], [clean]). None for the closing line ([CampRainHost]), this phone's own new mic (the Camp
  * says so, [CampHost]), a code no phone knows, or someone this phone never knew.
  */
-internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, faceOf: (String) -> CampFace?, resources: Resources): CampNote? {
+internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, resources: Resources): CampNote? {
     val who = when (moment) {
         is CampMoment.Joined -> moment.self
         is CampMoment.Left -> moment.self
@@ -718,7 +718,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
             campReactor(view, huddle, self)?.let { known[self] = it }
         }
     }
-    val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, { self -> campReactor(view, huddle, self) ?: known[self] }, resources) }
+    val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, resources) }
     LaunchedEffect(camp) {
         camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue((note?.index ?: 0) + 1, it) } }
     }

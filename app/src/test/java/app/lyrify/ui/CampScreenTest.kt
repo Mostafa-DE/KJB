@@ -965,6 +965,17 @@ class CampScreenTest {
     }
 
     @Test
+    fun `no one to dedicate an Add to while a dedicated song of yours is still to come, on a member's phone and the host's (4_5, design 2_3)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"))
+        fun waiting(by: String, to: String?) = state(members = members).let { state -> state.copy(next = state.next + CampSong(lantern, "h-lantern-2", by, dedication = to?.let { CampDedication(it) })) }
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(member(state = waiting("s-wren", "s-auk")), me))
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(host(waiting("s-wren", "s-auk")), me))
+        // Someone else's dedication, or a song of yours with none, leaves you yours.
+        assertEquals(listOf("s-kit", "s-auk"), campDedicatees(member(state = waiting("s-kit", "s-auk")), me).keys.toList())
+        assertEquals(listOf("s-kit", "s-auk"), campDedicatees(member(state = waiting("s-wren", null)), me).keys.toList())
+    }
+
+    @Test
     fun `a Camp queue's row says who its song is for, you or a friend by the name you call them, none for one this phone does not know (4_5, design 3_2)`() {
         val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
         val view = member(state = state(members = members))
