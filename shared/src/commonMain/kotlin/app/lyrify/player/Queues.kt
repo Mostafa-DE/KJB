@@ -63,6 +63,12 @@ data class Queue(
     fun from(other: QueueSource): Boolean = source.kind == other.kind && source.key == other.key
 }
 
+/**
+ * Whether [queue] is the queue of the Camp live now ([liveCamp], its id): it keeps the Camp's order and plays as Repeat
+ * off, so nothing offers Shuffle, Repeat or Keep this mood on it. Once that Camp is over it is a queue like any other.
+ */
+fun onLiveCamp(queue: Queue?, liveCamp: String?): Boolean = queue?.source?.let { it.kind == SourceKind.CAMP && it.key == liveCamp } == true
+
 /** A change that may have moved the queue left into Recent ([toRecent]), for the one-time "Your last queue is in Recent". */
 data class Switched(val book: QueueBook, val toRecent: Boolean)
 
@@ -721,7 +727,7 @@ data class QueueBook(
  * [QueueBook.MAX_RECENT_SONGS] songs in all ([songs] of each), the oldest going first; the newest always stays. The
  * queue playing and the saved ones are not in it, so they never count. The same rule for a switch, a read and a restore.
  */
-internal fun <T> recentKept(recent: List<T>, songs: (T) -> Int): List<T> {
+fun <T> recentKept(recent: List<T>, songs: (T) -> Int): List<T> {
     val total = recent.runningFold(0) { sum, queue -> sum + songs(queue) }.drop(1)
     return recent.take(minOf(QueueBook.MAX_RECENT, total.count { it <= QueueBook.MAX_RECENT_SONGS }.coerceAtLeast(1)))
 }

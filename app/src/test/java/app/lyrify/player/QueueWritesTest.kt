@@ -368,9 +368,11 @@ class QueueWritesTest {
         // Every function, public or internal, that makes a new book of queues: QueueBook's own, and every one of the app's
         // classes and objects (a file's top level, a companion) that takes a book, suspend ones too, whatever it returns it
         // in (Switched, a Pair), but not a change to make later (a QueueChange goes through the guard) nor a data class's
-        // copy. Each is named with its parameter types, so a new overload is a new row.
-        val root = File(QueueBook::class.java.protectionDomain.codeSource.location.toURI())
-        val paths = if (root.isDirectory) root.walkTopDown().map { it.relativeTo(root).invariantSeparatorsPath }.toList() else JarFile(root).use { jar -> jar.entries().toList().map { it.name } }
+        // copy. Each is named with its parameter types, so a new overload is a new row. QueueBook is :shared's, the rest
+        // mostly :app's: both outputs are read.
+        val paths = listOf(QueueBook::class.java, PlayerCore::class.java).map { File(it.protectionDomain.codeSource.location.toURI()) }.distinct().flatMap { root ->
+            if (root.isDirectory) root.walkTopDown().map { it.relativeTo(root).invariantSeparatorsPath }.toList() else JarFile(root).use { jar -> jar.entries().toList().map { it.name } }
+        }
         val classes = paths.filter { it.startsWith("app/lyrify/") && it.endsWith(".class") && !Regex("\\$(\\d|.*lambda)").containsMatchIn(it) }
             .map { Class.forName(it.removeSuffix(".class").replace('/', '.'), false, QueueBook::class.java.classLoader) }
         fun Type.makes(): Boolean = this == QueueBook::class.java || (this as? Class<*>)?.declaredFields?.any { it.type == QueueBook::class.java } == true ||
