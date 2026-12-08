@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1468,10 +1469,7 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                             .clickable(enabled = !(skip && skipped), role = Role.Button) {
                                 if (skip) skipped = true
                                 onClose()
-                                scope.launch {
-                                    camp.cue(code)
-                                    if (skip) camp.askSkip()
-                                }
+                                scope.launch { if (skip) camp.askSkip() else camp.cue(code) }
                             }
                             .heightIn(min = 48.dp)
                             .padding(vertical = 7.dp)
@@ -1741,6 +1739,11 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val now by rememberNow()
+    val context = LocalContext.current
+    // The Camp this phone was in last, ended or left, while its recap is here (4.5, design 3.8).
+    val recap by produceState<String?>(null, view.phase, view.campId) {
+        value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && HuddleGraph.campLog(context).recapOf(it) != null }
+    }
     var sheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     CampSheetsHost(sheet) { sheet = it }
     val player = { nav.show(FullScreen.Player) }
@@ -1767,8 +1770,11 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         )
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
-            CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), modifier) {
-                LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, Modifier) { openCampRecap(campId) } }
+                CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), Modifier) {
+                    LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
+                }
             }
         }
     }
@@ -1840,9 +1846,19 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
     }
 }
 
+/**
+ * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
+ * on, the recap is ready and the rest is deleted, and See the recap ([onRecap]).
+ */
 @Composable
 internal fun CampEndedCard(left: Boolean, modifier: Modifier, onRecap: () -> Unit) {
+    CampBandCard(stringResource(if (left) R.string.camp_left_card else R.string.camp_ended_card), stringResource(R.string.camp_plays_on), stringResource(R.string.camp_recap_ready), modifier) {
+        LyrifyButton(stringResource(R.string.camp_see_recap), onClick = onRecap, compact = true)
+    }
 }
+
+/** See the recap of the Camp [campId] (4.5, design 3.8), from its ended card and toast: a Camp's recap has no route yet. */
+private val openCampRecap: (campId: String) -> Unit = {}
 
 // Once, anywhere
 
@@ -1858,6 +1874,8 @@ internal fun CampHost() {
     val view = rememberCampView()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
     LaunchedEffect(camp) {
         camp.said.collect { said ->
             val words = when (said) {
@@ -1875,11 +1893,17 @@ internal fun CampHost() {
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }
     }
-    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them.
+    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them. Out of the player, with
+    // See the recap while its recap is here (4.5, design 3.8).
     var was by remember { mutableStateOf(view.phase) }
     LaunchedEffect(view.phase) {
         if (view.phase == CampPhase.ENDED && (was == CampPhase.LISTENING || was == CampPhase.STEPPED_OUT)) {
-            toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
+            val campId = view.campId
+            if (campId != null && FullScreen.Player !in nav.state.views && HuddleGraph.campLog(context).recapOf(campId) != null) {
+                if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) openCampRecap(campId)
+            } else {
+                toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
+            }
         }
         was = view.phase
     }
