@@ -1717,10 +1717,15 @@ class CampPlayerLayoutTest {
                     assertTrue("$at, $words at $cell", cell.bottom - cell.top >= 48.dp - 0.5.dp)
                 }
             }
-            compose.onRoot().performTouchInput { click(with(density) { Offset(((play.left + play.right) / 2).toPx(), ((play.top + play.bottom) / 2).toPx()) }) }
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_fewer)).performClick()
+            compose.waitForIdle()
+            // Play where the picker, its phrase row too, leaves it clear; else the cover, which a tap would turn to the lyrics.
+            val tap = if (play.top >= compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot().bottom) play else cover
+            compose.onRoot().performTouchInput { click(with(density) { Offset(((tap.left + tap.right) / 2).toPx(), ((tap.top + tap.bottom) / 2).toPx()) }) }
             compose.waitForIdle()
             compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
             compose.onNodeWithContentDescription(activity.getString(R.string.player_play)).assertExists()
+            compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)).assertExists()
             compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
             compose.waitForIdle()
             compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
