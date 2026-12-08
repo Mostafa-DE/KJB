@@ -122,6 +122,19 @@
     <string name="whats_new_fixes_title">Little things, sorted</string>
     <string name="whats_new_fixes_text">Audio offload says why it is off. A folder book\'s sleep timer offers End of chapter once. While you listen privately, KJB says that nothing is shared.</string>
     <string name="whats_new_sorted_text">Tap Everyone at the top of Sent to you to see one friend\'s cards. Play or Shuffle them all, or touch and hold a card to pick a few.</string>
+    <!-- KJB 4.5's cards. -->
+    <string name="whats_new_shout_title">Shout it out</string>
+    <string name="whats_new_shout_text">In a Camp, tap the smiley by the song title for lines like This riff! 🎸 and Turn it up 🔊, six new hearts, and Celebrate to make it rain. Want it clean? Turn on Clean words in Camp settings. Rock on 🤘</string>
+    <string name="whats_new_dedicate_title">Dedicate a song</string>
+    <string name="whats_new_dedicate_text">Adding one song to a Camp? Dedicate it to a friend there, with a note if you like. Everyone sees it when the song starts, and your friend can send back ❤️ Thanks.</string>
+    <string name="whats_new_suggest_title">Suggest it, skip it</string>
+    <string name="whats_new_suggest_text">Can\'t add songs to the Camp? Suggest one, and the host adds it or says not now. Song not doing it for you? Tap Skip? and the host sees how many want to skip.</string>
+    <string name="whats_new_exit_title">Come and go like a rock star</string>
+    <string name="whats_new_exit_text">Off for a drink? Tap Grabbing a drink 🍺 in Who\'s in the Camp. Heading out? Say goodbye on your way. Hosts close the show with one line, like Thank you, goodnight! 🤘, or pass the mic to a friend.</string>
+    <string name="whats_new_recap_title">Your Camp recap</string>
+    <string name="whats_new_recap_text">When a Camp ends, you get a recap: the song of the night, the dedications, the loudest cheers and who showed up. Save the setlist as a playlist, and find past shows in Insights. Only the recap is kept, on your phone.</string>
+    <string name="whats_new_social_title">Best with everyone on 4.5</string>
+    <string name="whats_new_social_text">Friends on KJB 4.4 still join your Camp and stay in step, without the new Camp fun. If the host is on KJB 4.4, the fun waits until they update.</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>
