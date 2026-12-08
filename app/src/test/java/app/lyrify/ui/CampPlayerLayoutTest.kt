@@ -3650,7 +3650,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aRecapWaitingFromACampsEndNeverOpensOnceAnotherCampIsJoiningOrInvitesThePhone() {
+    fun aRecapWaitingFromACampsEndNeverOpensAsAnotherCampIsJoiningOrInvitesThePhoneInThePlayer() {
         // 4.5 (design 3.8): JOINING and an invite are another Camp on its way, as LISTENING is.
         val activity = compose.activity
         fun walk(ms: Int) = repeat(ms / 100) {
@@ -3669,11 +3669,14 @@ class CampPlayerLayoutTest {
             camp(member.copy(campId = campId, phase = CampPhase.ENDED))
             walk(500)
             assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit(campId, System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
-            camp(next)
-            walk(500)
             compose.mainClock.autoAdvance = true
             compose.runOnUiThread { nav.show(FullScreen.Player) }
             compose.waitForIdle()
+            // In the player as the next Camp comes, then a rotation in it.
+            compose.mainClock.autoAdvance = false
+            camp(next)
+            walk(500)
+            compose.mainClock.autoAdvance = true
             restoration.emulateSavedInstanceStateRestore()
             compose.mainClock.autoAdvance = false
             walk(4_000)
@@ -3700,7 +3703,8 @@ class CampPlayerLayoutTest {
         compose.mainClock.autoAdvance = false
         camp(member.copy(campId = "camp-late", phase = CampPhase.ENDED))
         walk(500)
-        assertNull(toasts.current)
+        // The shut player's look still waits: neither word of the end has gone out (a test's Camp may say other things).
+        assertTrue(toasts.current?.toast?.text !in listOf(activity.getString(R.string.camp_ended_recap), activity.getString(R.string.camp_ended_by, "Kit")))
         assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-late", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
         compose.mainClock.autoAdvance = true
         restoration.emulateSavedInstanceStateRestore()

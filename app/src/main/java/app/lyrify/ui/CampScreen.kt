@@ -1947,8 +1947,8 @@ internal fun CampHost() {
     // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
     // The Camp just ended here, from its end until its recap opens or is offered: a screen rebuilt meanwhile, a new
-    // process too (its Camp at NONE), opens that recap at once in the player; joining another Camp, or the player shut
-    // without it, drops it.
+    // process too (its Camp at NONE), opens that recap at once in the player, or offers it on a member's toast; another
+    // Camp on its way (an invite too), or the player shut without it, drops it.
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     var inPlayer by remember { mutableStateOf(FullScreen.Player in nav.state.views) }
     LaunchedEffect(FullScreen.Player in nav.state.views) {
@@ -1958,31 +1958,26 @@ internal fun CampHost() {
     LaunchedEffect(view.phase) {
         val before = was
         was = view.phase
-        pending?.let { campId ->
-            if (view.phase in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT)) {
-                pending = null
-            } else if (FullScreen.Player in nav.state.views) {
-                if (campRecapHere(HuddleGraph.campLog(context), campId) && FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
-                pending = null
-            }
-            return@LaunchedEffect
-        }
-        if (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT) return@LaunchedEffect
-        val member = before != CampPhase.HOSTING && view.phase == CampPhase.ENDED
+        if (view.phase !in listOf(CampPhase.NONE, CampPhase.ENDED, CampPhase.LEFT)) pending = null
+        // A rebuilt screen finishes the end's work at once: the rain has had its time.
+        val fresh = pending == null
+        if (fresh && (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT)) return@LaunchedEffect
+        val member = view.phase == CampPhase.ENDED && view.hostId != null
         val ended = Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)
         val player = FullScreen.Player in nav.state.views
-        pending = view.campId
-        if (member && player) launch { toasts.show(ended) }
+        val campId = pending ?: view.campId
+        pending = campId
+        if (fresh && member && player) launch { toasts.show(ended) }
         // The closing line's time from the end: a late look has already had it.
         val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }
-        val campId = view.campId?.takeIf { campRecapHere(HuddleGraph.campLog(context), it) }
-        if (campId != null && player) rain.join()
+        val recap = campId?.takeIf { campRecapHere(HuddleGraph.campLog(context), it) }
+        if (fresh && recap != null && player) rain.join()
         pending = null
         when {
-            campId != null && player -> if (FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
-            !member || player -> Unit
-            campId != null -> if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(campId))
-            else -> toasts.show(ended)
+            recap != null && player && FullScreen.Player in nav.state.views -> nav.show(FullScreen.CampRecap(recap))
+            !member -> Unit
+            recap != null -> if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(recap))
+            !player -> toasts.show(ended)
         }
     }
     // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up, nor one
