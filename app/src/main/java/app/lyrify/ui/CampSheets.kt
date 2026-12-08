@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.icu.text.ListFormatter
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -678,7 +679,7 @@ internal fun CampSettingsSheet(
  * their [favourite]s, playing [now], this library's copy ([local], for its cover), and on the host's own queue its [item]
  * there.
  */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false)
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null)
 
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
@@ -716,6 +717,7 @@ internal fun CampQueueSheet(
     onDismiss: () -> Unit,
     window: Boolean = true,
     toasts: Boolean = true,
+    onSaveAsk: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val resources = LocalResources.current

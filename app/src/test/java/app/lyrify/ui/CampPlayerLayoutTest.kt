@@ -104,6 +104,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.huddle.CampReaction
+import app.lyrify.huddle.CampSong
+import androidx.activity.enableEdgeToEdge
+import android.graphics.Insets
+import android.view.WindowInsets
+import androidx.compose.ui.Alignment
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
@@ -1501,6 +1506,196 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun theReactButtonEndsTheTitleRowAndTheTitleStaysInTheMiddleAt320() = reactInTheTitleRow()
+
+    @Test
+    fun theReactButtonEndsTheTitleRowAndTheTitleStaysInTheMiddleAt360() = reactInTheTitleRow()
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    fun theReactButtonEndsTheTitleRowAndTheTitleStaysInTheMiddleAt411() = reactInTheTitleRow()
+
+    @Test
+    @Config(qualifiers = "w600dp-h960dp-xhdpi")
+    fun theReactButtonEndsTheTitleRowAndTheTitleStaysInTheMiddleAt600() = reactInTheTitleRow()
+
+    /**
+     * 4.5 (the owner's mockup, design 5.1): in the real player of a Camp hosted here, the react button ends the title row,
+     * at the player's right edge 24 dp in, beside the title and in its row; the title keeps the middle. At font 1 and 2.
+     */
+    private fun reactInTheTitleRow() {
+        player()
+        camp(hosting)
+        val activity = compose.activity
+        val width = compose.onRoot().getBoundsInRoot().right
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            compose.waitForIdle()
+            val react = compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).getBoundsInRoot()
+            val title = compose.onNodeWithText(TITLE).getBoundsInRoot()
+            val at = "at font $scale, the react button at $react, the title at $title"
+            assertEquals(at, (width - 24.dp).value, react.right.value, 1f)
+            assertEquals(at, width.value / 2, ((title.left + title.right) / 2).value, 1f)
+            assertTrue(at, react.left >= title.right - 0.5.dp)
+            assertTrue(at, (react.top + react.bottom) / 2 in title.top..title.bottom)
+        }
+    }
+
+    @Test
+    fun theOpenPickerHangsFromTheTitleRowNeverOverTheCoverNorPastTheCampRowAt360() = pickerFromTheTitleRow()
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun theOpenPickerHangsFromTheTitleRowNeverOverTheCoverNorPastTheCampRowAt320() = pickerFromTheTitleRow()
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-xhdpi")
+    fun theOpenPickerHangsFromTheTitleRowNeverOverTheCoverNorPastTheCampRowInLandscape() = pickerFromTheTitleRow()
+
+    @Test
+    fun theOpenPickerHangsFromTheTitleRowNeverOverTheCoverNorPastTheCampRowWithGestureNavigation() = pickerFromTheTitleRow(navigation = 24.dp, gestures = 32.dp)
+
+    @Test
+    fun theOpenPickerHangsFromTheTitleRowNeverOverTheCoverNorPastTheCampRowWith3ButtonNavigation() = pickerFromTheTitleRow(navigation = 48.dp, gestures = 48.dp)
+
+    /**
+     * 4.5 (design 5.1): in the real player of a Camp hosted here, the picker, its first row alone and all three rows, opens
+     * from the title row's foot over the artist, the seek bar and the controls, never over the cover and never past the
+     * Camp row's foot; whatever does not fit scrolls inside it, each emoji whole once scrolled to. The react button stays
+     * where it is. A tap where Play is closes it and plays nothing; so does Back. At font 1 and 2, on a phone with
+     * [navigation] and [gestures] at its foot when given.
+     */
+    private fun pickerFromTheTitleRow(navigation: Dp? = null, gestures: Dp = 0.dp) {
+        navigation?.let { bottomInsets(it, gestures) }
+        player()
+        camp(hosting)
+        val activity = compose.activity
+        val density = compose.density
+        fun bounds(words: String) = compose.onNodeWithContentDescription(words).getBoundsInRoot()
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            compose.waitForIdle()
+            val react = bounds(activity.getString(R.string.camp_react))
+            val title = compose.onNodeWithText(TITLE).getBoundsInRoot()
+            val cover = bounds(activity.getString(R.string.player_cover, TITLE))
+            // The Camp row's foot: the queue's handle starts there.
+            val foot = bounds(activity.getString(R.string.player_next_open, NEXT)).top
+            val play = bounds(activity.getString(R.string.player_play))
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            for (more in listOf(false, true)) {
+                if (more) compose.onNodeWithContentDescription(activity.getString(R.string.camp_react_more)).performClick()
+                compose.waitForIdle()
+                val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
+                val at = "at font $scale with ${if (more) "three rows" else "one row"}, the picker at $picker"
+                assertEquals("$at, the title at $title", title.bottom.value, picker.top.value, 1f)
+                assertTrue("$at, the cover at $cover", picker.top >= cover.bottom - 0.5.dp)
+                assertTrue("$at, the Camp row's foot at $foot", picker.bottom <= foot + 0.5.dp)
+                assertEquals(at, react, bounds(activity.getString(R.string.camp_react_close)))
+                val cells = (if (more) REACTION_WORDS + R.string.camp_react_fewer else REACTION_WORDS.take(6) + R.string.camp_react_more).map { activity.getString(it) }
+                cells.forEach { words ->
+                    compose.onNodeWithContentDescription(words).performScrollTo()
+                    val cell = bounds(words)
+                    assertTrue("$at, $words at $cell", cell.left >= picker.left - 0.5.dp && cell.right <= picker.right + 0.5.dp && cell.top >= picker.top - 0.5.dp && cell.bottom <= picker.bottom + 0.5.dp)
+                    assertTrue("$at, $words at $cell", cell.bottom - cell.top >= 48.dp - 0.5.dp)
+                }
+            }
+            compose.onRoot().performTouchInput { click(with(density) { Offset(((play.left + play.right) / 2).toPx(), ((play.top + play.bottom) / 2).toPx()) }) }
+            compose.waitForIdle()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+            compose.onNodeWithContentDescription(activity.getString(R.string.player_play)).assertExists()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            compose.waitForIdle()
+            compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aTapAnywhereButThePickerClosesItAndReachesNothingUnderIt() {
+        // Design 5.1: the open picker floats over Play's row; a finger meant to close it must never play.
+        var plays = 0
+        var open by mutableStateOf(true)
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.size(360.dp, 600.dp)) {
+                    Box(Modifier.align(Alignment.BottomCenter).size(72.dp).testTag(CAMP).clickable { plays++ })
+                    CampPickerLayer(hosting, open, { open = it }, top = 100, foot = 400)
+                }
+            }
+        }
+        compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(REACTION_WORDS[0])).performClick()
+        compose.runOnIdle { assertTrue("an emoji keeps it open", open) }
+        compose.onNodeWithTag(CAMP).performClick()
+        compose.runOnIdle {
+            assertEquals("Play under the open picker", 0, plays)
+            assertFalse(open)
+        }
+        compose.onNodeWithTag(CAMP_PICKER_TAG).assertDoesNotExist()
+        compose.onNodeWithTag(CAMP).performClick()
+        compose.runOnIdle { assertEquals(1, plays) }
+    }
+
+    @Test
+    fun eachCampQueueRowHasAHeartThatSavesASongHereAndSaysWhyNotForOneThatIsNot() {
+        // 4.5 (design 3.6): Save from the Camp, a heart at each row's end; greyed for a song not here, a tap says why, as
+        // the Camp row's heart does, and on a temporary copy asks to save it first.
+        val activity = compose.activity
+        val here = song("Music/Made up/Juniper Glass.mp3")
+        val rows = listOf(
+            CampQueueRow(lantern, null, now = true, local = null, you = true, wait = R.string.camp_save_ask),
+            CampQueueRow(CardSong("Juniper Glass", "Kestrel", null, 187_000), "Bramwick", now = false, local = here),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null, wait = R.string.camp_wait_download),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
+        )
+        var asked = 0
+        compose.setContent {
+            Shell(1.5f) {
+                CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {}, onSaveAsk = { asked++ })
+            }
+        }
+        fun heart(words: Int) = compose.onNode(hasContentDescription(activity.getString(words)) and hasClickAction())
+        try {
+            val title = compose.onNodeWithText("Juniper Glass").getBoundsInRoot()
+            val shown = heart(R.string.lib_favourite_song).getBoundsInRoot()
+            assertTrue("after the words, whole on the phone: $shown", shown.left >= title.right && shown.right <= 360.dp)
+            heart(R.string.lib_favourite_song).performClick()
+            compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == here.ref.path } }
+            heart(R.string.lib_unfavourite).assertExists()
+            for (words in listOf(R.string.camp_wait_download, R.string.player_not_on_phone)) {
+                heart(words).performClick()
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(words))).fetchSemanticsNodes().isNotEmpty() }
+            }
+            compose.runOnIdle { assertEquals(0, asked) }
+            heart(R.string.camp_save_ask).performClick()
+            compose.runOnIdle { assertEquals(1, asked) }
+        } finally {
+            runBlocking { LibraryGraph.favourites(activity).setSongs(listOf(here.ref), false) }
+        }
+    }
+
+    @Test
+    fun aCampQueueRowNotHereSaysItComesOnceDownloadedWhileTheHostSendsSongsElseThatItIsNotOnThisPhone() {
+        val activity = compose.activity
+        val copper = CampSong(CardSong("Copper Sky", "Kestrel", null, 187_000), "h-copper", "s-kit")
+        fun queue(send: Boolean) = camp(member.copy(state = state.copy(autoSend = send, next = listOf(copper))))
+        fun hearts(words: Int) = compose.onAllNodes(hasContentDescription(activity.getString(words)) and hasClickAction()).fetchSemanticsNodes().size
+        try {
+            queue(send = true)
+            compose.setContent { Shell(1f) { CampQueue(onClose = {}) } }
+            compose.waitForIdle()
+            assertTrue(hearts(R.string.camp_wait_download) >= 1)
+            assertEquals(0, hearts(R.string.player_not_on_phone))
+            queue(send = false)
+            assertTrue(hearts(R.string.player_not_on_phone) >= 1)
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @Test
     fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
         // A song no other test makes a favourite: the app's favourites outlive a test.
         val ui = ui("/storage/emulated/0/Music/Made up/Juniper Glass.mp3")
@@ -1691,6 +1886,22 @@ class CampPlayerLayoutTest {
     private fun camp(view: CampView) {
         HuddleGraph.camp(compose.activity).putView(view)
         compose.waitForIdle()
+    }
+
+    /** A phone with Android's [navigation] bar and [gestures] area at its foot, drawn edge to edge as KJB is. */
+    private fun bottomInsets(navigation: Dp, gestures: Dp) = compose.runOnUiThread {
+        compose.activity.enableEdgeToEdge()
+        val decor = compose.activity.window.decorView
+        fun px(dp: Dp) = (dp.value * compose.activity.resources.displayMetrics.density).toInt()
+        decor.setOnApplyWindowInsetsListener { view, insets ->
+            view.onApplyWindowInsets(
+                WindowInsets.Builder(insets)
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, px(navigation)))
+                    .setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, px(gestures)))
+                    .build(),
+            )
+        }
+        decor.requestApplyInsets()
     }
 
     /** The app's song files' streams on a full disk, as its fetches set them: the files live on past the test, so it ends with none. */

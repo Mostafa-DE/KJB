@@ -1086,6 +1086,10 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
     }
 }
 
+@Composable
+internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
+}
+
 /** Start a Camp's own button in the player's top bar (button B, item 127): a small campfire next to "⋯". */
 @Composable
 internal fun CampfireButton(onClick: () -> Unit) {
