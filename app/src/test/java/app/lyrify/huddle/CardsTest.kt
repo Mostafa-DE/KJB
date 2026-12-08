@@ -1201,6 +1201,198 @@ class CardsTest {
         assertTrue("$tl2a bytes for the timeline's fields", tl2a < 700)
     }
 
+    // A Camp's social side on the wire (4.5): cues, dedications, suggestions, goodbyes, the closing line, drinks and lost members.
+
+    private val wren = "AAECAwQFBgcICQoLDA0ODw"
+    private val auk = "EBESExQVFhcYGRobHB0eHw"
+    private val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+
+    private fun cue(n: Int, code: String, self: String? = wren) = CampCue("Y3VlLW9uZS0xMjM0NTY3O${'A' + n}", code, 1_000L + n, self)
+
+    private val social = camp.copy(
+        by = wren, dedication = CampDedication(auk, "this solo is yours"),
+        next = listOf(CampSong(bell, hashed, by = auk, dedication = CampDedication(wren, "for the road")), CampSong(lantern, hashed, dedication = CampDedication(auk))),
+        members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = auk, drink = true), CampMember("Rook", CampMemberState.STEPPED_OUT, lost = true)),
+        cues = listOf(cue(0, "riff"), cue(1, "cheers", auk)),
+        gone = listOf(CampGone(auk, "rock", 900), CampGone(wren, at = 950)),
+        closing = "goodnight",
+        suggestAnswer = CampSuggestAnswer("c3VnZ2VzdC0xMjM0NTY3OA", added = true),
+    )
+
+    @Test
+    fun `a state, a member's reactions and each signal carry the Camp's cues, dedications, suggestions, goodbyes, closing line and drinks, each key its own (4_5)`() {
+        assertEquals(social, Messages.decode(Messages.encode(social)))
+        assertEquals(setOf("dd", "xs", "gn", "cl", "sa"), qOf(social).keys - qOf(camp).keys - setOf("w", "i", "cn", "rv", "ka", "st"))
+        assertEquals(setOf("t", "m"), (qOf(social)["dd"] as JsonObject).keys)
+        assertEquals(setOf("i", "c", "r", "w"), (qOf(social)["xs"] as JsonArray).first().let { it as JsonObject }.keys)
+        assertEquals(setOf("w", "b", "r"), (qOf(social)["gn"] as JsonArray).first().let { it as JsonObject }.keys)
+        assertEquals(setOf("i", "o"), (qOf(social)["sa"] as JsonObject).keys)
+        assertEquals(listOf(setOf("n", "e", "w", "dk"), setOf("n", "e", "lc")), (qOf(social)["m"] as JsonArray).map { (it as JsonObject).keys })
+        assertEquals(setOf("s", "h", "w", "dd"), (qOf(social)["n"] as JsonArray).first().let { it as JsonObject }.keys)
+        val notNow = social.copy(suggestAnswer = CampSuggestAnswer("c3VnZ2VzdC0xMjM0NTY3OA", added = false), closing = null, dedication = null)
+        assertEquals(notNow, Messages.decode(Messages.encode(notNow)))
+        val react = Message.CampReact("m1", 1, campId, reacted.map { it.copy(self = null) }, listOf(cue(0, "hello", null), cue(1, "thanks", null)))
+        assertEquals(react, Messages.decode(Messages.encode(react)))
+        val cuesOnly = Message.CampReact("m1", 1, campId, emptyList(), listOf(cue(0, "fyeah", null)))
+        assertEquals(cuesOnly, Messages.decode(Messages.encode(cuesOnly)))
+        val signals = mapOf(
+            Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, dedication = CampDedication(auk, "the riff from the road trip")) to setOf("c", "y", "s", "h", "dd"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, suggest = true) to setOf("c", "y", "s", "h", "sg"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.ADD, songs = listOf(CampSong(bell, hashed, dedication = CampDedication(auk)), CampSong(lantern, hashed))) to setOf("c", "y", "n"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.LEAVE, bye = "peace") to setOf("c", "y", "by"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.HAND_OVER, bye = "night") to setOf("c", "y", "by"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.END, closing = "encore") to setOf("c", "y", "cl"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.HERE, hash = hashed, leadMs = 420, drink = true) to setOf("c", "y", "h", "l", "dk"),
+        )
+        for ((signal, keys) in signals) {
+            assertEquals(signal, Messages.decode(Messages.encode(signal)))
+            assertEquals("${signal.type}", keys, qOf(signal).keys)
+        }
+    }
+
+    @Test
+    fun `a cue, a goodbye, a closing line or an answer a KJB does not know reads as none, never the message around it (4_5)`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
+        fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
+        val read = state(
+            ""","xs":[{"i":"Y3VlLW9uZS0xMjM0NTY3OA","c":"riff","r":900,"w":"$wren"},{"i":"Y3VlLW9uZS0xMjM0NTY3OE","c":"later","r":900},{"c":"riff","r":900},""" +
+                """{"i":"Y3VlLW9uZS0xMjM0NTY3OI","c":"solo"},"riff"],"gn":[{"w":"$auk","b":"later","r":900},{"w":"short","b":"rock","r":900},{"w":"$wren","r":"x"}],""" +
+                """"cl":"later","sa":{"i":"c3VnZ2VzdC0xMjM0NTY3OA","o":"later"},"dd":{"t":"short","m":"hi"}""",
+        )
+        assertEquals(listOf(CampCue("Y3VlLW9uZS0xMjM0NTY3OA", "riff", 900, wren)), read.cues)
+        assertEquals("a goodbye a KJB does not know is no goodbye; one of no one or no time is left out", listOf(CampGone(auk, null, 900)), read.gone)
+        assertNull(read.closing)
+        assertNull(read.suggestAnswer)
+        assertNull("a dedication to no one", read.dedication)
+        assertEquals(state(""), state(""","xs":"lots","gn":5,"cl":3,"sa":[],"dd":"x""""))
+        val more = List(10) { """{"i":"Y3VlLW9uZS0xMjM0NTY3O${'A' + it}","c":"riff","r":900}""" }.joinToString(",", "[", "]")
+        assertEquals("the newest 6 at most", (4 until 10).map { "Y3VlLW9uZS0xMjM0NTY3O${'A' + it}" }, state(""","xs":$more""").cues.map { it.id })
+        val five = (1..5).joinToString(",", "[", "]") { """{"w":"$auk","r":$it}""" }
+        assertEquals("4 goodbyes at most, the newest", (2L..5L).toList(), state(""","gn":$five""").gone.map { it.at })
+        assertNull(signal(CampSignalType.LEAVE, ""","by":"later"""")!!.bye)
+        assertNull(signal(CampSignalType.END, ""","cl":"later"""")!!.closing)
+        assertFalse(signal(CampSignalType.ADD, ""","s":{"t":"Bell","d":1},"h":"$hashed","sg":"yes"""")!!.suggest)
+        assertFalse(signal(CampSignalType.HERE, ""","dk":1""")!!.drink)
+        val member = state(""","m":[{"n":"Auk","e":"listening","w":"$auk","dk":"yes","lc":1}]""").members.single()
+        assertEquals(CampMember("Auk", CampMemberState.LISTENING, auk), member)
+    }
+
+    @Test
+    fun `a 4_4 phone reads a 4_5 state, add, leave, end and here as it did, passing over the social keys, and a suggestion as an add (4_5)`() {
+        // KJB 4.4 reads a state's, a member's, a next song's and a signal's own keys only and passes over any other (this
+        // file's 4.4 tests above). The social keys are new beside those; without them each message is the one 4.4 sends.
+        val socialKeys = setOf("dd", "xs", "gn", "cl", "sa", "sg", "by", "dk", "lc")
+        fun strip(element: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement = when (element) {
+            is JsonObject -> JsonObject(element.filterKeys { it !in socialKeys }.mapValues { strip(it.value) })
+            is JsonArray -> JsonArray(element.map(::strip))
+            else -> element
+        }
+        fun as44(message: Message) = Messages.encode(message).let { box -> Messages.decode(boxed(strip(Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString())).toString())) }
+        assertEquals(
+            social.copy(dedication = null, cues = emptyList(), gone = emptyList(), closing = null, suggestAnswer = null, next = social.next.map { it.copy(dedication = null) }, members = social.members.map { it.copy(drink = false, lost = false) }),
+            as44(social),
+        )
+        val suggestion = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, suggest = true, dedication = CampDedication(auk))
+        assertEquals("an ADD to a 4.4 host", suggestion.copy(suggest = false, dedication = null), as44(suggestion))
+        for (signal in listOf(
+            Message.CampSignal("m1", 1, campId, CampSignalType.LEAVE, bye = "rock"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.HAND_OVER, bye = "cheers"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.END, closing = "show"),
+            Message.CampSignal("m1", 1, campId, CampSignalType.HERE, hash = hashed, drink = true),
+        )) assertEquals(signal.copy(bye = null, closing = null, drink = false), as44(signal))
+        assertEquals(Message.CampReact("m1", 1, campId, reacted), as44(Message.CampReact("m1", 1, campId, reacted, listOf(cue(0, "riff")))))
+        // The state stays one 8,000-byte size either way.
+        assertEquals(8_000, Messages.encode(social).size)
+    }
+
+    @Test
+    fun `a dedication's note is one line of 60 characters at most, without the controls that reorder or hide text, never cutting an emoji (4_5)`() {
+        val note = "  this solo\nis yours ‮too " + "🎸".repeat(40)
+        val sent = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, dedication = CampDedication(auk, note))
+        val read = (Messages.decode(Messages.encode(sent)) as Message.CampSignal).dedication!!
+        assertEquals(auk, read.to)
+        assertTrue(read.note!!, read.note.length <= Messages.CAMP_NOTE_MAX)
+        assertTrue(read.note, read.note.startsWith("this solois yours too 🎸"))
+        assertFalse(Character.isHighSurrogate(read.note.last()))
+        assertNull("a blank note is none", (Messages.decode(Messages.encode(sent.copy(dedication = CampDedication(auk, "  \n ")))) as Message.CampSignal).dedication!!.note)
+        // As a friend's KJB of any version could send it: cleaned and clipped on the way in.
+        val raw = signal(CampSignalType.ADD, ""","s":{"t":"Bell","d":1},"h":"$hashed","dd":{"t":"$auk","m":"one\nline‮ ${"x".repeat(80)}"}""")!!
+        assertEquals("oneline " + "x".repeat(52), raw.dedication!!.note)
+    }
+
+    @Test
+    fun `a member's reactions with its most reactions and cues pad to 4 KiB, under the camp limit (4_5)`() {
+        val longestCue = Messages.CAMP_CUES.maxBy { it.length }
+        val most = Message.CampReact(
+            "m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw",
+            List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", longestReaction, Long.MAX_VALUE) },
+            List(Messages.CAMP_CUES_MAX) { cue(it, longestCue, self = null).copy(at = Long.MAX_VALUE) },
+        )
+        assertEquals(4 * 1024, Messages.encode(most).size)
+        assertEquals(most, Messages.decode(Messages.encode(most)))
+    }
+
+    @Test
+    fun `the longest add, 10 songs of the longest tags and the longest note, fits 4,000 bytes, and only its first dedication goes (4_5)`() {
+        val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
+        val worst = CampDedication(wren, "語".repeat(Messages.CAMP_NOTE_MAX))
+        val songs = List(Messages.CAMP_ADD_MAX) { CampSong(CardSong(long, long, long, Long.MAX_VALUE), "x".repeat(127) + it, favourite = true, dedication = worst.takeIf { _ -> it < 2 }) }
+        val box = Messages.encode(Message.CampSignal("m1", 1, campId, CampSignalType.ADD, songs = songs))
+        assertEquals(4_000, box.size)
+        assertTrue(HuddleCrypto.seal(ByteArray(32), box, "b".repeat(43).encodeToByteArray(), SecureRandom()).size <= 4 * 1024)
+        val back = (Messages.decode(box) as Message.CampSignal).songs
+        assertEquals(listOf(worst) + List(9) { null }, back.map { it.dedication })
+        assertEquals(songs.map { it.hash }, back.map { it.hash })
+        // As a friend's KJB of any version could send it: a second one is passed over too.
+        val two = signal(CampSignalType.ADD, ""","n":[{"s":{"t":"A","d":1},"h":"h1","dd":{"t":"$auk"}},{"s":{"t":"B","d":1},"h":"h2","dd":{"t":"$wren"}}]""")!!
+        assertEquals(listOf(CampDedication(auk), null), two.songs.map { it.dedication })
+        val one = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = CardSong(long, long, long, Long.MAX_VALUE), hash = "x".repeat(128), favourite = true, dedication = worst, suggest = true)
+        assertEquals(worst, (Messages.decode(Messages.encode(one)) as Message.CampSignal).dedication)
+    }
+
+    @Test
+    fun `the fullest social state fits 8,000 bytes, the cues and reactions going first, then the next songs' notes, then tags, never the playing song's note or the gone list (4_5)`() {
+        val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
+        val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        val note = "語".repeat(Messages.CAMP_NOTE_MAX)
+        val reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + it}", longestReaction, Long.MAX_VALUE, self = wren) }
+        val cues = List(Messages.CAMP_CUES_MAX) { CampCue("Y3VlLW9uZS0xMjM0NTY3O${'A' + it}", "hellyeah", Long.MAX_VALUE, wren) }
+        val gone = List(Messages.CAMP_GONE_MAX) { CampGone(auk, "night", Long.MAX_VALUE - it) }
+        // A member has one dedicated song waiting at most: 10 phones, 10 notes, among the next 20.
+        val full = camp.copy(
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = wren, favourite = true, join = CampJoin.FREE,
+            dedication = CampDedication(auk, note),
+            next = List(20) { CampSong(longest, "x".repeat(128), by = wren, favourite = true, id = Long.MAX_VALUE, dedication = CampDedication(auk, note).takeIf { _ -> it % 2 == 0 }) },
+            members = List(9) { CampMember("𝄞".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = auk, getting = true, controls = true, drink = true, lost = true) },
+            c = Long.MAX_VALUE, cn = Long.MAX_VALUE, rev = Long.MAX_VALUE, k = Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.READ_FAILED), startMs = Long.MAX_VALUE,
+            reactions = reactions, cues = cues, gone = gone, closing = "goodnight", suggestAnswer = CampSuggestAnswer("c3VnZ2VzdC0xMjM0NTY3OA", true),
+        )
+        val box = Messages.encode(full)
+        assertEquals(8_000, box.size)
+        assertTrue(HuddleCrypto.seal(ByteArray(32), box, "b".repeat(43).encodeToByteArray(), SecureRandom()).size <= 8 * 1024)
+        val back = Messages.decode(box) as Message.CampState
+        assertEquals("the playing song's note stays", full.dedication, back.dedication)
+        assertEquals("the gone list stays", gone, back.gone)
+        assertEquals(full.members, back.members)
+        assertEquals(full.suggestAnswer, back.suggestAnswer)
+        assertTrue("the cues and reactions went first", back.cues.isEmpty() && back.reactions.isEmpty())
+        assertTrue("the tags", back.song!!.title.length < longest.title.length)
+        assertTrue("with every entry and name at its longest, last of all the next songs' dedications", back.next.all { it.dedication == null })
+        // Names a little shorter: the next songs' notes go before the tags are cut, each still naming who it is for.
+        val named = full.copy(members = full.members.map { it.copy(name = "Auk") })
+        val cut = Messages.decode(Messages.encode(named)) as Message.CampState
+        assertTrue(cut.cues.isEmpty() && cut.reactions.isEmpty())
+        assertEquals(full.next.map { it.dedication?.copy(note = null) }, cut.next.map { it.dedication })
+        assertTrue(cut.song!!.title.length < longest.title.length)
+        assertEquals(full.dedication, cut.dedication)
+        // Room once its cues and reactions are out: every note rides, every tag whole.
+        val fits = full.copy(song = bell, next = full.next.take(15).map { it.copy(song = bell) }, members = emptyList())
+        val kept = Messages.decode(Messages.encode(fits)) as Message.CampState
+        assertTrue(kept.cues.isEmpty() && kept.reactions.isEmpty())
+        assertEquals(fits.next, kept.next)
+        assertEquals(bell, kept.song)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"
