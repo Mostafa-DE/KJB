@@ -399,6 +399,11 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
     // Read at every draw, not only with no clock, so the rows follow the clock between sends.
     val now = rememberNow().value
     val line by camp.lines.collectAsStateWithLifecycle()
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val streaming by remember(context) { HuddleGraph.files(context).streaming }.collectAsStateWithLifecycle()
+    val taps = LocalDoubleTaps.current
+    // A heart's Save on the song playing's temporary copy (fx14): asked first, as the Camp row's heart does.
+    var saving by remember { mutableStateOf(false) }
     // A host's Camp queue (tl3): every song to come from the one its Timeline names (a move's song through its wait),
     // each row with its handle, a tap that plays it now and Take out, in the order a drag shows; its rows by entry id.
     // A member's: the Camp's timeline now, the song playing first.
@@ -415,7 +420,19 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
         // The song playing first, even under a song a drag put above it before it came to play.
         reorder.shown(queue).sortedByDescending { it.uid == playing }.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
     } else {
-        timeline.mapIndexed { at, next -> campQueueRow(next, view, huddle, now = at == 0, (matcher?.match(next.song) as? Match.Found)?.song) }
+        timeline.mapIndexed { at, next ->
+            val local = (matcher?.match(next.song) as? Match.Found)?.song
+            val file = ui?.item?.song?.takeIf { at == 0 && it.path.startsWith("${SongFiles.SCHEME}://") }
+            // Why one not here has no heart yet (4.5, design 3.6): the song playing as the Camp row's heart says, one to come
+            // once downloaded while the host sends songs.
+            val wait = when {
+                local != null -> null
+                file != null -> campWaitWords(file, incoming, streaming, view)
+                view.phase != CampPhase.HOSTING && view.state?.autoSend == true -> R.string.camp_wait_download
+                else -> null
+            }
+            campQueueRow(next, view, huddle, now = at == 0, local, wait = wait)
+        }
     }
     // A song moved [from] to [to] of the host's Camp queue [of]: before the song it lands above, last at the end.
     fun move(of: Queue, from: Int, to: Int) {
@@ -456,7 +473,9 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
         onDismiss = onClose,
         window = window,
         toasts = toasts,
+        onSaveAsk = { saving = true },
     )
+    if (saving) ui?.let { CampSaveAsk(it.item.song, onDismiss = { saving = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) } }
 }
 
 /**
@@ -676,8 +695,8 @@ internal fun CampSettingsSheet(
 
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
- * their [favourite]s, playing [now], this library's copy ([local], for its cover), and on the host's own queue its [item]
- * there.
+ * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
+ * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone).
  */
 data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null)
 
@@ -686,10 +705,10 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
  * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
  * 4.2 host's state, or one who left and is not your friend), and then no heart either.
  */
-fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null): CampQueueRow {
+fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
-    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null))
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait)
 }
 
 /**
@@ -701,7 +720,9 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
  * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3), which then shows
  * ended: no gold, no bars. A lazy list: a host's Camp queue lists every song to come (tl3). With no [window], it shows in
- * place ([LyrifySheet]), with no [toasts] its messages in the page's slot.
+ * place ([LyrifySheet]), with no [toasts] its messages in the page's slot. Each row ends with this phone's heart (4.5,
+ * design 3.6): on a song here it saves it to Favourites, on one not here it is greyed and a tap says why
+ * ([CampQueueRow.wait]), or on the song playing's temporary copy asks to save it first ([onSaveAsk]).
  */
 @Composable
 internal fun CampQueueSheet(
@@ -723,6 +744,7 @@ internal fun CampQueueSheet(
     val resources = LocalResources.current
     val reduced = LocalReducedMotion.current
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 4.dp,
@@ -820,6 +842,16 @@ internal fun CampQueueSheet(
                                 }
                             }
                         }
+                    }
+                    if (row.local != null) {
+                        val (favourite, heart) = rememberHeart(row.local.ref)
+                        ChromeIconButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), heart, glass = false, tint = if (favourite) LocalBrandColors.current.highlight else colors.onSurfaceVariant)
+                    } else {
+                        val wait = row.wait ?: R.string.player_not_on_phone
+                        val toasts = LocalToasts.current
+                        ChromeIconButton(R.drawable.ic_favorite, stringResource(wait), {
+                            if (wait == R.string.camp_save_ask) onSaveAsk() else scope.launch { toasts.show(Toast(resources.getString(wait), if (wait == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) }
+                        }, glass = false, tint = colors.onSurface.copy(alpha = 0.38f))
                     }
                     if (item != null) onOut?.let { out -> ChromeIconButton(R.drawable.ic_close, resources.getString(R.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
                 }

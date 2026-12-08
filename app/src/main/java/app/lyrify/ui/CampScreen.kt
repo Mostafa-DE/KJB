@@ -57,7 +57,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -117,11 +116,15 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.IntOffset
 import app.lyrify.huddle.CampReaction
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
@@ -742,7 +745,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * or opens More on the saved song (fx14). TalkBack reads each one's name.
  */
 @Composable
-internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit) {
+internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val camp = rememberCamp()
     val toasts = LocalToasts.current
@@ -761,7 +764,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
     val adds = hosting || CampPick.ADD in campPicks(view, rememberHuddleState()?.self)
-    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         if (hosting) {
             RoundButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), tint = MaterialTheme.colorScheme.error, onClick = onEnd)
         } else {
@@ -799,29 +802,18 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details (above the react button, so none covers a button) with a little sideways drift and fades out in
- * [REACTION_MS], the face of who sent it on it; at most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods
- * the cover. With animations removed each shows a moment where it starts, without moving; past the most, the newest takes
- * the oldest's place. The react button ([campReacts]) sits at the corner away from the lyrics chip and opens or closes the
- * picker ([open], [onOpen]), which the player draws under the cover ([CampReactionPicker]). Reactions that come while no
- * Camp screen is open are never shown. Decorative to TalkBack, but the button, which it reads by name.
+ * from the cover's foot with a little sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
+ * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
+ * moment where it starts, without moving; past the most, the newest takes the oldest's place. Reactions that come while
+ * no Camp screen is open are never shown. Decorative to TalkBack. The button that opens the picker ends the title row
+ * ([CampReactButton]; 4.5, design 5.1).
  */
 @Composable
-internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modifier) {
+internal fun CampReactions(view: CampView, modifier: Modifier) {
     val camp = rememberCamp()
-    val loaded = rememberHuddleState()
-    val huddle = loaded ?: HuddleState()
+    val huddle = rememberHuddleState() ?: HuddleState()
     val reduced = LocalReducedMotion.current
     val floating = remember { mutableStateListOf<CampReaction>() }
-    val density = LocalDensity.current
-    // How high the react button stands: the bubbles set off above it, never over it.
-    var controls by remember { mutableStateOf(0.dp) }
-    val reacts = campReacts(view, huddle)
-    // A Camp that stops taking reactions with the picker open (a member's host leaves their friends, or goes back to a KJB
-    // that sends none on) closes it with its button: it never shows open again by itself, and TalkBack has the details
-    // under it back. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
-    val stops = loaded != null && !reacts
-    LaunchedEffect(stops) { if (stops) onOpen(false) }
     LaunchedEffect(camp) {
         camp.reactions.collect {
             if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
@@ -829,16 +821,7 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
         }
     }
     BoxWithConstraints(modifier) {
-        if (reacts) {
-            ChromeIconButton(
-                if (open) R.drawable.ic_close else R.drawable.ic_add_reaction,
-                stringResource(if (open) R.string.camp_react_close else R.string.camp_react),
-                { onOpen(!open) },
-                Modifier.align(Alignment.BottomStart).onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp),
-            )
-        }
-        val start = if (reacts) controls else 8.dp
-        val rise = (maxHeight - start) * 0.7f
+        val rise = (maxHeight - 8.dp) * 0.7f
         val lanes = maxWidth * 0.3f
         floating.forEach { reaction ->
             key(reaction.id) {
@@ -856,7 +839,7 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = start)
+                        .padding(bottom = 8.dp)
                         .graphicsLayer {
                             val t = time.value
                             translationX = lane * lanes.toPx() + if (reduced) 0f else sin(t * 7.5f + sway) * REACTION_SWAY.toPx()
@@ -880,47 +863,72 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
 
 /**
  * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
- * part's A and B handles over it, their stems reaching into it) and its times, one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
- * the reaction picker opens over them while [open] ([CampReactionPicker]): 16 dp down, so a finger for it never lands on
- * Lyrics or the react button, as wide as they are, growing down, never past their foot, which is Play's row. While it is
- * open, every line it covers, even in part, is left out (the owner: a line cut in half at its foot), and with its three
- * rows all of [seek] too, wherever it is (the bar's ends stuck out at its sides): not drawn, not tapped, not in TalkBack,
- * their room kept so nothing moves. Lines clear of it stay. Back to one row, the seek bar comes back unless that row
- * covers it; as it closes, all come back.
+ * part's A and B handles over it, their stems reaching into it) and its times, one under the other; each a slot of its
+ * own, so what one reads recomposes it alone. In a Camp the reaction picker opens over them ([CampPickerLayer]).
  */
 @Composable
-internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable () -> Unit, seek: @Composable () -> Unit) {
-    // It opens with the other twelve hidden.
-    var more by remember(open) { mutableStateOf(false) }
-    Layout(
-        contents = listOf(details, seek, { if (view != null) CampReactionPicker(view, open, more, { more = it }, Modifier) }),
-        modifier = Modifier.fillMaxWidth(),
-    ) { (lines, bar, picker), constraints ->
-        val width = constraints.maxWidth
-        var y = 0
-        val column = (lines + bar).map { line ->
-            val room = if (constraints.hasBoundedHeight) (constraints.maxHeight - y).coerceAtLeast(0) else Constraints.Infinity
-            val placeable = line.measure(Constraints(maxWidth = width, maxHeight = room))
-            (placeable to y).also { y += placeable.height }
-        }
-        val height = y.coerceIn(constraints.minHeight, constraints.maxHeight)
-        val top = 16.dp.roundToPx()
-        val over = picker.singleOrNull()?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = (height - top).coerceAtLeast(0)))
-        layout(width, height) {
-            column.forEachIndexed { n, (line, at) ->
-                val covered = over != null && ((at < top + over.height && top < at + line.height) || (more && n >= lines.size))
-                if (!covered) line.place(0, at)
-            }
-            over?.place(0, top)
-        }
+internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        details()
+        seek()
     }
 }
 
 /**
- * The reaction picker the react button opens ([CampReactions]; 4.4, rx2, the owner's layout B): this phone's six most sent
+ * The react button at the end of the title row (4.5, design 5.1, the owner's mockup): opens or closes the picker ([open],
+ * [onOpen], [CampPickerLayer]). Nothing for a Camp that does not react ([campReacts]). TalkBack reads it by name.
+ */
+@Composable
+internal fun CampReactButton(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit) {
+    if (!campReacts(view, rememberHuddleState() ?: HuddleState())) return
+    ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { onOpen(!open) })
+}
+
+/**
+ * Over the player's details and its two rows, drawn after them (4.5, design 5.1): while [open], a catcher as big as the
+ * player's middle, so a tap anywhere but the picker closes it and reaches nothing under it (Play), Back too; and the
+ * picker ([CampReactionPicker]) hanging 8 dp under [top], the title row's foot, never past [foot], the Camp row's (both
+ * in pixels in this layer), nor off the layer, its rows scrolling inside it when they do not fit. A Camp that stops taking reactions with it
+ * open (a member's host leaves their friends, or goes back to a KJB that sends none on) closes it: it never shows open
+ * again by itself. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
+ */
+@Composable
+internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
+    val loaded = rememberHuddleState()
+    val stops = loaded != null && !campReacts(view, loaded)
+    LaunchedEffect(stops) { if (stops) onOpen(false) }
+    BackHandler(open) { onOpen(false) }
+    // It opens with the other twelve hidden.
+    var more by remember(open) { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (open) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(onOpen) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false).consume()
+                        onOpen(false)
+                    }
+                },
+            )
+        }
+        CampReactionPicker(
+            view,
+            open,
+            more,
+            { more = it },
+            Modifier
+                .offset { IntOffset(0, top) }
+                .padding(start = 20.dp, top = 8.dp, end = 20.dp)
+                .heightIn(max = with(LocalDensity.current) { minOf(foot.toDp(), maxHeight) - top.toDp() - 8.dp }.coerceAtLeast(0.dp)),
+        )
+    }
+}
+
+/**
+ * The reaction picker the react button opens ([CampReactButton]; 4.4, rx2, the owner's layout B): this phone's six most sent
  * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
- * its columns ([onMore] for More or Fewer); each a tap to send. The player lays it over the song's details ([CampDetails]),
- * 10 dp in at each side, as on the cover. A touch anywhere on it is its own, between its round emoji too, never what is
+ * its columns ([onMore] for More or Fewer); each a tap to send. The player hangs it from the title row ([CampPickerLayer]);
+ * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
  * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
@@ -941,11 +949,12 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
     Column(
         modifier
-            .padding(horizontal = 10.dp)
             .testTag(CAMP_PICKER_TAG)
-            // Solid: over the title and links, words under it would show through.
+            // Solid: over the artist and the seek bar, what is under it would show through.
             .background(HuddleCardGround, RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(28.dp))
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 2.dp),
     ) {
         (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
@@ -1084,10 +1093,6 @@ internal fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
             }
         }
     }
-}
-
-@Composable
-internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
 }
 
 /** Start a Camp's own button in the player's top bar (button B, item 127): a small campfire next to "⋯". */
