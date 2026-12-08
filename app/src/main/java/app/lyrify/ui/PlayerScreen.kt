@@ -849,7 +849,7 @@ fun PlayerView(settings: Settings) {
                                         settings.library,
                                         bookNow,
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
-                                        titleRow = Modifier.onGloballyPositioned { pickerTop = footIn(it) },
+                                        onTitleRow = { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
                                     if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
                                     // A friend playing this song, or its artist, now (Huddle).
@@ -1942,16 +1942,16 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * at its end so the artist comes whole first: each tag opens its page (a tag of several artists asks which first), in the
  * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
- * [react] button ends the title's row ([titleRow]), as much room kept at its start, so the title keeps the middle, on one
+ * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
  * line; the button reaches past the row's top and foot, so the row is no taller than the title and the cover keeps its
  * size.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, titleRow: Modifier = Modifier, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
-    Box(titleRow.fillMaxWidth().padding(top = 12.dp)) {
+    Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
         Text(
             // A book: the chapter playing, else the book's title (BooksScreen.kt).
             book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
