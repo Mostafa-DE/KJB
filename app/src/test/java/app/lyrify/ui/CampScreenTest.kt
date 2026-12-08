@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import app.lyrify.R
-import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampInvite
@@ -166,24 +165,6 @@ class CampScreenTest {
         val faces = campFaces(member(state = state(members = members)), me)
         assertEquals(listOf(false, true, false, true), faces.map { it.drink })
         assertEquals(listOf(false, false, true, false), faces.map { it.lost })
-    }
-
-    @Test
-    fun `the host's skip banner shows once min(2, members listening) asked, at once for an ask from a phone before 4_5, and never on a member's phone (4_5)`() {
-        // Design 2.5: a 4.4 member's Settings ask was told "asked", so it shows at once.
-        val huddle = me.copy(friends = listOf(friend("auk", level = Messages.SOCIAL_LEVEL), friend("kit", level = Messages.SOCIAL_LEVEL), friend("rook", level = Messages.CAMP_LEVEL)))
-        val three = state(members = listOf("auk", "kit", "rook").map { CampMember(it, CampMemberState.LISTENING, "s-$it") })
-        val auk = CampAsk("f-auk", "Auk", 1)
-        val kit = CampAsk("f-kit", "Kit", 1)
-        val rook = CampAsk("f-rook", "Rook", 1)
-        assertEquals(emptyList<CampAsk>(), campSkipAsks(host(three).copy(skipAsks = listOf(auk)), huddle))
-        assertEquals(listOf(auk, kit), campSkipAsks(host(three).copy(skipAsks = listOf(auk, kit)), huddle))
-        assertEquals(listOf(rook), campSkipAsks(host(three).copy(skipAsks = listOf(rook)), huddle))
-        // One member listening, the other stepped out: one ask is all of them.
-        val one = state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))
-        assertEquals(listOf(auk), campSkipAsks(host(one).copy(skipAsks = listOf(auk)), huddle))
-        assertEquals(emptyList<CampAsk>(), campSkipAsks(host(three), huddle))
-        assertEquals(emptyList<CampAsk>(), campSkipAsks(member(state = three).copy(skipAsks = listOf(auk, kit)), huddle))
     }
 
     @Test
@@ -377,7 +358,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `the part's A and B handles go with the seek bar their stems reach into, so three rows of reactions hide them too`() {
+    fun `the part's A and B handles go with the seek bar their stems reach into`() {
         // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
         // them clear of the picker their stems stood in the bar's empty place.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()

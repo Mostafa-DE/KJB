@@ -307,7 +307,6 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             onDismiss = close,
         )
         CampSheet.End -> EndCampSheet(
-            campSocial(view, huddle),
             campHeirs(view, huddle),
             onEnd = { closing ->
                 close()
@@ -899,26 +898,24 @@ internal fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOw
 }
 
 /**
- * The host's End (4.5, design 3.7, the owner's mockup), from End and Camp settings' Leave and End the Camp: in a Camp with
- * its [social] side, a closing line everyone sees ([Messages.CAMP_CLOSERS], That's the show picked) or Just end; that it
- * leaves a recap; End for everyone ([onEnd], with the line). Then, with friends in it ([heirs], [campHeirs]), Or pass the
- * mic and leave: who gets it (nobody picked at first), a goodbye ([Messages.CAMP_BYES], Rock on picked) or Just leave, and
- * Pass the mic to them ([onPass]). Without its social side no line goes, as in a 4.4 Camp.
+ * The host's End (4.5, design 3.7, the owner's mockup), from End and Camp settings' Leave and End the Camp (a host's Camp
+ * always has its social side, [campSocial]): a closing line everyone sees ([Messages.CAMP_CLOSERS], That's the show
+ * picked) or Just end; that it leaves a recap; End for everyone ([onEnd], with the line). Then, with friends in it
+ * ([heirs], [campHeirs]), Or pass the mic and leave: who gets it (nobody picked at first), a goodbye ([Messages.CAMP_BYES],
+ * Rock on picked) or Just leave, and Pass the mic to them ([onPass]).
  */
 @Composable
-internal fun EndCampSheet(social: Boolean, heirs: List<Friend>, onEnd: (String?) -> Unit, onPass: (Friend, String?) -> Unit, onDismiss: () -> Unit) {
+internal fun EndCampSheet(heirs: List<Friend>, onEnd: (String?) -> Unit, onPass: (Friend, String?) -> Unit, onDismiss: () -> Unit) {
     var closing by rememberSaveable { mutableStateOf<String?>("show") }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var bye by rememberSaveable { mutableStateOf<String?>("rock") }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
         Text(stringResource(R.string.camp_end_camp), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-        if (social) {
-            Text(stringResource(R.string.camp_end_line), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            CampLineChips(Messages.CAMP_CLOSERS, CLOSING_WORDS, R.string.camp_closing_none, closing) { closing = it }
-        }
+        Text(stringResource(R.string.camp_end_line), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        CampLineChips(Messages.CAMP_CLOSERS, CLOSING_WORDS, R.string.camp_closing_none, closing) { closing = it }
         Text(stringResource(R.string.camp_end_recap), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        LyrifyButton(stringResource(R.string.camp_end_all), onClick = { onEnd(closing.takeIf { social }) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
+        LyrifyButton(stringResource(R.string.camp_end_all), onClick = { onEnd(closing) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
         if (heirs.isNotEmpty()) {
             Text(stringResource(R.string.camp_pass_or), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp).semantics { heading() })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
@@ -928,14 +925,12 @@ internal fun EndCampSheet(social: Boolean, heirs: List<Friend>, onEnd: (String?)
                     }
                 }
             }
-            if (social) {
-                Text(stringResource(R.string.camp_say_goodbye), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                CampLineChips(Messages.CAMP_BYES, BYE_WORDS, R.string.camp_bye_none, bye) { bye = it }
-            }
+            Text(stringResource(R.string.camp_say_goodbye), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            CampLineChips(Messages.CAMP_BYES, BYE_WORDS, R.string.camp_bye_none, bye) { bye = it }
             val heir = heirs.firstOrNull { it.id == picked }
             LyrifyButton(
                 heir?.let { stringResource(R.string.camp_pass_to, it.shownName) } ?: stringResource(R.string.camp_pass_pick),
-                onClick = { heir?.let { onPass(it, bye.takeIf { social }) } },
+                onClick = { heir?.let { onPass(it, bye) } },
                 modifier = Modifier.fillMaxWidth(),
                 kind = ButtonKind.SECONDARY,
                 icon = R.drawable.ic_logout,
@@ -1216,10 +1211,18 @@ internal fun CampAnswerSheets(view: CampView) {
                     // The pick as it is now: its note and ahead may have come after this sheet was composed.
                     val gone = connection.picked(play = false)
                     scope.launch {
-                        val added = camp.add(refs, dedication)
+                        val dedicated = camp.add(refs, dedication)
+                        // A dedication of this phone's still on its way, not in the Camp's state yet (design 2.3): the song
+                        // goes in without this one.
+                        val added = dedicated || dedication != null && camp.add(refs)
                         if (added) gone?.ahead?.invoke(taken)
                         // One toast, as a second would replace the first.
-                        toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), gone?.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
+                        toasts.show(
+                            Toast(
+                                listOfNotNull(if (added && !dedicated) resources.getString(R.string.camp_dedicate_one, title) else campAddedWords(added, refs.size, title, resources), gone?.note?.takeIf { added }).joinToString(". "),
+                                R.drawable.ic_playlist_add,
+                            ),
+                        )
                     }
                 } else if (chosen == CampPick.SUGGEST) {
                     connection.picked(play = false)

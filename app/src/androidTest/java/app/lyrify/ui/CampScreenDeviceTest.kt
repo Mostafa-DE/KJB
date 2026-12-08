@@ -270,7 +270,7 @@ class CampScreenDeviceTest {
     fun theEndSheetEndsWithThatsTheShowOrPassesTheMicToAPickedFriendWithRockOnItsWordsWhole() {
         var ended: String? = null
         var passed: Pair<String, String?>? = null
-        compose.setContent { Shell(2f) { EndCampSheet(social = true, listOf(friend("Auk"), friend("Ouzel")), onEnd = { ended = it }, onPass = { heir, bye -> passed = heir.id to bye }, onDismiss = {}) } }
+        compose.setContent { Shell(2f) { EndCampSheet(listOf(friend("Auk"), friend("Ouzel")), onEnd = { ended = it }, onPass = { heir, bye -> passed = heir.id to bye }, onDismiss = {}) } }
         assertWhole(context.getString(R.string.camp_end_line), "the closing line's ask")
         compose.onNodeWithText(context.getString(R.string.camp_end_all)).performScrollTo().performClick()
         compose.onNodeWithText(context.getString(R.string.camp_pass_pick)).performScrollTo().assertIsNotEnabled()
@@ -284,7 +284,7 @@ class CampScreenDeviceTest {
 
     @Test
     fun theEndSheetWithNobodyInTheCampCanOnlyEnd() {
-        compose.setContent { Shell(1f) { EndCampSheet(social = true, emptyList(), onEnd = {}, onPass = { _, _ -> }, onDismiss = {}) } }
+        compose.setContent { Shell(1f) { EndCampSheet(emptyList(), onEnd = {}, onPass = { _, _ -> }, onDismiss = {}) } }
         compose.onNodeWithText(context.getString(R.string.camp_pass_or)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_end_all)).assertIsEnabled()
     }

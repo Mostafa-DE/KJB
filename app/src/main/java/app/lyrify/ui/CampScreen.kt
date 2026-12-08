@@ -74,7 +74,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
-import app.lyrify.huddle.CampAsk
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMoment
@@ -103,6 +103,7 @@ import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campSocial
+import app.lyrify.huddle.rebased
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
 import app.lyrify.player.PlayNextTo
@@ -375,30 +376,22 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
     else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId, joins = campJoins(it, huddle)) }
 }
 
-/**
- * The asks to skip the host's banner shows ([CampBars]; 4.5, design 2.5): the song playing's, once as many as the members
- * listening asked, two at most, or at once for one from a phone before 4.5 ([Messages.SOCIAL_LEVEL]), which was told it
- * asked. None on a member's phone.
- */
-fun campSkipAsks(view: CampView, huddle: HuddleState): List<CampAsk> {
-    if (view.phase != CampPhase.HOSTING) return emptyList()
-    val listening = view.state?.members.orEmpty().count { it.state == CampMemberState.LISTENING }
-    return view.skipAsks.takeIf { asks -> asks.size >= minOf(2, listening) || asks.any { ask -> huddle.friends.any { it.id == ask.friendId && it.level < Messages.SOCIAL_LEVEL } } }.orEmpty()
-}
-
 /** Leave's "Hand the Camp to:": the members who are your friends, as the state lists them, listening first (the first is picked). */
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
 /**
  * Who a one-song Add can be dedicated to (4.5, design 2.3), by their self: everyone in [view]'s Camp but you, the host
- * first, each as this phone knows them ([campReactor]).
+ * first, each as this phone knows them ([campReactor]). No one while a dedicated song of yours is still to come in its
+ * state, as Camp.add refuses a second then.
  */
-fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> =
-    (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self) + view.state?.members.orEmpty().mapNotNull { it.self })
+fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> {
+    if (view.state?.next.orEmpty().any { it.by == huddle.self && it.dedication != null }) return emptyMap()
+    return (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self) + view.state?.members.orEmpty().mapNotNull { it.self })
         .filter { it != huddle.self }
         .mapNotNull { self -> campReactor(view, huddle, self)?.let { self to it } }
         .toMap()
+}
 
 /**
  * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
@@ -426,11 +419,12 @@ data class CampNote(val words: String, val face: CampFace?, val ms: Long, val an
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
- * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi; a dedication to you
- * offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins,
- * goodbyes, dedications and the new host, never phrases, celebrations, drinks or lost connections. A phrase is in the
- * reader's words ([cueWords], [clean]). None for the closing line ([CampRainHost]), this phone's own new mic (the Camp
- * says so, [CampHost]), a code no phone knows, or someone this phone never knew.
+ * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi in a Camp with its
+ * [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
+ * [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
+ * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
+ * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
+ * phone never knew.
  */
 internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, resources: Resources): CampNote? {
     val who = when (moment) {
@@ -451,7 +445,7 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
     val face = (who ?: self)?.let(faceOf)
     val name = if (you) resources.getString(R.string.camp_you) else face?.name ?: return null
     return when (moment) {
-        is CampMoment.Joined -> CampNote(resources.getString(R.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello")
+        is CampMoment.Joined -> CampNote(resources.getString(R.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello".takeIf { social })
         is CampMoment.Left -> CampNote(
             BYE_WORDS.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { resources.getString(R.string.camp_left_bye, name, resources.getString(it)) } ?: resources.getString(R.string.camp_left_said, name),
             face,
@@ -734,9 +728,13 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
         note = note,
         onReply = { code ->
             note = null
-            scope.launch { camp.cue(code) }
+            scope.launch {
+                // Thanks floats a heart too (design 2.3).
+                if (code == "thanks") camp.react("\u2764\uFE0F")
+                camp.cue(code)
+            }
         },
-        onGone = { note = null },
+        onGone = { n -> if (note?.index == n) note = null },
     )
 }
 
@@ -748,10 +746,10 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
  * Camp ([onMembers], cm1), 48 dp to touch however few. TalkBack reads the title, the pill and who whole, and every name
  * in the faces, a button that opens the list. Under it, taking no room, over the bars and the cover (4.5, design 5.2): the
  * [note]'s bubble ([CampBubble], each [IndexedValue.index] a new one), its tail on its sender's face, at the faces' end
- * for yours or one not shown ([onReply], [onGone]).
+ * for yours or one not shown ([onReply], [onGone] with its index).
  */
 @Composable
-internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit, note: IndexedValue<CampNote>? = null, onReply: (String) -> Unit = {}, onGone: () -> Unit = {}) {
+internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit, note: IndexedValue<CampNote>? = null, onReply: (String) -> Unit = {}, onGone: (Int) -> Unit = {}) {
     val coral = LocalBrandColors.current.highlight
     val resources = LocalResources.current
     val others = faces.filterNot { it.you }
@@ -864,7 +862,7 @@ internal fun CampBand(title: String, sync: CampSync, who: String, hostName: Stri
                             val x = with(LocalDensity.current) { if (at >= 0) (STACK_FACE - STACK_OVERLAP).toPx() * at + STACK_FACE.toPx() / 2 else row.size.width - STACK_FACE.toPx() / 2 }
                             lane.value?.takeIf { it.isAttached }?.localPositionOf(row, Offset(if (rtl) row.size.width - x else x, 0f))?.x
                         }
-                        CampBubble(if (at >= 0) shown.copy(face = null) else shown, tail, onReply, onGone)
+                        CampBubble(if (at >= 0) shown.copy(face = null) else shown, tail, onReply) { onGone(n) }
                     }
                 }
             }
@@ -1170,8 +1168,8 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
 
 /**
  * The Camp's rain over the whole player (4.5, design 5.3): a celebration's 🍻 or 🤘 ([CELEBRATE_EMOJI]), or the host's
- * closing line (design 3.7, [CLOSING_WORDS]) big with its emoji raining ([CampRain]), the newest in place of the one
- * before. The closing line comes as the Camp ends here, so it shows then, the player's Camp gone under it.
+ * closing line (design 3.7, [CLOSING_WORDS]) big with its emoji ([CLOSING_EMOJI]) raining ([CampRain]), the newest in
+ * place of the one before. The closing line comes as the Camp ends here, so it shows then, the player's Camp gone under it.
  */
 @Composable
 internal fun CampRainHost() {
@@ -1185,8 +1183,8 @@ internal fun CampRainHost() {
     rain?.let { (n, moment) ->
         key(n) {
             when (moment) {
-                is CampMoment.Closed -> stringResource(CLOSING_WORDS[Messages.CAMP_CLOSERS.indexOf(moment.code)]).let { line -> CampRain(line.substringAfterLast(' '), line) { rain = null } }
-                is CampMoment.Celebrated -> CampRain(CELEBRATE_EMOJI.getValue(moment.code), null) { rain = null }
+                is CampMoment.Closed -> CampRain(CLOSING_EMOJI.getValue(moment.code), stringResource(CLOSING_WORDS[Messages.CAMP_CLOSERS.indexOf(moment.code)])) { if (rain?.index == n) rain = null }
+                is CampMoment.Celebrated -> CampRain(CELEBRATE_EMOJI.getValue(moment.code), null) { if (rain?.index == n) rain = null }
                 else -> Unit
             }
         }
@@ -1282,12 +1280,15 @@ internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -
 
 /**
  * "✉ For Auk, from Wren" under the artist while a dedicated song plays in [view]'s Camp (4.5, design 3.2, the owner's
- * mockup), or "Wren dedicates this to you", each by the name this phone ([huddle]) knows them by ([campReactor]). Nothing
- * for a song with no dedication, nor for someone this phone does not know.
+ * mockup), or "Wren dedicates this to you", each by the name this phone ([huddle]) knows them by ([campReactor]). The song
+ * playing now, the Camp walked on from its state as its queue does ([rebased]). Nothing for a song with no dedication, nor
+ * for someone this phone does not know.
  */
 @Composable
 internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
-    val playing = view.timeline ?: return
+    val camp = rememberCamp()
+    val now = rememberNow().value
+    val playing = view.timeline?.rebased(camp.serverNow() ?: now) ?: return
     val dedication = playing.dedication ?: return
     val from = campReactor(view, huddle, playing.by) ?: return
     val to = campReactor(view, huddle, dedication.to) ?: return
@@ -1370,7 +1371,8 @@ internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onO
  * its columns ([onMore] for More or Fewer), then in a Camp with its [social] side (4.5, design 5.1) the heart row
  * ([Messages.CAMP_HEARTS], always in its own row); each a tap to send. Under them, in a [social] Camp, the phrases in one
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
- * a member (one a song, greyed until another plays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
+ * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
+ * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
  * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
@@ -1382,13 +1384,18 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
     val camp = rememberCamp()
     val huddle = rememberHuddleState() ?: HuddleState()
     val scope = rememberCoroutineScope()
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
     // Its rows as this phone's counts were when it opened, once they are read: a picker open again after the screen is
     // rebuilt never keeps the defaults shown while they are read.
     val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
     val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
-    // One Skip? a song (design 2.5), a picker closed and opened again too.
-    var skipped by rememberSaveable(view.state?.hash, view.state?.c) { mutableStateOf(false) }
+    // One Skip? a song (design 2.5), a picker closed and opened again too: the song playing as the Camp walked on, which
+    // is how the Camp counts asks.
+    val now = rememberNow().value
+    val playing = view.state?.rebased(camp.serverNow() ?: now)
+    var skipped by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
     val clean = settings?.camp?.cleanWords == true
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
@@ -1468,9 +1475,18 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(enabled = !(skip && skipped), role = Role.Button) {
+                                // Set at the tap: a second in the same frame asks nothing.
+                                if (skip && skipped) return@clickable
                                 if (skip) skipped = true
                                 onClose()
-                                scope.launch { if (skip) camp.askSkip() else camp.cue(code) }
+                                scope.launch {
+                                    if (!skip) {
+                                        camp.cue(code)
+                                    } else if (!camp.askSkip()) {
+                                        skipped = false
+                                        toasts.show(Toast(resources.getString(R.string.camp_skip_lost, view.hostName.orEmpty()), R.drawable.ic_skip_next_fill))
+                                    }
+                                }
                             }
                             .heightIn(min = 48.dp)
                             .padding(vertical = 7.dp)
@@ -1603,8 +1619,8 @@ internal fun CampfireButton(onClick: () -> Unit) {
  * The Camp's bars, above the Now bar and at the top of the player: Rejoin while this phone plays its own music in a Camp
  * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
  * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes. Then the host's one banner
- * at a time (4.5, design 5.3): an ask to skip ([campSkipAsks]) first, as its song plays now, Keep or Skip; else the first
- * suggestion, Not now or Add.
+ * at a time (4.5, design 5.3): the asks to skip the Camp shows ([CampView.skipAsks]) first, as its song plays now, Keep
+ * or Skip; else the first suggestion, Not now or Add, one answer each.
  */
 @Composable
 internal fun CampBars() {
@@ -1642,7 +1658,7 @@ internal fun CampBars() {
             )
         }
     }
-    val asks = campSkipAsks(view, rememberHuddleState() ?: HuddleState())
+    val asks = view.skipAsks.takeIf { view.phase == CampPhase.HOSTING }.orEmpty()
     val suggestion = view.suggestions.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }
     if (asks.isNotEmpty()) {
         CampBar(
@@ -1662,18 +1678,25 @@ internal fun CampBars() {
         ) { scope.launch { camp.answerSkip(true) } }
     } else if (suggestion != null) {
         val song = suggestion.song.song
+        // Set at the tap: the Camp answers the first listed, so a second tap before the banner shows the next would answer
+        // that one too.
+        var answered by remember(suggestion.id) { mutableStateOf(false) }
+        val answer = { add: Boolean ->
+            if (!answered) {
+                answered = true
+                scope.launch {
+                    camp.answerSuggestion(add)
+                    if (add) toasts.show(Toast(resources.getString(R.string.camp_suggest_added, song.title), R.drawable.ic_playlist_add))
+                }
+            }
+        }
         CampBar(
             stringResource(R.string.camp_suggests, suggestion.name, song.title),
             stringResource(R.string.lib_add),
             below = song.artist?.let { artist -> { Text(artist, style = MaterialTheme.typography.bodySmall, color = CampEmberInk.copy(alpha = 0.8f)) } },
             second = stringResource(R.string.camp_not_now),
-            onSecond = { scope.launch { camp.answerSuggestion(false) } },
-        ) {
-            scope.launch {
-                camp.answerSuggestion(true)
-                toasts.show(Toast(resources.getString(R.string.camp_suggest_added, song.title), R.drawable.ic_playlist_add))
-            }
-        }
+            onSecond = { answer(false) },
+        ) { answer(true) }
     }
 }
 
@@ -1743,7 +1766,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
     val context = LocalContext.current
     // The Camp this phone was in last, ended or left, while its recap is here (4.5, design 3.8).
     val recap by produceState<String?>(null, view.phase, view.campId) {
-        value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && HuddleGraph.campLog(context).recapOf(it) != null }
+        value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && campRecapHere(HuddleGraph.campLog(context), it) }
     }
     var sheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     CampSheetsHost(sheet) { sheet = it }
@@ -1900,17 +1923,26 @@ internal fun CampHost() {
     // phone, its recap while it is here (4.5, design 3.8): over the player once the closing line has had its time, else
     // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
+    // The Camp whose recap waits in the player for the closing line's time: a screen rebuilt meanwhile opens it at once.
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(view.phase) {
         val before = was
         was = view.phase
+        pending?.let { campId ->
+            pending = null
+            if ((view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
+            return@LaunchedEffect
+        }
         if (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT) return@LaunchedEffect
         val member = before != CampPhase.HOSTING && view.phase == CampPhase.ENDED
         val ended = Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)
-        val campId = view.campId?.takeIf { HuddleGraph.campLog(context).recapOf(it) != null }
+        val campId = view.campId?.takeIf { campRecapHere(HuddleGraph.campLog(context), it) }
         when {
             campId != null && FullScreen.Player in nav.state.views -> {
+                pending = campId
                 if (member) launch { toasts.show(ended) }
                 delay((RAIN_MS + RAIN_FADE_MS).toLong())
+                pending = null
                 if (FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
             }
             !member -> Unit
@@ -1936,6 +1968,16 @@ internal fun CampHost() {
     }
     CampAnswerSheets(view)
 }
+
+/**
+ * Whether [campId]'s recap is here ([CampLog.recapOf]), looked for once more after the closing line's time when it is not:
+ * a Camp's first look may not be written yet as it ends (4.5, design 3.8).
+ */
+private suspend fun campRecapHere(log: CampLog, campId: String): Boolean =
+    log.recapOf(campId) != null || run {
+        delay((RAIN_MS + RAIN_FADE_MS).toLong())
+        log.recapOf(campId) != null
+    }
 
 /** The header's who-can-change-songs words, for the tests (fx5). */
 const val CAMP_WHO_TAG: String = "camp who"
@@ -2027,6 +2069,9 @@ internal val CELEBRATE_EMOJI: Map<String, String> = mapOf("cheers" to "\uD83C\uD
 
 /** What each of [Messages.CAMP_CLOSERS] says. */
 internal val CLOSING_WORDS: List<Int> = listOf(R.string.camp_closing_goodnight, R.string.camp_closing_show, R.string.camp_closing_encore)
+
+/** The emoji each of [Messages.CAMP_CLOSERS] rains, its line's own (design 3.7). */
+internal val CLOSING_EMOJI: Map<String, String> = mapOf("goodnight" to "\uD83E\uDD18", "show" to "\uD83C\uDFB8", "encore" to "\uD83D\uDD25")
 
 /**
  * The words a phrase cue's [code] says (4.5, design 2.2; the owner's mockup), the one place phrases get theirs: a swear

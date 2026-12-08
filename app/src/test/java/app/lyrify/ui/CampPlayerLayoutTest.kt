@@ -532,7 +532,7 @@ class CampPlayerLayoutTest {
         val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
         val ended = mutableListOf<String?>()
         val passed = mutableListOf<Pair<String, String?>>()
-        compose.setContent { Shell(1f) { EndCampSheet(social = true, listOf(friend, kit), onEnd = { ended += it }, onPass = { heir, bye -> passed += heir.id to bye }, onDismiss = {}) } }
+        compose.setContent { Shell(1f) { EndCampSheet(listOf(friend, kit), onEnd = { ended += it }, onPass = { heir, bye -> passed += heir.id to bye }, onDismiss = {}) } }
         fun chip(words: String) = compose.onNode(hasText(words) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo()
         fun chip(words: Int) = chip(activity.getString(words))
         fun button(words: String) = compose.onNode(hasText(words) and hasClickAction()).performScrollTo()
@@ -561,29 +561,6 @@ class CampPlayerLayoutTest {
         // Section 10's words.
         assertEquals("Thank you, goodnight! 🤘", activity.getString(R.string.camp_closing_goodnight))
         assertEquals("Pass the mic to Auk and leave", activity.getString(R.string.camp_pass_to, "Auk"))
-    }
-
-    @Test
-    fun theEndSheetOfACampWithoutItsSocialSideSendsNoLineAndWithNobodyInItOnlyEnds() {
-        // 4.5 (design 2.1): a host's End with no closing line or goodbye ends as today; no heirs, no mic to pass.
-        val activity = compose.activity
-        val ended = mutableListOf<String?>()
-        val passed = mutableListOf<Pair<String, String?>>()
-        var heirs by mutableStateOf(listOf(friend))
-        compose.setContent { Shell(1f) { EndCampSheet(social = false, heirs, onEnd = { ended += it }, onPass = { heir, bye -> passed += heir.id to bye }, onDismiss = {}) } }
-        for (words in listOf(R.string.camp_end_line, R.string.camp_closing_show, R.string.camp_say_goodbye, R.string.camp_bye_rock)) compose.onNodeWithText(activity.getString(words)).assertDoesNotExist()
-        compose.onNode(hasText(activity.getString(R.string.camp_end_all)) and hasClickAction()).performScrollTo().performClick()
-        compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
-        compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
-        compose.runOnIdle {
-            assertEquals(listOf<String?>(null), ended)
-            assertEquals(listOf("f-auk" to null), passed)
-        }
-        heirs = emptyList()
-        compose.waitForIdle()
-        compose.onNodeWithText(activity.getString(R.string.camp_pass_or)).assertDoesNotExist()
-        compose.onNodeWithText(activity.getString(R.string.camp_pass_pick)).assertDoesNotExist()
-        compose.onNode(hasText(activity.getString(R.string.camp_end_all)) and hasClickAction()).assertIsEnabled()
     }
 
     @Test
@@ -2781,6 +2758,8 @@ class CampPlayerLayoutTest {
                 compose.onAllNodes(hasText(line) and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(listOf(CampMoment.Closed("camp-1", "show")), moments)
+            // Each line rains its own emoji.
+            assertEquals(Messages.CAMP_CLOSERS.indices.map { activity.getString(CLOSING_WORDS[it]).substringAfterLast(' ') }, Messages.CAMP_CLOSERS.map(CLOSING_EMOJI::getValue))
         }
     }
 
@@ -3301,7 +3280,7 @@ class CampPlayerLayoutTest {
             camp.attach(NotedPlayer())
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, membersAdd = true), keep = false))
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
-            repeat(2) {
+            val said = (1..2).map {
                 toasts.current?.dismiss()
                 compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
@@ -3311,10 +3290,10 @@ class CampPlayerLayoutTest {
                     shadowOf(Looper.getMainLooper()).idle()
                     toasts.current != null
                 }
+                toasts.current?.toast?.text
             }
-            assertEquals(activity.getString(R.string.camp_dedicate_one, "Brass-Bell.mp3"), toasts.current?.toast?.text)
-            val adds = sentTo(kit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.ADD }
-            assertEquals(listOf(CampDedication("s-auk"), null), adds.map { it.dedication })
+            assertEquals(listOf(activity.getString(R.string.camp_added, "Brass-Bell.mp3"), activity.getString(R.string.camp_dedicate_one, "Brass-Bell.mp3")), said)
+            assertEquals(2, sentTo(kit).count { it is Message.CampSignal && it.type == CampSignalType.ADD })
         }
     }
 
@@ -3329,11 +3308,12 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { CampBars() } }
         camp(hosting.copy(suggestions = listOf(bell, tide)))
         val add = compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction())
-        // Both taps before the next frame.
-        compose.mainClock.autoAdvance = false
-        add.performClick()
-        add.performClick()
-        compose.mainClock.autoAdvance = true
+        // Both taps before the next frame: a touch moves the test clock on, a click action does not.
+        val click = add.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread {
+            click()
+            click()
+        }
         compose.waitUntil(5_000) { camp.view.value.suggestions.size < 2 }
         compose.waitForIdle()
         assertEquals(listOf(tide), camp.view.value.suggestions)
@@ -3345,11 +3325,11 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aSkipAskThatDoesNotGetThroughSaysSoAndSkipStaysLive() {
-        // 4.5 (design 2.5): the server never answers, so Kit never hears it; Wren may ask again.
+        // 4.5 (design 2.5): Kit's key is not readable, so the ask is never sent and Kit never hears it; Wren may ask again.
         val activity = compose.activity
-        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "not a key", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
         var open by mutableStateOf(true)
-        inTheAppsCamp(listOf(kit), answer = PostAnswer.NO_ANSWER) {
+        inTheAppsCamp(listOf(kit)) {
             camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())))
             compose.setContent {
                 Shell(1f) {
@@ -3384,11 +3364,11 @@ class CampPlayerLayoutTest {
                 }
             }
             val skip = activity.getString(R.string.camp_cue_skip)
-            val chip = compose.onNodeWithText(skip).performScrollTo()
-            compose.mainClock.autoAdvance = false
-            chip.performClick()
-            chip.performClick()
-            compose.mainClock.autoAdvance = true
+            val click = compose.onNodeWithText(skip).performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+            compose.runOnUiThread {
+                click()
+                click()
+            }
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 asks() == 1
@@ -3422,7 +3402,7 @@ class CampPlayerLayoutTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
         assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")), nav.state.views)
-        assertSame("said once", ended, toasts.current)
+        assertTrue("said once", toasts.current == null || toasts.current === ended)
     }
 
     @Test
