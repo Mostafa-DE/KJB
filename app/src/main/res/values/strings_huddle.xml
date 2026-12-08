@@ -668,6 +668,28 @@
     <string name="camp_drink">Grabbing a drink 🍺</string>
     <string name="camp_drink_back">Back in the pit 🤘</string>
     <string name="camp_lost">Lost connection</string>
+    <!-- Camp moments (4.5, social): bubbles from the sender's face. "Auk's in 🤘", and Say hi sends "Let's rock 🤘". -->
+    <string name="camp_joined">%1$s\'s in 🤘</string>
+    <string name="camp_say_hi">Say hi 🤘</string>
+    <string name="camp_cue_hello">Let\'s rock 🤘</string>
+    <!-- "Auk left: Rock on 🤘", or with no goodbye "Auk left". -->
+    <string name="camp_left_bye">%1$s left: %2$s</string>
+    <string name="camp_left_said">%1$s left</string>
+    <string name="camp_drink_said">%1$s: Grabbing a drink 🍺</string>
+    <string name="camp_back_said">%1$s: Back in the pit 🤘</string>
+    <string name="camp_lost_said">%1$s lost connection. KJB brings them back.</string>
+    <string name="camp_found">%1$s is back in sync</string>
+    <string name="camp_celebrates">%1$s starts a celebration</string>
+    <string name="camp_celebrate_you">You start a celebration</string>
+    <!-- "Passing the mic to Auk 🎤 Auk hosts now", then the old host's goodbye: "… · Rock on 🤘". -->
+    <string name="camp_mic_passed">Passing the mic to %1$s 🎤 %1$s hosts now</string>
+    <string name="camp_mic_bye">%1$s · %2$s</string>
+    <!-- "Auk dedicates this to you", "For Auk, from Wren", then the note: "…: this solo is yours 🎸". -->
+    <string name="camp_dedicates_you">%1$s dedicates this to you</string>
+    <string name="camp_dedicated">For %1$s, from %2$s</string>
+    <string name="camp_dedication_note">%1$s: %2$s</string>
+    <string name="camp_thanks">❤️ Thanks</string>
+    <string name="camp_thanked">%1$s: ❤️ Thanks</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

@@ -112,6 +112,7 @@ import android.graphics.Insets
 import android.view.WindowInsets
 import androidx.compose.ui.Alignment
 import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampMoment
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampKnock
@@ -2233,6 +2234,175 @@ class CampPlayerLayoutTest {
     }
 
     private fun queuePane() = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, compose.activity.getString(R.string.queue_title)))
+
+    @Test
+    fun eachCampMomentSaysSection10sWordsFromItsSendersFaceForItsTimeAndTalkBackHearsJoinsLeavesDedicationsAndTheNewHost() {
+        // 4.5 (design 2.6, 5.2 and 10): you are Wren; your own moments, and one named by no one, are You.
+        val resources = compose.activity.resources
+        val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
+        val wren = CampFace("Wren", "s-wren", you = true, host = true, away = false)
+        fun note(moment: CampMoment, clean: Boolean = false) = campNote(moment, "s-wren", clean, { self -> mapOf("s-auk" to auk, "s-wren" to wren)[self] }, resources)
+        assertEquals(CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello"), note(CampMoment.Joined("camp-1", "s-auk")))
+        assertEquals(CampNote("Auk left: Rock on 🤘", auk, 3_400, announce = true), note(CampMoment.Left("camp-1", "s-auk", "rock")))
+        assertEquals(CampNote("Auk left", auk, 3_400, announce = true), note(CampMoment.Left("camp-1", "s-auk", null)))
+        // An unknown code reads as none.
+        assertEquals("Auk left", note(CampMoment.Left("camp-1", "s-auk", "later"))?.words)
+        assertEquals(CampNote("Auk: Grabbing a drink 🍺", auk, 3_400), note(CampMoment.Break("camp-1", "s-auk")))
+        assertEquals(CampNote("You: Grabbing a drink 🍺", wren, 3_400), note(CampMoment.Break("camp-1", null)))
+        assertEquals(CampNote("Auk: Back in the pit 🤘", auk, 3_400), note(CampMoment.Back("camp-1", "s-auk")))
+        assertEquals(CampNote("Auk lost connection. KJB brings them back.", auk, 3_400), note(CampMoment.Lost("camp-1", "s-auk")))
+        assertEquals(CampNote("Auk is back in sync", auk, 3_400), note(CampMoment.Found("camp-1", "s-auk")))
+        assertEquals(CampNote("Auk starts a celebration", auk, 3_400), note(CampMoment.Celebrated("camp-1", "s-auk", "cheers")))
+        assertEquals(CampNote("You start a celebration", wren, 3_400), note(CampMoment.Celebrated("camp-1", "s-wren", "rockout")))
+        assertEquals(CampNote("Auk: ❤️ Thanks", auk, 3_400), note(CampMoment.Thanked("camp-1", "s-auk", "h-lantern")))
+        // The new host, with the old host's goodbye after it; this phone's own new mic the Camp's toast says.
+        assertEquals(CampNote("Passing the mic to Auk 🎤 Auk hosts now", auk, 3_400, announce = true), note(CampMoment.NewHost("camp-1", "s-auk", null)))
+        assertEquals("Passing the mic to Auk 🎤 Auk hosts now · Peace out ✌️", note(CampMoment.NewHost("camp-1", "s-auk", "peace"))?.words)
+        assertNull(note(CampMoment.NewHost("camp-1", "s-wren", "rock")))
+        // A dedication shows 6.5 s, 9 s with ❤️ Thanks when it is to you.
+        assertEquals(
+            CampNote("Auk dedicates this to you: this solo is yours 🎸", auk, 9_000, announce = true, reply = "thanks", dedication = true),
+            note(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", "this solo is yours 🎸", "h-lantern")),
+        )
+        assertEquals(CampNote("For Auk, from You", wren, 6_500, announce = true, dedication = true), note(CampMoment.Dedicated("camp-1", "s-wren", "s-auk", null, "h-lantern")))
+        // Phrases in the reader's words, never announced: a swear line loud, or its clean twin with Clean words on.
+        assertEquals(CampNote("Fuuuuck 🔥", auk, 3_400, loud = true), note(CampMoment.Said("camp-1", "s-auk", "fuck")))
+        assertEquals(CampNote("Hell yeah 🤘", auk, 3_400), note(CampMoment.Said("camp-1", "s-auk", "fuck"), clean = true))
+        assertEquals(CampNote("Turn it up 🔊", wren, 3_400), note(CampMoment.Said("camp-1", "s-wren", "up")))
+        assertEquals(CampNote("Let's rock 🤘", auk, 3_400), note(CampMoment.Said("camp-1", "s-auk", "hello")))
+        // No bubble for the closing line (it rains, CampRain), a code no phone knows, or someone this phone never knew.
+        assertNull(note(CampMoment.Closed("camp-1", "show")))
+        assertNull(note(CampMoment.Said("camp-1", "s-auk", "boo")))
+        assertNull(note(CampMoment.Joined("camp-1", "s-moss")))
+        assertEquals("Say hi 🤘", resources.getString(R.string.camp_say_hi))
+        assertEquals("❤️ Thanks", resources.getString(R.string.camp_thanks))
+    }
+
+    @Test
+    fun aBubbleHangsUnderTheBandWithItsTailOnTheSendersFaceAndYoursOrOneNotShownAtTheEndOfTheFaces() {
+        // 4.5 (design 5.2, the owner's mockup C): the newest bubble in place of the one before.
+        val activity = compose.activity
+        var guests by mutableStateOf(2)
+        var note by mutableStateOf<IndexedValue<CampNote>?>(null)
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.width(360.dp).testTag(BAND)) {
+                    CampBand(activity.getString(R.string.camp_yours), CampSync.Live(guests + 1), activity.getString(R.string.camp_control_you), "", faces(guests), onClose = {}, onSettings = {}, onMembers = {}, note = note)
+                }
+            }
+        }
+        fun show(face: CampFace) {
+            note = IndexedValue((note?.index ?: 0) + 1, CampNote("Solo time 🔥", face, 3_400))
+            compose.waitForIdle()
+        }
+        fun tail() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAIL_TAG, useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot.center.x
+        fun dp(px: Float) = with(compose.density) { px.toDp() }
+        val band = compose.onNodeWithTag(BAND).getBoundsInRoot()
+        assertTrue("the band is ${band.bottom - band.top} tall", band.bottom - band.top <= 64.dp)
+        val stack = compose.onNodeWithTag(CAMP_FACES_TAG).getBoundsInRoot()
+        show(faces(2)[1])
+        assertEquals((stack.left + 14.dp).value, dp(tail()).value, 1f)
+        val bubble = compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("under the band: $bubble, the band's foot at ${band.bottom}", bubble.top >= band.bottom - 0.5.dp)
+        assertTrue("in the width: $bubble", bubble.left >= 0.dp && bubble.right <= 360.dp)
+        show(faces(2)[2])
+        assertEquals((stack.left + 14.dp + 20.dp).value, dp(tail()).value, 1f)
+        show(faces(2)[0])
+        assertEquals((stack.right - 14.dp).value, dp(tail()).value, 1f)
+        // Six guests: four faces and "+2"; Skua's face is not shown.
+        guests = 6
+        compose.waitForIdle()
+        show(faces(6)[6])
+        assertEquals((compose.onNodeWithTag(CAMP_FACES_TAG).getBoundsInRoot().right - 14.dp).value, dp(tail()).value, 1f)
+    }
+
+    @Test
+    fun aBubbleShowsForItsTimeTalkBackHearsOnlyTheMomentsItShouldAndItsButtonSendsItsCue() {
+        // 4.5 (design 5.2 and 10): Say hi on a join sends hello, ❤️ Thanks on a dedication to you sends thanks.
+        val activity = compose.activity
+        val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
+        val replies = mutableListOf<String>()
+        var gone = 0
+        var note by mutableStateOf(IndexedValue(0, CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello")))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.width(360.dp)) {
+                    key(note.index) { CampBubble(note.value, tail = 100f, onReply = { replies += it }, onGone = { gone++ }) }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        fun live() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion), useUnmergedTree = true).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].joinToString() }
+        assertEquals(listOf("Auk's in 🤘"), live())
+        compose.mainClock.advanceTimeBy(3_300)
+        assertEquals(0, gone)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(1, gone)
+        // A phrase: decorative to TalkBack, as a reaction is.
+        note = IndexedValue(1, CampNote("Solo time 🔥", auk, 3_400))
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(emptyList<String>(), live())
+        compose.onNodeWithText("Solo time 🔥", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNode(hasClickAction()).assertDoesNotExist()
+        note = IndexedValue(2, CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello"))
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNode(hasText(activity.getString(R.string.camp_say_hi)) and hasClickAction()).performClick()
+        // A dedication to you stays 9 s.
+        note = IndexedValue(3, CampNote("Auk dedicates this to you", auk, 9_000, announce = true, reply = "thanks", dedication = true))
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(listOf("Auk dedicates this to you"), live())
+        compose.mainClock.advanceTimeBy(8_800)
+        compose.onNode(hasText(activity.getString(R.string.camp_thanks)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf("hello", "thanks"), replies) }
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(2, gone)
+    }
+
+    @Test
+    fun aCelebrationRains2_1SecondsThenFadesIn0_6AndWithReduceMotionItsDropsHoldStill() {
+        // 4.5 (design 5.3, the owner's mockup): drops fall, bounce and fade on the Canvas alone; the closing line shows big
+        // with its emoji raining, and TalkBack hears it.
+        val activity = compose.activity
+        var reduced by mutableStateOf(false)
+        var line by mutableStateOf<String?>(null)
+        var gone = 0
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalReducedMotion provides reduced) {
+                    key(reduced, line) {
+                        Box(Modifier.size(360.dp, 640.dp).testTag(CAMP)) { CampRain(line?.substringAfterLast(' ') ?: "🍻", line) { gone++ } }
+                    }
+                }
+            }
+        }
+        fun frame() = compose.onNodeWithTag(CAMP).captureToImage().asAndroidBitmap()
+        // At first every drop is still above the top.
+        val clear = frame()
+        compose.mainClock.advanceTimeBy(500)
+        val falling = frame()
+        assertFalse("no drops at 500 ms", clear.sameAs(falling))
+        compose.mainClock.advanceTimeBy(300)
+        assertFalse("still at 800 ms", falling.sameAs(frame()))
+        compose.mainClock.advanceTimeBy(1_800)
+        assertEquals(0, gone)
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals(1, gone)
+        reduced = true
+        compose.mainClock.advanceTimeBy(300)
+        val still = frame()
+        assertFalse(clear.sameAs(still))
+        compose.mainClock.advanceTimeBy(1_500)
+        assertTrue("moved with Reduce motion", still.sameAs(frame()))
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(2, gone)
+        line = activity.getString(R.string.camp_closing_show)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNode(hasText(line!!) and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
+        compose.mainClock.advanceTimeBy(2_800)
+        assertEquals(3, gone)
+    }
 
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {

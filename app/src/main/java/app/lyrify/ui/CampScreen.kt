@@ -75,6 +75,7 @@ import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMoment
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMemberState
@@ -383,6 +384,15 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
     return faces.getOrNull(1 + (view.state?.members.orEmpty().indexOfFirst { it.self == self }.takeIf { it >= 0 } ?: return null))
 }
 
+/**
+ * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
+ * no longer knows), for [ms]; TalkBack hears it when it should [announce] it. Its one button sends the cue [reply] (Say
+ * hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication] gold.
+ */
+data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
+
+internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, faceOf: (String) -> CampFace?, resources: Resources): CampNote? = null
+
 /** Start a Camp's friends: those whose KJB can join ([Messages.CAMP_LEVEL], 4.4), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.CAMP_LEVEL }
 
@@ -622,7 +632,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
  * in the faces, a button that opens the list.
  */
 @Composable
-internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit) {
+internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit, note: IndexedValue<CampNote>? = null, onReply: (String) -> Unit = {}, onGone: () -> Unit = {}) {
     val coral = LocalBrandColors.current.highlight
     val resources = LocalResources.current
     val others = faces.filterNot { it.you }
@@ -879,6 +889,12 @@ internal fun CampReactions(view: CampView, modifier: Modifier) {
         }
     }
 }
+
+@Composable
+internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, onGone: () -> Unit) = Unit
+
+@Composable
+internal fun CampRain(emoji: String, line: String?, onGone: () -> Unit) = Unit
 
 /**
  * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
@@ -1484,6 +1500,10 @@ const val CAMP_REACTION_TAG: String = "camp reaction"
 
 /** The reaction picker's tag, for the tests (CampPlayerLayoutTest). */
 const val CAMP_PICKER_TAG: String = "camp reaction picker"
+
+/** A Camp bubble and its tail, for the tests (CampPlayerLayoutTest). */
+const val CAMP_BUBBLE_TAG: String = "camp bubble"
+const val CAMP_BUBBLE_TAIL_TAG: String = "camp bubble tail"
 
 /** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
 private const val REACTION_MS = 2_300
