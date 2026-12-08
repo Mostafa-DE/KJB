@@ -1840,6 +1840,10 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
     }
 }
 
+@Composable
+internal fun CampEndedCard(left: Boolean, modifier: Modifier, onRecap: () -> Unit) {
+}
+
 // Once, anywhere
 
 /**

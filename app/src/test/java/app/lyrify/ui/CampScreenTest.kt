@@ -187,26 +187,6 @@ class CampScreenTest {
     }
 
     @Test
-    fun `the End and Leave sheets, the host's banners and the drink toggle act on the Camp (4_5)`() {
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
-        val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText()
-        // The banner, not a sheet, answers an ask to skip.
-        assertFalse(sheets.substringAfter("internal fun CampAnswerSheets(").contains("view.asking"))
-        val bars = screen.substringAfter("internal fun CampBars(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
-        for (answer in listOf("camp.answerSkip(false)", "camp.answerSkip(true)", "camp.answerSuggestion(false)", "camp.answerSuggestion(true)")) assertTrue(answer, answer in bars)
-        // End and pass the mic carry their lines; the host's Leave and End both open the End sheet.
-        assertTrue(sheets.contains("camp.end(closing)"))
-        assertTrue(sheets.contains("if (camp.leave(friend.id, bye)) {"))
-        assertTrue(sheets.contains("camp.leave(bye = bye)"))
-        assertTrue(sheets.contains("view.phase == CampPhase.HOSTING -> onSheet(CampSheet.End) campSocial(view, huddle) -> onSheet(CampSheet.Leave)"))
-        assertTrue(sheets.contains("camp.drink(on)"))
-        // A member's Leave on the Camp's row opens the Leave sheet in a social Camp, else leaves at once as before.
-        val row = screen.substringAfter("internal fun CampRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("if (campSocial(view, huddle)) onEnd() else lifecycle.launch {"))
-        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("onEnd = { campSheet = if (campView.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave }"))
-    }
-
-    @Test
     fun `the host lets a friend control or takes it back only while only it controls`() {
         val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", controls = true)
         assertTrue(campFaces(host(state(members = listOf(auk))), me)[1].let { it.canControl && it.controls })
@@ -998,22 +978,17 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a one-song Add carries its dedication, a member who may not add suggests, the host's answer is said once, and the player and queue show who a song is for (4_5)`() {
+    fun `a Timeline host's Camp queue says who each song is for, a member's suggestion and Skip? go to the host, and their answers show (4_5)`() {
+        // Read in the source: CampPlayerLayoutTest drives the rest through the app's Camp, whose sends to a host seal with its
+        // friend's keys, made up in a test, and whose queue as a Timeline host needs a Timeline the engine wrote.
         val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
-        val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().replace(Regex("\\s+"), " ")
+        // Camp.askSkip sends the cue Skip? itself, once the ask went: the picker sends no second one.
+        val picker = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().replace(Regex("\\s+"), " ").substringAfter("internal fun CampReactionPicker(")
+        assertTrue(picker.contains("scope.launch { if (skip) camp.askSkip() else camp.cue(code) }"))
+        assertFalse(picker.contains("if (skip) camp.askSkip() }"))
+        assertTrue("dedication = entry.dedication" in sheets.substringAfter("internal fun CampQueue(").substringBefore("internal fun CampQueueSheet("))
         val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
-        for (wired in listOf(
-            "if (refs.size == 1 && campSuggests(view, huddle?.self, social)) listOf(CampPick.SUGGEST) + it else it",
-            "if (social && refs.size == 1 && huddle != null) campDedicatees(view, huddle) else emptyMap()",
-            "val added = camp.add(refs, dedication)",
-            "if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait)",
-        )) assertTrue(wired, wired in answers)
-        val queue = sheets.substringAfter("internal fun CampQueue(").substringBefore("internal fun CampQueueSheet(")
-        for (wired in listOf("dedication = entry.dedication", "dedication = state.dedication")) assertTrue(wired, wired in queue)
-        val campHost = screen.substringAfter("internal fun CampHost(")
-        for (wired in listOf("view.suggestAnswer", "if (answer.added) R.string.camp_suggest_yes else R.string.camp_suggest_no")) assertTrue(wired, wired in campHost)
-        val row = screen.substringAfter("internal fun CampRow(").substringBefore("internal fun CampReactions(")
-        for (wired in listOf("campSuggests(view, huddle.self, campSocial(view, huddle))", "R.string.camp_suggest_song")) assertTrue(wired, wired in row)
-        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }"))
+        assertTrue("if (refs.size == 1 && campSuggests(view, huddle?.self, social)) listOf(CampPick.SUGGEST) + it else it" in answers)
+        assertTrue("if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait)" in answers)
     }
 }
