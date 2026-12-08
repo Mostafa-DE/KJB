@@ -121,6 +121,7 @@ internal fun SelectableLyrics(
     enabled: Boolean = true,
     fade: Boolean = false,
     held: HeldLine? = null,
+    onHighlight: ((from: Int, to: Int) -> Unit)? = null,
     onDone: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -138,6 +139,24 @@ internal fun SelectableLyrics(
     val ink = MaterialTheme.colorScheme.onSurface.toArgb()
     val accent = LocalBrandColors.current.highlight
     val done by rememberUpdatedState(onDone)
+    // A Camp's Highlight for everyone (cu1), in the text menu and TalkBack's: the first and last line the selection touches,
+    // or the held line if TalkBack invokes the action with no selection.
+    val highlight by rememberUpdatedState(onHighlight)
+    val heldLine by rememberUpdatedState(held?.line)
+    val highlightSelected = { text: TextView ->
+        val action = highlight
+        when {
+            action == null -> false
+            text.selectionStart < 0 || text.selectionEnd < 0 -> heldLine?.let { line -> action(line, line); true } ?: false
+            else -> {
+                val from = minOf(text.selectionStart, text.selectionEnd)
+                val to = maxOf(text.selectionStart, text.selectionEnd)
+                val words = text.text
+                action(words.subSequence(0, from).count { it == '\n' }, words.subSequence(0, maxOf(from, to - 1)).count { it == '\n' })
+                true
+            }
+        }
+    }
     // Quote's card ([quote], the lyrics view's, so it outlives these lines; it keeps its song when the next one starts)
     // closed: it ended the selection, and a held line's text is done with it.
     LaunchedEffect(quote) { snapshotFlow { quote.value == null }.drop(1).collect { closed -> if (closed) done?.invoke() } }
@@ -177,6 +196,7 @@ internal fun SelectableLyrics(
                             // After your phone's own Copy, Share and Select all, before the apps it lists (a translator).
                             menu.add(Menu.NONE, QUOTE_ITEM, KJB_ITEMS_ORDER, R.string.lyrics_quote)
                             menu.add(Menu.NONE, COPY_ALL_ITEM, KJB_ITEMS_ORDER + 1, R.string.lyrics_copy_all)
+                            if (highlight != null) menu.add(Menu.NONE, HIGHLIGHT_ITEM, KJB_ITEMS_ORDER + 2, R.string.camp_cue_highlight)
                             return true
                         }
 
@@ -186,6 +206,7 @@ internal fun SelectableLyrics(
                             when (item.itemId) {
                                 QUOTE_ITEM -> quoteSelected(this@text)
                                 COPY_ALL_ITEM -> copyAll()
+                                HIGHLIGHT_ITEM -> highlightSelected(this@text)
                                 else -> return false
                             }
                             mode.finish()
@@ -202,6 +223,9 @@ internal fun SelectableLyrics(
                     ViewCompat.addAccessibilityAction(this, made.getString(R.string.lyrics_copy_all)) { _, _ ->
                         copyAll()
                         true
+                    }
+                    if (onHighlight != null) {
+                        ViewCompat.addAccessibilityAction(this, made.getString(R.string.camp_cue_highlight)) { view, _ -> highlightSelected(view as TextView) }
                     }
                     // A tap on a held line's text, nothing selected: back to the lines that follow the song.
                     if (onDone != null) setOnClickListener { done?.invoke() }
@@ -287,6 +311,7 @@ private const val SELECTED_ALPHA = 0.32f
 /** Quote and Copy all lyrics in the text menu: their ids, and their place after your phone's own items. */
 private const val QUOTE_ITEM = 1
 private const val COPY_ALL_ITEM = 2
+private const val HIGHLIGHT_ITEM = 3
 private const val KJB_ITEMS_ORDER = 50
 
 /**

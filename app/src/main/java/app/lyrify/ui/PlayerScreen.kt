@@ -23,6 +23,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.Crossfade
 import android.os.Build
@@ -82,6 +83,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -140,6 +142,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -148,6 +151,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampCue
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
@@ -743,6 +747,26 @@ fun PlayerView(settings: Settings) {
     // as each Camp starts.
     var reacting by rememberSaveable(inCamp) { mutableStateOf(false) }
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
+    // The Camp's cues of the song playing (CampCues.kt, cu1): its marks on the bar, the heads-up over the cover, its sheet
+    // from Cue a part under the bar or the lyrics' text menu, and a cue's card from its face.
+    val songCues = if (inCamp) rememberSongCues(campView, ui) else null
+    val cueAt = rememberCueAt(songCues, ui)
+    var cueAsk by remember { mutableStateOf<CueAsk?>(null) }
+    var cueCard by remember { mutableStateOf<CampCue?>(null) }
+    // The ask whose send is on its way, if any (its id: askCue opens each anew), its own toast says how it went.
+    var cueSending by remember { mutableStateOf<Long?>(null) }
+    // Only once the song's length is known: the sheet's bar needs it. Remembered so PlayerCues and LyricsCamp stay equal.
+    val openCue: ((CueAsk) -> Unit)? = remember(songCues, scope, toasts, resources) {
+        songCues?.takeIf { it.cueing && it.lengthMs > 0 }?.let { cues ->
+            { ask: CueAsk ->
+                scope.launch { askCue(ask, cues, toasts, resources, onTaken = { cueCard = it }, onSheet = { cueAsk = it }) }
+                Unit
+            }
+        }
+    }
+    // The bar's Cue a part: from where the song is, or the first room after it (else from the start).
+    val cueHere: (() -> Unit)? = songCues?.let { cues -> openCue?.let { open -> { open(CueAsk(cueFrom(cues.cues, ui.positionAt(SystemClock.elapsedRealtime()), cues.lengthMs), null, ofLines = false)) } } }
+    val playerCues = songCues?.let { PlayerCues(it, cueAt, openCue) }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
     val bookNow = rememberBookNow(ui)
@@ -821,32 +845,47 @@ fun PlayerView(settings: Settings) {
                                 },
                                 onRoute = route,
                                 modifier = Modifier.fillMaxSize(),
+                                cues = playerCues,
                             )
                             if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
                         }
                         // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
                         // the react button, and never reaches Play's row; each line under it is hidden while it is open (rp1).
-                        CampDetails(
-                            campView.takeIf { inCamp },
-                            reacting,
-                            details = {
-                                TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
-                                // A friend playing this song, or its artist, now (Huddle).
-                                ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                                // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
-                                // so the cover and everything under it sit where they do for such a song (fx10).
-                                if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                                PlayerChips(ui, extras, inCamp)
-                                Spacer(Modifier.height(LINKS_GAP))
-                            },
-                            // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
-                            // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
-                            // starting and ending recomposes this slot alone.
-                            seek = {
-                                if (!inCamp) PartHandles(ui, extras)
-                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
-                            },
-                        )
+                        // Drawn over the rows under it: the Cue a part chip between the bar's times reaches a little below
+                        // them (ProgressBar's [under]).
+                        Box(Modifier.zIndex(1f)) {
+                            CampDetails(
+                                campView.takeIf { inCamp },
+                                reacting,
+                                details = {
+                                    TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
+                                    // A friend playing this song, or its artist, now (Huddle).
+                                    ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                                    // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
+                                    // so the cover and everything under it sit where they do for such a song (fx10).
+                                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
+                                    PlayerChips(ui, extras, inCamp)
+                                    Spacer(Modifier.height(LINKS_GAP))
+                                },
+                                // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
+                                // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
+                                // starting and ending recomposes this slot alone.
+                                seek = {
+                                    if (!inCamp) PartHandles(ui, extras)
+                                    ProgressBar(
+                                        ui,
+                                        onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown,
+                                        onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
+                                        marks = {
+                                            BarMarks(ui, inCamp)
+                                            ChapterTicks(ui)
+                                            songCues?.let { cues -> CampCueMarks(cues, ui) { cueCard = it } }
+                                        },
+                                        under = cueHere?.let { cue -> { CueChip(cue) } },
+                                    )
+                                },
+                            )
+                        }
                         QueueSwipe(ui, settings.library, queue) {
                             MainRow(ui, settings, connection, bookNow, steer = steer)
                             if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
@@ -863,6 +902,20 @@ fun PlayerView(settings: Settings) {
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
     CampSheetsHost(campSheet) { campSheet = it }
+    cueAsk?.let { ask ->
+        // Another song playing (or none of the Camp's) closes the sheet: its part was of the song that was.
+        val cues = songCues?.takeIf { it.hash == ask.hash } ?: return@let LaunchedEffect(Unit) {
+            cueAsk = null
+            // Still in the Camp, and no send on its way (whose own toast says how it went).
+            if (inCamp && cueSending != ask.id) scope.launch { toasts.show(Toast(resources.getString(R.string.camp_cue_song_changed), R.drawable.ic_flag)) }
+        }
+        val lyrics = rememberSongLyrics(ui.item.song.path, LocalLyrics.current.ledger.entries, book)
+        CampCueSheet(ask, cues, ui, (lyrics as? PanelLyrics.Synced)?.lines.orEmpty(), scope, onSending = { on -> if (on) cueSending = ask.id else if (cueSending == ask.id) cueSending = null }) { cueAsk = null }
+    }
+    cueCard?.let { cue ->
+        val cues = songCues?.takeIf { c -> c.cues.any { it.id == cue.id } } ?: return@let LaunchedEffect(Unit) { cueCard = null }
+        CampCueCard(cue, cues, scope) { cueCard = null }
+    }
     campMore?.let { own ->
         val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
         PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
@@ -1540,7 +1593,8 @@ internal fun RowScope.MenuTile(@DrawableRes icon: Int, text: String, onClick: ()
  * The cover, and the lyrics panel on its back, in the free space: a tap flips it (a short 3D turn; a crossfade under
  * reduced motion), the "Lyrics" chip and the round cover chip are its visible twins; a book's part never [flips], so its
  * cover has neither tap nor chip ([showsLyrics]). A sideways swipe on the cover skips (twins: Previous and Next; in a
- * [book], by chapter); a drag down closes the player, as anywhere on it ([PlayerFrame]; twin: the chevron).
+ * [book], by chapter); a drag down closes the player, as anywhere on it ([PlayerFrame]; twin: the chevron). In a Camp,
+ * its [cues] (cu1): the cover and the lyrics glow while one plays, its heads-up over them.
  */
 @Composable
 private fun FlipArea(
@@ -1555,6 +1609,7 @@ private fun FlipArea(
     onPrevious: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
     modifier: Modifier,
+    cues: PlayerCues? = null,
 ) {
     val reduced = LocalReducedMotion.current
     val turn = remember { Animatable(if (showLyrics) 180f else 0f) }
@@ -1578,7 +1633,7 @@ private fun FlipArea(
                     rotationY = if (reduced) 0f else turn.value
                     cameraDistance = CAMERA * density
                     alpha = if (reduced) 1f - fade.value else 1f
-                },
+                }.cueRing(cues?.glow, RoundedCornerShape(COVER_CORNER)),
             ) {
                 CoverFace(ui, side, area, enabled = !lyricsShown, onFlip = if (flips) { { onFlip(true) } } else null, onNext, onPrevious, book, onFlipBack = { onFlip(false) })
                 // Friends playing this very song now, stuck on the cover's corner away from the flip chip (Huddle).
@@ -1592,10 +1647,16 @@ private fun FlipArea(
                     cameraDistance = CAMERA * density
                     alpha = if (reduced) fade.value else 1f
                 },
-            ) { LyricsPanel(ui, enabled = lyricsShown, onFlipBack = { onFlip(false) }, onSeek = onSeek, onPlay = onPlay, onRoute = onRoute) }
+            ) { LyricsPanel(ui, enabled = lyricsShown, onFlipBack = { onFlip(false) }, onSeek = onSeek, onPlay = onPlay, onRoute = onRoute, cues = cues) }
         }
+        // A Camp's cue coming up or playing (cu1): over the top of the cover, or of the lyrics, never turning with them.
+        CampCuePill(cues?.at, cues?.cues, ui, Modifier.align(Alignment.TopCenter).padding(top = if (lyricsShown) CUE_PILL_LYRICS_TOP else (maxHeight - side) / 2 + 10.dp).width((if (lyricsShown) maxWidth else side) - 20.dp))
     }
 }
+
+/** The cue heads-up's top over the lyrics, just under their header, and the room the lyrics leave it there. */
+private val CUE_PILL_LYRICS_TOP = 64.dp
+private val CUE_PILL_ROOM = 48.dp
 
 /** The song sliding in after a completed skip: the cover stays aside until the player plays it. */
 private data class Landing(val way: SkipWay, val item: QueueItem)
@@ -1826,10 +1887,11 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
  * text, or the state ("Finding lyrics", "No lyrics yet" with Search). Its header holds the status pill, "Aa" and
  * "Full screen"; the round cover chip flips back. The `.lrc` next to the song is read off the main thread, again
  * whenever its ledger entry changes. A book's part (shown only by the tour's lyrics step) has a calm "No lyrics for
- * books", with no pill, "Aa", "Full screen" or Search.
+ * books", with no pill, "Aa", "Full screen" or Search. In a Camp, its [cues] (cu1): lit on the lines, flashed with a tap,
+ * Highlight for everyone in the text menu, room at the top for the heads-up while it shows.
  */
 @Composable
-internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
+internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit, cues: PlayerCues? = null) {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val path = ui.item.song.path
@@ -1838,11 +1900,14 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
     val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
+    // A Camp's cues and flashes on its lyrics (cu1).
+    val lyricsCamp = rememberLyricsCamp(cues?.cues, cues?.onCue, cues?.playing)
     Column(
         Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .cueRing(cues?.glow, RoundedCornerShape(28.dp)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 14.dp, end = 4.dp)) {
             // The room left by Aa and Full screen, which keep theirs whatever the text size: a long status ends in "…".
@@ -1861,11 +1926,14 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
                 }, kind = ButtonKind.GHOST, icon = R.drawable.ic_open_in_full, compact = true, enabled = enabled)
             }
         }
+        // Room for a Camp's cue heads-up over the lyrics' top (cu1): it never covers a line, nor a line's highlight.
+        val room by animateDpAsState(if (cues?.at != null) CUE_PILL_ROOM else 0.dp, motion(tween(Motion.QUICK_MS), LocalReducedMotion.current), label = "cue room")
+        Spacer(Modifier.height(room))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val shown = lyrics) {
                 // Each song's own lines, follow and place: never the old song's laid against the next one's clock.
                 is PanelLyrics.Synced -> key(path) {
-                    SyncedLyrics(shown.lines, ui::positionAt, ui.playing, enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote) { line ->
+                    SyncedLyrics(shown.lines, ui::positionAt, ui.playing, enabled, PanelLine, PanelFrame, ui = ui, entry = entry, quote = quote, camp = lyricsCamp) { line ->
                         val tap = lineTap(line, ui.playing)
                         onSeek(tap.seekMs)
                         if (tap.play) onPlay()

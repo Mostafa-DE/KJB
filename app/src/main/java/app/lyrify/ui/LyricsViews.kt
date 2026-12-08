@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -57,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
 import androidx.compose.runtime.produceState
@@ -72,6 +74,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -404,11 +407,17 @@ fun SyncedLyrics(
     ui: PlayerUi?,
     entry: LedgerEntry?,
     quote: MutableState<Quote?>,
+    camp: LyricsCamp? = null,
     onLine: (LrcLine) -> Unit,
 ) {
     val look = rememberLyricsLook()
     val shown = look.style(style, playing = false)
     val reduced = LocalReducedMotion.current
+    // A Camp's cues and flashes (cu1): each cue's lines, and each line flashed, by index; worked out as they change, not
+    // at each pass over the lines.
+    val bands = remember(lines, camp?.cues, camp?.playing) { camp?.let { lineBands(lines, it.cues, it.playing) }.orEmpty() }
+    val flashes = camp?.flashes
+    val flashed by remember(lines, flashes) { derivedStateOf { flashes?.entries?.flatMap { (ms, flash) -> lineGroup(lines, flashLine(lines, ms)).map { it to flash } }?.toMap().orEmpty() } }
     // The line playing, from the [position] as the clock ticks: the lines recompose only as it changes, never at each tick (u2fix).
     val clock = rememberClockState(playing)
     // Woken as the next line starts, not at the tick after it: up to a tick late, each line lit late (u5fix). Each wake
@@ -479,6 +488,7 @@ fun SyncedLyrics(
                 enabled = enabled,
                 fade = true,
                 held = holdingLine,
+                onHighlight = camp?.onCue?.let { cue -> { from, to -> cueAskOfLines(lines, from, to, camp.cues.lengthMs)?.let(cue) } },
             ) {
                 held = null
                 // Back to the lines, left alone a while as after any touch: the lines the song went on to meanwhile are no
@@ -563,15 +573,24 @@ fun SyncedLyrics(
                     look.align,
                     reduced,
                     enabled,
-                    onHold = {
-                        // Where its words show now, for the text to show them there.
+                    inCamp = camp != null,
+                    band = bands[i],
+                    flash = flashed[i],
+                    onHold = { words: Int ->
+                        // Where its words show now (under a cue's tag, if any), for the text to show them there.
                         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
-                        if (item != null) held = HeldLine(i, item.offset - list.layoutInfo.viewportStartOffset + with(density) { LINE_PADDING_V.roundToPx() }, landed.value)
+                        if (item != null) held = HeldLine(i, item.offset - list.layoutInfo.viewportStartOffset + words + with(density) { LINE_PADDING_V.roundToPx() }, landed.value)
                     }.takeIf { ui != null },
                 ) {
-                    if (taps.value) {
-                        follow = follow.tapped()
-                        onLine(line)
+                    when {
+                        !taps.value -> Unit
+                        // In a Camp, a tap on the line sung flashes it for everyone as it plays (cu1); any other line, or
+                        // paused, seeks (and plays) as ever.
+                        camp?.onFlash != null && playing && lineState(lines, at, i) == LineState.NOW -> camp.onFlash(line)
+                        else -> {
+                            follow = follow.tapped()
+                            onLine(line)
+                        }
                     }
                 }
             }
@@ -581,14 +600,56 @@ fun SyncedLyrics(
 
 /**
  * One synced line, all of it in one colour that fades over the token's 300 ms, linear (colour only, never its size). A
- * tap goes there ([onTap]); a hold selects its words ([onHold]; TalkBack: double-tap and hold), where lines may be selected.
+ * tap goes there ([onTap]); a hold selects its words ([onHold], how far down the line they start; TalkBack: double-tap
+ * and hold), where lines may be selected. In a Camp's cue or flashed, its ground shows it ([CampLyricLine]); else just
+ * its words, nothing of a Camp's.
  */
 @Composable
-private fun LyricLine(line: LrcLine, tone: Color, style: TextStyle, align: TextAlign, reduced: Boolean, enabled: Boolean, onHold: (() -> Unit)?, onTap: () -> Unit) {
+private fun LyricLine(line: LrcLine, tone: Color, style: TextStyle, align: TextAlign, reduced: Boolean, enabled: Boolean, inCamp: Boolean = false, band: LineBand? = null, flash: LineFlash? = null, onHold: ((Int) -> Unit)?, onTap: () -> Unit) {
     val text = remember(line.text) { shownLine(line.text) }
     val label = stringResource(R.string.player_line_at, clock(line.timeMs), text)
     val select = stringResource(R.string.lyrics_select)
     val color by animateColorAsState(tone, motion(tween(Motion.OPEN_MS, easing = LinearEasing), reduced), label = "line colour")
+    // Outside a Camp, plain text with no cue state; inside one, a stable layout so a flash never drops TalkBack focus or a hold.
+    if (!inCamp) {
+        LyricText(text, label, select, style, align, color, enabled, onHold?.let { hold -> { hold(0) } }, onTap)
+        return
+    }
+    CampLyricLine(text, label, select, style, align, color, reduced, enabled, band, flash, onHold, onTap)
+}
+
+/**
+ * A synced line in a Camp's cue ([band]: its band, and on its first line who cued it) or [flash]ed: a flash lights it in
+ * the colour of who flashed it, fading over [FLASH_MS] (with reduced motion it stays lit, then goes), their face at its
+ * end; each flash anew, even of the same line by the same friend.
+ */
+@Composable
+private fun CampLyricLine(text: String, label: String, select: String, style: TextStyle, align: TextAlign, color: Color, reduced: Boolean, enabled: Boolean, band: LineBand?, flash: LineFlash?, onHold: ((Int) -> Unit)?, onTap: () -> Unit) {
+    val lit = remember { Animatable(0f) }
+    LaunchedEffect(flash?.id) {
+        if (flash == null) return@LaunchedEffect lit.snapTo(0f)
+        lit.snapTo(if (reduced) FLASH_STILL else FLASH_PEAK)
+        if (!reduced) lit.animateTo(0f, tween(FLASH_MS.toInt(), easing = LinearEasing))
+    }
+    // How far down the item its words start: under a cue's tag, its height.
+    var tagHeight by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxWidth().cueBand(band, flash?.face?.color, lit::value)) {
+        Column {
+            band?.tag?.let { face ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.onSizeChanged { tagHeight = it.height }.padding(start = LINE_SIDE + 4.dp, top = 6.dp, end = LINE_SIDE)) {
+                    FriendFace(face.name, face.color, 18.dp, gap = Color.Transparent, id = face.id)
+                    Text(listOfNotNull(face.name, band.note).joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            LyricText(text, label, select, style, align, color, enabled, onHold?.let { hold -> { hold(if (band?.tag != null) tagHeight else 0) } }, onTap)
+        }
+        flash?.face?.let { face -> FriendFace(face.name, face.color, 24.dp, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), gap = Color.Transparent, id = face.id) }
+    }
+}
+
+/** A synced line's words: a tap goes there, a hold selects them. */
+@Composable
+private fun LyricText(text: String, label: String, select: String, style: TextStyle, align: TextAlign, color: Color, enabled: Boolean, onHold: (() -> Unit)?, onTap: () -> Unit) {
     Text(
         text,
         style = style,
@@ -760,6 +821,12 @@ fun FullLyricsView() {
     val book = knownBookPart(path, ui.library)
     val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
     var sheet by remember { mutableStateOf<PlayerRoute?>(null) }
+    // A Camp's cues and flashes, as on the player's lyrics (cu1): a tap on the line sung flashes it where this phone may.
+    // The cue sheet lives on PlayerView, so full-screen lyrics keep Highlight for everyone off (onCue = null).
+    val campView = rememberCampView()
+    val cues = if (campPlayer(campView)) rememberSongCues(campView, ui) else null
+    val cuePlaying = rememberCueAt(cues, ui)?.takeIf { it.stage == CueStage.NOW }?.cue?.id
+    val lyricsCamp = rememberLyricsCamp(cues, onCue = null, playing = cuePlaying)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
     val type = MaterialTheme.typography
@@ -782,7 +849,7 @@ fun FullLyricsView() {
                 when (lyrics) {
                     // Each song's own lines, follow and place: never the old song's laid against the next one's clock.
                     is PanelLyrics.Synced -> key(path) {
-                        SyncedLyrics(lyrics.lines, ui::positionAt, ui.playing, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote) { line ->
+                        SyncedLyrics(lyrics.lines, ui::positionAt, ui.playing, enabled = true, FullLine, FullFrame, ui = ui, entry = LocalLyrics.current.ledger.entries[path], quote = quote, camp = lyricsCamp) { line ->
                             val tap = lineTap(line, ui.playing)
                             connection.seekTo(tap.seekMs)
                             if (tap.play) connection.play()

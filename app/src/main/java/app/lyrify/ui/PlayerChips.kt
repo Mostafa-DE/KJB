@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -253,10 +255,16 @@ internal fun PartHandles(ui: PlayerUi, extras: PlayerExtrasUi) {
     }
 }
 
+/**
+ * [picked]: where one end is fine-tuned at a time (a Camp's cue sheet, cu1), whether this one is (the other dimmed); a tap
+ * or a drag on it picks it ([onPick]). Null, as Repeat a part's: both alike.
+ */
 @Composable
-internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float, onDrag: (Long) -> Unit, onDone: () -> Unit, onSet: (Long) -> Unit) {
+internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float, onDrag: (Long) -> Unit, onDone: () -> Unit, onSet: (Long) -> Unit, picked: Boolean? = null, onPick: (() -> Unit)? = null) {
     val density = LocalDensity.current
     val brand = LocalBrandColors.current
+    val ink = if (picked == false) brand.highlight.copy(alpha = UNPICKED_HANDLE) else brand.highlight
+    val pick by rememberUpdatedState(onPick)
     val x = width * (ms.toFloat() / durationMs).coerceIn(0f, 1f)
     val half = with(density) { (TOUCH / 2).toPx() }
     val label = stringResource(if (start) R.string.part_start else R.string.part_end)
@@ -275,11 +283,12 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
             .size(TOUCH, HANDLES)
             .drawBehind {
                 // The stem, down to the middle of the progress bar.
-                drawLine(brand.highlight, Offset(size.width / 2, 22.dp.toPx()), Offset(size.width / 2, reach), strokeWidth = 2.dp.toPx())
+                drawLine(ink, Offset(size.width / 2, 22.dp.toPx()), Offset(size.width / 2, reach), strokeWidth = 2.dp.toPx())
             }
             .semantics {
                 contentDescription = label
                 stateDescription = clock(ms)
+                if (picked != null) selected = picked
                 progressBarRangeInfo = ProgressBarRangeInfo(ms.toFloat() / durationMs, 0f..1f)
                 setProgress { value ->
                     onSet((value.coerceIn(0f, 1f) * durationMs).toLong())
@@ -290,10 +299,14 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
                     CustomAccessibilityAction(later) { onSet(ms + 1_000); true },
                 )
             }
+            .then(if (onPick != null) Modifier.pointerInput(Unit) { detectTapGestures { pick?.invoke() } } else Modifier)
             // Sideways it moves the handle; a mostly vertical drag is the player's, and moves nothing (detectSidewaysDrag).
             .pointerInput(width, durationMs) {
                 detectSidewaysDrag(
-                    onDragStart = { dragX = at },
+                    onDragStart = {
+                        dragX = at
+                        pick?.invoke()
+                    },
                     onDragEnd = { finish() },
                     onDragCancel = { finish() },
                 ) { _, amount ->
@@ -307,7 +320,7 @@ internal fun PartHandle(start: Boolean, ms: Long, durationMs: Long, width: Float
             modifier = Modifier
                 .offset(x = if (start) (-10).dp else 10.dp)
                 .size(28.dp, 26.dp)
-                .background(brand.highlight, RoundedCornerShape(9.dp)),
+                .background(ink, RoundedCornerShape(9.dp)),
         ) { Text(if (start) "A" else "B", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = brand.onHighlight) }
     }
 }
@@ -349,3 +362,6 @@ internal fun rememberPartOn(ui: PlayerUi): Boolean {
     val extras = remember(context) { PlayerExtras.of(context) }
     return partShown(extras.state.collectAsStateWithLifecycle().value.part, ui.path())
 }
+
+/** An end not picked for fine-tuning, dimmed beside the one that is ([PartHandle]). */
+private const val UNPICKED_HANDLE = 0.4f

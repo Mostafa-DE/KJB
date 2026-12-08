@@ -1292,8 +1292,12 @@ internal fun CampHost() {
                 is CampSaid.AsksToSkip -> null
                 is CampSaid.AsksToJoin -> null
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
+                is CampSaid.CueTaken -> resources.getString(R.string.camp_cue_taken, said.name)
+                CampSaid.CueLost -> resources.getString(R.string.camp_cue_not_sent)
             }
-            words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
+            // A cue's, with the flag every cue's toast has.
+            val icon = if (said is CampSaid.CueTaken || said is CampSaid.CueLost) R.drawable.ic_flag else R.drawable.ic_local_fire_department
+            words?.let { launch { toasts.show(Toast(it, icon)) } }
         }
     }
     // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them.
