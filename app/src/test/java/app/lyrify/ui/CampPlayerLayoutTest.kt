@@ -3622,6 +3622,128 @@ class CampPlayerLayoutTest {
         compose.mainClock.autoAdvance = true
     }
 
+    @Test
+    fun aMemberWhoShutsThePlayerInTheRainIsOfferedTheRecapOnTheToastInstead() {
+        // 4.5 (design 3.8, lead decision 23): the player gone by the rain's end, See the recap rides the toast.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-rain", now - 600_000, hosted = false, endedAt = null, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(member.copy(campId = "camp-rain"))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-rain", phase = CampPhase.ENDED))
+        walk(500)
+        assertEquals(activity.getString(R.string.camp_ended_by, "Kit"), toasts.current?.toast?.text)
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        walk(3_000)
+        assertEquals(activity.getString(R.string.camp_ended_recap), toasts.current?.toast?.text)
+        assertEquals(activity.getString(R.string.camp_see_recap), toasts.current?.toast?.action)
+        assertEquals(emptyList<FullScreen>(), nav.state.views)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aRecapWaitingFromACampsEndNeverOpensOnceAnotherCampIsJoiningOrInvitesThePhone() {
+        // 4.5 (design 3.8): JOINING and an invite are another Camp on its way, as LISTENING is.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        listOf(CampView(CampPhase.JOINING, "camp-b", "f-kit", "Kit") to "camp-j", CampView(CampPhase.INVITED) to "camp-i").forEach { (next, campId) ->
+            compose.mainClock.autoAdvance = true
+            // No id as it plays, so no visit in the log (watchCamp) and the end's look waits.
+            camp(member.copy(campId = null))
+            compose.mainClock.autoAdvance = false
+            camp(member.copy(campId = campId, phase = CampPhase.ENDED))
+            walk(500)
+            assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit(campId, System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+            camp(next)
+            walk(500)
+            compose.mainClock.autoAdvance = true
+            compose.runOnUiThread { nav.show(FullScreen.Player) }
+            compose.waitForIdle()
+            restoration.emulateSavedInstanceStateRestore()
+            compose.mainClock.autoAdvance = false
+            walk(4_000)
+            assertEquals("at ${next.phase}", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            compose.runOnUiThread { nav.close(FullScreen.Player) }
+        }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aRotationInTheLateLookWithThePlayerShutOffersTheRecapOnceAndNeverOpensItLater() {
+        // 4.5 (design 3.8): the rebuilt screen finishes the shut player's offer, then the id is gone.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        // No id as it plays, so no visit in the log (watchCamp) and the end's look waits.
+        camp(member.copy(campId = null))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-late", phase = CampPhase.ENDED))
+        walk(500)
+        assertNull(toasts.current)
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-late", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+        compose.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.autoAdvance = false
+        walk(1_000)
+        val offered = toasts.current
+        assertEquals(activity.getString(R.string.camp_ended_recap), offered?.toast?.text)
+        assertEquals(activity.getString(R.string.camp_see_recap), offered?.toast?.action)
+        walk(1_000)
+        assertTrue("offered once", toasts.current === offered)
+        compose.runOnUiThread { offered?.dismiss() }
+        compose.mainClock.autoAdvance = true
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.autoAdvance = false
+        walk(4_000)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun anAskThatWentKeepsSkipGreyOnARebuiltScreen() {
+        // 4.5 (design 2.5): one Skip? a song; the screen rebuilt after it went does not offer a second.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        inTheAppsCamp(listOf(kit)) {
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent {
+                Shell(1f) {
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open = true, more = false, {}, {}, Modifier) }
+                }
+            }
+            val skip = activity.getString(R.string.camp_cue_skip)
+            compose.onNodeWithText(skip).performScrollTo().performClick()
+            compose.waitUntil(10_000) { sentTo(kit).any { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP } }
+            compose.waitForIdle()
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
+        }
+    }
+
     /**
      * [test] in the app's Camp with its social side at hand: this phone is Wren (s-wren) with [friends], and the server's
      * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. What
