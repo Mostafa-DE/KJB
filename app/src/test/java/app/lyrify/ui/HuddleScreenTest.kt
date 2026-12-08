@@ -721,12 +721,37 @@ class HuddleScreenTest {
         // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
         val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun SendToFriendSheet(").substringBefore("internal fun ReceivedHost(")
         assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
-        assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,"))
+        assertTrue(sheet.contains("val sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null"))
+        assertTrue(sheet.contains("PickFriendRow(friend, sub, friend.id in picked)"))
         // TalkBack hears it too (the Grok review, round 2): the row's description replaces its words.
-        assertTrue(sheet.contains("description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(\", \"),"))
+        assertTrue(sheet.contains("description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), sub).joinToString(\", \"),"))
         assertTrue(sheet.contains("resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName)"))
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         assertTrue(strings.contains("""<string name="huddle_sent_no_file">Sent to %1${'$'}s, no file</string>"""))
+    }
+
+    @Test
+    fun `Send to a friend ticks friends, up to 9, and sends to all of them at once, with one Undo for all`() {
+        val sheet = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText().substringAfter("internal fun SendToFriendSheet(").substringBefore("internal fun ReceivedHost(")
+        // A tenth stays unticked: a song's file goes to 9 friends at most.
+        assertEquals(9, SEND_MAX)
+        assertTrue(sheet.contains("if (!on) picked = picked - friend.id else if (picked.size < SEND_MAX) picked = picked + friend.id"))
+        // One button sends to everyone ticked; to one friend (Send back, a friend's "⋯") their row sends at once, as before.
+        assertTrue(sheet.contains("val footer: (@Composable ColumnScope.() -> Unit)? = if (to != null || friends.isEmpty()) null else {"))
+        assertTrue(sheet.contains("onClick = { send(chosen) },"))
+        assertTrue(sheet.contains(") { send(listOf(friend)) }"))
+        // The file: one upload for all of them, once the toast is gone, and a friend before 4.2's card only once it went (the
+        // council, Fable: a retry after a failed upload sent them a second); the cards alone: each waits for the toast, and
+        // Undo takes back every one.
+        assertTrue(sheet.contains("if (files.send(first, takers.map { it.id }, card.note) != SendAnswer.SENT) {"))
+        assertTrue(sheet.contains("others.forEach { huddle.send(it.id, card) }"))
+        assertTrue(sheet.contains("if (ids.isEmpty()) toasts.say(resources, R.string.lib_not_saved) else if (toasts.show(toast)) ids.forEach { huddle.unsend(it) }"))
+        // "Send only songs you are allowed to share." no longer shows here (the owner, 2026-12-08).
+        assertFalse(sheet.contains("huddle_file_note"))
+        assertFalse(sheet.contains("sendNoteSeen"))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertTrue(strings.contains("""<item quantity="other">Send to %d friends</item>"""))
+        assertTrue(strings.contains("""<item quantity="other">Sent to %d friends</item>"""))
     }
 
     @Test
