@@ -921,6 +921,16 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
     }
 }
 
+@Composable
+internal fun EndCampSheet(social: Boolean, heirs: List<Friend>, onEnd: (String?) -> Unit, onPass: (Friend, String?) -> Unit, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss) {}
+}
+
+@Composable
+internal fun LeaveCampSheet(onLeave: (String?) -> Unit, onDismiss: () -> Unit) {
+    LyrifySheet(onDismiss = onDismiss) {}
+}
+
 /**
  * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the
  * host first, then the members as its state lists them (listening first, Q14), each with their face and, in plain
@@ -930,7 +940,7 @@ internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd
  * below them all, Invite a friend ([onInvite], cj1). Names wrap, never cut; TalkBack reads each row as one.
  */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDismiss: () -> Unit) {
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->

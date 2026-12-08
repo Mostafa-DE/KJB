@@ -648,6 +648,34 @@
     <string name="camp_just_you">Just you</string>
     <string name="camp_clean_words">Clean words</string>
     <string name="camp_clean_words_text">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱</string>
+    <!-- The host's End sheet (4.5, social): a closing line everyone sees, or pass the mic and leave with a goodbye. -->
+    <string name="camp_end_line">Close the show with one line. Everyone sees it.</string>
+    <string name="camp_closing_goodnight">Thank you, goodnight! 🤘</string>
+    <string name="camp_closing_show">That\'s the show 🎸</string>
+    <string name="camp_closing_encore">Encore next time 🔥</string>
+    <string name="camp_closing_none">Just end</string>
+    <string name="camp_end_recap">You get a recap. Everything else from this Camp is deleted.</string>
+    <string name="camp_pass_or">Or pass the mic and leave</string>
+    <!-- "Pass the mic to Auk and leave". -->
+    <string name="camp_pass_to">Pass the mic to %1$s and leave</string>
+    <string name="camp_pass_pick">Pick who gets the mic</string>
+    <!-- Goodbyes, on the End sheet and a member's Leave sheet. -->
+    <string name="camp_say_goodbye">Say goodbye</string>
+    <string name="camp_bye_rock">Rock on 🤘</string>
+    <string name="camp_bye_cheers">Cheers 🍻</string>
+    <string name="camp_bye_peace">Peace out ✌️</string>
+    <string name="camp_bye_night">Goodnight, rockers 🌙</string>
+    <string name="camp_bye_none">Just leave</string>
+    <!-- The host's banners (4.5, social): "2 of 4 want to skip", "Wren and Auk asked"; "Auk suggests: Orbit Song". -->
+    <string name="camp_skip_wants" tools:ignore="PluralsCandidate">%1$d of %2$d want to skip</string>
+    <string name="camp_skip_asked">%1$s asked</string>
+    <string name="camp_suggests">%1$s suggests: %2$s</string>
+    <!-- "Orbit Song is in the Camp queue". -->
+    <string name="camp_suggest_added">%1$s is in the Camp queue</string>
+    <!-- Who's in the Camp (4.5, social): a member's own drink toggle, and where each person is. -->
+    <string name="camp_drink">Grabbing a drink 🍺</string>
+    <string name="camp_drink_back">Back in the pit 🤘</string>
+    <string name="camp_lost">Lost connection</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

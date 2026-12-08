@@ -68,6 +68,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onFirst
@@ -484,13 +487,164 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun endAsksFirstEndCampForEveryoneWithCancelAndEnd() {
+    fun endOpensTheEndSheetWithEndForEveryone() {
+        // 4.5 (design 3.7): the End sheet in place of "End Camp for everyone?".
         compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.End) {} } }
         val activity = compose.activity
-        compose.onNodeWithText(activity.getString(R.string.camp_end_title)).assertExists()
-        assertEquals("End Camp for everyone?", activity.getString(R.string.camp_end_title))
-        compose.onNodeWithText(activity.getString(R.string.remove_cancel)).assertExists()
-        compose.onNodeWithText(activity.getString(R.string.camp_end)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_end_camp)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_end_all)).assertHasClickAction()
+    }
+
+    @Test
+    fun theEndSheetClosesTheShowWithOneLineOrPassesTheMicToAFriendWithAGoodbye() {
+        // 4.5 (design 3.7, the owner's mockup): That's the show and Rock on are picked at first, nobody to pass the mic to.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
+        val ended = mutableListOf<String?>()
+        val passed = mutableListOf<Pair<String, String?>>()
+        compose.setContent { Shell(1f) { EndCampSheet(social = true, listOf(friend, kit), onEnd = { ended += it }, onPass = { heir, bye -> passed += heir.id to bye }, onDismiss = {}) } }
+        fun chip(words: String) = compose.onNode(hasText(words) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo()
+        fun chip(words: Int) = chip(activity.getString(words))
+        fun button(words: String) = compose.onNode(hasText(words) and hasClickAction()).performScrollTo()
+        for (words in listOf(R.string.camp_end_camp, R.string.camp_end_line, R.string.camp_end_recap)) compose.onNodeWithText(activity.getString(words)).assertExists()
+        chip(R.string.camp_closing_show).assertIsSelected()
+        for (words in listOf(R.string.camp_closing_goodnight, R.string.camp_closing_encore, R.string.camp_closing_none)) chip(words).assertIsNotSelected()
+        val end = activity.getString(R.string.camp_end_all)
+        button(end).performClick()
+        chip(R.string.camp_closing_goodnight).performClick()
+        button(end).performClick()
+        chip(R.string.camp_closing_none).performClick()
+        button(end).performClick()
+        compose.runOnIdle { assertEquals(listOf("show", "goodnight", null), ended) }
+        compose.onNodeWithText(activity.getString(R.string.camp_pass_or)).performScrollTo().assertExists()
+        button(activity.getString(R.string.camp_pass_pick)).assertIsNotEnabled()
+        chip(R.string.camp_bye_rock).assertIsSelected()
+        for (words in listOf(R.string.camp_bye_cheers, R.string.camp_bye_peace, R.string.camp_bye_night, R.string.camp_bye_none)) chip(words).assertIsNotSelected()
+        chip("Auk").performClick()
+        button(activity.getString(R.string.camp_pass_to, "Auk")).assertIsEnabled().performClick()
+        chip(R.string.camp_bye_peace).performClick()
+        chip("Kit").performClick()
+        button(activity.getString(R.string.camp_pass_to, "Kit")).performClick()
+        chip(R.string.camp_bye_none).performClick()
+        button(activity.getString(R.string.camp_pass_to, "Kit")).performClick()
+        compose.runOnIdle { assertEquals(listOf("f-auk" to "rock", "f-kit" to "peace", "f-kit" to null), passed) }
+        // Section 10's words.
+        assertEquals("Thank you, goodnight! 🤘", activity.getString(R.string.camp_closing_goodnight))
+        assertEquals("Pass the mic to Auk and leave", activity.getString(R.string.camp_pass_to, "Auk"))
+    }
+
+    @Test
+    fun theEndSheetOfACampWithoutItsSocialSideSendsNoLineAndWithNobodyInItOnlyEnds() {
+        // 4.5 (design 2.1): a host's End with no closing line or goodbye ends as today; no heirs, no mic to pass.
+        val activity = compose.activity
+        val ended = mutableListOf<String?>()
+        val passed = mutableListOf<Pair<String, String?>>()
+        var heirs by mutableStateOf(listOf(friend))
+        compose.setContent { Shell(1f) { EndCampSheet(social = false, heirs, onEnd = { ended += it }, onPass = { heir, bye -> passed += heir.id to bye }, onDismiss = {}) } }
+        for (words in listOf(R.string.camp_end_line, R.string.camp_closing_show, R.string.camp_say_goodbye, R.string.camp_bye_rock)) compose.onNodeWithText(activity.getString(words)).assertDoesNotExist()
+        compose.onNode(hasText(activity.getString(R.string.camp_end_all)) and hasClickAction()).performScrollTo().performClick()
+        compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_pass_to, "Auk")) and hasClickAction()).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf<String?>(null), ended)
+            assertEquals(listOf("f-auk" to null), passed)
+        }
+        heirs = emptyList()
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_pass_or)).assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.camp_pass_pick)).assertDoesNotExist()
+        compose.onNode(hasText(activity.getString(R.string.camp_end_all)) and hasClickAction()).assertIsEnabled()
+    }
+
+    @Test
+    fun aMembersLeaveSheetSaysGoodbyeWithOneLineOrJustLeaves() {
+        // 4.5 (design 3.7): Leave the Camp, Say goodbye with Rock on picked at first, then Leave.
+        val activity = compose.activity
+        val left = mutableListOf<String?>()
+        compose.setContent { Shell(1f) { LeaveCampSheet(onLeave = { left += it }, onDismiss = {}) } }
+        fun chip(words: Int) = compose.onNode(hasText(activity.getString(words)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo()
+        compose.onNodeWithText(activity.getString(R.string.camp_leave_camp)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_say_goodbye)).assertExists()
+        chip(R.string.camp_bye_rock).assertIsSelected()
+        for (words in listOf(R.string.camp_bye_cheers, R.string.camp_bye_peace, R.string.camp_bye_night, R.string.camp_bye_none)) chip(words).assertIsNotSelected()
+        val leave = compose.onNode(hasText(activity.getString(R.string.camp_leave)) and hasClickAction())
+        leave.performScrollTo().performClick()
+        chip(R.string.camp_bye_cheers).performClick()
+        leave.performScrollTo().performClick()
+        chip(R.string.camp_bye_none).performClick()
+        leave.performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("rock", "cheers", null), left) }
+    }
+
+    @Test
+    fun aBannerWithTwoActionsHasEachItsOwnButtonOf48DpAndNoTapOnTheBarItself() {
+        // 4.5 (design 5.3): CampBar's optional second action, the host's Keep and Skip (and Not now and Add), at 360 dp and
+        // twice the font.
+        val activity = compose.activity
+        val wants = activity.getString(R.string.camp_skip_wants, 2, 3)
+        val asked = activity.getString(R.string.camp_skip_asked, ListFormatter.getInstance().format(listOf("Wren", "Auk")))
+        val keep = activity.getString(R.string.camp_keep)
+        val skip = activity.getString(R.string.camp_skip)
+        val done = mutableListOf<String>()
+        compose.setContent {
+            Shell(2f) {
+                Box(Modifier.width(360.dp)) {
+                    CampBar(wants, skip, below = { Text(asked) }, second = keep, onSecond = { done += "keep" }) { done += "skip" }
+                }
+            }
+        }
+        compose.onNodeWithText(asked).assertExists()
+        compose.onNode(hasText(wants) and hasClickAction()).assertDoesNotExist()
+        for (words in listOf(keep, skip)) {
+            val button = compose.onNode(hasText(words) and hasClickAction())
+            val bounds = button.getBoundsInRoot()
+            assertTrue("$words at $bounds", bounds.bottom - bounds.top >= 48.dp - 0.5.dp && bounds.right - bounds.left >= 48.dp - 0.5.dp)
+            button.performClick()
+        }
+        compose.runOnIdle { assertEquals(listOf("keep", "skip"), done) }
+        assertEquals("2 of 3 want to skip", wants)
+        assertEquals("Wren and Auk asked", asked)
+        assertEquals("Keep", keep)
+    }
+
+    @Test
+    fun whoIsInTheCampSaysWhoGrabsADrinkOrLostConnectionAndAMembersOwnRowTogglesTheirDrink() {
+        // 4.5 (design 3.7, the owner's mockup): in place of where they are; the toggle on your own row in a social Camp.
+        val activity = compose.activity
+        var drinking by mutableStateOf(false)
+        var social by mutableStateOf(true)
+        val toggled = mutableListOf<Boolean>()
+        compose.setContent {
+            Shell(1f) {
+                CampMembersSheet(
+                    listOf(
+                        CampFace("Kit", "f-kit", you = false, host = true, away = false),
+                        CampFace("Auk", "f-auk", you = false, host = false, away = false, drink = true),
+                        CampFace("Moss", "s-moss", you = false, host = false, away = true, lost = true),
+                        CampFace("Wren", "s-wren", you = true, host = false, away = false, drink = drinking),
+                    ),
+                    getting = false,
+                    onDrink = if (social) { on -> toggled += on } else null,
+                    onDismiss = {},
+                )
+            }
+        }
+        val drink = activity.getString(R.string.camp_drink)
+        val back = activity.getString(R.string.camp_drink_back)
+        val you = activity.getString(R.string.camp_you)
+        compose.onNode(hasText("Auk") and hasText(drink)).assertExists()
+        compose.onNode(hasText("Moss") and hasText(activity.getString(R.string.camp_lost))).assertExists()
+        compose.onNode(hasText("Kit") and hasText("${activity.getString(R.string.camp_host)} · ${activity.getString(R.string.camp_listening)}")).assertExists()
+        compose.onNode(hasText(drink) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf(true), toggled) }
+        drinking = true
+        compose.onNode(hasText("Wren") and hasText("$you · $drink")).assertExists()
+        compose.onNode(hasText(back) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf(true, false), toggled) }
+        social = false
+        compose.waitForIdle()
+        compose.onNode(hasText(back) and hasClickAction()).assertDoesNotExist()
+        compose.onNode(hasText(drink) and hasClickAction()).assertDoesNotExist()
     }
 
     @Test
@@ -1839,7 +1993,7 @@ class CampPlayerLayoutTest {
         }
         compose.onNodeWithContentDescription(activity.getString(R.string.camp_end)).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(activity.getString(R.string.camp_end_title)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_end_camp)).assertExists()
     }
 
     /** The real player with [songs] playing from the first, at [fontScale]. */

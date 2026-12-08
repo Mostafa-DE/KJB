@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import app.lyrify.R
+import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
@@ -156,6 +157,52 @@ class CampScreenTest {
         val hosting = campFaces(host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")))), me)
         assertEquals(listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("kit", "f-kit", you = false, host = false, away = false, canControl = true)), hosting)
         assertTrue(campFaces(host(away = StepOut.PAUSED), me).single().away)
+    }
+
+    @Test
+    fun `a face says whether that member grabs a drink or lost connection, as the host lists them (4_5)`() {
+        val members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", drink = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss", lost = true), CampMember("Wren", CampMemberState.LISTENING, "s-wren", drink = true))
+        val faces = campFaces(member(state = state(members = members)), me)
+        assertEquals(listOf(false, true, false, true), faces.map { it.drink })
+        assertEquals(listOf(false, false, true, false), faces.map { it.lost })
+    }
+
+    @Test
+    fun `the host's skip banner shows once min(2, members listening) asked, at once for an ask from a phone before 4_5, and never on a member's phone (4_5)`() {
+        // Design 2.5: a 4.4 member's Settings ask was told "asked", so it shows at once.
+        val huddle = me.copy(friends = listOf(friend("auk", level = Messages.SOCIAL_LEVEL), friend("kit", level = Messages.SOCIAL_LEVEL), friend("rook", level = Messages.CAMP_LEVEL)))
+        val three = state(members = listOf("auk", "kit", "rook").map { CampMember(it, CampMemberState.LISTENING, "s-$it") })
+        val auk = CampAsk("f-auk", "Auk", 1)
+        val kit = CampAsk("f-kit", "Kit", 1)
+        val rook = CampAsk("f-rook", "Rook", 1)
+        assertEquals(emptyList<CampAsk>(), campSkipAsks(host(three).copy(skipAsks = listOf(auk)), huddle))
+        assertEquals(listOf(auk, kit), campSkipAsks(host(three).copy(skipAsks = listOf(auk, kit)), huddle))
+        assertEquals(listOf(rook), campSkipAsks(host(three).copy(skipAsks = listOf(rook)), huddle))
+        // One member listening, the other stepped out: one ask is all of them.
+        val one = state(members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit")))
+        assertEquals(listOf(auk), campSkipAsks(host(one).copy(skipAsks = listOf(auk)), huddle))
+        assertEquals(emptyList<CampAsk>(), campSkipAsks(host(three), huddle))
+        assertEquals(emptyList<CampAsk>(), campSkipAsks(member(state = three).copy(skipAsks = listOf(auk, kit)), huddle))
+    }
+
+    @Test
+    fun `the End and Leave sheets, the host's banners and the drink toggle act on the Camp (4_5)`() {
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText()
+        // The banner, not a sheet, answers an ask to skip.
+        assertFalse(sheets.substringAfter("internal fun CampAnswerSheets(").contains("view.asking"))
+        val bars = screen.substringAfter("internal fun CampBars(").substringBefore("\n}\n").replace(Regex("\\s+"), " ")
+        for (answer in listOf("camp.answerSkip(false)", "camp.answerSkip(true)", "camp.answerSuggestion(false)", "camp.answerSuggestion(true)")) assertTrue(answer, answer in bars)
+        // End and pass the mic carry their lines; the host's Leave and End both open the End sheet.
+        assertTrue(sheets.contains("camp.end(closing)"))
+        assertTrue(sheets.contains("if (camp.leave(friend.id, bye)) {"))
+        assertTrue(sheets.contains("camp.leave(bye = bye)"))
+        assertTrue(sheets.contains("view.phase == CampPhase.HOSTING -> onSheet(CampSheet.End) campSocial(view, huddle) -> onSheet(CampSheet.Leave)"))
+        assertTrue(sheets.contains("camp.drink(on)"))
+        // A member's Leave on the Camp's row opens the Leave sheet in a social Camp, else leaves at once as before.
+        val row = screen.substringAfter("internal fun CampRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("if (campSocial(view, huddle)) onEnd() else lifecycle.launch {"))
+        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("onEnd = { campSheet = if (campView.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave }"))
     }
 
     @Test
@@ -824,7 +871,7 @@ class CampScreenTest {
         val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
         assertTrue(answers.contains("onActed = { trashing?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n            sheets.show("))
-        assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("if (asking != null)"))
+        assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
 
     @Test

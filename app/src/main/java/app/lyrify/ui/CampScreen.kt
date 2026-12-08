@@ -70,6 +70,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampFiles
@@ -282,7 +283,7 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
  * a friend the host [canControl] (on the host's phone; cm1).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
@@ -347,6 +348,8 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
     CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT -> CampCard.In(view.hostName.orEmpty(), view.state?.song)
     else -> view.invites.filter { now - it.startedAt < INVITE_SHOWN_MS }.maxByOrNull { it.startedAt }?.let { CampCard.Invited(it, again = view.phase == CampPhase.LEFT && it.campId == view.campId, joins = campJoins(it, huddle)) }
 }
+
+fun campSkipAsks(view: CampView, huddle: HuddleState): List<CampAsk> = emptyList()
 
 /** Leave's "Hand the Camp to:": the members who are your friends, as the state lists them, listening first (the first is picked). */
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
@@ -1215,7 +1218,7 @@ internal fun CampBars() {
  * [below] it, a line of its own (how much of a song came). Its words without a tap are said once as they come (TalkBack).
  */
 @Composable
-internal fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
+internal fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = null, second: String? = null, onSecond: (() -> Unit)? = null, onClick: (() -> Unit)?) {
     DarkGround {
         Row(
             verticalAlignment = Alignment.CenterVertically,
