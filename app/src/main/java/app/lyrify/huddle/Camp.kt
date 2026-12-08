@@ -1039,6 +1039,12 @@ sealed interface CampSaid {
 
     /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
+
+    /** "<name> cued that part first" (cu1): this phone's cue overlapped one the host took first. */
+    data class CueTaken(val name: String) : CampSaid
+
+    /** "Couldn't send the cue" (cu1): the host never took this phone's cue (a song full, or too many at once). */
+    data object CueLost : CampSaid
 }
 
 /**
@@ -1124,6 +1130,45 @@ fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
  * every move in it starts at one time on every phone; with a host before, its card and face read "Needs KJB 4.4".
  */
 fun campJoins(invite: CampInvite, huddle: HuddleState): Boolean = huddle.friends.any { it.id == invite.hostId && it.level >= Messages.CAMP_LEVEL }
+
+/**
+ * Whether this phone cues parts and flashes lyric lines in [view]'s Camp (4.5, cu1): everyone in it may, as with
+ * reactions; its host, or a member whose host is on 4.5 ([huddle]'s friend at [Messages.CUE_LEVEL]), as a KJB before
+ * cannot open a CUE and would hold back what comes after it.
+ */
+fun campCueing(view: CampView, huddle: HuddleState): Boolean = when (view.phase) {
+    CampPhase.HOSTING -> true
+    CampPhase.LISTENING, CampPhase.STEPPED_OUT -> huddle.friends.any { it.id == view.hostId && it.level >= Messages.CUE_LEVEL }
+    else -> false
+}
+
+/**
+ * The cue of [cues] that a part from [startMs] to [endMs] of the song of [hash] overlaps, if any (cu1): one cue a moment,
+ * so a part another marked first is theirs. [id]: a cue that is not counted (itself).
+ */
+fun campCueTaken(cues: List<CampCue>, hash: String, startMs: Long, endMs: Long, id: String? = null): CampCue? =
+    cues.firstOrNull { it.hash == hash && it.id != id && it.startMs < endMs && startMs < it.endMs }
+
+/**
+ * The room for a new cue around [atMs] of the song of [hash], [lengthMs] long (0 unknown): from the end of the cue
+ * before it to the start of the one after it, or the song's ends (cu1). Null inside a cue: that part is taken.
+ */
+fun campCueRoom(cues: List<CampCue>, hash: String, atMs: Long, lengthMs: Long): LongRange? {
+    val song = cues.filter { it.hash == hash }
+    if (song.any { atMs >= it.startMs && atMs < it.endMs }) return null
+    val from = song.filter { it.endMs <= atMs }.maxOfOrNull { it.endMs } ?: 0
+    val to = song.filter { it.startMs > atMs }.minOfOrNull { it.startMs } ?: lengthMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+    return from..to
+}
+
+/**
+ * [cues] kept for [state]'s songs, the one playing and the next ones (cu1): in their order, each song's by its start, the
+ * first [Messages.CAMP_CUES_MAX]; none of a song gone.
+ */
+fun campCuesFor(cues: List<CampCue>, state: Message.CampState): List<CampCue> {
+    val order = (listOfNotNull(state.hash) + state.next.map { it.hash }).distinct()
+    return cues.filter { it.hash in order }.sortedWith(compareBy({ order.indexOf(it.hash) }, { it.startMs })).take(Messages.CAMP_CUES_MAX)
+}
 
 /** This state with the song [at] of its next songs playing from its start, the ones before it passed over; null without one. A start of no number (18.5). */
 private fun Message.CampState.playingNext(at: Int): Message.CampState? =
@@ -1337,6 +1382,11 @@ class Camp(
 
     /** Reactions to float up on the Camp screen as they come: this phone's own at once. None waits for a screen not open. */
     val reactions: SharedFlow<CampReaction> = _reactions.asSharedFlow()
+
+    private val _flashes = MutableSharedFlow<CampReaction>(extraBufferCapacity = SAID_BUFFER)
+
+    /** Lyric lines flashed (cu1, [flash]), to light on the Camp's lyrics as they come: this phone's own at once. None waits. */
+    val flashes: SharedFlow<CampReaction> = _flashes.asSharedFlow()
 
     /** The player while it runs ([attach]). */
     @Volatile
@@ -1603,6 +1653,21 @@ class Camp(
     private var reactedAt = -REACT_GAP_MS
     private var reacting: Job? = null
     private var reactAgain = false
+
+    /**
+     * Cues (cu1): a host's, of the song playing and the next ones ([campCuesFor], [sendState] keeps them so); each
+     * member's room for them ([CUE_TOKENS], one more each [CUE_TOKEN_MS]); and a member's own on their way to its host, with
+     * when they went (ms), till a state has them or has another's in their place ([heard]).
+     */
+    private var cues = emptyList<CampCue>()
+    private val cueTokens = HashMap<String, Tokens>()
+    private val cuesSent = LinkedHashMap<String, Pair<CampCue, Long>>()
+
+    /**
+     * This member's cues it asked the host to take away (UNCUE), with when they went (ms), till a state no longer has them
+     * or [CUE_WAIT_MS] on (an UNCUE the host never had) (cu1): gone already, as this phone counts.
+     */
+    private val uncuesSent = LinkedHashMap<String, Long>()
 
     /**
      * A member's addition the host waits for ([adds]): its [song] and who added it ([name]), when its ADD came ([at], ms),
@@ -2062,17 +2127,157 @@ class Camp(
     suspend fun react(emoji: String): Boolean {
         if (emoji !in Messages.CAMP_REACTIONS) return false
         val self = link.huddle().self
-        val reaction = lock.withLock {
-            if (_view.value.phase !in LIVE || _view.value.phase == CampPhase.JOINING) return false
-            val at = serverNow() ?: return false
-            if (!taps.take(nowMs())) return false
-            CampReaction(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), emoji, at, self).also { reaction ->
-                firstSeen(reaction.id)
-                ride(listOf(reaction))
-            }
+        return sendOwn(_reactions) { at -> if (_view.value.phase !in LIVE || _view.value.phase == CampPhase.JOINING) null else CampReaction(randomId(), emoji, at, self) }
+    }
+
+    /**
+     * Flashes the lyric line sung at [lineMs] into the Camp's song of [hash], the one playing or a next one (4.5, cu1): it
+     * lights on this phone's lyrics at once ([flashes]) and on everyone's as a reaction does ([sendReactions]), only where
+     * [campCueing]. False when it cannot.
+     */
+    suspend fun flash(hash: String, lineMs: Long): Boolean {
+        if (lineMs < 0) return false
+        val huddle = link.huddle()
+        return sendOwn(_flashes) { at ->
+            val v = _view.value
+            val state = v.state
+            if (!campCueing(v, huddle) || state == null || hash != state.hash && state.next.none { it.hash == hash }) null else CampReaction(randomId(), "", at, huddle.self, lineMs, hash)
         }
-        _reactions.tryEmit(reaction)
+    }
+
+    /**
+     * This phone's own reaction or flash, [make]d at the server's time once the Camp takes it (null: it does not), under
+     * [lock] with the taps it may make ([REACT_TAPS] a second): it shows here at once ([to]) and rides the next sends
+     * ([sendReactions]). False when not.
+     */
+    private suspend fun sendOwn(to: MutableSharedFlow<CampReaction>, make: (at: Long) -> CampReaction?): Boolean {
+        val reaction = lock.withLock {
+            val made = make(serverNow() ?: return false) ?: return false
+            if (!taps.take(nowMs())) return false
+            firstSeen(made.id)
+            ride(listOf(made))
+            made
+        }
+        to.tryEmit(reaction)
         sendReactions()
+        return true
+    }
+
+    private fun randomId(): String = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
+
+    /**
+     * Cues the part from [startMs] to [endMs] of the Camp's song of [hash] for everyone (4.5, cu1), with a [note] and the
+     * [lines] of lyrics it spans: the host keeps it in its states, a member asks the host (CUE), which takes it unless
+     * another's overlaps it ([CampSaid.CueTaken]). False when it cannot: not where [campCueing], a part too short or too
+     * long, a song not playing or next, the Camp changed since, or (the host) a part taken, a song with
+     * [Messages.CUE_SONG_MAX] already or a state with no room for it.
+     */
+    suspend fun cue(hash: String, startMs: Long, endMs: Long, note: String?, lines: String?): Boolean {
+        val huddle = link.huddle()
+        val v = _view.value
+        if (!campCueing(v, huddle) || startMs < 0 || endMs <= startMs || endMs - startMs !in Messages.CUE_MIN_MS..Messages.CUE_MAX_MS) return false
+        // As a member's phone shows it: no character that would only swell its JSON (cu1).
+        val cue = CampCue(randomId(), hash, startMs, endMs, huddle.self, clip(note?.let(Messages::shown), Messages.CUE_NOTE_MAX), clip(lines?.let(Messages::shown), Messages.CUE_LINES_MAX))
+        if (v.phase == CampPhase.HOSTING) {
+            lock.withLock {
+                // Still this Camp's host as the lock is taken: one handed over or ended meanwhile keeps no cue.
+                val now = _view.value
+                if (now.phase != CampPhase.HOSTING || now.campId != v.campId) return false
+                placeCue(cue)
+            } ?: return false
+            changed(player = false)
+            return true
+        }
+        val host = v.hostId ?: return false
+        // As the host will find it, from the cues it showed, less those this phone took away and with those on their
+        // way: a part taken or a full song goes nowhere. Checked and put on its way at once, against the state as it is
+        // then: two sends at a time never both pass.
+        val clear = lock.withLock {
+            // The Camp as it is now: another Camp, a new host (or none) since Send was tapped, and the draft goes nowhere.
+            val now = _view.value
+            if (now.campId != v.campId || now.hostId != host || now.phase != v.phase || !campCueing(now, huddle)) return@withLock false
+            val state = now.state ?: return@withLock false
+            val shown = state.cues.filter { it.id !in uncuesSent } + cuesSent.values.map { it.first }
+            (cueable(state, cue) && campCueTaken(shown, hash, startMs, endMs) == null && shown.count { it.hash == hash } < Messages.CUE_SONG_MAX && shown.size < Messages.CAMP_CUES_MAX)
+                .also { if (it) cuesSent[cue.id] = cue to nowMs() }
+        }
+        if (!clear) return false
+        var sent = false
+        try {
+            sent = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.CUE, cue = cue.copy(by = null)) }.reached()
+        } finally {
+            if (!sent) withContext(NonCancellable) { lock.withLock { cuesSent.remove(cue.id) } }
+        }
+        return sent
+    }
+
+    /** Takes this phone's cue [id] away for everyone (cu1); the host takes anyone's. False when it cannot. */
+    suspend fun uncue(id: String): Boolean {
+        val huddle = link.huddle()
+        val v = _view.value
+        if (!campCueing(v, huddle)) return false
+        if (v.phase == CampPhase.HOSTING) {
+            val dropped = lock.withLock {
+                val now = _view.value
+                now.phase == CampPhase.HOSTING && now.campId == v.campId && dropCue(id, by = null)
+            }
+            if (!dropped) return false
+            changed(player = false)
+            return true
+        }
+        val host = v.hostId ?: return false
+        val own = lock.withLock {
+            val now = _view.value
+            now.campId == v.campId && now.hostId == host && campCueing(now, huddle) && now.state?.cues.orEmpty().any { it.id == id && it.by == huddle.self }
+        }
+        if (!own) return false
+        val sent = link.post(host) { msgId, at -> Message.CampSignal(msgId, at, v.campId, CampSignalType.UNCUE, cueId = id) }.reached()
+        // Counted gone till a state says so, in this Camp only.
+        if (sent) lock.withLock { if (_view.value.campId == v.campId) uncuesSent[id] = nowMs() }
+        return sent
+    }
+
+    /** Whether a post reached the friend (or their phone will wake to it): refused or unanswered, it did not. */
+    private fun PostAnswer?.reached(): Boolean = this == PostAnswer.POSTED || this == PostAnswer.WAKE_GONE
+
+    /** Whether [cue] is of a song of [state], the one playing or a next one, and within its length (cu1). */
+    private fun cueable(state: Message.CampState, cue: CampCue): Boolean {
+        val song = if (cue.hash == state.hash) state.song else state.next.firstOrNull { it.hash == cue.hash }?.song
+        return song != null && (song.durationMs <= 0 || cue.endMs <= song.durationMs + CUE_SLACK_MS)
+    }
+
+    /**
+     * The host keeps [cue] (cu1): of a song playing or next ([cueable]), overlapping none ([campCueTaken]), its song under
+     * [Messages.CUE_SONG_MAX], the state under [Messages.CAMP_CUES_MAX] and with room to carry it to everyone
+     * ([Messages.cuesFit]); the view shows it at once, its next state sends it. Null when not. Under [lock].
+     */
+    private fun placeCue(cue: CampCue): CampCue? {
+        val state = _view.value.state ?: return null
+        if (!cueable(state, cue) || cues.any { it.id == cue.id } || campCueTaken(cues, cue.hash, cue.startMs, cue.endMs) != null) return null
+        if (cues.count { it.hash == cue.hash } >= Messages.CUE_SONG_MAX) return null
+        // The state's cues all kept with it, or it is not taken: never another's let go to make room, nor one its members
+        // would not get (a full state lets its farthest go, Messages.encode).
+        val kept = campCuesFor(cues, state)
+        if (kept.size >= Messages.CAMP_CUES_MAX) return null
+        val placed = campCuesFor(kept + cue, state)
+        if (!Messages.cuesFit(state.copy(cues = placed))) return null
+        cues = placed
+        _view.update { it.copy(state = it.state?.copy(cues = cues)) }
+        return cue
+    }
+
+    /** Whether this phone hosts [signal]'s Camp, [friend] in it (cu1). Under [lock]. */
+    private fun hostsFor(friend: Friend, signal: Message.CampSignal): Boolean {
+        val v = _view.value
+        return v.phase == CampPhase.HOSTING && v.campId == signal.campId && joined.any { it.friendId == friend.id }
+    }
+
+    /** The host takes the cue [id] away, only [by]'s when named (a member's UNCUE). False with none. Under [lock]. */
+    private fun dropCue(id: String, by: String?): Boolean {
+        val left = cues.filterNot { it.id == id && (by == null || it.by == by) }
+        if (left.size == cues.size) return false
+        cues = left
+        _view.update { it.copy(state = it.state?.copy(cues = cues)) }
         return true
     }
 
@@ -2348,7 +2553,7 @@ class Camp(
             }
             real = state
             val held = state.k?.let { it.outcome == Timeline.Outcome.HELD && it.t >= (waitingA ?: tap) } == true
-            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, startMs = if (held) STANDS else guess.startMs)
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, startMs = if (held) STANDS else guess.startMs, cues = state.cues)
         }
         val serverNow = serverNow() ?: state.serverMs
         val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
@@ -2362,7 +2567,7 @@ class Camp(
         if (!same && state.serverMs < guessedAt + maxOf(GUESS_ANSWER_MS, 2 * (clock.rttMs ?: 0) + COALESCE_MS)) {
             real = state
             // The guess is of the timeline only: who is in the Camp and who controls it are the state's (cm1).
-            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions)
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, cues = state.cues)
         }
         rollBack()
         return state
@@ -2516,6 +2721,8 @@ class Camp(
         val own = if (state.reactions.isEmpty()) null else link.huddle().self
         var resend = emptyList<CampSong>()
         var lateHere: Message.CampSignal? = null
+        var cueTaken: String? = null
+        var cueLost = false
         val floats = lock.withLock {
             val v = _view.value
             // A Camp this phone took over whose host played on, its state newer than this phone's own (its host only out of
@@ -2602,13 +2809,37 @@ class Camp(
             // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
             val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
             unplaced.removeAll { it.hash in placed }
+            // This member's cues on their way: taken once a state has them; another's in their place came first (cu1); one
+            // the host never takes (its song gone, a host that turned it away) is let go after a while, as is an UNCUE it
+            // never had (the cue shows again).
+            uncuesSent.entries.removeAll { (id, at) -> state.cues.none { it.id == id } || lastHeard - at > CUE_WAIT_MS }
+            cuesSent.values.toList().forEach { (cue, at) ->
+                val other = campCueTaken(state.cues, cue.hash, cue.startMs, cue.endMs, cue.id)
+                when {
+                    state.cues.any { it.id == cue.id } -> cuesSent.remove(cue.id)
+                    other != null && other.by != cue.by -> {
+                        cuesSent.remove(cue.id)
+                        val name = state.members.firstOrNull { it.self == other.by }?.name ?: friend.shownName.takeIf { other.by == friend.self }
+                        // Of one gone from the Camp: no name to say, but never nothing.
+                        if (name != null) cueTaken = name else cueLost = true
+                    }
+                    // Over this member's own (one sent again after an answer that never came): it is there, nothing to say.
+                    other != null && other.id !in uncuesSent -> cuesSent.remove(cue.id)
+                    lastHeard - at > CUE_WAIT_MS -> {
+                        cuesSent.remove(cue.id)
+                        cueLost = true
+                    }
+                }
+            }
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
                 resend = unplaced.toList()
             }
             arrived(state.reactions, own)
         }
-        floats.forEach(_reactions::tryEmit)
+        floats.forEach(::emitReaction)
+        cueTaken?.let { _said.tryEmit(CampSaid.CueTaken(it)) }
+        if (cueLost) _said.tryEmit(CampSaid.CueLost)
         lateHere?.let { signal -> link.post(friend.id) { id, at -> signal.copy(id = id, at = at) } }
         // Several in one ADD only to a host on 4.3, as [campAddsMany] says of the member this phone was as it heard it.
         resend.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
@@ -2622,8 +2853,13 @@ class Camp(
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || joined.none { it.friendId == friend.id }) return
             arrived(react.reactions.map { it.copy(self = friend.self) }, own = null).also(::ride)
         }
-        floats.forEach(_reactions::tryEmit)
+        floats.forEach(::emitReaction)
         if (floats.isNotEmpty()) sendReactions()
+    }
+
+    /** A reaction heard floats up; a flash lights its line (cu1). */
+    private fun emitReaction(reaction: CampReaction) {
+        if (reaction.line != null) _flashes.tryEmit(reaction) else _reactions.tryEmit(reaction)
     }
 
     /**
@@ -2852,6 +3088,25 @@ class Camp(
             // A member's player named its song's length (14.8), only while it listens (section 7); a host on its own queue keeps its own.
             CampSignalType.HERE -> signal.length?.takeIf { member!!.state == CampMemberState.LISTENING }?.let { length -> fold { _, _ -> length.copy(member = true) } }
             CampSignalType.REMOVE -> fold { line, _ -> Timeline.Command.Remove(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: return@fold null, signal.face, campControls(_view.value.state, friend.self)) }
+            // A member's cue, theirs whatever it says, within their room (cu1); one another's overlaps is not taken, which
+            // the member sees in the next state. A member's UNCUE takes only their own.
+            CampSignalType.CUE -> {
+                val cue = signal.cue?.copy(by = friend.self ?: return) ?: return
+                // Checked, counted and kept at once: this Camp's host still, and the member still in it.
+                val (room, placed) = lock.withLock {
+                    if (!hostsFor(friend, signal)) return
+                    val room = cueTokens.getOrPut(friend.id) { Tokens(CUE_TOKENS, CUE_TOKEN_MS) }.take(nowMs())
+                    room to (room && placeCue(cue) != null)
+                }
+                // Not taken, the state goes all the same (it says whose cue is there), but never for one past the member's room.
+                if (room) changed(player = false)
+                if (!placed) log("camp: a cue not taken")
+            }
+            CampSignalType.UNCUE -> {
+                val id = signal.cueId ?: return
+                val by = friend.self ?: return
+                if (lock.withLock { hostsFor(friend, signal) && dropCue(id, by) }) changed(player = false)
+            }
             else -> Unit
         }
     }
@@ -3223,6 +3478,10 @@ class Camp(
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
             rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
+            // The old host's cues go on with the Camp (cu1).
+            cues = base.cues
+            cuesSent.clear()
+            uncuesSent.clear()
             // Its Timeline from the old host's last state, the members' additions it put in first (Grok review, cf2); a seq gap only
             // for a hand-over that came while that host was still heard (13.6).
             rebuild(base, huddle.self.orEmpty(), huddle.friends.firstOrNull { it.id == v.hostId }?.self, if (handedOver && nowMs() - lastHeard < HAND_OVER_MS) SEQ_HANDOVER_GAP else 0)
@@ -3348,6 +3607,8 @@ class Camp(
                     join = rules.join,
                     ended = ended,
                 )
+                // Its cues of the songs it names now, the song playing's first (cu1).
+                cues = campCuesFor(cues, state)
                 lastSent = nowMs()
                 gen = generation
                 if (sent != null) {
@@ -3360,14 +3621,25 @@ class Camp(
                     while (lineSent.first().serverMs < serverNow - Timeline.LOG_MS) lineSent.removeFirst()
                 }
                 // An ask to skip is for its song: once another plays it goes.
-                _view.update { it.copy(state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
+                val withCues = state.copy(cues = cues)
+                _view.update { it.copy(state = withCues, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }) }
                 ride(emptyList())
-                Triple(state, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
+                Triple(withCues, joined.associate { it.friendId to posting.getOrPut(it.friendId) { Mutex() } }, riding)
             }
         }
         // Reactions only to a member at level 3: a 4.2 phone gets the same state without them. Each member's is made once,
         // so one that got no answer goes again as it was, its timeline's anchor and all (rt1).
-        val made = to.keys.associateWith { friend -> { id: String, at: Long -> state.copy(id = id, at = at, reactions = reactions.takeIf { (levels[friend] ?: 0) >= Messages.LYRICS_LEVEL }.orEmpty(), k = answers[friend]) } }
+        // Cues and flashes only to a member at the cue level (cu1), so flashes never crowd a 4.3/4.4 phone's reactions.
+        val made = to.keys.associateWith { friend ->
+            val level = levels[friend] ?: 0
+            val ridingFor = when {
+                level >= Messages.CUE_LEVEL -> reactions
+                level >= Messages.LYRICS_LEVEL -> reactions.filter { it.line == null }
+                else -> emptyList()
+            }
+            val cuesFor = state.cues.takeIf { level >= Messages.CUE_LEVEL }.orEmpty()
+            return@associateWith { id: String, at: Long -> state.copy(id = id, at = at, reactions = ridingFor, k = answers[friend], cues = cuesFor) }
+        }
         // Each member's post on its own (council round 3: one member's answer taking 15 s held every later state back for
         // everyone): in its order ([posting]), the newest only, one a newer state replaced while it waited not at all. This
         // returns once all are on their way; End's waits for its posts, the last the members get.
@@ -3741,6 +4013,10 @@ class Camp(
         senders.clear()
         reactionIds.clear()
         resendRoom.clear()
+        cues = emptyList()
+        cueTokens.clear()
+        cuesSent.clear()
+        uncuesSent.clear()
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
@@ -3861,6 +4137,15 @@ class Camp(
         private const val REACT_SEND_MS: Long = 2_400
         private const val REACT_SEND_LEAST = 3
         private const val REACT_IDS = 256
+
+        /**
+         * Cues (cu1): [CUE_TOKENS] from a member, one more each [CUE_TOKEN_MS]; a member's own unanswered after [CUE_WAIT_MS]
+         * is let go; a cue may end [CUE_SLACK_MS] past its song's length as its tags tell it (another reader's length).
+         */
+        private const val CUE_TOKENS = 3
+        private const val CUE_TOKEN_MS: Long = 10_000
+        private const val CUE_WAIT_MS: Long = 20_000
+        private const val CUE_SLACK_MS: Long = 2_000
 
         /** A Camp's id, and a reaction's: 16 random bytes. */
         private const val ID_BYTES = 16

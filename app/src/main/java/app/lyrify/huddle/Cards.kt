@@ -117,9 +117,20 @@ data class CampSong(val song: CardSong, val hash: String, val by: String? = null
 /**
  * One tap on a Camp's reactions (4.3, rx1): its random [id], one of [Messages.CAMP_REACTIONS], when on the server's clock
  * ([at], ms), and who sent it ([self], their [HuddleState.self]; the host names each member's from who sent it, so a
- * member's own message carries none).
+ * member's own message carries none). A flash of a lyric line (4.5, cu1) is one too, with no emoji: the [line] sung, by
+ * its time in the song (ms), in the song of [hash] (another's times are not this one's), lit on everyone's lyrics a
+ * moment ([Camp.flashes]); a KJB before reads past it.
  */
-data class CampReaction(val id: String, val emoji: String, val at: Long, val self: String? = null)
+data class CampReaction(val id: String, val emoji: String, val at: Long, val self: String? = null, val line: Long? = null, val hash: String? = null)
+
+/**
+ * A part of a Camp's song marked for everyone to listen for (4.5, cu1, [Camp.cue]): its random [id], the song's audio
+ * [hash] (a cue is of that recording, never of another version, whose times may differ), from [startMs] to [endMs] in
+ * it, who marked it ([by], their [HuddleState.self]; the host names a member's from who sent it), their [note], and the
+ * [lines] of lyrics it spans as the one who marked it read them (each phone's own lyrics may differ, or be none). No two
+ * of a song's cues overlap ([campCueTaken]).
+ */
+data class CampCue(val id: String, val hash: String, val startMs: Long, val endMs: Long, val by: String? = null, val note: String? = null, val lines: String? = null)
 
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
@@ -130,9 +141,10 @@ data class CampReaction(val id: String, val emoji: String, val at: Long, val sel
  * member tells its host it is still in the Camp, with the [hash] of the song it is getting, if any; only to a host at
  * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  * [PICK] (4.3, pk1): a member who controls taps a song of the Camp queue, to play now for everyone, at the same level.
- * [REMOVE] (4.4, tl2a): a member takes a song out of the Camp queue, by its entry id.
+ * [REMOVE] (4.4, tl2a): a member takes a song out of the Camp queue, by its entry id. [CUE] and [UNCUE] (4.5, cu1): a
+ * member marks a part of a song for everyone, or takes its own mark away; only to a host at [Messages.CUE_LEVEL].
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE, CUE, UNCUE }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -212,7 +224,8 @@ sealed interface Message {
      * (another song, a seek) starts on every phone at [startMs] on the server's clock (4.4, ss1): its [positionMs] is the
      * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs]. From a
      * Timeline host (4.4, tl2a, Timeline.Sent): the song's entry [c] in its start [cn], the [rev], and this member's last
-     * answer [k]; none from a host on its own queue.
+     * answer [k]; none from a host on its own queue. To a member at [Messages.CUE_LEVEL], the [cues] of the song playing and
+     * the next ones (4.5, cu1), the song playing's first; to any other, none.
      */
     data class CampState(
         override val id: String,
@@ -241,6 +254,7 @@ sealed interface Message {
         val cn: Long? = null,
         val rev: Long? = null,
         val k: Timeline.Answer? = null,
+        val cues: List<CampCue> = emptyList(),
     ) : Message
 
     /**
@@ -266,7 +280,8 @@ sealed interface Message {
      * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). A member's CONTROL, PICK
      * and REMOVE carry its tap [t], its unanswered tap before it [a], and a CONTROL's or a REMOVE's [face], the start its
      * screen showed; a CONTROL the [seq] it saw, a PICK's or a REMOVE's [entry], and a HERE the [length] it heard of a song
-     * (4.4, tl2a). One without the extras its type takes does not open.
+     * (4.4, tl2a). A CUE's [cue], without who marked it (the host knows), and an UNCUE's [cueId] (4.5, cu1). One without
+     * the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -291,6 +306,8 @@ sealed interface Message {
         val face: Timeline.Start? = null,
         val entry: Long? = null,
         val length: Timeline.Command.Length? = null,
+        val cue: CampCue? = null,
+        val cueId: String? = null,
     ) : Message
 }
 
@@ -345,9 +362,10 @@ object Messages {
     /**
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
      * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
-     * start at one time on every phone, [CAMP_LEVEL]). A friend's KJB tells its own.
+     * start at one time on every phone, [CAMP_LEVEL]), 5 from 4.5 (a Camp's cues and lyric flashes, [CUE_LEVEL]). A
+     * friend's KJB tells its own.
      */
-    const val LEVEL: Int = 4
+    const val LEVEL: Int = 5
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
@@ -361,6 +379,26 @@ object Messages {
      * keeps only friends at it; a phone at it joins only a host at it ([campJoins]). Below it a friend reads "Needs KJB 4.4".
      */
     const val CAMP_LEVEL: Int = 4
+
+    /**
+     * A Camp's host at this level or more takes its members' cues and lyric flashes, and a member at it gets everyone's
+     * (KJB 4.5, cu1): a host before reads no CUE, and a member before sees none.
+     */
+    const val CUE_LEVEL: Int = 5
+
+    /** The cues a Camp's state carries at most, the song playing's first (cu1): a few for it and the next songs. */
+    const val CAMP_CUES_MAX: Int = 8
+
+    /** The cues one song takes at most (cu1). */
+    const val CUE_SONG_MAX: Int = 6
+
+    /** A cue's shortest and longest part, in ms (cu1): long enough to hear, short enough to wait for. */
+    const val CUE_MIN_MS: Long = 2_000
+    const val CUE_MAX_MS: Long = 60_000
+
+    /** A cue's note and its lines of lyrics, at most, in characters (cu1). */
+    const val CUE_NOTE_MAX: Int = 60
+    const val CUE_LINES_MAX: Int = 120
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
@@ -464,6 +502,12 @@ object Messages {
         } + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
         // A full state leaves its reactions out before it cuts a song's tags.
         if (message is Message.CampState && message.reactions.isNotEmpty() && plain.size >= room) return encode(message.copy(reactions = emptyList()))
+        // Then its cues' notes and lines, then its cues, each the farthest first (those of the song playing come first, cu1).
+        if (message is Message.CampState && message.cues.isNotEmpty() && plain.size >= room) {
+            val worded = message.cues.indexOfLast { it.note != null || it.lines != null }
+            val fewer = if (worded < 0) message.cues.dropLast(1) else message.cues.mapIndexed { i, cue -> if (i == worded) cue.copy(note = null, lines = null) else cue }
+            return encode(message.copy(cues = fewer))
+        }
         val oneSize = when (message) {
             is Message.Play, is Message.Now, is Message.CampState, is Message.CampSignal, is Message.CampReact -> true
             is Message.Share -> message.card.file != null && plain.size >= room && json(message.cut(1)).size < room
@@ -581,6 +625,8 @@ object Messages {
                         val t = answer.long(TAP_KEY)?.takeIf { it >= 1 } ?: return@let null
                         Timeline.Outcome.entries.firstOrNull { it.name.lowercase() == answer.text(STATE_KEY) }?.let { Timeline.Answer(t, it) }
                     },
+                    // A cue that does not read is left out (cu1).
+                    cues = (camp[CUE_KEY] as? JsonArray)?.mapNotNull { cueOf(it) }?.take(CAMP_CUES_MAX).orEmpty(),
                 )
             }
             // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
@@ -638,6 +684,8 @@ object Messages {
                     CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
+                    CampSignalType.CUE -> Message.CampSignal(id, at, campId, type, cue = cueOf(signal[CUE_KEY])?.copy(by = null) ?: return null)
+                    CampSignalType.UNCUE -> Message.CampSignal(id, at, campId, type, cueId = signal.text(CUE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                 }
             }
             else -> null
@@ -789,6 +837,7 @@ object Messages {
                                 message.cn?.let { put(START_N_KEY, JsonPrimitive(it)) }
                                 message.rev?.let { put(REV_KEY, JsonPrimitive(it)) }
                                 message.k?.let { put(ANSWER_KEY, JsonObject(mapOf(TAP_KEY to JsonPrimitive(it.t), STATE_KEY to JsonPrimitive(it.outcome.name.lowercase())))) }
+                                if (message.cues.isNotEmpty()) put(CUE_KEY, JsonArray(message.cues.take(CAMP_CUES_MAX).map(::cueJson)))
                             },
                         ),
                     )
@@ -822,6 +871,8 @@ object Messages {
                                 message.entry?.let { put(ENTRY_KEY, JsonPrimitive(it)) }
                                 message.length?.let { put(HEARD_LENGTH_KEY, JsonArray(listOf(JsonPrimitive(it.id), JsonPrimitive(it.ms)))) }
                                 if (message.songs.isNotEmpty()) put(NEXT_KEY, JsonArray(message.songs.take(CAMP_ADD_MAX).map(::campSongJson)))
+                                message.cue?.let { put(CUE_KEY, cueJson(it)) }
+                                message.cueId?.let { put(CUE_ID_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -844,7 +895,8 @@ object Messages {
             is Message.Now -> copy(song = song.cut())
             is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
             is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
-            is Message.CampSignal -> copy(song = song?.cut(), songs = songs.map { it.copy(song = it.song.cut()) })
+            // A CUE's note and lines too (cu1): a note of characters JSON escapes may not fit at its whole length.
+            is Message.CampSignal -> copy(song = song?.cut(), songs = songs.map { it.copy(song = it.song.cut()) }, cue = cue?.let { it.copy(note = clip(it.note, keep), lines = clip(it.lines, keep)) })
             is Message.Bye, is Message.Profile, is Message.CampReact -> this
         }
     }
@@ -878,26 +930,75 @@ object Messages {
 
     private fun reactionsJson(reactions: List<CampReaction>): JsonElement = JsonArray(
         reactions.takeLast(CAMP_REACTIONS_MAX).map { reaction ->
-            JsonObject(listOfNotNull(ID_KEY to JsonPrimitive(reaction.id), EMOJI_KEY to JsonPrimitive(reaction.emoji), SERVER_MS_KEY to JsonPrimitive(reaction.at), reaction.self?.let { SELF_KEY to JsonPrimitive(it) }).toMap())
+            // A flash has no emoji, so a KJB before 4.5 leaves it out, and names its song (cu1).
+            val flash = reaction.line != null
+            JsonObject(
+                listOfNotNull(
+                    ID_KEY to JsonPrimitive(reaction.id), (EMOJI_KEY to JsonPrimitive(reaction.emoji)).takeIf { !flash }, SERVER_MS_KEY to JsonPrimitive(reaction.at), reaction.self?.let { SELF_KEY to JsonPrimitive(it) },
+                    reaction.line?.let { LINE_KEY to JsonPrimitive(it) }, reaction.hash?.takeIf { flash }?.let { HASH_KEY to JsonPrimitive(it) },
+                ).toMap(),
+            )
         },
     )
 
-    /** The reactions [json] holds that read, each with its id, one of [CAMP_REACTIONS] or [CAMP_REACTIONS_RETIRED] and its time; a sender that is not one reads as none. */
+    /**
+     * The reactions [json] holds that read, each with its id, one of [CAMP_REACTIONS] or [CAMP_REACTIONS_RETIRED] (or a
+     * flash's line and the song it is of, cu1) and its time; a sender that is not one reads as none.
+     */
     private fun reactionsOf(json: JsonElement?): List<CampReaction> = (json as? JsonArray)?.mapNotNull { element ->
         val reaction = element as? JsonObject ?: return@mapNotNull null
+        val line = reaction.long(LINE_KEY)?.takeIf { it >= 0 }
+        // A flash of no song read is no flash: its line is of a song's times.
+        val hash = if (line == null) null else reaction.text(HASH_KEY)?.takeIf(HASH::matches) ?: return@mapNotNull null
         CampReaction(
             reaction.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@mapNotNull null,
-            reaction.text(EMOJI_KEY)?.takeIf { it in CAMP_REACTIONS || it in CAMP_REACTIONS_RETIRED } ?: return@mapNotNull null,
+            if (line != null) "" else reaction.text(EMOJI_KEY)?.takeIf { it in CAMP_REACTIONS || it in CAMP_REACTIONS_RETIRED } ?: return@mapNotNull null,
             reaction.long(SERVER_MS_KEY) ?: return@mapNotNull null,
             reaction.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
+            line,
+            hash,
         )
     }?.takeLast(CAMP_REACTIONS_MAX).orEmpty()
+
+    /** A Camp's cue as a state or a CUE carries it (cu1). */
+    private fun cueJson(cue: CampCue): JsonElement = JsonObject(
+        listOfNotNull(
+            ID_KEY to JsonPrimitive(cue.id), HASH_KEY to JsonPrimitive(cue.hash), CUE_START_KEY to JsonPrimitive(cue.startMs), CUE_END_KEY to JsonPrimitive(cue.endMs),
+            cue.by?.let { SELF_KEY to JsonPrimitive(it) }, cue.note?.let { NOTE_KEY to JsonPrimitive(it) }, cue.lines?.let { CUE_LINES_KEY to JsonPrimitive(it) },
+        ).toMap(),
+    )
+
+    /** The cue [json] holds ([cueJson]): its texts as [shown] and clipped; null without its id, hash or a part of [CUE_MIN_MS] to [CUE_MAX_MS]. */
+    private fun cueOf(json: JsonElement?): CampCue? {
+        val cue = json as? JsonObject ?: return null
+        val start = cue.long(CUE_START_KEY)?.takeIf { it >= 0 } ?: return null
+        val end = cue.long(CUE_END_KEY)?.takeIf { it > start && it - start in CUE_MIN_MS..CUE_MAX_MS } ?: return null
+        return CampCue(
+            cue.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null,
+            cue.text(HASH_KEY)?.takeIf(HASH::matches) ?: return null,
+            start,
+            end,
+            cue.text(SELF_KEY)?.takeIf(Invites.SELF::matches),
+            cue.text(NOTE_KEY)?.let { clip(shown(it), CUE_NOTE_MAX) },
+            cue.text(CUE_LINES_KEY)?.let { clip(shown(it), CUE_LINES_MAX) },
+        )
+    }
+
+    /**
+     * Whether [state] carries all its cues as [encode] sends it, their notes and lines left out if need be (cu1): a host
+     * keeps no cue its members would not get. As a member's state at most: no reactions (they go first), its answer at its
+     * longest.
+     */
+    internal fun cuesFit(state: Message.CampState): Boolean {
+        val answer = state.k ?: Timeline.Answer(Long.MAX_VALUE, Timeline.Outcome.entries.maxBy { it.name.length })
+        return json(state.copy(reactions = emptyList(), k = answer, cues = state.cues.map { it.copy(note = null, lines = null) })).size < CAMP_SIZE
+    }
 
     /**
      * A friend's [text] as KJB shows it: without control characters, nor the marks that reorder what follows (embeddings,
      * overrides, isolates), so a title or a note never shows as another than the one Play and Ask use.
      */
-    private fun shown(text: String): String = text.filterNot { it.isISOControl() || it in REORDERING }
+    internal fun shown(text: String): String = text.filterNot { it.isISOControl() || it in REORDERING }
 
     /** The sizes a message is padded to: most are one song (1 KB); a long playlist takes the largest. */
     private val SIZES: IntArray = intArrayOf(1024, 4 * 1024, 16 * 1024, 48 * 1024)
@@ -1002,6 +1103,16 @@ object Messages {
     private const val TAP_BEFORE_KEY = "tb"
     private const val FACE_KEY = "fi"
     private const val HEARD_LENGTH_KEY = "dl"
+
+    /** A Camp's cues, and a CUE's one (4.5, cu1): two letters, as every one letter is another key's somewhere; inside a cue, its own. */
+    private const val CUE_KEY = "cu"
+    private const val CUE_ID_KEY = "ci"
+    private const val CUE_START_KEY = "a"
+    private const val CUE_END_KEY = "b"
+    private const val CUE_LINES_KEY = "l"
+
+    /** A flash's line (4.5, cu1). */
+    private const val LINE_KEY = "ln"
     private const val FILE_KEY = "f"
     private const val EXT_KEY = "x"
     private const val HOST_KEY = "o"

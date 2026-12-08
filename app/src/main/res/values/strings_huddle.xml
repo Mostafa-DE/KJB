@@ -656,4 +656,47 @@
         <item quantity="one">1 song isn\'t here yet. Its card shows why.</item>
         <item quantity="other">%d songs aren\'t here yet. Their cards show why.</item>
     </plurals>
+    <!-- Camp cues (4.5, cu1): a part of the song marked for everyone, with a heads-up before it plays; and a lyric line flashed on everyone's lyrics. -->
+    <string name="camp_cue_title">Cue a part for everyone</string>
+    <string name="camp_cue_chip">Cue a part</string>
+    <string name="camp_cue_lines_title">Highlight lines for everyone</string>
+    <string name="camp_cue_sub">Everyone in the Camp gets a heads-up 10 s before it plays.</string>
+    <string name="camp_cue_lines_sub">The lines light up on everyone\'s lyrics, with a heads-up 10 s before.</string>
+    <string name="camp_cue_note">Say something, if you want to…</string>
+    <string name="camp_cue_send">Send to Camp</string>
+    <string name="camp_cue_length">%1$d s</string>
+    <string name="camp_cue_snapped">On lyric lines</string>
+    <string name="camp_cue_stops">Stops at %1$s\'s cue</string>
+    <string name="camp_cue_stops_yours">Stops at your cue</string>
+    <string name="camp_cue_instrumental">No lyrics in this part</string>
+    <string name="camp_cue_sent">Cue sent to everyone in the Camp</string>
+    <string name="camp_cue_not_sent">Couldn\'t send the cue</string>
+    <string name="camp_cue_taken_already">%1$s already cued this part</string>
+    <string name="camp_cue_no_room">No room here: the cues around it are back to back</string>
+    <string name="camp_cue_taken">%1$s cued that part first</string>
+    <string name="camp_cue_removed">Cue removed for everyone</string>
+    <string name="camp_cue_not_removed">Couldn\'t remove the cue</string>
+    <string name="camp_cue_full">This song has %1$d cues already</string>
+    <string name="camp_cue_camp_full">The Camp has %1$d cues coming up already</string>
+    <string name="camp_cue_short">This song is too short to cue</string>
+    <string name="camp_cue_song_changed">The song changed, so no cue was sent</string>
+    <string name="camp_cue_remove">Remove</string>
+    <string name="camp_cue_by">%1$s cued %2$s–%3$s</string>
+    <string name="camp_cue_you">You</string>
+    <string name="camp_cue_someone">Someone</string>
+    <string name="camp_cue_now">%1$s\'s cue · listen</string>
+    <string name="camp_cue_now_yours">Your cue · listen</string>
+    <!-- What TalkBack says as a cue comes up: "Cue in 10 seconds from Sam: Wait for the bass drop". -->
+    <plurals name="camp_cue_spoken">
+        <item quantity="one">Cue in %1$d second from %2$s</item>
+        <item quantity="other">Cue in %1$d seconds from %2$s</item>
+    </plurals>
+    <plurals name="camp_cue_spoken_note">
+        <item quantity="one">Cue in %1$d second from %2$s: %3$s</item>
+        <item quantity="other">Cue in %1$d seconds from %2$s: %3$s</item>
+    </plurals>
+    <string name="camp_cue_spoken_now">%1$s\'s cue is playing</string>
+    <string name="camp_cue_spoken_now_yours">Your cue is playing</string>
+    <string name="camp_cue_mark">Cue from %1$s, %2$s to %3$s</string>
+    <string name="camp_cue_highlight">Highlight for everyone</string>
 </resources>

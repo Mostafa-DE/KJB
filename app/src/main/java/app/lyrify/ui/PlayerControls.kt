@@ -48,6 +48,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -93,10 +95,13 @@ import kotlinx.coroutines.launch
  * The progress bar: a 6 dp track in a 48 dp touch area, a tap or a sideways drag seeks (on release), and the times under
  * it. A mostly vertical drag on it is the player's ([detectSidewaysDrag]). The fill and the knob read the clock as they
  * are drawn and placed, about a pixel at a time while it plays; only the second shown (the time, and what TalkBack hears)
- * recomposes it, once a second (u2fix). [onTop]: its view is the top one, not under another.
+ * recomposes it, once a second (u2fix). [onTop]: its view is the top one, not under another. [under]: between the times
+ * (a Camp's Cue a part, cu1), taking no height of its own so the player sits where it does without it: taller than the
+ * times, it reaches a little below them, over the row under the bar, so the bar's caller draws above that row
+ * (Modifier.zIndex) for it to show and take its taps there.
  */
 @Composable
-internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}) {
+internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, marks: @Composable () -> Unit = {}, under: (@Composable () -> Unit)? = null) {
     var width by remember { mutableIntStateOf(0) }
     // The fill and the knob move on about a pixel at a time, as the lock screen's bar does ([lockBarTickMs]): on a short
     // clip they glide, on a song they draw a few times a second, not on every frame (they read it as they are drawn and
@@ -112,6 +117,7 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
     val label = stringResource(R.string.player_position)
     val state = "${clock(position)} / ${clock(duration)}"
     val seek by rememberUpdatedState(onSeek)
+    val page = LocalLayoutDirection.current
     // Left to right in every language, as media bars are: the fill, the knob, a tap or a drag, and the marks agree
     // (council u2, round 2).
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -164,9 +170,20 @@ internal fun ProgressBar(ui: PlayerUi, onTop: Boolean, onSeek: (Long) -> Unit, m
                 )
             }
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val style = MaterialTheme.typography.bodySmall.tabular()
             Text(clock(dragging?.let { (it * duration).toLong() } ?: position), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            // What sits under it in the page's own direction: only the bar and its times go left to right. It takes no
+            // height of its own, centred on the times' line, so the player sits where it does without it (a Camp's chip).
+            under?.let {
+                Box(
+                    Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                        layout(placeable.width, 0) { placeable.place(0, -placeable.height / 2) }
+                    },
+                ) { CompositionLocalProvider(LocalLayoutDirection provides page) { it() } }
+            }
             Spacer(Modifier.weight(1f))
             Text(clock(duration), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

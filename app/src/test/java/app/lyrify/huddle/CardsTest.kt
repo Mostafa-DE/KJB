@@ -1175,6 +1175,123 @@ class CardsTest {
         }
     }
 
+    // Camp cues and lyric flashes (4.5, cu1)
+
+    private val cue = CampCue("Y3VlLW9uZS0xMjM0NTY3OA", hashed, 72_000, 94_000, by = "AAECAwQFBgcICQoLDA0ODw", note = "Wait for the bass drop", lines = "Second winter / same old town")
+
+    @Test
+    fun `a Camp's state carries its cues with who cued each, a member's cue and uncue go in 1 KiB, each key its own (cu1)`() {
+        val state = camp.copy(cues = listOf(cue, cue.copy(id = "Y3VlLXR3by0xMjM0NTY3OA", startMs = 125_000, endMs = 140_000, note = null, lines = null)))
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        assertTrue("cu" in qOf(state).keys)
+        assertEquals(setOf("i", "h", "a", "b", "w", "m", "l"), ((qOf(state)["cu"] as JsonArray).first() as JsonObject).keys)
+        // A member's cue says nothing of who: the host knows who sent it.
+        val sent = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CUE, cue = cue.copy(by = null))
+        assertEquals(1024, Messages.encode(sent).size)
+        assertEquals(sent, Messages.decode(Messages.encode(sent)))
+        assertEquals(setOf("c", "y", "cu"), qOf(sent).keys)
+        assertNull("who, if a member's cue says so, is not read", (Messages.decode(Messages.encode(sent.copy(cue = cue))) as Message.CampSignal).cue!!.by)
+        val uncue = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.UNCUE, cueId = cue.id)
+        assertEquals(uncue, Messages.decode(Messages.encode(uncue)))
+        assertEquals(setOf("c", "y", "ci"), qOf(uncue).keys)
+        // One without what its type takes does not open.
+        assertNull(Messages.decode(Messages.encode(sent.copy(cue = null))))
+        assertNull(Messages.decode(Messages.encode(uncue.copy(cueId = null))))
+        // None by default: a state without cues carries no key for them.
+        assertFalse("cu" in qOf(camp).keys)
+    }
+
+    @Test
+    fun `a cue that does not read is left out, never the state, and its texts are cut to fit (cu1)`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"cu":"""
+        val long = "x".repeat(300)
+        val read = Messages.decode(
+            boxed(
+                head + """[{"i":"Y3VlLW9uZS0xMjM0NTY3OA","h":"h-a","a":1000,"b":5000,"m":"$long","l":"$long"},""" +
+                    """{"i":"short","h":"h-a","a":1000,"b":5000},{"i":"Y3VlLXR3by0xMjM0NTY3OA","a":1000,"b":5000},""" +
+                    """{"i":"Y3VlLXRocmVlLTEyMzQ1Ng","h":"h-a","a":1000,"b":2000},{"i":"Y3VlLWZvdXItMTIzNDU2Nw","h":"h-a","a":1000,"b":90000},""" +
+                    """{"i":"Y3VlLWZpdmUtMTIzNDU2Nw","h":"h-a","a":-1,"b":5000},"cue"]}}""",
+            ),
+        ) as Message.CampState
+        assertEquals("a bad id, no hash, a part under 2 s or over 60 s, or before the song: left out", 1, read.cues.size)
+        assertEquals(Messages.CUE_NOTE_MAX, read.cues.single().note!!.length)
+        assertEquals(Messages.CUE_LINES_MAX, read.cues.single().lines!!.length)
+        assertEquals(emptyList<CampCue>(), (Messages.decode(boxed(head + """"lots"}}""")) as Message.CampState).cues)
+    }
+
+    @Test
+    fun `a flash is a reaction with the line it lit and its song, and no emoji, so a KJB before reads past it (cu1)`() {
+        val flash = CampReaction("cmVhY3Qtb25lLTEyMzQ1Ng", "", 900, "AAECAwQFBgcICQoLDA0ODw", line = 125_000, hash = hashed)
+        val state = camp.copy(reactions = listOf(flash, CampReaction("cmVhY3QtdHdvLTEyMzQ1Ng", "🔥", 900)))
+        assertEquals(state, Messages.decode(Messages.encode(state)))
+        val sent = (qOf(state)["x"] as JsonArray).map { (it as JsonObject).keys }
+        // KJB 4.4 keeps a reaction only with an emoji of its list ("e"): a flash has none.
+        assertEquals(listOf(setOf("i", "r", "w", "ln", "h"), setOf("i", "e", "r")), sent)
+        assertEquals("an emoji's names no song", null, (Messages.decode(Messages.encode(camp.copy(reactions = listOf(CampReaction("cmVhY3QtdHdvLTEyMzQ1Ng", "🔥", 900, hash = hashed))))) as Message.CampState).reactions.single().hash)
+        val react = Message.CampReact("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", listOf(flash.copy(self = null)))
+        assertEquals(react, Messages.decode(Messages.encode(react)))
+    }
+
+    @Test
+    fun `a flash with no song, or one not a song's hash, is left out, never the state (cu1)`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"x":"""
+        val read = Messages.decode(
+            boxed(
+                head + """[{"i":"cmVhY3Qtb25lLTEyMzQ1Ng","r":900,"ln":125000},{"i":"cmVhY3QtdHdvLTEyMzQ1Ng","r":900,"ln":125000,"h":"not a hash!"},""" +
+                    """{"i":"cmVhY3QtdGhyZWUtMTIzNA","r":900,"ln":125000,"h":"h-a"},{"i":"cmVhY3QtZm91ci0xMjM0NQ","r":900,"e":"🔥"}]}}""",
+            ),
+        ) as Message.CampState
+        assertEquals(listOf("h-a" to 125_000L, null to null), read.reactions.map { it.hash to it.line })
+    }
+
+    @Test
+    fun `a member's cue goes in 1 KiB with its note and lines at their longest, cut only where JSON's escapes swell them (cu1)`() {
+        // Each character of several bytes, or one JSON escapes: as long as a cue's are, they still fit whole.
+        val wide = cue.copy(by = null, note = "“音”\\".repeat(Messages.CUE_NOTE_MAX / 4), lines = "楽\"".repeat(Messages.CUE_LINES_MAX / 2))
+        assertEquals(listOf(Messages.CUE_NOTE_MAX, Messages.CUE_LINES_MAX), listOf(wide.note!!.length, wide.lines!!.length))
+        val sent = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CUE, cue = wide)
+        assertEquals(1024, Messages.encode(sent).size)
+        assertEquals(sent, Messages.decode(Messages.encode(sent)))
+        // Characters a KJB never sends (Camp.cue leaves them out), six bytes each in JSON: cut to fit, never past 1 KiB.
+        val swollen = sent.copy(cue = wide.copy(note = "x\u0001".repeat(Messages.CUE_NOTE_MAX / 2), lines = "y\u0001".repeat(Messages.CUE_LINES_MAX / 2)))
+        val bytes = Messages.encode(swollen)
+        assertEquals(1024, bytes.size)
+        val read = (Messages.decode(bytes) as Message.CampSignal).cue!!
+        assertEquals(listOf(wide.id, wide.startMs, wide.endMs), listOf(read.id, read.startMs, read.endMs))
+    }
+
+    @Test
+    fun `a full Camp state leaves its cues' notes and lines out, the farthest first, before a cue (cu1)`() {
+        fun full(chars: Int) = CardSong("t".repeat(chars), "a".repeat(chars), "l".repeat(chars), 200_000).let { tags -> camp.copy(song = tags, next = List(20) { CampSong(tags, "h$it") }) }
+        val cues = List(Messages.CAMP_CUES_MAX) { n -> cue.copy(id = "Y3VlLW9uZS0xMjM0NTY${"%c".format('A' + n)}OA", startMs = n * 10_000L, endMs = n * 10_000L + 5_000) }
+        fun read(chars: Int) = Messages.decode(Messages.encode(full(chars).copy(cues = cues))) as Message.CampState
+        // The longest tags with every cue still there: some of the farthest without their words, the nearest with theirs.
+        val most = (1..Messages.TEXT_MAX).last { chars -> read(chars).cues.size == cues.size && read(chars).song!!.title.length == chars }
+        val kept = read(most).cues
+        assertEquals(cues.map { it.id }, kept.map { it.id })
+        val worded = kept.count { it.note != null }
+        assertTrue("some left without their words: $worded", worded < cues.size)
+        assertEquals(cues.take(worded) + cues.drop(worded).map { it.copy(note = null, lines = null) }, kept)
+        // A cue past them goes only once every cue's words have.
+        assertTrue(read(most + 1).cues.let { it.size < cues.size && it.all { cue -> cue.note == null && cue.lines == null } })
+        // A host keeps no cue a state could not carry whole (Camp.placeCue).
+        assertTrue(Messages.cuesFit(camp.copy(cues = cues)))
+        assertFalse(Messages.cuesFit(full(Messages.TEXT_MAX).copy(cues = cues)))
+    }
+
+    @Test
+    fun `a full Camp state leaves its reactions out, then its farthest cues, before it cuts a single tag (cu1)`() {
+        fun full(chars: Int) = CardSong("t".repeat(chars), "a".repeat(chars), "l".repeat(chars), 200_000).let { tags -> camp.copy(song = tags, next = List(20) { CampSong(tags, "h$it") }) }
+        val most = (1..Messages.TEXT_MAX).last { chars -> (Messages.decode(Messages.encode(full(chars))) as Message.CampState).song!!.title.length == chars }
+        val cues = List(Messages.CAMP_CUES_MAX) { n -> cue.copy(id = "Y3VlLW9uZS0xMjM0NTY${"%c".format('A' + n)}OA", startMs = n * 10_000L, endMs = n * 10_000L + 5_000) }
+        val read = Messages.decode(Messages.encode(full(most).copy(cues = cues))) as Message.CampState
+        assertEquals(most, read.song!!.title.length)
+        assertTrue(read.cues.size < cues.size)
+        assertEquals("the first kept, the last let go", cues.take(read.cues.size), read.cues)
+        // With room, they all ride.
+        assertEquals(cues, (Messages.decode(Messages.encode(camp.copy(cues = cues))) as Message.CampState).cues)
+    }
+
     @Test
     fun `a Timeline host's state at its longest, every id at its largest, still fits the server's 8 KiB sealed (tl2a)`() {
         val long = "𝄞".repeat(Messages.TEXT_MAX / 2)

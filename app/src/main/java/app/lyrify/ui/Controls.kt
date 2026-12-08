@@ -561,7 +561,7 @@ private fun DrawScope.dotted(width: Float): Stroke = Stroke(width, cap = StrokeC
 private fun DrawScope.dots(width: Float): PathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), width + DOT_GAP.toPx()))
 
 private const val DISABLED_FILL = 0.08f
-private const val DISABLED_CONTENT = 0.38f
+internal const val DISABLED_CONTENT = 0.38f
 private const val CHIP_FADE_MS = 150
 
 /** The ink thumb's slide and its words' colour (the Insights mockup's 380 ms ease-pop, 200 ms). */

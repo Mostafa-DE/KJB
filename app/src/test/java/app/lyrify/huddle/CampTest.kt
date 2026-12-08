@@ -2299,6 +2299,9 @@ class CampTest {
 
         /** The reactions its Camp screen floats, in order. */
         val shown = mutableListOf<CampReaction>()
+
+        /** The lyric lines its lyrics flash (cu1), in order. */
+        val flashed = mutableListOf<CampReaction>()
         val view: CampView get() = camp.view.value
     }
 
@@ -2340,6 +2343,7 @@ class CampTest {
             name to Phone(name, me, camp, player, files, link).also { phone ->
                 scope.backgroundScope.launch { camp.said.collect { phone.said += it } }
                 scope.backgroundScope.launch { camp.reactions.collect { phone.shown += it } }
+                scope.backgroundScope.launch { camp.flashes.collect { phone.flashed += it } }
             }
         }
 
@@ -7274,6 +7278,360 @@ class CampTest {
         assertTrue(state.positionMs < 2_000)
         assertEquals(emptyList<CampSong>(), state.next)
         assertEquals(emptyList<Pair<String, Int>>(), kit.player.picks)
+    }
+
+    // Cues and lyric flashes (4.5, cu1)
+
+    @Test
+    fun `a member's cue goes through the host to everyone with who cued it, and the host's goes at once`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, "the bridge", null))
+        advanceTimeBy(1_500)
+        runCurrent()
+        val cue = wren.view.state!!.cues.single()
+        assertEquals(listOf("h-lantern", 90_000L, 104_000L, "s-kit", "the bridge"), listOf(cue.hash, cue.startMs, cue.endMs, cue.by, cue.note))
+        assertEquals(listOf(cue), kit.view.state!!.cues)
+        assertEquals(listOf(cue), juniper.view.state!!.cues)
+        assertEquals("a CUE says nothing of who", setOf(null), net.signals(CampSignalType.CUE).map { (it.message as Message.CampSignal).cue!!.by }.toSet())
+        // The host's own, on the next song.
+        assertTrue(wren.camp.cue("h-bell", 10_000, 20_000, null, "First line / second"))
+        assertEquals(2, wren.view.state!!.cues.size)
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf("s-kit", "s-wren"), juniper.view.state!!.cues.map { it.by })
+        // Not a song of the Camp, past a song's end, too short or too long, or over a cue: nothing.
+        assertFalse(kit.camp.cue("h-other", 10_000, 20_000, null, null))
+        assertFalse(kit.camp.cue("h-lantern", 199_000, 210_000, null, null))
+        assertFalse(kit.camp.cue("h-lantern", 10_000, 11_000, null, null))
+        assertFalse(kit.camp.cue("h-lantern", 10_000, 80_000, null, null))
+        assertFalse(kit.camp.cue("h-lantern", 100_000, 110_000, null, null))
+        assertFalse(wren.camp.cue("h-lantern", 80_000, 95_000, null, null))
+        assertFalse(net["rook"].camp.cue("h-lantern", 10_000, 20_000, null, null))
+    }
+
+    @Test
+    fun `two members who cue one part at once, the first to the host has it, the other is told whose it is`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        assertTrue(juniper.camp.cue("h-lantern", 100_000, 110_000, null, null))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf("s-kit"), wren.view.state!!.cues.map { it.by })
+        assertEquals(listOf("s-kit"), juniper.view.state!!.cues.map { it.by })
+        assertEquals(listOf(CampSaid.CueTaken("kit")), juniper.said.filterIsInstance<CampSaid.CueTaken>())
+        assertTrue(kit.said.none { it is CampSaid.CueTaken })
+    }
+
+    @Test
+    fun `a member takes away only their own cue, the host anyone's`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        assertTrue(juniper.camp.cue("h-lantern", 120_000, 130_000, null, null))
+        advanceTimeBy(1_500)
+        runCurrent()
+        val (kits, junipers) = wren.view.state!!.cues
+        assertFalse(juniper.camp.uncue(kits.id))
+        assertTrue(kit.camp.uncue(kits.id))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf(junipers), juniper.view.state!!.cues)
+        assertTrue(wren.camp.uncue(junipers.id))
+        assertFalse("none left", wren.camp.uncue(junipers.id))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertTrue(kit.view.state!!.cues.isEmpty())
+        assertTrue(juniper.view.state!!.cues.isEmpty())
+    }
+
+    @Test
+    fun `a ninth cue to come is refused, never another's let go for it, by the host and at once by a member`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        repeat(Messages.CUE_SONG_MAX) { n -> assertTrue(wren.camp.cue("h-lantern", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        assertTrue(wren.camp.cue("h-bell", 0, 5_000, null, null))
+        assertTrue(wren.camp.cue("h-bell", 20_000, 25_000, null, null))
+        val eight = wren.view.state!!.cues
+        assertEquals(Messages.CAMP_CUES_MAX, eight.size)
+        assertFalse(wren.camp.cue("h-bell", 40_000, 45_000, null, null))
+        assertEquals(eight, wren.view.state!!.cues)
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(eight, kit.view.state!!.cues)
+        assertFalse("the member knows it at once", kit.camp.cue("h-bell", 60_000, 65_000, null, null))
+    }
+
+    @Test
+    fun `a member's Undo cues the part again before the host's state says it went, and a cue on its way counts`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, "the bridge", null))
+        // Its own on its way: another over it goes nowhere.
+        assertFalse(kit.camp.cue("h-lantern", 100_000, 110_000, null, null))
+        advanceTimeBy(1_500)
+        runCurrent()
+        val first = kit.view.state!!.cues.single()
+        assertTrue(kit.camp.uncue(first.id))
+        // Undo at once: the state still has it, but this phone took it away.
+        assertTrue(kit.camp.cue(first.hash, first.startMs, first.endMs, first.note, first.lines))
+        advanceTimeBy(1_500)
+        runCurrent()
+        val again = wren.view.state!!.cues.single()
+        assertEquals(listOf(90_000L, 104_000L, "s-kit", "the bridge"), listOf(again.startMs, again.endMs, again.by, again.note))
+        assertTrue(again.id != first.id)
+        assertEquals(listOf(again), kit.view.state!!.cues)
+    }
+
+    @Test
+    fun `a member on 4_4 gets no cues or flashes in its states, and one whose host is on 4_4 cues and flashes nothing`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        net.relevel("kit", Messages.CAMP_LEVEL)
+        assertTrue(net["wren"].camp.cue("h-lantern", 90_000, 104_000, null, null))
+        assertTrue(net["wren"].camp.flash("h-lantern", 61_000))
+        assertTrue(net["wren"].camp.react("🔥"))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertTrue(net.states("juniper").last().cues.isNotEmpty())
+        assertTrue(net.states("juniper").any { state -> state.reactions.any { it.line != null } })
+        assertTrue(net.states("kit").all { it.cues.isEmpty() })
+        assertTrue("flashes never crowd a 4.4 phone's reactions", net.states("kit").all { state -> state.reactions.none { it.line != null } })
+        assertTrue("emoji reactions still ride to 4.4", net.states("kit").any { state -> state.reactions.any { it.emoji == "🔥" } })
+        net.relevel("wren", Messages.CAMP_LEVEL)
+        assertFalse(net["juniper"].camp.cue("h-lantern", 120_000, 130_000, null, null))
+        assertFalse(net["juniper"].camp.flash("h-lantern", 61_000))
+        assertTrue(net.signals(CampSignalType.CUE).isEmpty())
+    }
+
+    @Test
+    fun `a flash lights the line at once here and then on everyone's lyrics, never as a reaction`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(kit.camp.flash("h-lantern", 61_000))
+        runCurrent()
+        assertEquals(listOf(61_000L to "s-kit"), kit.flashed.map { it.line to it.self })
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf(61_000L to "s-kit"), wren.flashed.map { it.line to it.self })
+        assertEquals(listOf(61_000L to "s-kit"), juniper.flashed.map { it.line to it.self })
+        assertTrue(listOf(wren, kit, juniper).all { it.shown.isEmpty() })
+        assertFalse(kit.camp.flash("h-lantern", -1))
+    }
+
+    @Test
+    fun `a flash names the Camp's song it is of, the one playing or a next one, and none other`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(kit.camp.flash("h-lantern", 61_000))
+        assertTrue(kit.camp.flash("h-bell", 12_000))
+        assertFalse("not a song of the Camp", kit.camp.flash("h-other", 61_000))
+        wait(1_500)
+        assertEquals(listOf("h-lantern" to 61_000L, "h-bell" to 12_000L), wren.flashed.map { it.hash to it.line })
+        assertEquals("as the host sent them on", wren.flashed.map { it.hash }, net["juniper"].flashed.map { it.hash })
+    }
+
+    @Test
+    fun `the cues a state carries are of its songs only, in their order, each by its start, 8 at most`() {
+        fun cue(n: Int, hash: String, startMs: Long) = CampCue("cue-$n", hash, startMs, startMs + 5_000)
+        val cues = listOf(cue(1, "h-bell", 30_000), cue(2, "h-gone", 0), cue(3, "h-lantern", 50_000), cue(4, "h-bell", 10_000), cue(5, "h-lantern", 20_000))
+        assertEquals(listOf(5, 3, 4, 1), campCuesFor(cues, state()).map { it.id.removePrefix("cue-").toInt() })
+        assertEquals(Messages.CAMP_CUES_MAX, campCuesFor(List(12) { cue(it, "h-lantern", it * 10_000L) }, state()).size)
+    }
+
+    @Test
+    fun `the room around a moment runs from the cue before to the cue after, or the song's ends, and none inside a cue`() {
+        val cues = listOf(CampCue("cue-1", "h-lantern", 20_000, 25_000), CampCue("cue-2", "h-lantern", 50_000, 55_000), CampCue("cue-3", "h-bell", 30_000, 40_000))
+        assertEquals(25_000L..50_000L, campCueRoom(cues, "h-lantern", 30_000, 201_000))
+        assertEquals(55_000L..201_000L, campCueRoom(cues, "h-lantern", 60_000, 201_000))
+        assertEquals("a song of no known length", 0L..20_000L, campCueRoom(cues, "h-lantern", 5_000, 0))
+        assertNull(campCueRoom(cues, "h-lantern", 52_000, 201_000))
+    }
+
+    @Test
+    fun `a part is taken by a cue of its song it overlaps, never one it only touches or of another song, nor itself`() {
+        val cues = listOf(CampCue("cue-1", "h-lantern", 20_000, 25_000), CampCue("cue-2", "h-lantern", 50_000, 55_000), CampCue("cue-3", "h-bell", 30_000, 40_000))
+        assertEquals(cues[1], campCueTaken(cues, "h-lantern", 40_000, 51_000))
+        assertNull(campCueTaken(cues, "h-lantern", 25_000, 50_000))
+        assertNull(campCueTaken(cues, "h-lantern", 30_000, 40_000))
+        assertNull(campCueTaken(cues, "h-lantern", 49_000, 51_000, id = "cue-2"))
+    }
+
+    @Test
+    fun `a member's cues past 3 at once are not taken, and one more is each 10 s`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        repeat(4) { n -> assertTrue(kit.camp.cue("h-lantern", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        wait(1_500)
+        assertEquals(listOf(0L, 20_000L, 40_000L), wren.view.state!!.cues.map { it.startMs })
+        wait(10_000)
+        assertTrue(kit.camp.cue("h-lantern", 100_000, 105_000, null, null))
+        wait(1_500)
+        assertEquals(listOf(0L, 20_000L, 40_000L, 100_000L), wren.view.state!!.cues.map { it.startMs })
+        // Another member's room is its own.
+        assertTrue(net["juniper"].camp.cue("h-lantern", 120_000, 125_000, null, null))
+        wait(1_500)
+        assertEquals(5, wren.view.state!!.cues.size)
+    }
+
+    @Test
+    fun `a member's cue the host never takes is let go after 20 s, and it hears it was not sent`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        // The fourth past the member's room: the host says nothing of it.
+        repeat(4) { n -> assertTrue(kit.camp.cue("h-lantern", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        wait(1_500)
+        assertFalse("its part still counts as cued here", kit.camp.cue("h-lantern", 61_000, 66_000, null, null))
+        assertTrue(kit.said.none { it == CampSaid.CueLost })
+        wait(20_000)
+        wren.camp.changed(player = false)
+        wait(1_500)
+        assertEquals(listOf<CampSaid>(CampSaid.CueLost), kit.said.filter { it is CampSaid.CueLost || it is CampSaid.CueTaken })
+        assertTrue("its part is free again", kit.camp.cue("h-lantern", 61_000, 66_000, null, null))
+    }
+
+    @Test
+    fun `a member whose cue another took first, who has left the Camp since, hears it was not sent, never a name`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(juniper.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        assertTrue(kit.camp.cue("h-lantern", 100_000, 110_000, null, null))
+        juniper.camp.leave()
+        wait(1_500)
+        assertEquals(listOf("s-juniper"), wren.view.state!!.cues.map { it.by })
+        assertTrue(wren.view.state!!.members.none { it.self == "s-juniper" })
+        assertEquals(listOf<CampSaid>(CampSaid.CueLost), kit.said.filter { it is CampSaid.CueLost || it is CampSaid.CueTaken })
+    }
+
+    @Test
+    fun `cues go on with the Camp handed to a member, and its own cues on their way are let go, never said lost`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit, juniper) = listOf("wren", "kit", "juniper").map { net[it] }
+        assertTrue(wren.camp.cue("h-lantern", 90_000, 104_000, "the bridge", null))
+        // Kit's fourth goes past its room, on its way still as the Camp is handed to it.
+        repeat(4) { n -> assertTrue(kit.camp.cue("h-bell", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        wait(1_500)
+        val cues = wren.view.state!!.cues
+        assertEquals(4, cues.size)
+        assertTrue(wren.camp.leave(handTo = "f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals(cues, kit.view.state!!.cues)
+        assertEquals(cues, juniper.view.state!!.cues)
+        wait(25_000)
+        assertTrue(kit.said.none { it is CampSaid.CueLost || it is CampSaid.CueTaken })
+        // As the host now, the part is Kit's to cue.
+        assertTrue(kit.camp.cue("h-bell", 60_000, 65_000, null, null))
+    }
+
+    @Test
+    fun `a cue may end 2 s past its song's length, and no further`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val wren = net["wren"]
+        assertFalse(wren.camp.cue("h-lantern", 190_000, lantern.durationMs + 2_001, null, null))
+        assertTrue(wren.camp.cue("h-lantern", 190_000, lantern.durationMs + 2_000, null, null))
+    }
+
+    @Test
+    fun `a Camp with its 8 cues to come takes none more for the song playing, never letting a next song's go for it`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val wren = net["wren"]
+        repeat(2) { n -> assertTrue(wren.camp.cue("h-lantern", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        repeat(4) { n -> assertTrue(wren.camp.cue("h-bell", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        repeat(2) { n -> assertTrue(wren.camp.cue("h-ferry", n * 20_000L, n * 20_000L + 5_000, null, null)) }
+        val eight = wren.view.state!!.cues
+        assertEquals(Messages.CAMP_CUES_MAX, eight.size)
+        assertFalse(wren.camp.cue("h-lantern", 100_000, 105_000, null, null))
+        assertEquals(eight, wren.view.state!!.cues)
+    }
+
+    @Test
+    fun `a song's cues go once it is no longer playing or next`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(wren.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        assertTrue(wren.camp.cue("h-bell", 10_000, 20_000, null, null))
+        wren.camp.control(CampAction.NEXT, null)
+        wait(3_000)
+        assertEquals("h-bell", wren.view.state!!.hash)
+        assertEquals(listOf("h-bell"), wren.view.state!!.cues.map { it.hash })
+        assertEquals(listOf("h-bell"), kit.view.state!!.cues.map { it.hash })
+    }
+
+    @Test
+    fun `a member's cue that never got to its host goes nowhere, and the part is free to cue again`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        kit.link.online = false
+        assertFalse(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        kit.link.online = true
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        wait(1_500)
+        assertEquals(listOf(90_000L), wren.view.state!!.cues.map { it.startMs })
+    }
+
+    @Test
+    fun `a member's guess keeps the cues the host's states bring while it shows`() = runTest {
+        val net = camped(members = listOf("kit"), settings = CampSettings(CampControl.EVERYONE))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        kit.link.slowMs = 1_300
+        launch { kit.camp.control(CampAction.NEXT) }
+        runCurrent()
+        assertEquals("h-bell", kit.view.state!!.hash)
+        advanceTimeBy(950)
+        runCurrent()
+        assertTrue(wren.camp.cue("h-ferry", 10_000, 20_000, null, null))
+        advanceTimeBy(Camp.COALESCE_MS + 50)
+        runCurrent()
+        assertEquals("the guess holds", "h-bell", kit.view.state!!.hash)
+        assertEquals(listOf("h-ferry"), kit.view.state!!.cues.map { it.hash })
+    }
+
+    @Test
+    fun `a member's Remove the host never had is let go after 20 s, and its cue counts again`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        wait(1_500)
+        val cue = kit.view.state!!.cues.single()
+        // Its UNCUE is posted, but never gets to the host.
+        wren.link.online = false
+        assertTrue(kit.camp.uncue(cue.id))
+        runCurrent()
+        wren.link.online = true
+        wait(21_000)
+        wren.camp.changed(player = false)
+        wait(1_500)
+        assertEquals(listOf(cue), wren.view.state!!.cues)
+        assertFalse("the part is its cue's still", kit.camp.cue("h-lantern", 95_000, 100_000, null, null))
+        assertTrue(kit.camp.uncue(cue.id))
+        wait(1_500)
+        assertTrue(wren.view.state!!.cues.isEmpty())
+    }
+
+    @Test
+    fun `the host rejects another member's UNCUE, wrong-Camp cue signals, and cues arriving after hand-over`() = runTest {
+        val net = camped(listOf("kit", "juniper"), v43 = setOf("wren", "kit", "juniper"))
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(kit.camp.cue("h-lantern", 90_000, 104_000, null, null))
+        wait(1_500)
+        val kits = wren.view.state!!.cues.single()
+        val campId = wren.view.campId!!
+        val juniperFriend = wren.state.friends.first { it.id == "f-juniper" }
+        val kitFriend = wren.state.friends.first { it.id == "f-kit" }
+        // Juniper sending an UNCUE directly for Kit's cue leaves it in place.
+        wren.camp.received(juniperFriend, Message.CampSignal("m-uncue-other", 1, campId, CampSignalType.UNCUE, cueId = kits.id))
+        assertEquals(listOf(kits), wren.view.state!!.cues)
+        // A CUE or UNCUE naming another Camp is ignored.
+        val rogue = CampCue("Y3VlLXJvZ3VlLTEyMzQ1Ng", "h-lantern", 120_000, 130_000)
+        wren.camp.received(juniperFriend, Message.CampSignal("m-cue-wrong-camp", 2, "other-camp", CampSignalType.CUE, cue = rogue))
+        wren.camp.received(kitFriend, Message.CampSignal("m-uncue-wrong-camp", 3, "other-camp", CampSignalType.UNCUE, cueId = kits.id))
+        assertEquals(listOf(kits), wren.view.state!!.cues)
+        // After hand-over, the former host ignores incoming CUE signals.
+        assertTrue(wren.camp.leave(handTo = "f-kit"))
+        wait(2_000)
+        wren.camp.received(juniperFriend, Message.CampSignal("m-cue-after-handover", 4, campId, CampSignalType.CUE, cue = rogue))
+        assertEquals(listOf(kits), kit.view.state!!.cues)
     }
 
     private companion object {
