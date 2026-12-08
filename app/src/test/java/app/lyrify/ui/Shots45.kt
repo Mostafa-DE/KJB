@@ -263,25 +263,37 @@ abstract class Shots45 {
 
     /** The screen as the phone shows it, every window on it (a sheet's too), saved as [name]-[theme].png. */
     private fun shot(name: String) {
-        // Coil loads the reaction art off the main thread, out of Compose's sight: give it time, then draw what came.
-        Thread.sleep(1_500)
-        shadowOf(Looper.getMainLooper()).idle()
-        if (compose.mainClock.autoAdvance) compose.waitForIdle() else compose.mainClock.advanceTimeByFrame()
-        // The activity's window first, then each sheet or popup window over it where it sits on the screen.
-        val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
-        val views = roots.map { (it.root as ViewRootForTest).view }
-        val main = compose.activity.window.decorView
-        val layers = views.indices.sortedBy { if (views[it].rootView === main) 0 else 1 }.map { i ->
-            val at = IntArray(2).also(views[i]::getLocationOnScreen)
-            Triple(compose.onAllNodes(isRoot())[i].captureToImage().asAndroidBitmap(), at[0].toFloat(), at[1].toFloat())
-        }
-        val base = layers.first().first
-        val image = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
-            val canvas = Canvas(out)
-            layers.forEach { (layer, x, y) -> canvas.drawBitmap(layer, x, y, null) }
+        // Coil loads the reaction art off the main thread, out of Compose's sight: draw until two looks agree.
+        var image = screen()
+        for (n in 1..10) {
+            Thread.sleep(500)
+            val next = screen()
+            val same = next.sameAs(image)
+            image = next
+            if (same && n > 1) break
         }
         val file = File("build/shots45/$name-$theme.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** The activity's window, then each sheet or popup window drawn over it where it sits on the screen. */
+    private fun screen(): Bitmap {
+        shadowOf(Looper.getMainLooper()).idle()
+        if (compose.mainClock.autoAdvance) compose.waitForIdle() else compose.mainClock.advanceTimeByFrame()
+        val main = compose.activity.window.decorView
+        val views = compose.onAllNodes(isRoot()).fetchSemanticsNodes().map { (it.root as ViewRootForTest).view.rootView }
+        val base = compose.onAllNodes(isRoot())[views.indexOfFirst { it === main }].captureToImage().asAndroidBitmap()
+        return Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
+            val canvas = Canvas(out)
+            canvas.drawBitmap(base, 0f, 0f, null)
+            views.filter { it !== main }.forEach { window ->
+                val at = IntArray(2).also(window::getLocationOnScreen)
+                canvas.save()
+                canvas.translate(at[0].toFloat(), at[1].toFloat())
+                window.draw(canvas)
+                canvas.restore()
+            }
+        }
     }
 
     /** The clock held, then moved [ms] on, so an effect is seen mid-way. */
