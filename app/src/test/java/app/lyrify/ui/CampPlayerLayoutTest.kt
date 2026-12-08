@@ -3608,12 +3608,13 @@ class CampPlayerLayoutTest {
         camp(CampView())
         walk(500)
         assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-shut", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
-        compose.runOnUiThread { nav.show(FullScreen.Player) }
-        walk(500)
-        compose.runOnUiThread { nav.close(FullScreen.Player) }
-        walk(500)
-        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        // Nothing waits on the clock now; each step composes before the next.
         compose.mainClock.autoAdvance = true
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        compose.waitForIdle()
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
         restoration.emulateSavedInstanceStateRestore()
         compose.mainClock.autoAdvance = false
         walk(4_000)
