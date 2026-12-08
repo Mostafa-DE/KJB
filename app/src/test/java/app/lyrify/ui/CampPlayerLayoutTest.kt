@@ -3530,9 +3530,12 @@ class CampPlayerLayoutTest {
         assertEquals(activity.getString(R.string.camp_ended_by, "Kit"), toasts.current?.toast?.text)
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
         keep("camp-slow")
+        // A rebuilt screen composes only on frames the test clock gives it.
+        compose.mainClock.autoAdvance = true
         restoration.emulateSavedInstanceStateRestore()
         walk(500)
         assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-slow")), nav.state.views)
+        compose.mainClock.autoAdvance = false
         compose.runOnUiThread { nav.close(FullScreen.CampRecap("camp-slow")) }
         camp(member.copy(campId = null))
         walk(200)

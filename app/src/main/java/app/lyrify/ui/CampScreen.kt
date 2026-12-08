@@ -706,6 +706,8 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     // The newest moment's bubble (4.5, design 5.2), each person as this Camp knew them: one who left is out of its list by
     // the time their goodbye shows.
     var note by remember { mutableStateOf<IndexedValue<CampNote>?>(null) }
+    // Never back to 1: a bubble gone and a new one in the same frame would get the old one's finished timer.
+    var notes by remember { mutableIntStateOf(0) }
     val known = remember(view.campId) { HashMap<String, CampFace>() }
     LaunchedEffect(view.state?.members, view.hostId, huddle) {
         (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self, huddle.self) + view.state?.members.orEmpty().mapNotNull { it.self }).forEach { self ->
@@ -714,7 +716,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     }
     val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, resources) }
     LaunchedEffect(camp) {
-        camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue((note?.index ?: 0) + 1, it) } }
+        camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue(++notes, it) } }
     }
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
@@ -1175,9 +1177,11 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
 internal fun CampRainHost() {
     val camp = rememberCamp()
     var rain by remember { mutableStateOf<IndexedValue<CampMoment>?>(null) }
+    // Never back to 1, as the bubble's (CampHeader).
+    var rains by remember { mutableIntStateOf(0) }
     LaunchedEffect(camp) {
         camp.moments.collect { moment ->
-            if (moment is CampMoment.Celebrated && moment.code in CELEBRATE_EMOJI || moment is CampMoment.Closed && moment.code in Messages.CAMP_CLOSERS) rain = IndexedValue((rain?.index ?: 0) + 1, moment)
+            if (moment is CampMoment.Celebrated && moment.code in CELEBRATE_EMOJI || moment is CampMoment.Closed && moment.code in Messages.CAMP_CLOSERS) rain = IndexedValue(++rains, moment)
         }
     }
     rain?.let { (n, moment) ->
@@ -1312,16 +1316,17 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
 
 /**
  * [state] moved on to the song really playing ([rebased]), read again as each song ends (4.5): the dedication chip and
- * Skip? follow the song itself as the Camp walks on, not the last state's head.
+ * Skip? follow the song itself as the Camp walks on, not the last state's head. A song of unknown length plays on
+ * ([campPlace]) until a new state, so it is read once.
  */
 @Composable
 internal fun rememberCampPlaying(state: Message.CampState?): Message.CampState? {
     val camp = rememberCamp()
-    return produceState(state?.rebased(camp.serverNow() ?: System.currentTimeMillis()), state) {
+    return produceState(remember(state) { state?.rebased(camp.serverNow() ?: System.currentTimeMillis()) }, state) {
         while (true) {
             val now = state?.rebased(camp.serverNow() ?: System.currentTimeMillis())
             value = now
-            val song = now?.song?.takeIf { now.playing } ?: break
+            val song = now?.song?.takeIf { now.playing && it.durationMs > 0 } ?: break
             delay((song.durationMs - now.positionMs).coerceAtLeast(0) + 1)
         }
     }.value
@@ -1409,7 +1414,9 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
     // One Skip? a song (design 2.5), a picker closed and opened again too: the song playing as the Camp walked on, which
     // is how the Camp counts asks.
     val playing = rememberCampPlaying(view.state)
-    var skipped by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
+    // Grey from the tap, but only an ask that went stays grey on a rebuilt screen: one rebuilt mid-ask never sent it.
+    var asked by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
+    var asking by remember(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
     val clean = settings?.camp?.cleanWords == true
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
@@ -1484,20 +1491,22 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                     Text(
                         stringResource(words),
                         style = MaterialTheme.typography.labelLarge,
-                        color = BrandLilac.copy(alpha = if (skip && skipped) 0.38f else 1f),
+                        color = BrandLilac.copy(alpha = if (skip && (asked || asking)) 0.38f else 1f),
                         maxLines = 1,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable(enabled = !(skip && skipped), role = Role.Button) {
+                            .clickable(enabled = !(skip && (asked || asking)), role = Role.Button) {
                                 // Set at the tap: a second in the same frame asks nothing.
-                                if (skip && skipped) return@clickable
-                                if (skip) skipped = true
+                                if (skip && (asked || asking)) return@clickable
+                                if (skip) asking = true
                                 onClose()
                                 scope.launch {
                                     if (!skip) {
                                         camp.cue(code)
-                                    } else if (!camp.askSkip()) {
-                                        skipped = false
+                                    } else if (camp.askSkip()) {
+                                        asked = true
+                                    } else {
+                                        asking = false
                                         toasts.show(Toast(resources.getString(R.string.camp_skip_lost, view.hostName.orEmpty()), R.drawable.ic_skip_next_fill))
                                     }
                                 }
@@ -1937,29 +1946,35 @@ internal fun CampHost() {
     // phone, its recap while it is here (4.5, design 3.8): over the player once the closing line has had its time, else
     // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
-    // The Camp whose recap waits in the player for the closing line's time: a screen rebuilt meanwhile opens it at once.
+    // The Camp just ended here, from its end until its recap opens or is offered: a screen rebuilt meanwhile, a new
+    // process too (its Camp at NONE), opens that recap at once in the player; joining another Camp drops it.
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(view.phase) {
         val before = was
         was = view.phase
         pending?.let { campId ->
-            pending = null
-            if ((view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
+            if (view.phase in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT)) {
+                pending = null
+            } else if (FullScreen.Player in nav.state.views) {
+                if (campRecapHere(HuddleGraph.campLog(context), campId) && FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
+                pending = null
+            }
             return@LaunchedEffect
         }
         if (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT) return@LaunchedEffect
         val member = before != CampPhase.HOSTING && view.phase == CampPhase.ENDED
         val ended = Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)
+        val player = FullScreen.Player in nav.state.views
+        pending = view.campId
+        if (member && player) launch { toasts.show(ended) }
+        // The closing line's time from the end: a late look has already had it.
+        val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }
         val campId = view.campId?.takeIf { campRecapHere(HuddleGraph.campLog(context), it) }
+        if (campId != null && player) rain.join()
+        pending = null
         when {
-            campId != null && FullScreen.Player in nav.state.views -> {
-                pending = campId
-                if (member) launch { toasts.show(ended) }
-                delay((RAIN_MS + RAIN_FADE_MS).toLong())
-                pending = null
-                if (FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
-            }
-            !member -> Unit
+            campId != null && player -> if (FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
+            !member || player -> Unit
             campId != null -> if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(campId))
             else -> toasts.show(ended)
         }
