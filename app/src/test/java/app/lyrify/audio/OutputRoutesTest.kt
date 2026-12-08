@@ -581,7 +581,8 @@ class OutputRoutesTest {
 
     @Test
     fun `the equalizer's code never reads a device's address`() {
-        val sources = File("src/main/java/app/lyrify/audio").listFiles().orEmpty().toList() + File("src/main/java/app/lyrify/ui/AudioScreens.kt")
+        val sources = listOf("src/main/java/app/lyrify/audio", "../shared/src/commonMain/kotlin/app/lyrify/audio", "../shared/src/androidMain/kotlin/app/lyrify/audio")
+            .flatMap { File(it).listFiles().orEmpty().toList() } + File("src/main/java/app/lyrify/ui/AudioScreens.kt")
         assertTrue(sources.size > 3)
         for (source in sources) {
             assertNull(source.name, Regex("""\.address\b|getAddress\(""").find(source.readText()))

@@ -225,7 +225,7 @@ class Likeness(
         Block.LISTS -> lists(a, b)
         Block.GENRE -> genre(a, b)
         Block.ARTIST -> artist(a, b)
-        Block.ERA -> if (a.year != null && b.year != null) max(0.0, 1 - abs(a.year - b.year).toDouble() / ERA_YEARS) else null
+        Block.ERA -> a.year?.let { one -> b.year?.let { max(0.0, 1 - abs(one - it).toDouble() / ERA_YEARS) } }
         Block.SCRIPT -> script(a)?.let { one -> script(b)?.let { if (it == one) 1.0 else 0.0 } }
         Block.LOUDNESS -> loudnessDb(a)?.let { one -> loudnessDb(b)?.let { max(0.0, 1 - abs(one - it) / LOUDNESS_DB) } }
     }

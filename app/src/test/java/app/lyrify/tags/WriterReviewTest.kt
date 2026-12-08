@@ -1247,7 +1247,7 @@ class WriterReviewTest {
      */
     @Test
     fun `a backup is deleted only through releaseBackup`() {
-        val roots = listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify").map(::File)
+        val roots = listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify", "../shared/src/commonMain/kotlin/app/lyrify", "../shared/src/androidMain/kotlin/app/lyrify").map(::File)
         assertTrue("run from the app module: ${File("").absolutePath}", roots[0].isDirectory)
         val deletes = Regex("""\.delete\(\)|deleteIfExists\(|deleteRecursively\(|Files\.delete\(""")
         val found = roots.flatMap { root ->

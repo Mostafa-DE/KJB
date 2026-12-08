@@ -433,6 +433,12 @@ baselineProfile {
     dexLayoutOptimization = true
 }
 
+// Classes :app's composables take from :shared, which has no Compose compiler: stable, as :app's compiler found them
+// before they moved, so those composables still skip on equal values (lyrify-bench handoff/ios/design.md 4.2).
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
+}
+
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core
 // machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
 tasks.withType<Test>().configureEach {
@@ -455,6 +461,8 @@ dependencies {
     implementation(project(":ai-shared"))
     // What KJB and every add-on share: the trust both ways and the Downloads add-on's contract.
     implementation(project(":addon-shared"))
+    // What KJB on Android and on iPhone share (shared/): models and logic moved out of :app, in the same packages.
+    implementation(project(":shared"))
     implementation(libs.androidx.work.runtime)
     // The sound analysis's models (sound/Sound.kt), on the CPU: the same ONNX Runtime the AI add-on runs.
     implementation(libs.onnxruntime.android)

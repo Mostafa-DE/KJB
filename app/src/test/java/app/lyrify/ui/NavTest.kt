@@ -800,7 +800,7 @@ class NavTest {
             assertTrue(path, source.contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_DESTINATION, $destination)"))
         }
         // Nowhere does KJB open MainActivity from outside its screens with NEW_TASK alone.
-        val loose = File("src/main/java").walkTopDown().filter { it.extension == "kt" }
+        val loose = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.extension == "kt" } }
             .filter { it.readText().contains("MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)") }
             .map { it.name }.toList()
         assertEquals(emptyList<String>(), loose)

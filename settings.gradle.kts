@@ -28,3 +28,6 @@ include(":ai-addon")
 // own APK (KJB Downloads, app.lyrify.dl) with yt-dlp (lyrify-bench handoff/downloads-addon-design.md).
 include(":addon-shared")
 include(":dl-addon")
+// What KJB on Android and on iPhone share (lyrify-bench handoff/ios/design.md): logic, models and interfaces in Kotlin
+// Multiplatform, in the packages they had in :app; no Compose and no Android or JDK imports in its common code.
+include(":shared")

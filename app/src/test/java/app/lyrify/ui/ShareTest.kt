@@ -254,7 +254,7 @@ class ShareTest {
 
     @Test
     fun `every share sheet KJB opens is the share helper's`() {
-        val choosers = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" && "createChooser(" in it.readText() }.map { it.name }.toList()
+        val choosers = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" && "createChooser(" in it.readText() } }.map { it.name }
         assertEquals(listOf("Share.kt"), choosers)
     }
 

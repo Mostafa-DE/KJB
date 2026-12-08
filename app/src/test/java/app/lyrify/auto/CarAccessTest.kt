@@ -385,7 +385,7 @@ class CarAccessTest {
         listOf("android:permission", "android:readPermission", "android:writePermission", "android:grantUriPermissions")
             .forEach { assertEquals(it, "", covers.getAttribute(it)) }
         // Nothing hands out or takes back uri grants any more: each cover's uri is its own key.
-        val granting = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
+        val granting = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .filter { Regex("""(grant|revoke)UriPermission\(""").containsMatchIn(it.readText()) }.map { it.name }.toList()
         assertEquals(emptyList<String>(), granting)
     }

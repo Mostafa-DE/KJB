@@ -349,7 +349,7 @@ class LogPrivacyTest {
     }
 
     private companion object {
-        val SOURCE_ROOTS = listOf("src/main/java", "src/debug/java", "../taglib/src/main/java")
+        val SOURCE_ROOTS = listOf("src/main/java", "src/debug/java", "../taglib/src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin")
 
         /** A call of Log or of a logging sink; `x.log(` (another object's function) is not one. */
         val CALL = Regex("""(?<![\w.])(?:Log\.(?:v|d|i|w|e|wtf|println)|log|warn)\(""")

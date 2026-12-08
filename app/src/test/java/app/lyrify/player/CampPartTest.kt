@@ -1750,7 +1750,7 @@ class CampPartTest {
         assertFalse(onLiveCamp(queue, null))
         assertFalse(onLiveCamp(QueueBook().play(tones(2).map { it.ref }, 0, PLAYLIST, 1).book.current!!, "camp-1"))
         assertFalse(onLiveCamp(null, "camp-1"))
-        val copies = File("src/main/java/app/lyrify").walk().filter { it.extension == "kt" }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
+        val copies = listOf("src/main/java/app/lyrify", "../shared/src/commonMain/kotlin/app/lyrify", "../shared/src/androidMain/kotlin/app/lyrify").flatMap { root -> File(root).walk().filter { it.extension == "kt" } }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
         assertEquals(1, copies)
     }
 

@@ -151,7 +151,7 @@ class VectorIconsTest {
         assertEquals(NOTE_ARM_SMALL, paths(small).map { it.first.attr("pathData") })
         assertTrue(paths(small).all { (path, _) -> path.attr("fillColor") == "#FFFFFFFF" && gradient(path) == null })
 
-        val calls = listOf("src/main/java", "src/debug/java").flatMap { root ->
+        val calls = listOf("src/main/java", "src/debug/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root ->
             File(root).walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { SMALL_ICON.findAll(it.readText()).map { call -> call.groupValues[1] } }.toList()
         }
         // The AI's night run, the model download, the debug build's AI notice, the player's media notification, the

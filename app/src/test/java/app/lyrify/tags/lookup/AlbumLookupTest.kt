@@ -411,7 +411,7 @@ class AlbumLookupTest {
         assertTrue(graph.contains("fun lookup(context: Context): AlbumLookup"))
         val built = Regex("""\b(AlbumLookup|MetaClient)\(""")
         fun builds(line: String) = built.containsMatchIn(line) && !line.trimStart().startsWith("class ") && !line.trimStart().startsWith("*")
-        val builders = java.io.File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" && it.readLines().any(::builds) }.map { it.name }.toSet()
+        val builders = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> java.io.File(root).walkTopDown().filter { it.isFile && it.extension == "kt" && it.readLines().any(::builds) } }.map { it.name }.toSet()
         assertEquals(setOf("TagsGraph.kt"), builders)
     }
 

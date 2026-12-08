@@ -458,9 +458,10 @@ class QueueWritesTest {
 
     @Test
     fun `only CampPart writes the host's copy of its Camp queue past the guard`() {
-        // Every source set the app is built from (debug's tools too), not the tests.
+        // Every source set the app is built from (debug's tools too), not the tests, and :shared's code.
         val src = File("src")
-        val writers = src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") }
+        val writers = (src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") } +
+            sequenceOf("../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { File(it).walkTopDown() })
             .filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
         assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "main/java/app/lyrify/player/PlayerGraph.kt"), writers)
     }
