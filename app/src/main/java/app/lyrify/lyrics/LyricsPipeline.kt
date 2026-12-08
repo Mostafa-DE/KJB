@@ -945,8 +945,9 @@ class LyricsPipeline(
     }
 
     private fun requests(query: TrackQuery, durationMs: Long, lane: Lane): List<suspend () -> LrclibResult> = buildList {
-        if (query.artist != null && durationMs > 0) {
-            add { client.get(query.artist, query.title, query.album, (durationMs / MS_PER_SECOND).roundToLong(), lane) }
+        val artist = query.artist
+        if (artist != null && durationMs > 0) {
+            add { client.get(artist, query.title, query.album, (durationMs / MS_PER_SECOND).roundToLong(), lane) }
         }
         add { client.search(query.title, query.artist, lane) }
     }

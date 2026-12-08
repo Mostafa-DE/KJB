@@ -2,18 +2,17 @@ package app.lyrify
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.text.Normalizer
 
 /**
- * The four Unicode normal forms as java.text.Normalizer gives them today (lyrify-bench handoff/ios/design.md 13, T-A2-2),
- * pinned before Platform.kt's `normalize` takes over: ligatures, fullwidth and superscript forms, accents both ways,
- * Arabic presentation forms, "ß", Roman numerals and Hangul. The iPhone's actual must give the same.
+ * [normalize]'s four Unicode normal forms, as java.text.Normalizer gave them before it (lyrify-bench handoff/ios/design.md
+ * 13, T-A2-2): ligatures, fullwidth and superscript forms, accents both ways, Arabic presentation forms, "ß", Roman
+ * numerals and Hangul. The iPhone's actual must give the same.
  */
 class PlatformTest {
     @Test
     fun `each form folds as today`() {
         GOLDENS.forEach { (text, forms) ->
-            Normalizer.Form.entries.forEach { form -> assertEquals("$form of $text", forms.getValue(form.name), Normalizer.normalize(text, form)) }
+            NormalForm.entries.forEach { form -> assertEquals("$form of $text", forms.getValue(form.name), normalize(text, form)) }
         }
     }
 

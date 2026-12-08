@@ -1,7 +1,5 @@
 package app.lyrify.lyrics
 
-import java.util.Locale
-
 /** One timed lyrics line. [text] may be empty: an instrumental break. */
 data class LrcLine(val timeMs: Long, val text: String)
 
@@ -101,22 +99,24 @@ object LrcFormat {
     /** `[mm:ss.SSS]text` lines ending in `\n`; minutes keep counting past 59. */
     fun render(lines: List<LrcLine>): String = buildString {
         lines.forEach { line ->
-            append(
-                String.format(
-                    Locale.ROOT,
-                    "[%02d:%02d.%03d]",
-                    line.timeMs / MS_PER_MINUTE,
-                    line.timeMs / MS_PER_SECOND % 60,
-                    line.timeMs % MS_PER_SECOND,
-                ),
-            )
+            append('[')
+            append(padded(line.timeMs / MS_PER_MINUTE, 2))
+            append(':')
+            append(padded(line.timeMs / MS_PER_SECOND % 60, 2))
+            append('.')
+            append(padded(line.timeMs % MS_PER_SECOND, 3))
+            append(']')
             append(line.text)
             append('\n')
         }
     }
 
+    // String.format's %0Nd: the sign, if any, before the zeros ("-05", not padStart's "0-5").
+    private fun padded(value: Long, width: Int): String =
+        if (value < 0) "-" + (-value).toString().padStart(width - 1, '0') else value.toString().padStart(width, '0')
+
     /** UTF-8 without a byte order mark, as Samsung tries UTF-8 first. */
-    fun encode(text: String): ByteArray = text.toByteArray(Charsets.UTF_8)
+    fun encode(text: String): ByteArray = text.encodeToByteArray()
 
     /**
      * What Samsung Music would show, as far as its parser is known: the first bracket of a

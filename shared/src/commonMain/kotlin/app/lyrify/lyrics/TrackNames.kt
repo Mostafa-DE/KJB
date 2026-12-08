@@ -1,7 +1,6 @@
 package app.lyrify.lyrics
 
-import java.text.Normalizer
-import java.util.Locale
+import app.lyrify.NormalForm
 
 /** One way to ask LRCLIB for a track. A null [artist] means unknown: search by title alone. */
 data class TrackQuery(val artist: String?, val title: String, val album: String? = null)
@@ -237,9 +236,9 @@ object TrackNames {
 
     /** Comparison key: lowercase, no accents or punctuation, "&" as "and", single spaces. */
     fun normalize(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKD)
+        app.lyrify.normalize(text, NormalForm.NFKD)
             .replace(COMBINING, "")
-            .lowercase(Locale.ROOT)
+            .lowercase()
             .replace("ß", "ss")
             .replace("&", " and ")
             .replace(NOT_ALPHANUMERIC, " ")
@@ -291,7 +290,7 @@ object TrackNames {
 
     private fun trimSeparators(text: String): String = text.trim { it in SEPARATORS }
 
-    internal fun splitArtistTitle(title: String): Pair<String, String>? {
+    fun splitArtistTitle(title: String): Pair<String, String>? {
         val parts = title.split(ARTIST_TITLE, limit = 2).map(::trimSeparators)
         return if (parts.size == 2 && parts.all { it.isNotEmpty() }) parts[0] to parts[1] else null
     }

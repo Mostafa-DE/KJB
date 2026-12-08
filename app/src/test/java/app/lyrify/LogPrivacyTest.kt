@@ -117,6 +117,7 @@ class LogPrivacyTest {
     fun `no log line in KJB names a song, a path, a URL or lyrics`() {
         val sources = SOURCE_ROOTS.flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
         assertTrue("run from the app module", sources.size > 100)
+        assertTrue("every :shared root is a folder", SHARED_SOURCE_ROOTS.all { File(it).isDirectory })
         val found = sources.flatMap { source -> findings(source.readText()).map { "${source.path}:${it.line}: ${it.problem} in ${it.call}" } }
         assertEquals(found.joinToString("\n"), 0, found.size)
     }

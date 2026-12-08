@@ -89,7 +89,8 @@ object Matcher {
         val title = titleWords(record.trackName)
         val artist = TrackNames.normalize(record.artistName)
         return queries.maxOfOrNull { query ->
-            if (query.artist == null || !sameArtist(query.artist, artist)) 0.0 else titleScore(titleWords(query.title), title)
+            val queried = query.artist
+            if (queried == null || !sameArtist(queried, artist)) 0.0 else titleScore(titleWords(query.title), title)
         } ?: 0.0
     }
 
