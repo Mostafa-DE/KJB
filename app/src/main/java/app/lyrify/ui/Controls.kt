@@ -395,7 +395,7 @@ fun LyrifyField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.onFocusChanged { focused = it.isFocused }.alpha(if (enabled) 1f else 0.38f),
+        modifier = modifier.onFocusChanged { focused = it.isFocused }.alpha(if (enabled) 1f else DISABLED_CONTENT),
         enabled = enabled,
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
