@@ -712,6 +712,16 @@
     <string name="camp_recap_ready">Your recap is ready. Everything else from the Camp is deleted.</string>
     <string name="camp_see_recap">See the recap</string>
     <string name="camp_ended_recap">The Camp ended.</string>
+    <!-- A Camp recap's Save the setlist (4.5): the playlist's name ("Camp, 8 Dec"), what was saved, and what this phone lacks. -->
+    <string name="camp_recap_playlist">Camp, %1$s</string>
+    <plurals name="camp_recap_saved">
+        <item quantity="one">Saved as a playlist: %1$s (%2$d song)</item>
+        <item quantity="other">Saved as a playlist: %1$s (%2$d songs)</item>
+    </plurals>
+    <plurals name="camp_recap_missing">
+        <item quantity="one">%1$d song isn\'t on your phone</item>
+        <item quantity="other">%1$d songs aren\'t on your phone</item>
+    </plurals>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

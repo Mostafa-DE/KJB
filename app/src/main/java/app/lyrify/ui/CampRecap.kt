@@ -238,6 +238,10 @@ internal fun CampRecapScreen(
     }
 }
 
+@Composable
+fun CampRecapView(view: FullScreen.CampRecap) {
+}
+
 /** The recap's hero shows this many friends' faces after yours; its top reactions this many emojis (the mockup's). */
 private const val FACES_SHOWN = 5
 private const val TOP_REACTIONS = 5

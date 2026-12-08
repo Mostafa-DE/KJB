@@ -287,6 +287,13 @@ sealed interface FullScreen {
      */
     @Serializable @SerialName("story")
     data class Story(val month: String? = null, val period: ListeningPeriod? = null) : FullScreen
+
+    /**
+     * The Camp [campId]'s recap, from the Camp ended card, its toast and Insights' Camp recaps ([fromInsights]: no See in
+     * Insights then) (CampRecap.kt, 4.5, design 3.8).
+     */
+    @Serializable @SerialName("campRecap")
+    data class CampRecap(val campId: String, val fromInsights: Boolean = false) : FullScreen
 }
 
 /** A page on a tab's stack, and where Back from it goes when it was opened from a full-screen view or a song's sheet. */

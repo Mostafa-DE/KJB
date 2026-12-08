@@ -2972,6 +2972,20 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun seeTheRecapOnTheCampEndedCardOpensTheCampsRecap() {
+        // 4.5 (design 3.8): FullScreen.CampRecap, drawn by the shell.
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-seen", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.TOOLS).open(Page.Huddle()))
+        camp(CampView(CampPhase.ENDED, "camp-seen", "f-kit", "Kit"))
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampCardHost(Modifier, start = true) } } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(activity.getString(R.string.camp_see_recap)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf<FullScreen>(FullScreen.CampRecap("camp-seen")), nav.state.views) }
+    }
+
+    @Test
     fun aMembersCampEndedOutOfThePlayerSaysSoWithSeeTheRecapAndInThePlayerAsBefore() {
         // 4.5 (design 3.8): "The Camp ended." with See the recap while its recap is here; in the player, who ended it.
         val activity = compose.activity
@@ -2983,6 +2997,7 @@ class CampPlayerLayoutTest {
         camp(member.copy(phase = CampPhase.ENDED))
         compose.waitUntil(10_000) { toasts.current?.toast == Toast(activity.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = activity.getString(R.string.camp_see_recap)) }
         toasts.current?.dismiss(acted = true)
+        compose.waitUntil(10_000) { nav.state.views == listOf(FullScreen.CampRecap("camp-1")) }
         compose.runOnUiThread { nav.show(FullScreen.Player) }
         camp(member)
         camp(member.copy(phase = CampPhase.ENDED))
