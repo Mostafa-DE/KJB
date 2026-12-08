@@ -993,10 +993,13 @@ object Messages {
     private fun dedicationJson(dedication: CampDedication): JsonElement =
         JsonObject(listOfNotNull(TO_KEY to JsonPrimitive(dedication.to), clip(dedication.note, CAMP_NOTE_MAX)?.let { NOTE_KEY to JsonPrimitive(it) }).toMap())
 
-    /** The dedication [json] holds: to a member, its note one line of [CAMP_NOTE_MAX] at most, [shown]; null for none, or to no one. */
+    /** The dedication [json] holds: to a member, its [campNote]; null for none, or to no one. */
     private fun dedicationOf(json: JsonElement?): CampDedication? = (json as? JsonObject)?.let { dedication ->
-        CampDedication(dedication.text(TO_KEY)?.takeIf(Invites.SELF::matches) ?: return null, dedication.text(NOTE_KEY)?.let { clip(shown(it), CAMP_NOTE_MAX) })
+        CampDedication(dedication.text(TO_KEY)?.takeIf(Invites.SELF::matches) ?: return null, campNote(dedication.text(NOTE_KEY)))
     }
+
+    /** A dedication's [note] as every phone reads it, the host's own too: one line of [CAMP_NOTE_MAX] at most, [shown]. */
+    fun campNote(note: String?): String? = note?.let { clip(shown(it), CAMP_NOTE_MAX) }
 
     private fun cuesJson(cues: List<CampCue>): JsonElement = JsonArray(
         cues.takeLast(CAMP_CUES_MAX).map { cue ->

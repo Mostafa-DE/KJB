@@ -1321,6 +1321,18 @@ class CardsTest {
     }
 
     @Test
+    fun `a member's reactions with its most reactions and cues pad to 4 KiB, under the camp limit (4_5)`() {
+        val longestCue = Messages.CAMP_CUES.maxBy { it.length }
+        val most = Message.CampReact(
+            "m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw",
+            List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", longestReaction, Long.MAX_VALUE) },
+            List(Messages.CAMP_CUES_MAX) { cue(it, longestCue, self = null).copy(at = Long.MAX_VALUE) },
+        )
+        assertEquals(4 * 1024, Messages.encode(most).size)
+        assertEquals(most, Messages.decode(Messages.encode(most)))
+    }
+
+    @Test
     fun `the longest add, 10 songs of the longest tags and the longest note, fits 4,000 bytes, and only its first dedication goes (4_5)`() {
         val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
         val worst = CampDedication(wren, "語".repeat(Messages.CAMP_NOTE_MAX))

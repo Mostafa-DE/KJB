@@ -2335,24 +2335,25 @@ class Camp(
      * [dedication] (4.5, social). False when it cannot.
      */
     suspend fun add(songs: List<SongRef>, dedication: CampDedication? = null): Boolean {
+        val dedicated = dedication?.copy(note = Messages.campNote(dedication.note))
         val v = _view.value
         val player = player ?: return false
         val adding = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
         val huddle = link.huddle()
         // One song's, to one in the Camp, while none of this phone's dedicated songs is still to come (design 2.3).
         val host = if (v.phase == CampPhase.HOSTING) huddle.self else huddle.friends.firstOrNull { it.id == v.hostId }?.self
-        if (dedication != null && (adding.size != 1 || !campSocial(v, huddle) || !lock.withLock { mayDedicate(huddle.self, dedication.to, host) })) return false
+        if (dedicated != null && (adding.size != 1 || !campSocial(v, huddle) || !lock.withLock { mayDedicate(huddle.self, dedicated.to, host) })) return false
         if (v.phase == CampPhase.HOSTING) {
             if (adding.isEmpty()) return false
             if (ownLeads()) {
                 // Its own queue names who added a song and its dedication by the song ([CampView.addedBy]).
-                if (dedication != null) player.campSong(adding.single())?.let { song -> _view.update { view -> view.copy(addedBy = view.addedBy + listOf(song.hash, adding.single().path).associateWith { song.copy(by = huddle.self, dedication = dedication) }) } }
+                if (dedicated != null) player.campSong(adding.single())?.let { song -> _view.update { view -> view.copy(addedBy = view.addedBy + listOf(song.hash, adding.single().path).associateWith { song.copy(by = huddle.self, dedication = dedicated) }) } }
                 player.playNext(adding, ranOut())
                 changed()
                 return true
             }
             val self = huddle.self
-            val found = adding.mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self, dedication = dedication) to ref } }
+            val found = adding.mapNotNull { ref -> player.campSong(ref)?.let { it.copy(by = self, dedication = dedicated) to ref } }
             if (found.isEmpty()) return false
             // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
             _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
@@ -2364,7 +2365,7 @@ class Camp(
         if (!state.membersAdd && !campControls(state, huddle.self)) return false
         if (adding.size > 1 && !campAddsMany(v, huddle)) return false
         // Two files of the same audio are one song to the host.
-        val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedication) } }.distinctBy { it.second.hash }
+        val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedicated) } }.distinctBy { it.second.hash }
         if (added.isEmpty()) return false
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
@@ -3124,16 +3125,18 @@ class Camp(
                 if (_view.value.away != null) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.STEP_OUT) }
             }
             CampSignalType.LEAVE -> {
+                val levels = link.huddle().friends.associate { it.id to it.level }
                 lock.withLock {
                     joined = joined.filterNot { it.friendId == friend.id }
-                    // On its gone list for a while (design 2.6); their suggestion and its answer go at once.
+                    // On its gone list for a while (design 2.6); their suggestion, its answer and their ask to skip go at once.
                     val at = serverNow()
                     if (friend.self != null && at != null) {
                         gone = (gone + CampGone(friend.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
                         _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
                     }
                     suggestAnswers.remove(friend.id)
-                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }) }
+                    skipping = skipping.filterNot { it.friendId == friend.id }
+                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels)) }
                 }
                 changed(player = false)
             }
@@ -3163,10 +3166,11 @@ class Camp(
                 }
             }
             // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
-            // three at most, one more answered Not now at once.
+            // three at most, one more answered Not now at once; none within the wait after its last answer (2.7).
             CampSignalType.ADD -> if (signal.suggest) {
                 val song = CampSong(signal.song ?: return, signal.hash ?: return, by = friend.self, favourite = signal.favourite)
                 val full = lock.withLock {
+                    if (suggestAnswers[friend.id]?.let { nowMs() - it.second < SUGGEST_WAIT_MS } == true) return
                     suggestAnswers.remove(friend.id)
                     val others = _view.value.suggestions.filterNot { it.friendId == friend.id }
                     (others.size >= SUGGESTIONS_MAX).also { full ->
@@ -3567,8 +3571,11 @@ class Camp(
             val v = _view.value
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
+            // One listed lost stays quiet here till heard, so no Found comes of the hand-over itself (design 2.6).
             joined = base.members.filter { it.self != huddle.self }.mapNotNull { member ->
-                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let { Joined(it.id, member.name, member.self, member.state, controls = member.controls) }
+                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let {
+                    Joined(it.id, member.name, member.self, member.state, heardAt = if (member.lost) Long.MIN_VALUE / 2 else null, controls = member.controls, drink = member.drink)
+                }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
@@ -3728,7 +3735,7 @@ class Camp(
                     while (lineSent.first().serverMs < serverNow - Timeline.LOG_MS) lineSent.removeFirst()
                 }
                 // An ask to skip is for its song: once another plays it goes, the asks counted for it too.
-                skipping = skipping.filter { ask -> ask.song?.let { it.hash == state.hash && it.id == state.c } == true }
+                skipping = skipping.filter { ask -> ask.song?.let { it.hash == state.hash && it.id == state.c } == true && joined.any { it.friendId == ask.friendId } }
                 _view.update {
                     it.copy(
                         state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }, skipAsks = skipsShown(levels),
@@ -3812,7 +3819,7 @@ class Camp(
      * at once one from a KJB before 4.5 ([levels]), told "asked" as before; else none. Under [lock].
      */
     private fun skipsShown(levels: Map<String, Int>): List<CampAsk> {
-        val listening = joined.count { it.state == CampMemberState.LISTENING }
+        val listening = listed(null, nowMs()).count { it.state == CampMemberState.LISTENING }
         return skipping.takeIf { asks -> asks.size >= minOf(2, listening).coerceAtLeast(1) || asks.any { (levels[it.friendId] ?: 0) < Messages.SOCIAL_LEVEL } }.orEmpty()
     }
 

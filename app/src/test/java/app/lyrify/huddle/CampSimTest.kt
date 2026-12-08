@@ -2164,6 +2164,7 @@ class CampSimTest {
         val gone = sim.now
         sim.run(Camp.HAND_OVER_MS + 20_000)
         assertEquals(listOf("auk"), sim.hosts())
+        assertTrue("kit still lost on the heir", sim.view("auk").state!!.members.single { it.self == "s-kit" }.lost)
         assertTrue("${sim["auk"].quietAtTakeOver()} ms", sim["auk"].quietAtTakeOver() in Camp.HAND_OVER_MS..Camp.HAND_OVER_MS + 3_000)
         sim.run(gone + Camp.GONE_MS + 5_000 - sim.now)
         assertEquals(CampPhase.HOSTING, sim.view("auk").phase)
