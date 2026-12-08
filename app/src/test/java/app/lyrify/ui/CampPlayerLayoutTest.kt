@@ -2998,10 +2998,39 @@ class CampPlayerLayoutTest {
         compose.waitUntil(10_000) { toasts.current?.toast == Toast(activity.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = activity.getString(R.string.camp_see_recap)) }
         toasts.current?.dismiss(acted = true)
         compose.waitUntil(10_000) { nav.state.views == listOf(FullScreen.CampRecap("camp-1")) }
+        compose.runOnUiThread { nav.close(FullScreen.CampRecap("camp-1")) }
         compose.runOnUiThread { nav.show(FullScreen.Player) }
         camp(member)
         camp(member.copy(phase = CampPhase.ENDED))
         compose.waitUntil(10_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_ended_by, "Kit") }
+        // In the player its recap opens over it, once the closing line has had its time.
+        compose.waitUntil(10_000) { nav.state.views == listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")) }
+    }
+
+    @Test
+    fun aCampEndedOrLeftInThePlayerOpensItsRecapOverIt() {
+        // 4.5 (design 3.8): every phone gets its own recap as the Camp ends for it, the host's and one who left too.
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-1", now - 600_000, hosted = true, endedAt = null, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(hosting)
+        camp(hosting.copy(phase = CampPhase.ENDED))
+        compose.waitUntil(10_000) { nav.state.views == listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")) }
+        compose.runOnUiThread { nav.close(FullScreen.CampRecap("camp-1")) }
+        camp(member)
+        camp(member.copy(phase = CampPhase.LEFT))
+        compose.waitUntil(10_000) { nav.state.views == listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")) }
+        // Out of the player, a host's End and a Leave say so themselves (their sheets' toasts): no recap opens.
+        compose.runOnUiThread { nav.close(FullScreen.CampRecap("camp-1")) }
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        camp(hosting)
+        camp(hosting.copy(phase = CampPhase.ENDED))
+        compose.waitForIdle()
+        Thread.sleep(3_500)
+        compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
     }
 
     /**
