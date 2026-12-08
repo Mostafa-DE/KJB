@@ -3484,28 +3484,33 @@ class CampPlayerLayoutTest {
     fun aPlayerRebuiltAfterTheProcessEndedInTheRainOpensTheRecapOnce() {
         // 4.5 (design 3.8): a new process starts the app's Camp at NONE; the recap the rain was waiting for still opens.
         val activity = compose.activity
-        val now = System.currentTimeMillis()
-        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-1", now - 600_000, hosted = false, endedAt = null, lastSeen = now)) })
-        val nav = Navigator(NavState.start(DockTab.LIBRARY))
-        compose.runOnUiThread { nav.show(FullScreen.Player) }
-        val restoration = StateRestorationTester(compose)
-        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
-        camp(member)
-        camp(member.copy(phase = CampPhase.ENDED))
-        compose.waitUntil(10_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_ended_by, "Kit") }
-        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
-        // The old screen sees NONE with the player shut, so only the rebuilt one, as a new process would, can open it.
-        compose.runOnUiThread { nav.close(FullScreen.Player) }
-        camp(CampView())
-        compose.runOnUiThread { nav.show(FullScreen.Player) }
-        restoration.emulateSavedInstanceStateRestore()
-        // Past the rain, so a second opening would show too.
-        repeat(40) {
+        fun walk(ms: Int) = repeat(ms / 100) {
             Thread.sleep(20)
             shadowOf(Looper.getMainLooper()).idle()
             compose.mainClock.advanceTimeBy(100)
         }
-        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")), nav.state.views)
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        // No id as it plays, so no visit in the log (watchCamp): the old screen's look still waits as it is rebuilt.
+        camp(member.copy(campId = null))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-gone", phase = CampPhase.ENDED))
+        walk(500)
+        assertEquals(activity.getString(R.string.camp_ended_by, "Kit"), toasts.current?.toast?.text)
+        camp(CampView())
+        walk(500)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-gone", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+        // A rebuilt screen composes only on frames the test clock gives it.
+        compose.mainClock.autoAdvance = true
+        restoration.emulateSavedInstanceStateRestore()
+        compose.mainClock.autoAdvance = false
+        // Past the rain, so a second opening would show too.
+        walk(4_000)
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-gone")), nav.state.views)
+        compose.mainClock.autoAdvance = true
     }
 
     @Test
@@ -3548,8 +3553,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aRecapWaitingAsTheCampEndedWithThePlayerShutNeverOpensOnceTheNextCampIsJoined() {
-        // 4.5 (design 3.8): the end's look is cut short by joining Camp B; a rotation in B opens nothing of Camp A.
+    fun aRecapWaitingAsTheCampEndedWithThePlayerShutNeverOpensOnceTheNextCampIsJoinedNorAsThatOneEnds() {
+        // 4.5 (design 3.8): the end's look is cut short by joining Camp B; nothing of Camp A opens, on a rotation in B nor
+        // as B ends.
         val activity = compose.activity
         fun walk(ms: Int) = repeat(ms / 100) {
             Thread.sleep(20)
@@ -3574,6 +3580,10 @@ class CampPlayerLayoutTest {
         // Past the rain, so a recap of Camp A would have opened.
         walk(4_000)
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        // Camp B's end opens Camp B's recap, not the one Camp A left waiting.
+        camp(member.copy(campId = "camp-b", phase = CampPhase.ENDED))
+        walk(4_000)
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-b")), nav.state.views)
         compose.mainClock.autoAdvance = true
     }
 

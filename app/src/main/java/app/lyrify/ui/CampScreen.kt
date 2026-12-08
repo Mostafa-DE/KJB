@@ -1947,8 +1947,14 @@ internal fun CampHost() {
     // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
     // The Camp just ended here, from its end until its recap opens or is offered: a screen rebuilt meanwhile, a new
-    // process too (its Camp at NONE), opens that recap at once in the player; joining another Camp drops it.
+    // process too (its Camp at NONE), opens that recap at once in the player; joining another Camp, or the player shut
+    // without it, drops it.
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    var inPlayer by remember { mutableStateOf(FullScreen.Player in nav.state.views) }
+    LaunchedEffect(FullScreen.Player in nav.state.views) {
+        if (inPlayer && FullScreen.Player !in nav.state.views) pending = null
+        inPlayer = FullScreen.Player in nav.state.views
+    }
     LaunchedEffect(view.phase) {
         val before = was
         was = view.phase
