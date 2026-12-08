@@ -1771,7 +1771,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, Modifier) { openCampRecap(campId) } }
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, Modifier) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
                 }
@@ -1857,9 +1857,6 @@ internal fun CampEndedCard(left: Boolean, modifier: Modifier, onRecap: () -> Uni
     }
 }
 
-/** See the recap of the Camp [campId] (4.5, design 3.8), from its ended card and toast: a Camp's recap has no route yet. */
-private val openCampRecap: (campId: String) -> Unit = {}
-
 // Once, anywhere
 
 /**
@@ -1900,7 +1897,7 @@ internal fun CampHost() {
         if (view.phase == CampPhase.ENDED && (was == CampPhase.LISTENING || was == CampPhase.STEPPED_OUT)) {
             val campId = view.campId
             if (campId != null && FullScreen.Player !in nav.state.views && HuddleGraph.campLog(context).recapOf(campId) != null) {
-                if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) openCampRecap(campId)
+                if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(campId))
             } else {
                 toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
             }

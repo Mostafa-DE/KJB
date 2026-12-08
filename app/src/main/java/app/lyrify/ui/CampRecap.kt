@@ -4,6 +4,7 @@ import android.icu.text.ListFormatter
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -21,9 +22,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -35,16 +41,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lyrify.R
 import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
 import app.lyrify.stats.FriendName
 import app.lyrify.suggestions.friendSong
 import app.lyrify.suggestions.nameKey
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Date
+import kotlinx.coroutines.launch
 
 // One Camp's recap (KJB 4.5, the owner's approved mockup): all a Camp leaves once it ends, on this phone only.
 
@@ -238,8 +247,50 @@ internal fun CampRecapScreen(
     }
 }
 
+/**
+ * A Camp's recap as a full screen view: [view]'s Camp from the Camp log (its recap with its rows not folded yet), its
+ * friends named as Insights names them, past ones too; with no recap it closes. Save the setlist saves the songs held
+ * here as the playlist "Camp, 8 Dec" and says how many are not on this phone; See in Insights opens Insights' Camp recaps,
+ * unless the view came from there (4.5, design 3.8).
+ */
 @Composable
 fun CampRecapView(view: FullScreen.CampRecap) {
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    val scope = rememberCoroutineScope()
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    val huddle = rememberHuddleState()
+    val ui = rememberLibraryUi()
+    val recap by produceState<CampRecap?>(null, view) {
+        value = HuddleGraph.campLog(context).recapOf(view.campId)
+        if (value == null) nav.close(view)
+    }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val shown = recap ?: return@Box
+        val name = stringResource(R.string.camp_recap_playlist, dayText(Instant.ofEpochMilli(shown.startedAt).atZone(ZoneId.systemDefault()).toLocalDate()))
+        CampRecapScreen(
+            shown,
+            friends = huddle?.let { state -> state.friends.map { FriendName(it.id, it.shownName, past = false) } + state.past.map { FriendName(it.id, it.name, past = true) } }.orEmpty(),
+            library = ui?.library,
+            favourites = ui?.playlists?.favouriteSongs.orEmpty().toSet(),
+            onClose = { nav.close(view) },
+            onSave = { songs, missing ->
+                connection.saveAsPlaylist(songs.map { it.ref }, name) { saved ->
+                    scope.launch {
+                        // None of its songs here: no empty playlist, only how many are missing.
+                        when {
+                            saved != null -> toasts.show(Toast(resources.getQuantityString(R.plurals.camp_recap_saved, songs.size, saved, songs.size), R.drawable.ic_playlist_add))
+                            songs.isNotEmpty() -> toasts.show(Toast(resources.getString(R.string.queue_playlist_failed), R.drawable.ic_sync_problem, Tone.ERROR))
+                        }
+                        if (missing > 0) toasts.show(Toast(resources.getQuantityString(R.plurals.camp_recap_missing, missing, missing), R.drawable.ic_info))
+                    }
+                }
+            },
+            onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights },
+        )
+    }
 }
 
 /** The recap's hero shows this many friends' faces after yours; its top reactions this many emojis (the mockup's). */

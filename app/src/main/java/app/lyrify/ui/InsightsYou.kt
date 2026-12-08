@@ -63,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -528,14 +529,23 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
     }
 }
 
-/** One Camp recap's row, in the Camp card and its View all: the friends' faces, its title, and its day, length (left out when none was kept) and songs. */
+/**
+ * One Camp recap's row, in the Camp card and its View all: the friends' faces, its title, and its day, length (left out
+ * when none was kept) and songs. A tap opens its recap, with no See in Insights there (4.5, design 3.8).
+ */
 @Composable
 internal fun CampRecapRow(recap: CampRecap, names: Map<String, FriendName>, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val nav = LocalNavigator.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button) { nav.show(FullScreen.CampRecap(recap.campId, fromInsights = true)) }
+            .semantics(mergeDescendants = true) {}
+            .heightIn(min = 56.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
             recap.friends.keys.mapNotNull { names[it] }.take(RECAP_FACES).forEach { FriendFace(it.name, friendColor(it.id), 32.dp, ring = if (it.past) FaceRing.IDLE else FaceRing.NONE, gap = colors.surfaceContainerLow, id = it.id) }
