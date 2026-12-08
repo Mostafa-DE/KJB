@@ -2212,19 +2212,27 @@ class Camp(
         val camp = player.campSong(song) ?: return CampSuggested.NOT_SENT
         val hold = "" to nowMs()
         val gen = lock.withLock {
+            // The song's read may outlast a host or Camp change: its ADD would go to one no longer this phone's host.
+            val now = _view.value
+            if (now.hostId != host || now.campId != v.campId || (now.phase != CampPhase.LISTENING && now.phase != CampPhase.STEPPED_OUT)) return CampSuggested.NOT_SENT
             if (suggesting != null || nowMs() - suggestAnsweredAt < SUGGEST_WAIT_MS) return CampSuggested.WAIT
             mine[camp.hash] = song
             // Held from now, so a second one never goes while this one is on its way.
             suggesting = hold
             generation
         }
-        var sentId: String? = null
-        val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = camp.song, hash = camp.hash, favourite = camp.favourite, suggest = true).also { sentId = id } }
-        // Only one the server took waits for its answer, as a tap's; any other may go again.
-        val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
-        // A new host or Camp on the way let this hold go, and a newer one may be held now: that one stays.
-        val kept = lock.withLock { (suggesting === hold && generation == gen).also { if (it) suggesting = sentId?.takeIf { sent }?.let { id -> id to nowMs() } } }
-        return if (kept && sent) CampSuggested.SENT else CampSuggested.NOT_SENT
+        try {
+            var sentId: String? = null
+            val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = camp.song, hash = camp.hash, favourite = camp.favourite, suggest = true).also { sentId = id } }
+            // Only one the server took waits for its answer, as a tap's; any other may go again.
+            val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
+            // A new host or Camp on the way let this hold go, and a newer one may be held now: that one stays.
+            val kept = lock.withLock { (suggesting === hold && generation == gen).also { if (it) suggesting = sentId?.takeIf { sent }?.let { id -> id to nowMs() } } }
+            return if (kept && sent) CampSuggested.SENT else CampSuggested.NOT_SENT
+        } finally {
+            // Called off on its way (its sheet closed): the hold goes with it, not 10 min later.
+            withContext(NonCancellable) { lock.withLock { if (suggesting === hold) suggesting = null } }
+        }
     }
 
     /** The host's answer to the first suggestion listed ([CampView.suggestions]): Add puts the song in as a member's ADD does, or Not now. */

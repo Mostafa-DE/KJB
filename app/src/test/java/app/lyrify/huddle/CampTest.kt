@@ -5727,6 +5727,79 @@ class CampTest {
         assertEquals("Rook's Camp waits on nothing", CampSuggested.SENT, auk.camp.suggest(tinRoof))
     }
 
+    @Test
+    fun `a suggestion whose song is still being read when the host hands over goes to no old host`() = runTest {
+        val net = camped(listOf("auk", "kit"))
+        val auk = net["auk"]
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        auk.player.songMs = mapOf(tinRoof.path to 5_000)
+        val first = async { auk.camp.suggest(tinRoof) }
+        runCurrent()
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals("f-kit", auk.view.hostId)
+        wait(5_000)
+        assertEquals(CampSuggested.NOT_SENT, first.await())
+        assertTrue("nothing asked of the old host", net.signals(CampSignalType.ADD, to = "wren").isEmpty())
+        auk.player.songMs = emptyMap()
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
+        runCurrent()
+        val ask = net.signals(CampSignalType.ADD, to = "kit").single().message.id
+        net["kit"].camp.answerSuggestion(add = false)
+        wait(1_000)
+        assertEquals(CampSuggestAnswer(ask, added = false), auk.view.suggestAnswer)
+    }
+
+    @Test
+    fun `a suggestion called off on its way lets the next one go`() = runTest {
+        val net = camped(listOf("auk"))
+        val auk = net["auk"]
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        auk.link.slowTo["f-wren"] = 10_000
+        val first = launch { auk.camp.suggest(tinRoof) }
+        runCurrent()
+        auk.link.slowTo.clear()
+        first.cancel()
+        runCurrent()
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
+    }
+
+    @Test
+    fun `a host who passed the mic has no name left once the new host's Camp ends with no other invite`() = runTest {
+        val net = camped(listOf("kit"))
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals("kit", net["wren"].view.micTo)
+        net["kit"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.NONE, net["wren"].view.phase)
+        assertNull(net["wren"].view.micTo)
+    }
+
+    @Test
+    fun `two suggestions held in the same millisecond each keep only their own hold`() = runTest {
+        val net = camped(listOf("auk", "kit"))
+        val auk = net["auk"]
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        auk.link.slowTo["f-wren"] = 10_000
+        auk.link.slowTo["f-kit"] = 20_000
+        val first = async { auk.camp.suggest(tinRoof) }
+        runCurrent()
+        val at = currentTime
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        runCurrent()
+        assertEquals("f-kit", auk.view.hostId)
+        val second = async { auk.camp.suggest(tinRoof) }
+        runCurrent()
+        assertEquals("both held at one time", at, currentTime)
+        auk.link.slowTo.clear()
+        wait(10_000)
+        assertEquals(CampSuggested.NOT_SENT, first.await())
+        assertEquals("the second still held", CampSuggested.WAIT, auk.camp.suggest(tinRoof))
+        wait(10_000)
+        assertEquals(CampSuggested.SENT, second.await())
+    }
+
     // Reactions (4.3, rx1)
 
     @Test
