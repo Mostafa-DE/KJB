@@ -5077,12 +5077,12 @@ class CampTest {
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
         wren.player.mine = wren.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
         assertFalse(auk.camp.add(listOf(tinRoof)))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         val ask = net.signals(CampSignalType.ADD, to = "wren").single()
         assertTrue((ask.message as Message.CampSignal).suggest)
         assertEquals(listOf(CampSuggestion(ask.message.id, "f-auk", "auk", CampSong(ferry, "h-tin", by = "s-auk"))), wren.view.suggestions)
-        assertFalse("one waits at a time", auk.camp.suggest(copperMoon))
+        assertEquals("one waits at a time", CampSuggested.WAIT, auk.camp.suggest(copperMoon))
         // A plain ADD from Auk is still kept out by the gate.
         wren.camp.received(net.friend("wren", "auk"), Message.CampSignal("m-plain", 0, camp(net), CampSignalType.ADD, song = bell, hash = "h-copper"))
         runCurrent()
@@ -5096,9 +5096,9 @@ class CampTest {
         assertEquals(CampSuggestAnswer(ask.message.id, added = true), auk.view.suggestAnswer)
         assertTrue("on Auk's state only", net.states("kit").none { it.suggestAnswer != null })
         // The next waits 2 min after an answer; Not now leaves the queue as it was.
-        assertFalse(auk.camp.suggest(copperMoon))
+        assertEquals(CampSuggested.WAIT, auk.camp.suggest(copperMoon))
         wait(120_000)
-        assertTrue(auk.camp.suggest(copperMoon))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(copperMoon))
         runCurrent()
         val second = net.signals(CampSignalType.ADD, to = "wren").last().message.id
         wren.camp.answerSuggestion(add = false)
@@ -5113,7 +5113,7 @@ class CampTest {
         val net = camped(listOf("auk", "kit"))
         val (wren, auk) = listOf(net["wren"], net["auk"])
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         assertEquals(1, wren.view.suggestions.size)
         assertTrue(auk.camp.leave(bye = "peace"))
@@ -5131,7 +5131,7 @@ class CampTest {
         val net = camped(members)
         members.forEach { name -> net[name].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin")) }
         members.forEach { name ->
-            assertTrue(net[name].camp.suggest(tinRoof))
+            assertEquals(CampSuggested.SENT, net[name].camp.suggest(tinRoof))
             runCurrent()
         }
         assertEquals(listOf("f-auk", "f-kit", "f-rook"), net["wren"].view.suggestions.map { it.friendId })
@@ -5145,7 +5145,7 @@ class CampTest {
         assertNotNull(net.states("auk").last().suggestAnswer)
         // Auk's next, 2 min on, clears its answer on the host.
         wait(120_000)
-        assertTrue(net["auk"].camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, net["auk"].camp.suggest(tinRoof))
         wait(16_000)
         assertNull(net.states("auk").last().suggestAnswer)
         assertEquals(listOf("f-kit", "f-rook", "f-auk"), net["wren"].view.suggestions.map { it.friendId })
@@ -5156,13 +5156,13 @@ class CampTest {
         val net = camped(listOf("auk"))
         val auk = net["auk"]
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         val last = net.states("auk").last()
         auk.camp.received(net.friend("auk", "wren"), last.copy(id = "m-old", seq = last.seq + 1, suggestAnswer = CampSuggestAnswer("an-earlier-suggestion1", added = true)))
         runCurrent()
         assertNull(auk.view.suggestAnswer)
-        assertFalse(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.WAIT, auk.camp.suggest(tinRoof))
         net["wren"].camp.answerSuggestion(add = false)
         wait(1_000)
         assertNotNull(net.states("auk").last().suggestAnswer)
@@ -5175,16 +5175,16 @@ class CampTest {
         val net = camped(listOf("auk", "kit"))
         val auk = net["auk"]
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         wait(599_000)
-        assertFalse(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.WAIT, auk.camp.suggest(tinRoof))
         wait(2_000)
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         assertTrue(net["wren"].camp.leave("f-kit"))
         wait(2_000)
         assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
-        assertTrue("Suggest shows again, to the new host", auk.camp.suggest(tinRoof))
+        assertEquals("Suggest shows again, to the new host", CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         assertEquals(listOf("f-auk"), net["kit"].view.suggestions.map { it.friendId })
     }
@@ -5437,7 +5437,7 @@ class CampTest {
         assertFalse(campSocial(auk.view, auk.state))
         assertTrue(campSocial(net["wren"].view, net["wren"].state))
         assertFalse(auk.camp.cue("riff"))
-        assertFalse(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.NOT_SENT, auk.camp.suggest(tinRoof))
         assertFalse(auk.camp.drink(true))
         assertTrue(auk.camp.askSkip())
         assertTrue("asked again as before", auk.camp.askSkip())
@@ -5463,13 +5463,13 @@ class CampTest {
         assertTrue("Kit was in before Auk, and a hand-over's first list tells none", net.moments<CampMoment.Joined>("auk").isEmpty())
         val off = camped(listOf("kit", "auk"))
         off["auk"].player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(off["auk"].camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, off["auk"].camp.suggest(tinRoof))
         off.relevel("kit", Messages.CAMP_LEVEL)
         assertTrue(off["wren"].camp.leave("f-kit"))
         wait(2_000)
         assertFalse(campSocial(off["auk"].view, off["auk"].state))
         assertFalse(off["auk"].camp.cue("riff"))
-        assertFalse(off["auk"].camp.suggest(tinRoof))
+        assertEquals(CampSuggested.NOT_SENT, off["auk"].camp.suggest(tinRoof))
     }
 
     @Test
@@ -5483,9 +5483,12 @@ class CampTest {
     }
 
     @Test
-    fun `a member lost on the host stays lost on the heir's first states with no Found till heard, and one grabbing a drink keeps it`() = runTest {
-        val net = camped(listOf("auk", "kit", "rook"), v43 = setOf("auk", "kit", "rook"))
+    fun `a member lost on the host stays lost on the heir with no Found till heard, however the Camp grows, and one grabbing a drink keeps it`() = runTest {
+        val growers = listOf("moss", "fern", "sage")
+        val net = camped(listOf("auk", "kit", "rook") + growers, v43 = setOf("auk", "kit", "rook"))
         val id = camp(net)
+        // Out at once, to come back to the heir.
+        growers.forEach { assertTrue(net[it].camp.leave()) }
         wait(31_000)
         assertTrue(net["rook"].camp.drink(true))
         // Auk's HEREs take 100 s to reach either host: quiet there, while Auk still hears every state.
@@ -5501,9 +5504,20 @@ class CampTest {
         assertTrue(first.single { it.self == "s-auk" }.lost)
         assertTrue(first.single { it.self == "s-rook" }.drink)
         assertTrue(net.moments<CampMoment.Found>("kit").isEmpty())
+        // Three more on the heir: its longer wait between HEREs never makes Auk heard.
+        growers.forEach { name ->
+            assertTrue(net["kit"].camp.invite("f-$name"))
+            wait(1_000)
+            assertTrue(net[name].camp.join(id))
+            wait(2_000)
+        }
+        assertTrue(net.from("kit", "rook").last().members.single { it.self == "s-auk" }.lost)
+        assertTrue(net.moments<CampMoment.Found>("kit").isEmpty())
         net["auk"].link.slowTo.clear()
         wait(40_000)
-        assertFalse(net.from("kit", "rook").last().members.single { it.self == "s-auk" }.lost)
+        val back = net.from("kit", "rook").last().members.single { it.self == "s-auk" }
+        assertFalse(back.lost)
+        assertEquals("its REJOIN, once heard listed away", CampMemberState.LISTENING, back.state)
         assertEquals(listOf(CampMoment.Found(id, "s-auk")), net.moments<CampMoment.Found>("kit"))
     }
 
@@ -5532,7 +5546,7 @@ class CampTest {
         val net = camped(listOf("auk"))
         val (wren, auk) = listOf(net["wren"], net["auk"])
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         wren.camp.answerSuggestion(add = false)
         wait(1_000)
@@ -5591,7 +5605,7 @@ class CampTest {
         val (wren, auk) = listOf(net["wren"], net["auk"])
         val id = camp(net)
         auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
-        assertTrue(auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
         runCurrent()
         wren.camp.answerSuggestion(add = false)
         wait(1_000)
@@ -5603,6 +5617,38 @@ class CampTest {
         wait(16_000)
         assertTrue(net.states("auk").drop(before).isNotEmpty())
         assertTrue(net.states("auk").drop(before).all { it.suggestAnswer == null })
+    }
+
+    @Test
+    fun `a host who passes the mic keeps the new host's name till its next Camp, and one who leaves or ends has none`() = runTest {
+        val net = camped(listOf("auk", "kit"))
+        val id = camp(net)
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals("out, and asked back in by Kit", CampPhase.INVITED, net["wren"].view.phase)
+        assertEquals("kit", net["wren"].view.micTo)
+        assertTrue(net["auk"].camp.leave())
+        runCurrent()
+        assertNull(net["auk"].view.micTo)
+        assertTrue(net["wren"].camp.join(id))
+        wait(2_000)
+        assertNull("in again", net["wren"].view.micTo)
+        val ended = camped(listOf("auk"))
+        ended["wren"].camp.end()
+        runCurrent()
+        assertNull(ended["wren"].view.micTo)
+    }
+
+    @Test
+    fun `a suggestion that does not reach the host says so, apart from one the wait holds, and may go again`() = runTest {
+        val net = camped(listOf("auk"))
+        val auk = net["auk"]
+        auk.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        auk.link.online = false
+        assertEquals(CampSuggested.NOT_SENT, auk.camp.suggest(tinRoof))
+        auk.link.online = true
+        assertEquals(CampSuggested.SENT, auk.camp.suggest(tinRoof))
+        assertEquals(CampSuggested.WAIT, auk.camp.suggest(tinRoof))
     }
 
     // Reactions (4.3, rx1)
