@@ -53,9 +53,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleServer
@@ -3695,35 +3697,44 @@ class CampPlayerLayoutTest {
             shadowOf(Looper.getMainLooper()).idle()
             compose.mainClock.advanceTimeBy(100)
         }
-        val nav = Navigator(NavState.start(DockTab.LIBRARY))
-        val restoration = StateRestorationTester(compose)
-        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
-        // No id as it plays, so no visit in the log (watchCamp) and the end's look waits.
-        camp(member.copy(campId = null))
-        compose.mainClock.autoAdvance = false
-        camp(member.copy(campId = "camp-late", phase = CampPhase.ENDED))
-        walk(500)
-        // The shut player's look still waits: neither word of the end has gone out (a test's Camp may say other things).
-        assertTrue(toasts.current?.toast?.text !in listOf(activity.getString(R.string.camp_ended_recap), activity.getString(R.string.camp_ended_by, "Kit")))
-        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-late", System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
-        compose.mainClock.autoAdvance = true
-        restoration.emulateSavedInstanceStateRestore()
-        compose.mainClock.autoAdvance = false
-        walk(1_000)
-        val offered = toasts.current
-        assertEquals(activity.getString(R.string.camp_ended_recap), offered?.toast?.text)
-        assertEquals(activity.getString(R.string.camp_see_recap), offered?.toast?.action)
-        walk(1_000)
-        assertTrue("offered once", toasts.current === offered)
-        compose.runOnUiThread { offered?.dismiss() }
-        compose.mainClock.autoAdvance = true
-        compose.runOnUiThread { nav.show(FullScreen.Player) }
-        compose.waitForIdle()
-        restoration.emulateSavedInstanceStateRestore()
-        compose.mainClock.autoAdvance = false
-        walk(4_000)
-        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
-        compose.mainClock.autoAdvance = true
+        // The look held until the screen is rebuilt, however slow the machine.
+        val graph = HuddleGraph::class.java.getDeclaredField("campLog").apply { isAccessible = true }
+        val real = HuddleGraph.campLog(activity)
+        val looked = CompletableDeferred<Unit>()
+        graph.set(HuddleGraph, object : CampLog by real {
+            override suspend fun recapOf(campId: String) = looked.await().let { real.recapOf(campId) }
+        })
+        try {
+            val nav = Navigator(NavState.start(DockTab.LIBRARY))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+            camp(member.copy(campId = "camp-late"))
+            compose.mainClock.autoAdvance = false
+            camp(member.copy(campId = "camp-late", phase = CampPhase.ENDED))
+            walk(500)
+            assertNull(toasts.current?.toast?.text)
+            compose.mainClock.autoAdvance = true
+            restoration.emulateSavedInstanceStateRestore()
+            looked.complete(Unit)
+            compose.mainClock.autoAdvance = false
+            walk(1_000)
+            val offered = toasts.current
+            assertEquals(activity.getString(R.string.camp_ended_recap), offered?.toast?.text)
+            assertEquals(activity.getString(R.string.camp_see_recap), offered?.toast?.action)
+            walk(1_000)
+            assertTrue("offered once", toasts.current === offered)
+            compose.runOnUiThread { offered?.dismiss() }
+            compose.mainClock.autoAdvance = true
+            compose.runOnUiThread { nav.show(FullScreen.Player) }
+            compose.waitForIdle()
+            restoration.emulateSavedInstanceStateRestore()
+            compose.mainClock.autoAdvance = false
+            walk(4_000)
+            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            compose.mainClock.autoAdvance = true
+        } finally {
+            graph.set(HuddleGraph, real)
+        }
     }
 
     @Test
