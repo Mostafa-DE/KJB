@@ -851,6 +851,7 @@ fun PlayerView(settings: Settings) {
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
                                         titleRow = Modifier.onGloballyPositioned { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
+                                    if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
                                     // A friend playing this song, or its artist, now (Huddle).
                                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
                                     // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,

@@ -392,7 +392,11 @@ fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
  * Who a one-song Add can be dedicated to (4.5, design 2.3), by their self: everyone in [view]'s Camp but you, the host
  * first, each as this phone knows them ([campReactor]).
  */
-fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> = emptyMap()
+fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> =
+    (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self) + view.state?.members.orEmpty().mapNotNull { it.self })
+        .filter { it != huddle.self }
+        .mapNotNull { self -> campReactor(view, huddle, self)?.let { self to it } }
+        .toMap()
 
 /**
  * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
@@ -582,7 +586,8 @@ fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long
  * Whether this member suggests songs to [view]'s Camp in place of adding them (4.5, design 2.4): its host lets it add
  * nothing ([campPicks]) and has the Camp's [social] side ([campSocial]).
  */
-fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean = false
+fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
+    social && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD !in campPicks(view, self)
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
@@ -907,7 +912,8 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * only, each 48 dp, on one line (fx10, the owner's 4.2 r7: words under four of them and none under the heart left the
  * heart sitting higher). End for the host, in red, which opens the End sheet ([onEnd]), or a member's Leave, which in a
  * Camp with its social side opens the Leave sheet ([onEnd], 4.5) and else leaves at once; the
- * Camp queue; the heart, as the player's own; Add a song (a member's Library while they may not add); and More
+ * Camp queue; the heart, as the player's own; Add a song (a member's Suggest a song while they may not add and the host
+ * takes suggestions, [campSuggests], 4.5; else their Library); and More
  * ([onMore]), the player's "⋯" with Add to, Share and Send to a friend. End sits at the start, away from Next and the
  * skip a thumb rests near; Camp settings are the header's gear. The heart and More act on this phone's own copy of what
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
@@ -935,6 +941,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     val hosting = view.phase == CampPhase.HOSTING
     val huddle = rememberHuddleState() ?: HuddleState()
     val adds = hosting || CampPick.ADD in campPicks(view, huddle.self)
+    val suggests = campSuggests(view, huddle.self, campSocial(view, huddle))
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         if (hosting) {
             RoundButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), tint = MaterialTheme.colorScheme.error, onClick = onEnd)
@@ -959,7 +966,17 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
                 else -> waiting()
             }
         }
-        RoundButton(if (adds) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon, stringResource(if (adds) R.string.camp_add_song else DockTab.LIBRARY.label), onClick = onLibrary)
+        RoundButton(
+            if (adds || suggests) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon,
+            stringResource(
+                when {
+                    adds -> R.string.camp_add_song
+                    suggests -> R.string.camp_suggest_song
+                    else -> DockTab.LIBRARY.label
+                },
+            ),
+            onClick = onLibrary,
+        )
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
             when {
                 own != null -> onMore(own)
@@ -1268,6 +1285,28 @@ internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -
  */
 @Composable
 internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
+    val playing = view.timeline ?: return
+    val dedication = playing.dedication ?: return
+    val from = campReactor(view, huddle, playing.by) ?: return
+    val to = campReactor(view, huddle, dedication.to) ?: return
+    val name = if (from.you) stringResource(R.string.camp_you) else from.name
+    val brand = LocalBrandColors.current
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.heightIn(min = 28.dp).background(brand.highlightContainer, RoundedCornerShape(14.dp)).padding(start = 8.dp, end = 12.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_mail), null, tint = brand.onHighlightContainer, modifier = Modifier.size(16.dp))
+            Text(
+                if (to.you) stringResource(R.string.camp_dedicates_you, name) else stringResource(R.string.camp_dedicated, to.name, name),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = brand.onHighlightContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /**
@@ -1805,8 +1844,9 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
 
 /**
  * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
- * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip, the sheet for a song tapped in a Camp
- * ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the host's copy is here.
+ * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
+ * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
+ * host's copy is here.
  */
 @Composable
 internal fun CampHost() {
@@ -1846,6 +1886,14 @@ internal fun CampHost() {
         val words = view.answer?.takeIf { it != told && camp.serverNow()?.let { now -> now - it.t <= ANSWER_SAID_MS } != false }?.let { answer -> campAnswerWords(answer.outcome) }
         told = view.answer
         words?.let { toasts.show(Toast(resources.getString(it, view.hostName.orEmpty()), R.drawable.ic_info)) }
+    }
+    // The host's answer to this member's suggestion (4.5, design 2.4), said once: not one standing as the app comes up,
+    // nor again as the host's states repeat it.
+    var heard by remember { mutableStateOf(view.suggestAnswer) }
+    LaunchedEffect(view.suggestAnswer) {
+        val answer = view.suggestAnswer?.takeIf { it != heard } ?: return@LaunchedEffect
+        heard = answer
+        toasts.show(Toast(resources.getString(if (answer.added) R.string.camp_suggest_yes else R.string.camp_suggest_no, view.hostName.orEmpty()), if (answer.added) R.drawable.ic_playlist_add else R.drawable.ic_info))
     }
     CampAnswerSheets(view)
 }

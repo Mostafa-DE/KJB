@@ -426,11 +426,11 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
     val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
     val reorder = remember { Reorder() }
     SettleReorder(queue?.items, reorder)
-    val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite) }) + state.next }.orEmpty()
+    val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite, dedication = state.dedication) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
         // The song playing first, even under a song a drag put above it before it came to play.
-        reorder.shown(queue).sortedByDescending { it.uid == playing }.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
+        reorder.shown(queue).sortedByDescending { it.uid == playing }.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite, dedication = entry.dedication), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
     } else {
         timeline.mapIndexed { at, next ->
             val local = (matcher?.match(next.song) as? Match.Found)?.song
@@ -713,24 +713,27 @@ internal fun CampSettingsSheet(
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
  * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
- * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone).
+ * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
+ * (4.5, design 3.2; none when not known).
  */
 data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null, val to: CampFace? = null)
 
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
  * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
- * 4.2 host's state, or one who left and is not your friend), and then no heart either.
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
+ * Camp's faces name them ([campReactor]; 4.5).
  */
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
-    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait)
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
 }
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
- * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3). On the host's
+ * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3), then who it is
+ * for (4.5). On the host's
  * Camp queue each row is a queue's row (v4.3): the next songs start with their [handle], which moves a song through
  * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its row)
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
@@ -780,7 +783,11 @@ internal fun CampQueueSheet(
             item { Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
             itemsIndexed(rows, key = { at, row -> row.item?.uid ?: at }) { at, row ->
-                val added = if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) }
+                // "added by Wren · For Auk" (4.5, design 3.2).
+                val added = listOfNotNull(
+                    if (row.you) stringResource(R.string.camp_added_by_you) else row.by?.let { stringResource(R.string.camp_added_by, it) },
+                    row.to?.let { stringResource(R.string.camp_queue_for, if (it.you) stringResource(R.string.camp_you_in_list) else it.name) },
+                ).joinToString(" · ").ifEmpty { null }
                 val item = row.item
                 val held = item != null && reorder?.held == item.uid
                 val lift = animateFloatAsState(if (held) 1f else 0f, motion(Motion.press, reduced), label = "camp lift")
@@ -1034,22 +1041,53 @@ internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String
 /**
  * A song tapped in a Camp (flow 6), or a selection's songs played (ma1): Add to the Camp, Play it now in the Camp (the
  * host on its own queue) or Play just for me ([picks], [campPicks]), with why a member cannot add when only [host] lets
- * them, or why these songs cannot go at once ([limit], [campAddLimit]); or Cancel.
+ * them, or why these songs cannot go at once ([limit], [campAddLimit]); or Cancel. A member who may not add suggests it
+ * to [host] instead ([CampPick.SUGGEST], 4.5, design 2.4). With someone to [dedicate] it to (one song added while the Camp
+ * has its social side, [campDedicatees]), Dedicate to... first: nobody picked, a tap picks one or lets them go; then the
+ * one-line note, which waits for a friend and is cut whole ([campNoteCut]); Add carries them (4.5, design 2.3 and 3.2).
  */
 @Composable
 internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, limit: String? = null, dedicate: Map<String, CampFace> = emptyMap(), onPick: (CampPick, CampDedication?) -> Unit, onDismiss: () -> Unit) {
+    var to by rememberSaveable { mutableStateOf<String?>(null) }
+    var note by rememberSaveable { mutableStateOf("") }
+    val colors = MaterialTheme.colorScheme
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
-        line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
+        line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
+        if (CampPick.ADD in picks && dedicate.isNotEmpty()) {
+            Text(stringResource(R.string.camp_dedicate_to), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp).selectableGroup()) {
+                dedicate.forEach { (self, face) ->
+                    LyrifyChip(self == to, onClick = { to = self.takeUnless { it == to } }, role = Role.RadioButton, leading = { FriendFace(face.name, friendColor(face.key), 28.dp, id = face.key) }) {
+                        Text(face.name)
+                    }
+                }
+            }
+            LyrifyField(
+                if (to != null) note else "",
+                { note = campNoteCut(it) },
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp),
+                placeholder = stringResource(if (to != null) R.string.camp_dedicate_note else R.string.camp_dedicate_first),
+                trailing = if (to != null) {
+                    { Text(stringResource(R.string.sweep_count, note.length, Messages.CAMP_NOTE_MAX), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 14.dp)) }
+                } else {
+                    null
+                },
+                enabled = to != null,
+            )
+            Text(stringResource(R.string.camp_dedicate_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+        }
         picks.forEach { pick ->
             when (pick) {
-                CampPick.ADD -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_add), supporting = stringResource(R.string.camp_add_text)) { onPick(pick, null) }
+                CampPick.ADD -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_add), supporting = stringResource(R.string.camp_add_text)) {
+                    onPick(pick, to?.let { CampDedication(it, note.trim().takeIf(String::isNotEmpty)) })
+                }
                 CampPick.NOW -> ActionRow(R.drawable.ic_local_fire_department, stringResource(R.string.camp_play_now), supporting = stringResource(R.string.camp_play_now_text)) { onPick(pick, null) }
                 CampPick.JUST_ME -> ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_just_me), supporting = stringResource(R.string.camp_just_me_text)) { onPick(pick, null) }
-                CampPick.SUGGEST -> Unit
+                CampPick.SUGGEST -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_suggest), supporting = stringResource(R.string.camp_suggest_text, host)) { onPick(pick, null) }
             }
         }
-        if (CampPick.ADD !in picks) Text(limit ?: stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        if (CampPick.ADD !in picks) Text(limit ?: stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }
@@ -1058,7 +1096,11 @@ internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, 
  * A dedication's [note] as its field takes it (4.5, design 2.3): at most [Messages.CAMP_NOTE_MAX] characters, cut where
  * a grapheme ends ([BreakIterator]), so an emoji of several (a ZWJ family, a flag) is never split.
  */
-fun campNoteCut(note: String): String = note
+fun campNoteCut(note: String): String {
+    if (note.length <= Messages.CAMP_NOTE_MAX) return note
+    val graphemes = BreakIterator.getCharacterInstance().apply { setText(note) }
+    return note.substring(0, graphemes.preceding(Messages.CAMP_NOTE_MAX + 1))
+}
 
 /**
  * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash) or
@@ -1157,7 +1199,9 @@ internal fun CampAnswerSheets(view: CampView) {
         val song = library?.song(ref.path)
         val title = song?.title ?: ref.path.substringAfterLast('/')
         val huddle = rememberHuddleState()
-        val picks = campPicks(view, huddle?.self)
+        val social = huddle != null && campSocial(view, huddle)
+        // Suggest goes for one song (4.5, design 2.4).
+        val picks = campPicks(view, huddle?.self).let { if (refs.size == 1 && campSuggests(view, huddle?.self, social)) listOf(CampPick.SUGGEST) + it else it }
         val limit = campAddLimit(refs.size, view, huddle).takeIf { CampPick.ADD in picks }
         CampPickSheet(
             if (refs.size == 1) title else pluralStringResource(R.plurals.lib_songs, refs.size, refs.size),
@@ -1165,15 +1209,21 @@ internal fun CampAnswerSheets(view: CampView) {
             if (limit == null) picks else picks - CampPick.ADD,
             host,
             limit?.let { campAddLimitWords(it, host) },
-            onPick = { chosen, _ ->
+            if (social && refs.size == 1 && huddle != null) campDedicatees(view, huddle) else emptyMap(),
+            onPick = { chosen, dedication ->
                 if (chosen == CampPick.ADD) {
                     // The pick as it is now: its note and ahead may have come after this sheet was composed.
                     val gone = connection.picked(play = false)
                     scope.launch {
-                        val added = camp.add(refs)
+                        val added = camp.add(refs, dedication)
                         if (added) gone?.ahead?.invoke(taken)
                         // One toast, as a second would replace the first.
                         toasts.show(Toast(listOfNotNull(campAddedWords(added, refs.size, title, resources), gone?.note?.takeIf { added }).joinToString(". "), R.drawable.ic_playlist_add))
+                    }
+                } else if (chosen == CampPick.SUGGEST) {
+                    connection.picked(play = false)
+                    scope.launch {
+                        toasts.show(Toast(if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait), R.drawable.ic_playlist_add))
                     }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
