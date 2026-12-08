@@ -976,19 +976,4 @@ class CampScreenTest {
         assertNull("one who left", to("s-gone"))
         assertNull(to(null))
     }
-
-    @Test
-    fun `a Timeline host's Camp queue says who each song is for, a member's suggestion and Skip? go to the host, and their answers show (4_5)`() {
-        // Read in the source: CampPlayerLayoutTest drives the rest through the app's Camp, whose sends to a host seal with its
-        // friend's keys, made up in a test, and whose queue as a Timeline host needs a Timeline the engine wrote.
-        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
-        // Camp.askSkip sends the cue Skip? itself, once the ask went: the picker sends no second one.
-        val picker = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().replace(Regex("\\s+"), " ").substringAfter("internal fun CampReactionPicker(")
-        assertTrue(picker.contains("scope.launch { if (skip) camp.askSkip() else camp.cue(code) }"))
-        assertFalse(picker.contains("if (skip) camp.askSkip() }"))
-        assertTrue("dedication = entry.dedication" in sheets.substringAfter("internal fun CampQueue(").substringBefore("internal fun CampQueueSheet("))
-        val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
-        assertTrue("if (refs.size == 1 && campSuggests(view, huddle?.self, social)) listOf(CampPick.SUGGEST) + it else it" in answers)
-        assertTrue("if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait)" in answers)
-    }
 }

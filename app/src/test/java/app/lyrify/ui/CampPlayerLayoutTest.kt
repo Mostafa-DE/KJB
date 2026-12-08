@@ -54,6 +54,12 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleStorage
+import app.lyrify.huddle.HuddleCrypto
+import app.lyrify.huddle.HuddleServer
+import app.lyrify.huddle.Kind
+import app.lyrify.huddle.PostAnswer
+import app.lyrify.huddle.CampSignalType
+import app.lyrify.huddle.Timeline
 import org.junit.After
 import org.robolectric.Shadows.shadowOf
 import androidx.compose.foundation.layout.Box
@@ -2893,6 +2899,72 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersSuggestionFromThePickSheetGoesToTheHostOfTheAppsCampAndASecondWaitsForItsAnswer() {
+        // 4.5 (design 2.4): Camp.suggest sends an ADD that asks; one at a time until the host answers.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        // No space in its name, so the hash NotedPlayer makes of it is one a message carries.
+        val cards = listOf(ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/Brass-Bell.mp3"))))
+        inTheAppsCamp(listOf(kit)) {
+            camp.attach(NotedPlayer())
+            // Its songs' keep answered, so the pick sheet is what shows.
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            for (words in listOf(activity.getString(R.string.camp_suggest_sent, "Kit"), activity.getString(R.string.camp_suggest_wait))) {
+                compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(hasText(activity.getString(R.string.camp_suggest)) and hasClickAction()).performScrollTo().performClick()
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    toasts.current?.toast?.text == words
+                }
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isEmpty() }
+            }
+            val suggested = sentTo(kit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.ADD }
+            assertEquals(listOf(true to "Brass-Bell.mp3"), suggested.map { it.suggest to it.song?.title })
+        }
+    }
+
+    @Test
+    fun aMembersSkipOnTheAppsCampAsksTheHostOnceWithItsCueAndStaysGreyedWhileUnanswered() {
+        // 4.5 (design 2.5): Camp.askSkip sends ASK_SKIP and the cue Skip?; one a song, so the picker sends no second one.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        var open by mutableStateOf(true)
+        inTheAppsCamp(listOf(kit)) { moments ->
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID)))
+            compose.setContent {
+                Shell(1f) {
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open, more = false, {}, { open = false }, Modifier) }
+                }
+            }
+            val skip = activity.getString(R.string.camp_cue_skip)
+            compose.onNodeWithText(skip).performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sentTo(kit).any { it is Message.CampReact && it.cues.any { cue -> cue.code == "skip" } }
+            }
+            fun asks() = sentTo(kit).count { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP }
+            assertEquals(1, asks())
+            assertEquals(listOf(CampMoment.Said(CAMP_ID, "s-wren", "skip")), moments)
+            open = true
+            compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
+            // The host has not answered, the song plays on: no second ask.
+            runBlocking { assertFalse(camp.askSkip()) }
+            assertEquals(1, asks())
+        }
+    }
+
+    @Test
     fun theCampQueueAndThePlayerSayWhoTheSongsAreForAsTheAppsCampTellsThem() {
         // 4.5 (design 3.2): the playing song's dedication and each next one's, from the host's state.
         val activity = compose.activity
@@ -2907,6 +2979,26 @@ class CampPlayerLayoutTest {
             val you = activity.getString(R.string.camp_you_in_list)
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Kit") + " · " + activity.getString(R.string.camp_queue_for, you), useUnmergedTree = true).assertExists()
             compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by_you) + " · " + activity.getString(R.string.camp_queue_for, "Auk"), useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test
+    fun aTimelineHostsCampQueueSaysWhoEachSongIsForAsTheAppsCampsTimelineHasIt() {
+        // 4.5 (design 3.2): the host's rows are its Timeline's entries, each with its dedication.
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val bell = CardSong("Brass Bell", "Kit Calloway", null, 180_000)
+        val tide = CardSong("Tide Bell", "Rook Ellery", null, 190_000)
+        inTheAppsCamp(listOf(friend)) {
+            val serverNow = camp.serverNow()!!
+            val line = Timeline.started("s-wren", listOf(Timeline.Entry(1, lantern, "h-lantern"), Timeline.Entry(2, bell, "h-bell", by = "s-wren", dedication = CampDedication("s-auk")), Timeline.Entry(3, tide, "h-tide", by = "s-auk", dedication = CampDedication("s-wren"))), 0, 0, serverNow)
+            camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", line.at(serverNow, state).wire(null)))
+            runBlocking { camp.putLine(line, emptyMap()) }
+            compose.setContent { Shell(1f) { CampQueue(onClose = {}) } }
+            compose.waitForIdle()
+            val you = activity.getString(R.string.camp_you_in_list)
+            compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by_you) + " · " + activity.getString(R.string.camp_queue_for, "Auk"), useUnmergedTree = true).assertExists()
+            compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Auk") + " · " + activity.getString(R.string.camp_queue_for, you), useUnmergedTree = true).assertExists()
         }
     }
 
@@ -3035,18 +3127,32 @@ class CampPlayerLayoutTest {
 
     /**
      * [test] in the app's Camp with its social side at hand: this phone is Wren (s-wren) with [friends], and the server's
-     * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. Wren's
-     * Huddle, the clock and the Camp's own social state (a drink, the cues' limits) are as before after it.
+     * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. What
+     * Huddle sends lands in [sent], never on the network: a friend's message goes once their key is readable; made-up
+     * keys seal nothing, as before. Wren's Huddle, its server, the clock and the Camp's own social state (a drink, the cues'
+     * limits) are as before after it.
      */
     private fun inTheAppsCamp(friends: List<Friend> = emptyList(), test: (moments: List<CampMoment>) -> Unit) {
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
-        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+        val huddle = HuddleGraph.huddle(activity)
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(huddle) as HuddleStorage
+        val server = Huddle::class.java.getDeclaredField("server").apply { isAccessible = true }
+        val real = server.get(huddle) as HuddleServer
         val before = runBlocking { storage.state.first() }
         val clock = Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock
         val moments = CopyOnWriteArrayList<CampMoment>()
         val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.moments.collect { moments += it } }
         try {
+            server.set(
+                huddle,
+                object : HuddleServer by real {
+                    override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
+                        sent += box to data
+                        return PostAnswer.POSTED
+                    }
+                },
+            )
             runBlocking { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) }
             val sent = SystemClock.elapsedRealtimeNanos()
             assertTrue(clock.add(ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)))
@@ -3056,9 +3162,18 @@ class CampPlayerLayoutTest {
             heard.cancel()
             camp.attach(null)
             runBlocking { storage.change { before } }
+            server.set(huddle, real)
             clock.clear()
             Camp::class.java.getDeclaredMethod("reset").apply { isAccessible = true }.invoke(camp)
         }
+    }
+
+    /** Huddle's sends in [inTheAppsCamp]: each mailbox and the sealed message put in it. */
+    private val sent = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /** What the app's Camp sent [friend] in [inTheAppsCamp], opened with their key. */
+    private fun sentTo(friend: Friend): List<Message> = sent.filter { it.first == friend.outBox }.mapNotNull { (box, data) ->
+        HuddleCrypto.open(HuddleCrypto.decode(friend.outKey)!!, HuddleCrypto.decode(data)!!, box.encodeToByteArray())?.let(Messages::decode)
     }
 
     /** A player that only notes what the app's Camp asks of it: the host's controls and the songs it plays next. */
@@ -3113,6 +3228,8 @@ class CampPlayerLayoutTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         const val LONG = "The Saltmarsh Choir Sings Harbour Bells Under a Copper Moon.mp3"
+        // A Camp's id as KJB makes them, 22 base64url characters: a message that names another reads as none.
+        const val CAMP_ID = "Camp-made-up-for-tests"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
         const val BOOK_TRIES = 5
         const val BOOK_SETTLE_MS = 200L
