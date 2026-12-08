@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.sync.Mutex
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
@@ -74,6 +75,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -523,6 +525,8 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         compose.onNodeWithText(activity.getString(R.string.camp_end_camp)).assertExists()
         compose.onNodeWithText(activity.getString(R.string.camp_end_all)).assertHasClickAction()
+        // Nobody in the Camp to pass the mic to.
+        compose.onNodeWithText(activity.getString(R.string.camp_pass_or)).assertDoesNotExist()
     }
 
     @Test
@@ -3356,8 +3360,8 @@ class CampPlayerLayoutTest {
         var open by mutableStateOf(true)
         fun asks() = sentTo(kit).count { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP }
         inTheAppsCamp(listOf(kit)) {
-            // Paper Lantern ends in 10 s, then Brass Bell.
-            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis() - 190_000, next = listOf(CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell")))))
+            // Paper Lantern ends in 10 s on the Camp's clock, then Brass Bell.
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = HuddleGraph.camp(activity).serverNow()!! - 190_000, next = listOf(CampSong(CardSong("Brass Bell", "Kit Calloway", null, 180_000), "h-bell")))))
             compose.setContent {
                 Shell(1f) {
                     Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open, more = false, {}, { open = false }, Modifier) }
@@ -3377,11 +3381,63 @@ class CampPlayerLayoutTest {
             assertNull("no second ask, nor a word that it failed", toasts.current)
             open = true
             compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
-            compose.mainClock.advanceTimeBy(31_000)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+            compose.mainClock.advanceTimeBy(11_000)
             compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
             assertEquals(1, asks())
         }
+    }
+
+    @Test
+    fun aRotationWhileSkipAsksLeavesItLiveForTheAskNeverMade() {
+        // 4.5 (design 2.5): the screen rebuilt mid-ask ends the ask unsent; only an ask that went keeps Skip? grey.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        // Held, so the ask waits at the Camp's lock until the rebuilt screen has cancelled it.
+        val lock = Camp::class.java.getDeclaredField("lock").apply { isAccessible = true }.get(HuddleGraph.camp(activity)) as Mutex
+        inTheAppsCamp(listOf(kit)) {
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent {
+                Shell(1f) {
+                    Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(rememberCampView(), social = true, open = true, more = false, {}, {}, Modifier) }
+                }
+            }
+            val skip = activity.getString(R.string.camp_cue_skip)
+            runBlocking { lock.lock() }
+            try {
+                compose.onNodeWithText(skip).performScrollTo().performClick()
+                compose.onNodeWithText(skip).performScrollTo().assertIsNotEnabled()
+                restoration.emulateSavedInstanceStateRestore()
+                compose.onNodeWithText(skip).performScrollTo().assertIsEnabled()
+            } finally {
+                lock.unlock()
+            }
+            compose.waitForIdle()
+            assertEquals(0, sentTo(kit).count { it is Message.CampSignal && it.type == CampSignalType.ASK_SKIP })
+        }
+    }
+
+    @Test
+    fun aSongOfUnknownLengthIsReadOnceNotOverAndOverWhileItPlays() {
+        // 4.5 (design 3.2): campPlace plays such a song on until a new state says more; there is no end to wake for.
+        var reads = 0
+        inTheAppsCamp {
+            val unknown = state.copy(serverMs = System.currentTimeMillis(), song = lantern.copy(durationMs = 0))
+            compose.mainClock.autoAdvance = false
+            compose.setContent {
+                Shell(1f) {
+                    rememberCampPlaying(unknown)
+                    SideEffect { reads++ }
+                }
+            }
+            repeat(30) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                compose.mainClock.advanceTimeBy(100)
+            }
+            compose.mainClock.autoAdvance = true
+        }
+        assertTrue("composed $reads times in 3 s", reads <= 3)
     }
 
     @Test
@@ -3400,7 +3456,7 @@ class CampPlayerLayoutTest {
         val ended = toasts.current
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
         restoration.emulateSavedInstanceStateRestore()
-        compose.waitForIdle()
+        compose.waitUntil(10_000) { FullScreen.CampRecap("camp-1") in nav.state.views }
         assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")), nav.state.views)
         assertTrue("said once", toasts.current == null || toasts.current === ended)
     }
@@ -3422,6 +3478,70 @@ class CampPlayerLayoutTest {
         val now = System.currentTimeMillis()
         assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-late", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
         compose.waitUntil(10_000) { compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aPlayerRebuiltAfterTheProcessEndedInTheRainOpensTheRecapOnce() {
+        // 4.5 (design 3.8): a new process starts the app's Camp at NONE; the recap the rain was waiting for still opens.
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-1", now - 600_000, hosted = false, endedAt = null, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(member)
+        camp(member.copy(phase = CampPhase.ENDED))
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_ended_by, "Kit") }
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        // The old screen sees NONE with the player shut, so only the rebuilt one, as a new process would, can open it.
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        camp(CampView())
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        restoration.emulateSavedInstanceStateRestore()
+        // Past the rain, so a second opening would show too.
+        repeat(40) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-1")), nav.state.views)
+    }
+
+    @Test
+    fun aRecapNotYetHereAsTheCampEndsInThePlayerSaysWhoEndedItAtOnceSurvivesARotationAndOpensAsTheRainEnds() {
+        // 4.5 (design 3.8): the late look takes the rain's time, so the recap opens as it ends, not a rain later. A Camp
+        // with no id yet as it plays leaves no visit in the log (watchCamp) for the end to find.
+        val activity = compose.activity
+        fun walk(ms: Int) = repeat(ms / 100) {
+            Thread.sleep(20)
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        fun keep(campId: String) = assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit(campId, System.currentTimeMillis() - 600_000, hosted = false, endedAt = null, lastSeen = System.currentTimeMillis())) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(member.copy(campId = null))
+        compose.mainClock.autoAdvance = false
+        camp(member.copy(campId = "camp-slow", phase = CampPhase.ENDED))
+        walk(1_000)
+        assertEquals(activity.getString(R.string.camp_ended_by, "Kit"), toasts.current?.toast?.text)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        keep("camp-slow")
+        restoration.emulateSavedInstanceStateRestore()
+        walk(500)
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-slow")), nav.state.views)
+        compose.runOnUiThread { nav.close(FullScreen.CampRecap("camp-slow")) }
+        camp(member.copy(campId = null))
+        walk(200)
+        camp(member.copy(campId = "camp-slow-2", phase = CampPhase.ENDED))
+        walk(1_000)
+        keep("camp-slow-2")
+        walk(2_000)
+        assertEquals(listOf(FullScreen.Player, FullScreen.CampRecap("camp-slow-2")), nav.state.views)
+        compose.mainClock.autoAdvance = true
     }
 
     /**
