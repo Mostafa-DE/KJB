@@ -234,6 +234,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 lateMs = read.camp.lateMs[output.id] ?: 0,
                 keep = view.keep ?: read.camp.keep,
                 hostName = host,
+                cleanWords = read.camp.cleanWords,
                 onRules = { rules ->
                     scope.launch {
                         camp.changeRules(rules)
@@ -245,6 +246,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     scope.launch { store.update { it.copy(camp = it.camp.copy(keep = keep)) } }
                 },
                 onLate = { ms -> scope.launch { store.update { it.copy(camp = it.camp.copy(lateMs = it.camp.lateMs + (output.id to ms))) } } },
+                onCleanWords = { on -> scope.launch { store.update { it.copy(camp = it.camp.copy(cleanWords = on)) } } },
                 onLeave = {
                     if (view.phase == CampPhase.HOSTING) {
                         onSheet(CampSheet.Leave)
@@ -629,9 +631,11 @@ internal fun CampSettingsSheet(
     lateMs: Int,
     keep: Boolean,
     hostName: String,
+    cleanWords: Boolean,
     onRules: (CampSettings) -> Unit,
     onKeep: (Boolean) -> Unit,
     onLate: (Int) -> Unit,
+    onCleanWords: (Boolean) -> Unit,
     onLeave: () -> Unit,
     onEnd: () -> Unit,
     onDismiss: () -> Unit,

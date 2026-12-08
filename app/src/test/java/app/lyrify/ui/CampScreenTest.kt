@@ -406,6 +406,46 @@ class CampScreenTest {
     }
 
     @Test
+    fun `each of the six hearts has its TalkBack words and no Noto art, so it shows as the phone's emoji, and never takes the first row (4_5)`() {
+        assertEquals(6, Messages.CAMP_HEARTS.size)
+        assertEquals(Messages.CAMP_HEARTS.size, HEART_WORDS.distinct().size)
+        assertTrue(HEART_WORDS.none { it in REACTION_WORDS })
+        assertTrue(Messages.CAMP_HEARTS.none { it in Messages.CAMP_REACTIONS })
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(">Heart eyes<", ">Smiling with hearts<", ">Purple heart<", ">Black heart<", ">Broken heart<", ">Holding back tears<")) {
+            assertTrue(words, words in strings)
+        }
+        // The hearts stay in their own row (the owner's mockup): sent most, the first row is still of the eighteen.
+        assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(Messages.CAMP_HEARTS.associateWith { 9 }))
+    }
+
+    @Test
+    fun `a phrase reads its own words, and a swear line its clean twin for a reader with Clean words on (4_5, design 2_2)`() {
+        val lines = listOf("riff" to R.string.camp_cue_riff, "solo" to R.string.camp_cue_solo, "up" to R.string.camp_cue_up, "wait" to R.string.camp_cue_wait, "again" to R.string.camp_cue_again, "who" to R.string.camp_cue_who)
+        val loud = listOf("shit" to R.string.camp_cue_shit, "fuck" to R.string.camp_cue_fuck, "fyeah" to R.string.camp_cue_fyeah, "holy" to R.string.camp_cue_holy, "damn" to R.string.camp_cue_damn)
+        val clean = listOf("whoa" to R.string.camp_cue_whoa, "hellyeah" to R.string.camp_cue_hellyeah, "noway" to R.string.camp_cue_noway)
+        val all = lines + loud + clean + ("skip" to R.string.camp_cue_skip)
+        assertTrue(all.all { (code, _) -> code in Messages.CAMP_CUES })
+        all.forEach { (code, words) -> assertEquals(code, words, cueWords(code, clean = false)) }
+        (lines + clean + ("skip" to R.string.camp_cue_skip)).forEach { (code, words) -> assertEquals(code, words, cueWords(code, clean = true)) }
+        // The owner's mockup's CLEANMAP.
+        assertEquals(
+            listOf(R.string.camp_cue_whoa, R.string.camp_cue_hellyeah, R.string.camp_cue_hellyeah, R.string.camp_cue_noway, R.string.camp_cue_whoa),
+            loud.map { (code, _) -> cueWords(code, clean = true) },
+        )
+        assertNull(cueWords("zap", clean = false))
+        assertNull(cueWords("zap", clean = true))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(
+            ">This riff! 🎸<", ">Solo time 🔥<", ">Turn it up 🔊<", ">Wait for it…<", ">Play it again<", ">Who\\'s this?<",
+            ">Shiiiit 🤯<", ">Fuuuuck 🔥<", ">Fuck yeah 🤘<", ">Holy shit 😱<", ">Damn! 🔥<", ">Whoa 🤯<", ">Hell yeah 🤘<", ">No way 😱<", ">Skip?<",
+            ">Celebrate<", ">Just you<", ">Clean words<", ">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱<",
+        )) {
+            assertTrue(words, words in strings)
+        }
+    }
+
+    @Test
     fun `Leave hands the Camp to the members who are your friends, the longest present first`() {
         val members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"))
         assertEquals(listOf(friend("auk", rename = "Auk B"), friend("kit")), campHeirs(host(state(members = members)), me))

@@ -618,6 +618,36 @@
     <!-- The picker's chevron (4.4, rx2): the other reactions, under this phone's six most sent. -->
     <string name="camp_react_more">More reactions</string>
     <string name="camp_react_fewer">Fewer reactions</string>
+    <!-- The picker's heart row (4.5, social, design 10): what TalkBack says for each. -->
+    <string name="camp_react_heart_eyes">Heart eyes</string>
+    <string name="camp_react_smiling_hearts">Smiling with hearts</string>
+    <string name="camp_react_purple_heart">Purple heart</string>
+    <string name="camp_react_black_heart">Black heart</string>
+    <string name="camp_react_broken_heart">Broken heart</string>
+    <string name="camp_react_holding_tears">Holding back tears</string>
+    <!-- The picker's phrases (4.5, social, design 10): one tap sends; with Clean words on, the swear lines read clean. -->
+    <string name="camp_cue_riff">This riff! 🎸</string>
+    <string name="camp_cue_solo">Solo time 🔥</string>
+    <string name="camp_cue_up">Turn it up 🔊</string>
+    <string name="camp_cue_wait">Wait for it…</string>
+    <string name="camp_cue_again">Play it again</string>
+    <string name="camp_cue_who">Who\'s this?</string>
+    <string name="camp_cue_shit">Shiiiit 🤯</string>
+    <string name="camp_cue_fuck">Fuuuuck 🔥</string>
+    <string name="camp_cue_fyeah">Fuck yeah 🤘</string>
+    <string name="camp_cue_holy">Holy shit 😱</string>
+    <string name="camp_cue_damn">Damn! 🔥</string>
+    <string name="camp_cue_whoa">Whoa 🤯</string>
+    <string name="camp_cue_hellyeah">Hell yeah 🤘</string>
+    <string name="camp_cue_noway">No way 😱</string>
+    <string name="camp_cue_skip">Skip?</string>
+    <!-- The end of the phrase row: Celebrate, then 🍻 and 🤘 ("Celebrate 🍻" to TalkBack). -->
+    <string name="camp_celebrate">Celebrate</string>
+    <string name="camp_celebrate_with">Celebrate %1$s</string>
+    <!-- Camp settings' personal part (4.5, social). -->
+    <string name="camp_just_you">Just you</string>
+    <string name="camp_clean_words">Clean words</string>
+    <string name="camp_clean_words_text">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

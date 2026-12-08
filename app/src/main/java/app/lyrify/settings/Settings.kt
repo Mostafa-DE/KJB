@@ -427,7 +427,9 @@ data class SuggestionSettings(
  * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
  * your phone?", the next join's default (fx14). [join]: who can join (cm1): Invite only, Ask to join or Free to join.
  * [reactionsSent]: how many times this phone sent each of [app.lyrify.huddle.Messages.CAMP_REACTIONS] (4.4, rx2), for the
- * picker's first row; never sent to anyone, kept in KJB's backup like the other settings.
+ * picker's first row, and of [app.lyrify.huddle.Messages.CAMP_HEARTS] (4.5, social); never sent to anyone, kept in KJB's
+ * backup like the other settings. [cleanWords]: "Clean words" (4.5, design 2.2), this phone's own: its picker offers the
+ * clean lines, and a friend's swear line reads as its clean twin.
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
@@ -438,6 +440,7 @@ data class CampSettings(
     val keep: Boolean = true,
     val join: CampJoin = CampJoin.INVITE,
     val reactionsSent: Map<String, Int> = emptyMap(),
+    val cleanWords: Boolean = false,
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */

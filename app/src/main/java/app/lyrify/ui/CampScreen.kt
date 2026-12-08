@@ -893,7 +893,7 @@ internal fun CampReactButton(view: CampView, open: Boolean, onOpen: (Boolean) ->
  * again by itself. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
  */
 @Composable
-internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
+internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
     val loaded = rememberHuddleState()
     val stops = loaded != null && !campReacts(view, loaded)
     LaunchedEffect(stops) { if (stops) onOpen(false) }
@@ -913,9 +913,11 @@ internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) ->
         }
         CampReactionPicker(
             view,
+            social,
             open,
             more,
             { more = it },
+            { onOpen(false) },
             Modifier
                 .offset { IntOffset(0, top) }
                 .padding(start = 20.dp, top = 8.dp, end = 20.dp)
@@ -934,7 +936,7 @@ internal fun CampPickerLayer(view: CampView, open: Boolean, onOpen: (Boolean) ->
  * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
-internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, modifier: Modifier) {
+internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val camp = rememberCamp()
     val huddle = rememberHuddleState() ?: HuddleState()
     val scope = rememberCoroutineScope()
@@ -1382,6 +1384,14 @@ internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_drum,
     R.string.camp_react_mind_blown, R.string.camp_react_heart_hands, R.string.camp_react_sleepy, R.string.camp_react_cool,
 )
+
+/** What TalkBack says for each of [Messages.CAMP_HEARTS]. */
+internal val HEART_WORDS: List<Int> = listOf(
+    R.string.camp_react_heart_eyes, R.string.camp_react_smiling_hearts, R.string.camp_react_purple_heart, R.string.camp_react_black_heart, R.string.camp_react_broken_heart, R.string.camp_react_holding_tears,
+)
+
+@StringRes
+internal fun cueWords(code: String, clean: Boolean): Int? = null
 
 /**
  * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP

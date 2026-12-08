@@ -150,6 +150,8 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.bookNow
@@ -864,7 +866,7 @@ fun PlayerView(settings: Settings) {
                             }
                         }
                     // Drawn last, over the details and both rows under them.
-                    if (inCamp) CampPickerLayer(campView, reacting, { reacting = it }, pickerTop, pickerFoot)
+                    if (inCamp) CampPickerLayer(campView, campSocial(campView, rememberHuddleState() ?: HuddleState()), reacting, { reacting = it }, pickerTop, pickerFoot)
                     }
                 }
             }

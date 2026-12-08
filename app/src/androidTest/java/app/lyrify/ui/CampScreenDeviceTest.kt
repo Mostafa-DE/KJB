@@ -184,9 +184,11 @@ class CampScreenDeviceTest {
                     lateMs = 120,
                     keep = true,
                     hostName = "",
+                    cleanWords = false,
                     onRules = { rules = it },
                     onKeep = {},
                     onLate = {},
+                    onCleanWords = {},
                     onLeave = {},
                     onEnd = { ended++ },
                     onDismiss = {},
@@ -208,7 +210,7 @@ class CampScreenDeviceTest {
         var left = 0
         compose.setContent {
             Shell(1f) {
-                CampSettingsSheet(false, who = context.getString(R.string.camp_control_host), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", onRules = {}, onKeep = {}, onLate = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
+                CampSettingsSheet(false, who = context.getString(R.string.camp_control_host), rules = CampSettings(), lateMs = 0, keep = true, hostName = "Kit", cleanWords = false, onRules = {}, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = { left++ }, onEnd = {}, onDismiss = {})
             }
         }
         compose.onNodeWithText(context.getString(R.string.camp_settings_member)).assertExists()
