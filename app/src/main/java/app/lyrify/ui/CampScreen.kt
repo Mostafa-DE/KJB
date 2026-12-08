@@ -1890,19 +1890,27 @@ internal fun CampHost() {
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }
     }
-    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them. Out of the player, with
-    // See the recap while its recap is here (4.5, design 3.8).
+    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them. As a Camp ends for this
+    // phone, its recap while it is here (4.5, design 3.8): over the player once the closing line has had its time, else
+    // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
     LaunchedEffect(view.phase) {
-        if (view.phase == CampPhase.ENDED && (was == CampPhase.LISTENING || was == CampPhase.STEPPED_OUT)) {
-            val campId = view.campId
-            if (campId != null && FullScreen.Player !in nav.state.views && HuddleGraph.campLog(context).recapOf(campId) != null) {
-                if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(campId))
-            } else {
-                toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
-            }
-        }
+        val before = was
         was = view.phase
+        if (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT) return@LaunchedEffect
+        val member = before != CampPhase.HOSTING && view.phase == CampPhase.ENDED
+        val ended = Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)
+        val campId = view.campId?.takeIf { HuddleGraph.campLog(context).recapOf(it) != null }
+        when {
+            campId != null && FullScreen.Player in nav.state.views -> {
+                if (member) launch { toasts.show(ended) }
+                delay((RAIN_MS + RAIN_FADE_MS).toLong())
+                if (FullScreen.Player in nav.state.views) nav.show(FullScreen.CampRecap(campId))
+            }
+            !member -> Unit
+            campId != null -> if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(campId))
+            else -> toasts.show(ended)
+        }
     }
     // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up, nor one
     // the view held while the app was away and that is old by the time it shows.
