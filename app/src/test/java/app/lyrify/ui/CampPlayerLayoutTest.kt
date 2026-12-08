@@ -2224,7 +2224,7 @@ class CampPlayerLayoutTest {
             Column(Modifier.padding(horizontal = 24.dp)) {
                 Box(Modifier.size(side).testTag(CAMP)) {
                     cover()
-                    CampReactions(hosting, Modifier.matchParentSize())
+                    CampReactions(hosting, Modifier.matchParentSize(), thump = null)
                 }
                 Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.CenterEnd) { CampReactButton(hosting, open) { open = it } }
                 Spacer(Modifier.height(220.dp))
@@ -2341,15 +2341,18 @@ class CampPlayerLayoutTest {
         assertEquals(1, gone)
         // A phrase: decorative to TalkBack, as a reaction is.
         note = IndexedValue(1, CampNote("Solo time 🔥", auk, 3_400))
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
         assertEquals(emptyList<String>(), live())
         compose.onNodeWithText("Solo time 🔥", useUnmergedTree = true).assertDoesNotExist()
         compose.onNode(hasClickAction()).assertDoesNotExist()
         note = IndexedValue(2, CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello"))
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
         compose.onNode(hasText(activity.getString(R.string.camp_say_hi)) and hasClickAction()).performClick()
         // A dedication to you stays 9 s.
         note = IndexedValue(3, CampNote("Auk dedicates this to you", auk, 9_000, announce = true, reply = "thanks", dedication = true))
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
         assertEquals(listOf("Auk dedicates this to you"), live())
         compose.mainClock.advanceTimeBy(8_800)
@@ -2390,6 +2393,7 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeBy(200)
         assertEquals(1, gone)
         reduced = true
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(300)
         val still = frame()
         assertFalse(clear.sameAs(still))
@@ -2398,6 +2402,7 @@ class CampPlayerLayoutTest {
         compose.mainClock.advanceTimeBy(1_000)
         assertEquals(2, gone)
         line = activity.getString(R.string.camp_closing_show)
+        compose.waitForIdle()
         compose.mainClock.advanceTimeByFrame()
         compose.onNode(hasText(line!!) and SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion)).assertExists()
         compose.mainClock.advanceTimeBy(2_800)

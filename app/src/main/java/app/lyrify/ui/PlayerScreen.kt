@@ -747,6 +747,8 @@ fun PlayerView(settings: Settings) {
     // The Camp's reaction picker, open or not: its button ends the title row, the picker hangs from it (CampScreen.kt).
     // Closed again as each Camp starts.
     var reacting by rememberSaveable(inCamp) { mutableStateOf(false) }
+    // The cover's scale, which a Camp's "Turn it up 🔊" thumps (CampReactions).
+    val thump = remember { Animatable(1f) }
     // Where the picker hangs from and how far it may reach, in the box under the Camp's header: the title row's foot and
     // the Camp row's (design 5.1).
     val details = remember { Kept<LayoutCoordinates?>(null) }
@@ -798,11 +800,12 @@ fun PlayerView(settings: Settings) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
                             // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
                             Box(Modifier.weight(1f)) {
+                                // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
+                                // stays as the user left it.
+                                val lyricsShown = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS)
                                 FlipArea(
                                     ui = ui,
-                                    // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
-                                    // stays as the user left it.
-                                    showLyrics = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
+                                    showLyrics = lyricsShown,
                                     flips = !bookPart,
                                     onFlip = { lyrics ->
                                         if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
@@ -832,9 +835,12 @@ fun PlayerView(settings: Settings) {
                                         }
                                     },
                                     onRoute = route,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        scaleX = thump.value
+                                        scaleY = thump.value
+                                    },
                                 )
-                                if (inCamp) CampReactions(campView, Modifier.matchParentSize())
+                                if (inCamp) CampReactions(campView, Modifier.matchParentSize(), thump.takeUnless { lyricsShown })
                             }
                             CampDetails(
                                 details = {
@@ -871,6 +877,8 @@ fun PlayerView(settings: Settings) {
                     }
                 }
             }
+            // A Camp's rain, and its closing line as it ends (CampScreen.kt).
+            if (inCamp || campView.phase == CampPhase.ENDED) CampRainHost()
             // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
             ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
         }
