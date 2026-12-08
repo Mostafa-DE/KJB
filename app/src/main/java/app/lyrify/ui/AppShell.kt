@@ -368,6 +368,7 @@ fun AppShell(
                     is FullScreen.EditAlbum -> EditAlbumView(view)
                     FullScreen.Equalizer -> EqualizerView()
                     is FullScreen.Story -> StoryView(view)
+                    is FullScreen.CampRecap -> CampRecapView(view)
                     FullScreen.CompanionNow -> CompanionNowScreen(
                         ledger = ledger,
                         track = track,

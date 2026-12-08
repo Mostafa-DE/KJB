@@ -535,9 +535,8 @@
     <string name="camp_tap_unread">Couldn\'t play that song.</string>
     <!-- tl3: the host's Camp queue, under the last song, while nothing is left to play. -->
     <string name="camp_ran_out_text">Add a song to keep the Camp going.</string>
-    <!-- The host's answer to "Auk asks to skip". -->
-    <string name="camp_asks_skip">%1$s asks to skip</string>
-    <string name="camp_keep">Keep playing</string>
+    <!-- The host's skip banner (4.5): Keep or Skip. -->
+    <string name="camp_keep">Keep</string>
     <string name="camp_skip">Skip</string>
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
@@ -570,19 +569,12 @@
     <string name="camp_keep_both">Keep both</string>
     <string name="camp_keep_both_text">KJB plays the one in its folder first.</string>
     <!-- Leaving and ending. -->
-    <string name="camp_leave_title">Leave your Camp?</string>
-    <string name="camp_leave_text">Hand it to a friend so it goes on without you, or end it for everyone.</string>
-    <string name="camp_hand_to">Hand the Camp to:</string>
-    <string name="camp_hand_over">Hand it over and leave</string>
-    <string name="camp_nobody">Nobody has joined yet, so it can only end.</string>
     <string name="camp_end_all">End for everyone</string>
-    <string name="camp_end_title">End Camp for everyone?</string>
-    <string name="camp_end_text">The song carries on, just for each of you. You can start a new Camp any time.</string>
     <string name="camp_ended">The Camp ended. The song plays on.</string>
     <string name="camp_ended_empty">Your Camp ended because no one was in it.</string>
     <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
-    <string name="camp_handed">You left. %1$s hosts the Camp now.</string>
+    <string name="camp_handed">%1$s has the mic. You left the Camp.</string>
     <string name="camp_not_handed">%1$s just left, so the Camp is still yours.</string>
     <!-- What the Camp says once. -->
     <string name="camp_hosting_you">You\'re the host now</string>
@@ -618,6 +610,124 @@
     <!-- The picker's chevron (4.4, rx2): the other reactions, under this phone's six most sent. -->
     <string name="camp_react_more">More reactions</string>
     <string name="camp_react_fewer">Fewer reactions</string>
+    <!-- The picker's heart row (4.5, social, design 10): what TalkBack says for each. -->
+    <string name="camp_react_heart_eyes">Heart eyes</string>
+    <string name="camp_react_smiling_hearts">Smiling with hearts</string>
+    <string name="camp_react_purple_heart">Purple heart</string>
+    <string name="camp_react_black_heart">Black heart</string>
+    <string name="camp_react_broken_heart">Broken heart</string>
+    <string name="camp_react_holding_tears">Holding back tears</string>
+    <!-- The picker's phrases (4.5, social, design 10): one tap sends; with Clean words on, the swear lines read clean. -->
+    <string name="camp_cue_riff">This riff! 🎸</string>
+    <string name="camp_cue_solo">Solo time 🔥</string>
+    <string name="camp_cue_up">Turn it up 🔊</string>
+    <string name="camp_cue_wait">Wait for it…</string>
+    <string name="camp_cue_again">Play it again</string>
+    <string name="camp_cue_who">Who\'s this?</string>
+    <string name="camp_cue_shit">Shiiiit 🤯</string>
+    <string name="camp_cue_fuck">Fuuuuck 🔥</string>
+    <string name="camp_cue_fyeah">Fuck yeah 🤘</string>
+    <string name="camp_cue_holy">Holy shit 😱</string>
+    <string name="camp_cue_damn">Damn! 🔥</string>
+    <string name="camp_cue_whoa">Whoa 🤯</string>
+    <string name="camp_cue_hellyeah">Hell yeah 🤘</string>
+    <string name="camp_cue_noway">No way 😱</string>
+    <string name="camp_cue_skip">Skip?</string>
+    <!-- Skip? from the reaction picker when its ask did not reach the host: "Your skip didn't reach Kit. Hit it again 🤘". -->
+    <string name="camp_skip_lost">Your skip didn\'t reach %1$s. Hit it again 🤘</string>
+    <!-- The end of the phrase row: Celebrate, then 🍻 and 🤘 ("Celebrate 🍻" to TalkBack). -->
+    <string name="camp_celebrate">Celebrate</string>
+    <string name="camp_celebrate_with">Celebrate %1$s</string>
+    <!-- Camp settings' personal part (4.5, social). -->
+    <string name="camp_just_you">Just you</string>
+    <string name="camp_clean_words">Clean words</string>
+    <string name="camp_clean_words_text">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱</string>
+    <!-- The host's End sheet (4.5, social): a closing line everyone sees, or pass the mic and leave with a goodbye. -->
+    <string name="camp_end_line">Close the show with one line. Everyone sees it.</string>
+    <string name="camp_closing_goodnight">Thank you, goodnight! 🤘</string>
+    <string name="camp_closing_show">That\'s the show 🎸</string>
+    <string name="camp_closing_encore">Encore next time 🔥</string>
+    <string name="camp_closing_none">Just end</string>
+    <string name="camp_end_recap">You get a recap. Everything else from this Camp is deleted.</string>
+    <string name="camp_pass_or">Or pass the mic and leave</string>
+    <!-- "Pass the mic to Auk and leave". -->
+    <string name="camp_pass_to">Pass the mic to %1$s and leave</string>
+    <string name="camp_pass_pick">Pick who gets the mic</string>
+    <!-- Goodbyes, on the End sheet and a member's Leave sheet. -->
+    <string name="camp_say_goodbye">Say goodbye</string>
+    <string name="camp_bye_rock">Rock on 🤘</string>
+    <string name="camp_bye_cheers">Cheers 🍻</string>
+    <string name="camp_bye_peace">Peace out ✌️</string>
+    <string name="camp_bye_night">Goodnight, rockers 🌙</string>
+    <string name="camp_bye_none">Just leave</string>
+    <!-- The host's banners (4.5, social): "2 of 4 want to skip", "Wren and Auk asked"; "Auk suggests: Orbit Song". -->
+    <string name="camp_skip_wants" tools:ignore="PluralsCandidate">%1$d of %2$d want to skip</string>
+    <string name="camp_skip_asked">%1$s asked</string>
+    <string name="camp_suggests">%1$s suggests: %2$s</string>
+    <!-- "Orbit Song is in the Camp queue". -->
+    <string name="camp_suggest_added">%1$s is in the Camp queue</string>
+    <!-- Who's in the Camp (4.5, social): a member's own drink toggle, and where each person is. -->
+    <string name="camp_drink">Grabbing a drink 🍺</string>
+    <string name="camp_drink_back">Back in the pit 🤘</string>
+    <string name="camp_lost">Lost connection</string>
+    <!-- Camp moments (4.5, social): bubbles from the sender's face. "Auk's in 🤘", and Say hi sends "Let's rock 🤘". -->
+    <string name="camp_joined">%1$s\'s in 🤘</string>
+    <string name="camp_say_hi">Say hi 🤘</string>
+    <string name="camp_cue_hello">Let\'s rock 🤘</string>
+    <!-- "Auk left: Rock on 🤘", or with no goodbye "Auk left". -->
+    <string name="camp_left_bye">%1$s left: %2$s</string>
+    <string name="camp_left_said">%1$s left</string>
+    <string name="camp_drink_said">%1$s: Grabbing a drink 🍺</string>
+    <string name="camp_back_said">%1$s: Back in the pit 🤘</string>
+    <string name="camp_lost_said">%1$s lost connection. KJB brings them back.</string>
+    <string name="camp_found">%1$s is back in sync</string>
+    <string name="camp_celebrates">%1$s starts a celebration</string>
+    <string name="camp_celebrate_you">You start a celebration</string>
+    <!-- "Passing the mic to Auk 🎤 Auk hosts now", then the old host's goodbye: "… · Rock on 🤘". -->
+    <string name="camp_mic_passed">Passing the mic to %1$s 🎤 %1$s hosts now</string>
+    <string name="camp_mic_bye">%1$s · %2$s</string>
+    <!-- "Auk dedicates this to you", "For Auk, from Wren", then the note: "…: this solo is yours 🎸". -->
+    <string name="camp_dedicates_you">%1$s dedicates this to you</string>
+    <string name="camp_dedicated">For %1$s, from %2$s</string>
+    <string name="camp_dedication_note">%1$s: %2$s</string>
+    <string name="camp_thanks">❤️ Thanks</string>
+    <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- A one-song Add's dedication on the pick sheet (4.5, social): a friend in the Camp, then a one-line note. -->
+    <string name="camp_dedicate_to">Dedicate to… (optional)</string>
+    <string name="camp_dedicate_note">Add a note, like: this solo is yours 🎸</string>
+    <string name="camp_dedicate_first">Pick a friend first</string>
+    <string name="camp_dedicate_hint">Everyone sees it when the song starts. It stays in the Camp recap.</string>
+    <!-- A second dedication while yours is still to come goes in without it: "One dedication at a time. Paper Lantern went in without it 🤘". -->
+    <string name="camp_dedicate_one">One dedication at a time. %1$s went in without it 🤘</string>
+    <!-- A Camp queue row's dedication, after who added it: "added by Wren · For Auk". -->
+    <string name="camp_queue_for">For %1$s</string>
+    <!-- Song requests (4.5, social): a member the host doesn't let add suggests one song. "Sent to Kit. Fingers crossed 🤘". -->
+    <string name="camp_suggest_song">Suggest a song</string>
+    <string name="camp_suggest">Suggest</string>
+    <string name="camp_suggest_text">%1$s adds it for everyone or says not now.</string>
+    <string name="camp_suggest_sent">Sent to %1$s. Fingers crossed 🤘</string>
+    <string name="camp_suggest_wait">One song at a time. Try again soon 🤘</string>
+    <string name="camp_suggest_lost">Your suggestion didn\'t get through. Hit it again 🤘</string>
+    <string name="camp_suggest_yes">%1$s added your song 🤘</string>
+    <string name="camp_suggest_no">%1$s says not now</string>
+    <!-- The Huddle page's card once a Camp ended or you left it, while its recap is here (4.5), and the toast as it ends. -->
+    <string name="camp_ended_card">Camp ended</string>
+    <string name="camp_left_card">You left the Camp</string>
+    <string name="camp_plays_on">The song plays on, just for you</string>
+    <string name="camp_mic_has">%1$s has the mic 🎤</string>
+    <string name="camp_recap_ready">Your recap is ready. Everything else from the Camp is deleted.</string>
+    <string name="camp_see_recap">See the recap</string>
+    <string name="camp_ended_recap">The Camp ended.</string>
+    <!-- A Camp recap's Save the setlist (4.5): the playlist's name ("Camp, 8 Dec"), what was saved, and what this phone lacks. -->
+    <string name="camp_recap_playlist">Camp, %1$s</string>
+    <plurals name="camp_recap_saved">
+        <item quantity="one">Saved as a playlist: %1$s (%2$d song)</item>
+        <item quantity="other">Saved as a playlist: %1$s (%2$d songs)</item>
+    </plurals>
+    <plurals name="camp_recap_missing">
+        <item quantity="one">%1$d song isn\'t on your phone</item>
+        <item quantity="other">%1$d songs aren\'t on your phone</item>
+    </plurals>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

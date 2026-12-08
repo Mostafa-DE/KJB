@@ -1,15 +1,18 @@
 package app.lyrify.ui
 
 import android.content.res.Resources
+import android.icu.text.ListFormatter
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -22,14 +25,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -57,7 +63,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -69,8 +74,10 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMoment
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMemberState
@@ -95,6 +102,8 @@ import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
 import app.lyrify.huddle.campPlace
+import app.lyrify.huddle.campSocial
+import app.lyrify.huddle.rebased
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
 import app.lyrify.player.PlayNextTo
@@ -117,11 +126,15 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.IntOffset
 import app.lyrify.huddle.CampReaction
 import coil3.annotation.ExperimentalCoilApi
 import coil3.compose.AsyncImage
@@ -136,6 +149,26 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import android.content.Context
 import kotlin.math.sin
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+import kotlin.random.Random
 
 // The Camp on screen (KJB 4.2, lane A4; the approved mockup handoff/camp/preview-camp-v1.html with header A "Campfire"
 // and button B, items 101 to 113 and 127 to 129): the Campfire header and the Camp's row in the player, the player's
@@ -275,9 +308,9 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * A face in the Camp's row: [name] as this phone calls them ("You" for [you]), [key] for their colour (a friend's id, else
  * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
  * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
- * a friend the host [canControl] (on the host's phone; cm1).
+ * a friend the host [canControl] (on the host's phone; cm1). A member grabbing a [drink], or one the host [lost] (4.5).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
@@ -296,7 +329,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null)
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost)
     }
 }
 
@@ -348,6 +381,19 @@ fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
 /**
+ * Who a one-song Add can be dedicated to (4.5, design 2.3), by their self: everyone in [view]'s Camp but you, the host
+ * first, each as this phone knows them ([campReactor]). No one while a dedicated song of yours is still to come in its
+ * state, as Camp.add refuses a second then.
+ */
+fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> {
+    if (view.state?.next.orEmpty().any { it.by == huddle.self && it.dedication != null }) return emptyMap()
+    return (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self) + view.state?.members.orEmpty().mapNotNull { it.self })
+        .filter { it != huddle.self }
+        .mapNotNull { self -> campReactor(view, huddle, self)?.let { self to it } }
+        .toMap()
+}
+
+/**
  * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
  * reactions on ([Messages.LYRICS_LEVEL]): a host on 4.2 sends none on, so its members have none, and nothing says so.
  */
@@ -361,6 +407,72 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
     val host = if (view.phase == CampPhase.HOSTING) huddle.self else huddle.friends.firstOrNull { it.id == view.hostId }?.self
     if (self == host) return faces.first()
     return faces.getOrNull(1 + (view.state?.members.orEmpty().indexOfFirst { it.self == self }.takeIf { it >= 0 } ?: return null))
+}
+
+/**
+ * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
+ * no longer knows; the bubble shows it unless its tail points at theirs), for [ms]; TalkBack hears it when it should
+ * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
+ * gold.
+ */
+data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
+
+/**
+ * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
+ * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi in a Camp with its
+ * [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
+ * [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
+ * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
+ * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
+ * phone never knew.
+ */
+internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, resources: Resources): CampNote? {
+    val who = when (moment) {
+        is CampMoment.Joined -> moment.self
+        is CampMoment.Left -> moment.self
+        is CampMoment.Break -> moment.self
+        is CampMoment.Back -> moment.self
+        is CampMoment.Lost -> moment.self
+        is CampMoment.Found -> moment.self
+        is CampMoment.Celebrated -> moment.self
+        is CampMoment.Dedicated -> moment.by
+        is CampMoment.Thanked -> moment.self
+        is CampMoment.NewHost -> moment.self
+        is CampMoment.Said -> moment.self
+        is CampMoment.Closed -> return null
+    }
+    val you = who == null || who == self
+    val face = (who ?: self)?.let(faceOf)
+    val name = if (you) resources.getString(R.string.camp_you) else face?.name ?: return null
+    return when (moment) {
+        is CampMoment.Joined -> CampNote(resources.getString(R.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello".takeIf { social })
+        is CampMoment.Left -> CampNote(
+            BYE_WORDS.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { resources.getString(R.string.camp_left_bye, name, resources.getString(it)) } ?: resources.getString(R.string.camp_left_said, name),
+            face,
+            NOTE_MS,
+            announce = true,
+        )
+        is CampMoment.Break -> CampNote(resources.getString(R.string.camp_drink_said, name), face, NOTE_MS)
+        is CampMoment.Back -> CampNote(resources.getString(R.string.camp_back_said, name), face, NOTE_MS)
+        is CampMoment.Lost -> CampNote(resources.getString(R.string.camp_lost_said, name), face, NOTE_MS)
+        is CampMoment.Found -> CampNote(resources.getString(R.string.camp_found, name), face, NOTE_MS)
+        is CampMoment.Celebrated -> CampNote(if (you) resources.getString(R.string.camp_celebrate_you) else resources.getString(R.string.camp_celebrates, name), face, NOTE_MS)
+        is CampMoment.Dedicated -> {
+            val toYou = moment.to == self
+            val head = if (toYou) resources.getString(R.string.camp_dedicates_you, name) else resources.getString(R.string.camp_dedicated, faceOf(moment.to)?.name ?: return null, name)
+            CampNote(moment.note?.let { resources.getString(R.string.camp_dedication_note, head, it) } ?: head, face, if (toYou) DEDICATION_YOURS_MS else DEDICATION_MS, announce = true, reply = "thanks".takeIf { toYou }, dedication = true)
+        }
+        is CampMoment.Thanked -> CampNote(resources.getString(R.string.camp_thanked, name), face, NOTE_MS)
+        is CampMoment.NewHost -> if (you) {
+            null
+        } else {
+            // The old host's goodbye goes with it: its Left comes the moment before, and this bubble takes its place.
+            val mic = resources.getString(R.string.camp_mic_passed, name)
+            CampNote(BYE_WORDS.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { resources.getString(R.string.camp_mic_bye, mic, resources.getString(it)) } ?: mic, face, NOTE_MS, announce = true)
+        }
+        is CampMoment.Said -> cueWords(moment.code, clean)?.let { CampNote(resources.getString(it), face, NOTE_MS, loud = !clean && moment.code in CLEAN_TWINS) }
+        is CampMoment.Closed -> null
+    }
 }
 
 /** Start a Camp's friends: those whose KJB can join ([Messages.CAMP_LEVEL], 4.4), then the others, listed apart. */
@@ -443,8 +555,8 @@ fun campAnswerWords(outcome: Timeline.Outcome): Int? = when (outcome) {
     Timeline.Outcome.HELD, Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER -> null
 }
 
-/** What a song tapped in a Camp can do, besides Cancel. */
-enum class CampPick { ADD, NOW, JUST_ME }
+/** What a song tapped in a Camp can do, besides Cancel; [SUGGEST] for a member who may not add ([campSuggests], 4.5). */
+enum class CampPick { ADD, NOW, JUST_ME, SUGGEST }
 
 /**
  * The host on its own queue adds the song or plays it now (the Camp follows); a host on its Timeline adds it, plays it
@@ -465,6 +577,13 @@ fun campPicks(view: CampView, self: String?): List<CampPick> = when {
  */
 fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
     campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
+
+/**
+ * Whether this member suggests songs to [view]'s Camp in place of adding them (4.5, design 2.4): its host lets it add
+ * nothing ([campPicks]) and has the Camp's [social] side ([campSocial]).
+ */
+fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
+    social && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD !in campPicks(view, self)
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
@@ -581,6 +700,24 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     val playing = place?.hash
     val missing = campMissing(view, playing, camp.files)
     val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    val settings by rememberSettingsStore().settings.collectAsStateWithLifecycle(initialValue = null)
+    // The newest moment's bubble (4.5, design 5.2), each person as this Camp knew them: one who left is out of its list by
+    // the time their goodbye shows.
+    var note by remember { mutableStateOf<IndexedValue<CampNote>?>(null) }
+    // Never back to 1: a bubble gone and a new one in the same frame would get the old one's finished timer.
+    var notes by remember { mutableIntStateOf(0) }
+    val known = remember(view.campId) { HashMap<String, CampFace>() }
+    LaunchedEffect(view.state?.members, view.hostId, huddle) {
+        (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self, huddle.self) + view.state?.members.orEmpty().mapNotNull { it.self }).forEach { self ->
+            campReactor(view, huddle, self)?.let { known[self] = it }
+        }
+    }
+    val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, resources) }
+    LaunchedEffect(camp) {
+        camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue(++notes, it) } }
+    }
     CampBand(
         title = if (hosting) stringResource(R.string.camp_yours) else stringResource(R.string.camp_with, host),
         sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now)),
@@ -590,6 +727,16 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
         onClose = onClose,
         onSettings = onSettings,
         onMembers = onMembers,
+        note = note,
+        onReply = { code ->
+            note = null
+            scope.launch {
+                // Thanks floats a heart too (design 2.3).
+                if (code == "thanks") camp.react("\u2764\uFE0F")
+                camp.cue(code)
+            }
+        },
+        onGone = { n -> if (note?.index == n) note = null },
     )
 }
 
@@ -599,96 +746,128 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
  * [title] over the sync pill and [who] can change songs (only when it fits whole), everyone else's face overlapping,
  * 28 dp each, four at most then "+N", fewer before the words are cut, and settings. A tap on the faces opens Who's in the
  * Camp ([onMembers], cm1), 48 dp to touch however few. TalkBack reads the title, the pill and who whole, and every name
- * in the faces, a button that opens the list.
+ * in the faces, a button that opens the list. Under it, taking no room, over the bars and the cover (4.5, design 5.2): the
+ * [note]'s bubble ([CampBubble], each [IndexedValue.index] a new one), its tail on its sender's face, at the faces' end
+ * for yours or one not shown ([onReply], [onGone] with its index).
  */
 @Composable
-internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit) {
+internal fun CampBand(title: String, sync: CampSync, who: String, hostName: String, faces: List<CampFace>, onClose: () -> Unit, onSettings: () -> Unit, onMembers: () -> Unit, note: IndexedValue<CampNote>? = null, onReply: (String) -> Unit = {}, onGone: (Int) -> Unit = {}) {
     val coral = LocalBrandColors.current.highlight
     val resources = LocalResources.current
     val others = faces.filterNot { it.you }
+    // The faces shown and where, as last laid out, and the bubble's lane: read as a bubble comes, never observed.
+    val stack = remember { Kept<Pair<LayoutCoordinates, List<String>>?>(null) }
+    val lane = remember { Kept<LayoutCoordinates?>(null) }
     DarkGround {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
-                .background(HuddleCardGround)
-                .drawBehind {
-                    // The mockup's three soft glows: coral, gold and violet.
-                    listOf(Triple(coral, Offset(size.width * 0.1f, 0f), 0.55f), Triple(HuddleGold, Offset(size.width * 0.9f, size.height * 0.2f), 0.45f), Triple(OwnFaceColor, Offset(size.width * 0.5f, size.height), 0.6f)).forEach { (color, at, reach) ->
-                        drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.32f), Color.Transparent), at, size.width * reach), size.width * reach, at)
+        Column(Modifier.zIndex(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+                    .background(HuddleCardGround)
+                    .drawBehind {
+                        // The mockup's three soft glows: coral, gold and violet.
+                        listOf(Triple(coral, Offset(size.width * 0.1f, 0f), 0.55f), Triple(HuddleGold, Offset(size.width * 0.9f, size.height * 0.2f), 0.45f), Triple(OwnFaceColor, Offset(size.width * 0.5f, size.height), 0.6f)).forEach { (color, at, reach) ->
+                            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.32f), Color.Transparent), at, size.width * reach), size.width * reach, at)
+                        }
                     }
-                }
-                .heightIn(min = PLAYER_BAR)
-                .padding(horizontal = 4.dp),
-        ) {
-            PlayerCloseButton(onClose)
-            // Measured first (fx5): the faces give way, down to one and "+N", before the title or the pill is cut; only then
-            // may the title end in "..." (never the pill). Who can change songs shows only when the whole phrase fits beside
-            // the pill: one cut mid-word reads worse than none. TalkBack reads it either way; Camp settings start with it.
-            SubcomposeLayout(Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp)) { constraints ->
-                val heading = subcompose("title") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
-                        Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
-                        Text(title, style = CampTitle, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }.single()
-                val pill = subcompose("pill") { Box(Modifier.semantics(mergeDescendants = true) { contentDescription = who }) { SyncPill(sync, hostName) } }.single()
-                val gap = 4.dp.roundToPx()
-                val need = maxOf(heading.maxIntrinsicWidth(constraints.maxHeight), pill.maxIntrinsicWidth(constraints.maxHeight))
-                // The stack of [shown] faces, each over the one before, and "+N" for the rest.
-                fun stackWidth(shown: Int) = if (others.isEmpty()) 0 else gap + STACK_FACE.roundToPx() + (shown - 1 + if (others.size > shown) 1 else 0) * (STACK_FACE - STACK_OVERLAP).roundToPx()
-                val shown = (minOf(STACK_FACES, others.size) downTo 1).firstOrNull { need + stackWidth(it) <= constraints.maxWidth } ?: 1
-                val faces = subcompose("faces") {
-                    if (others.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP),
-                            modifier = Modifier
-                                .testTag(CAMP_FACES_TAG)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.camp_members_see), onClick = onMembers)
-                                .clearAndSetSemantics {
-                                contentDescription = others.joinToString { face ->
-                                    when {
-                                        face.away -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_away))
-                                        face.host -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_host))
-                                        else -> face.name
+                    .heightIn(min = PLAYER_BAR)
+                    .padding(horizontal = 4.dp),
+            ) {
+                PlayerCloseButton(onClose)
+                // Measured first (fx5): the faces give way, down to one and "+N", before the title or the pill is cut; only then
+                // may the title end in "..." (never the pill). Who can change songs shows only when the whole phrase fits beside
+                // the pill: one cut mid-word reads worse than none. TalkBack reads it either way; Camp settings start with it.
+                SubcomposeLayout(Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 2.dp)) { constraints ->
+                    val heading = subcompose("title") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.semantics(mergeDescendants = true) { heading() }) {
+                            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
+                            Text(title, style = CampTitle, color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }.single()
+                    val pill = subcompose("pill") { Box(Modifier.semantics(mergeDescendants = true) { contentDescription = who }) { SyncPill(sync, hostName) } }.single()
+                    val gap = 4.dp.roundToPx()
+                    val need = maxOf(heading.maxIntrinsicWidth(constraints.maxHeight), pill.maxIntrinsicWidth(constraints.maxHeight))
+                    // The stack of [shown] faces, each over the one before, and "+N" for the rest.
+                    fun stackWidth(shown: Int) = if (others.isEmpty()) 0 else gap + STACK_FACE.roundToPx() + (shown - 1 + if (others.size > shown) 1 else 0) * (STACK_FACE - STACK_OVERLAP).roundToPx()
+                    val shown = (minOf(STACK_FACES, others.size) downTo 1).firstOrNull { need + stackWidth(it) <= constraints.maxWidth } ?: 1
+                    val faces = subcompose("faces") {
+                        if (others.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP),
+                                modifier = Modifier
+                                    .testTag(CAMP_FACES_TAG)
+                                    .onGloballyPositioned { stack.value = it to others.take(shown).map { face -> face.key } }
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.camp_members_see), onClick = onMembers)
+                                    .clearAndSetSemantics {
+                                    contentDescription = others.joinToString { face ->
+                                        when {
+                                            face.away -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_away))
+                                            face.host -> resources.getString(R.string.camp_face, face.name, resources.getString(R.string.camp_host))
+                                            else -> face.name
+                                        }
                                     }
+                                },
+                            ) {
+                                others.take(shown).forEach { face ->
+                                    FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround, id = if (face.you) HuddlePhotos.OWN else face.key)
                                 }
-                            },
-                        ) {
-                            others.take(shown).forEach { face ->
-                                FriendFace(face.name, friendColor(face.key), STACK_FACE, ring = if (face.away) FaceRing.AWAY else FaceRing.LIVE, gap = HuddleCardGround, id = if (face.you) HuddlePhotos.OWN else face.key)
-                            }
-                            if (others.size > shown) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
-                                    Text(stringResource(R.string.insights_plus, (others.size - shown).toString()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = BrandLilac, maxLines = 1)
+                                if (others.size > shown) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(STACK_FACE).background(lerp(HuddleCardGround, BrandLilac, 0.24f), CircleShape)) {
+                                        Text(stringResource(R.string.insights_plus, (others.size - shown).toString()), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = BrandLilac, maxLines = 1)
+                                    }
                                 }
                             }
                         }
+                    }.map { it.measure(Constraints()) }
+                    val room = (constraints.maxWidth - (faces.sumOf { it.width }.takeIf { it > 0 }?.plus(gap) ?: 0)).coerceAtLeast(0)
+                    val words = subcompose("who") {
+                        Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = CAMP_WHO_TAG })
+                    }.single().measure(Constraints())
+                    val text = Constraints(maxWidth = room)
+                    val top = heading.measure(text)
+                    val line = pill.measure(text)
+                    val wordsGap = 6.dp.roundToPx()
+                    val phrase = words.takeIf { line.width + wordsGap + it.width <= room }
+                    val height = maxOf(top.height + line.height, faces.maxOfOrNull { it.height } ?: 0).coerceAtLeast(constraints.minHeight)
+                    layout(constraints.maxWidth, height) {
+                        val y = (height - top.height - line.height) / 2
+                        top.placeRelative(0, y)
+                        line.placeRelative(0, y + top.height)
+                        phrase?.placeRelative(line.width + wordsGap, y + top.height + (line.height - phrase.height) / 2)
+                        faces.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
                     }
-                }.map { it.measure(Constraints()) }
-                val room = (constraints.maxWidth - (faces.sumOf { it.width }.takeIf { it > 0 }?.plus(gap) ?: 0)).coerceAtLeast(0)
-                val words = subcompose("who") {
-                    Text(who, style = MaterialTheme.typography.bodySmall, color = BrandLilac.copy(alpha = 0.8f), maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = CAMP_WHO_TAG })
-                }.single().measure(Constraints())
-                val text = Constraints(maxWidth = room)
-                val top = heading.measure(text)
-                val line = pill.measure(text)
-                val wordsGap = 6.dp.roundToPx()
-                val phrase = words.takeIf { line.width + wordsGap + it.width <= room }
-                val height = maxOf(top.height + line.height, faces.maxOfOrNull { it.height } ?: 0).coerceAtLeast(constraints.minHeight)
-                layout(constraints.maxWidth, height) {
-                    val y = (height - top.height - line.height) / 2
-                    top.placeRelative(0, y)
-                    line.placeRelative(0, y + top.height)
-                    phrase?.placeRelative(line.width + wordsGap, y + top.height + (line.height - phrase.height) / 2)
-                    faces.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
+                }
+                ChromeIconButton(R.drawable.ic_settings, stringResource(R.string.camp_settings), onSettings)
+            }
+            Box(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val bubble = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                        layout(bubble.width, 0) { bubble.place(0, 0) }
+                    }
+                    .onGloballyPositioned { lane.value = it },
+            ) {
+                note?.let { (n, shown) ->
+                    key(n) {
+                        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                        val laid = stack.value?.takeIf { (row) -> row.isAttached }
+                        // The sender's place among the faces shown; yours, or one not shown, is the faces' end, and in the bubble.
+                        val at = laid?.second?.indexOf(shown.face?.takeUnless { it.you }?.key) ?: -1
+                        val tail = laid?.let { (row) ->
+                            val x = with(LocalDensity.current) { if (at >= 0) (STACK_FACE - STACK_OVERLAP).toPx() * at + STACK_FACE.toPx() / 2 else row.size.width - STACK_FACE.toPx() / 2 }
+                            lane.value?.takeIf { it.isAttached }?.localPositionOf(row, Offset(if (rtl) row.size.width - x else x, 0f))?.x
+                        }
+                        CampBubble(if (at >= 0) shown.copy(face = null) else shown, tail, onReply) { onGone(n) }
+                    }
                 }
             }
-            ChromeIconButton(R.drawable.ic_settings, stringResource(R.string.camp_settings), onSettings)
         }
     }
 }
@@ -733,8 +912,10 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
 /**
  * The Camp's row, in place of the player's second row (fx5, the owner's 4.2 r4 test), laid out as that row is: icons
  * only, each 48 dp, on one line (fx10, the owner's 4.2 r7: words under four of them and none under the heart left the
- * heart sitting higher). End for the host, in red, which asks first ([onEnd]), or a member's Leave, which does not; the
- * Camp queue; the heart, as the player's own; Add a song (a member's Library while they may not add); and More
+ * heart sitting higher). End for the host, in red, which opens the End sheet ([onEnd]), or a member's Leave, which in a
+ * Camp with its social side opens the Leave sheet ([onEnd], 4.5) and else leaves at once; the
+ * Camp queue; the heart, as the player's own; Add a song (a member's Suggest a song while they may not add and the host
+ * takes suggestions, [campSuggests], 4.5; else their Library); and More
  * ([onMore]), the player's "⋯" with Add to, Share and Send to a friend. End sits at the start, away from Next and the
  * skip a thumb rests near; Camp settings are the header's gear. The heart and More act on this phone's own copy of what
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
@@ -742,7 +923,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * or opens More on the saved song (fx14). TalkBack reads each one's name.
  */
 @Composable
-internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit) {
+internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val camp = rememberCamp()
     val toasts = LocalToasts.current
@@ -760,14 +941,16 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
     var saving by remember(ui.item.song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info)) } }
     val hosting = view.phase == CampPhase.HOSTING
-    val adds = hosting || CampPick.ADD in campPicks(view, rememberHuddleState()?.self)
-    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val adds = hosting || CampPick.ADD in campPicks(view, huddle.self)
+    val suggests = campSuggests(view, huddle.self, campSocial(view, huddle))
+    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
         if (hosting) {
             RoundButton(R.drawable.ic_stop_circle, stringResource(R.string.camp_end), tint = MaterialTheme.colorScheme.error, onClick = onEnd)
         } else {
             // On the activity's scope: leaving takes this row away before the host is told (Camp.leave).
             RoundButton(R.drawable.ic_logout, stringResource(R.string.camp_leave)) {
-                lifecycle.launch {
+                if (campSocial(view, huddle)) onEnd() else lifecycle.launch {
                     camp.leave()
                     toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
                 }
@@ -785,7 +968,17 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
                 else -> waiting()
             }
         }
-        RoundButton(if (adds) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon, stringResource(if (adds) R.string.camp_add_song else DockTab.LIBRARY.label), onClick = onLibrary)
+        RoundButton(
+            if (adds || suggests) R.drawable.ic_playlist_add else DockTab.LIBRARY.icon,
+            stringResource(
+                when {
+                    adds -> R.string.camp_add_song
+                    suggests -> R.string.camp_suggest_song
+                    else -> DockTab.LIBRARY.label
+                },
+            ),
+            onClick = onLibrary,
+        )
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
             when {
                 own != null -> onMore(own)
@@ -799,46 +992,41 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
 
 /**
  * A Camp's reactions over the cover (4.3, rx1; the owner's "emojis flowing from the song details from who"): each rises
- * from the song's details (above the react button, so none covers a button) with a little sideways drift and fades out in
- * [REACTION_MS], the face of who sent it on it; at most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods
- * the cover. With animations removed each shows a moment where it starts, without moving; past the most, the newest takes
- * the oldest's place. The react button ([campReacts]) sits at the corner away from the lyrics chip and opens or closes the
- * picker ([open], [onOpen]), which the player draws under the cover ([CampReactionPicker]). Reactions that come while no
- * Camp screen is open are never shown. Decorative to TalkBack, but the button, which it reads by name.
+ * from the cover's foot with a little sideways drift and fades out in [REACTION_MS], the face of who sent it on it; at
+ * most [Messages.CAMP_REACTIONS_MAX] at once, so a burst never floods the cover. With animations removed each shows a
+ * moment where it starts, without moving; past the most, the newest takes the oldest's place. Reactions that come while
+ * no Camp screen is open are never shown. Decorative to TalkBack. The button that opens the picker ends the title row
+ * ([CampReactButton]; 4.5, design 5.1). "Turn it up 🔊" thumps the cover twice ([thump], its scale; 4.5, design 3.3, the
+ * owner's mockup), never with animations removed, nor with the lyrics showing (no [thump]).
  */
 @Composable
-internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modifier) {
+internal fun CampReactions(view: CampView, modifier: Modifier, thump: Animatable<Float, AnimationVector1D>?) {
     val camp = rememberCamp()
-    val loaded = rememberHuddleState()
-    val huddle = loaded ?: HuddleState()
+    val huddle = rememberHuddleState() ?: HuddleState()
     val reduced = LocalReducedMotion.current
     val floating = remember { mutableStateListOf<CampReaction>() }
-    val density = LocalDensity.current
-    // How high the react button stands: the bubbles set off above it, never over it.
-    var controls by remember { mutableStateOf(0.dp) }
-    val reacts = campReacts(view, huddle)
-    // A Camp that stops taking reactions with the picker open (a member's host leaves their friends, or goes back to a KJB
-    // that sends none on) closes it with its button: it never shows open again by itself, and TalkBack has the details
-    // under it back. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
-    val stops = loaded != null && !reacts
-    LaunchedEffect(stops) { if (stops) onOpen(false) }
     LaunchedEffect(camp) {
         camp.reactions.collect {
             if (floating.size >= Messages.CAMP_REACTIONS_MAX) floating.removeAt(0)
             floating += it
         }
     }
-    BoxWithConstraints(modifier) {
-        if (reacts) {
-            ChromeIconButton(
-                if (open) R.drawable.ic_close else R.drawable.ic_add_reaction,
-                stringResource(if (open) R.string.camp_react_close else R.string.camp_react),
-                { onOpen(!open) },
-                Modifier.align(Alignment.BottomStart).onSizeChanged { controls = with(density) { it.height.toDp() } }.padding(10.dp),
-            )
+    val cover by rememberUpdatedState(thump.takeUnless { reduced })
+    LaunchedEffect(camp) {
+        camp.moments.collect { moment ->
+            val thumped = cover
+            if (thumped != null && moment is CampMoment.Said && moment.code == "up") {
+                launch {
+                    repeat(2) {
+                        thumped.animateTo(THUMP_SCALE, tween(THUMP_MS * 3 / 10, easing = Motion.Pop))
+                        thumped.animateTo(1f, tween(THUMP_MS * 7 / 10, easing = Motion.Standard))
+                    }
+                }
+            }
         }
-        val start = if (reacts) controls else 8.dp
-        val rise = (maxHeight - start) * 0.7f
+    }
+    BoxWithConstraints(modifier) {
+        val rise = (maxHeight - 8.dp) * 0.7f
         val lanes = maxWidth * 0.3f
         floating.forEach { reaction ->
             key(reaction.id) {
@@ -856,7 +1044,7 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = start)
+                        .padding(bottom = 8.dp)
                         .graphicsLayer {
                             val t = time.value
                             translationX = lane * lanes.toPx() + if (reduced) 0f else sin(t * 7.5f + sway) * REACTION_SWAY.toPx()
@@ -879,79 +1067,375 @@ internal fun CampReactions(view: CampView, open: Boolean, onOpen: (Boolean) -> U
 }
 
 /**
- * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
- * part's A and B handles over it, their stems reaching into it) and its times, one under the other. In a Camp ([view]; 4.4, rp1: on the cover the picker sat right above Lyrics and the react button)
- * the reaction picker opens over them while [open] ([CampReactionPicker]): 16 dp down, so a finger for it never lands on
- * Lyrics or the react button, as wide as they are, growing down, never past their foot, which is Play's row. While it is
- * open, every line it covers, even in part, is left out (the owner: a line cut in half at its foot), and with its three
- * rows all of [seek] too, wherever it is (the bar's ends stuck out at its sides): not drawn, not tapped, not in TalkBack,
- * their room kept so nothing moves. Lines clear of it stay. Back to one row, the seek bar comes back unless that row
- * covers it; as it closes, all come back.
+ * A Camp moment's bubble (4.5, design 5.2, the owner's mockup C), the width of the band's lane under it: [note]'s words,
+ * its sender's face in it ([CampNote.face]) and its one button ([onReply] with its cue); its tail at [tail], the sender's
+ * face's x in the lane (else the lane's end), the bubble's end [BUBBLE_REACH] past it where it fits. It pops from its tail,
+ * shows for its time, then goes ([onGone]); with animations removed it only fades. TalkBack hears it from a live region
+ * when it should ([CampNote.announce]), else passes over it, as over a reaction.
  */
 @Composable
-internal fun CampDetails(view: CampView?, open: Boolean, details: @Composable () -> Unit, seek: @Composable () -> Unit) {
-    // It opens with the other twelve hidden.
-    var more by remember(open) { mutableStateOf(false) }
+internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, onGone: () -> Unit) {
+    val reduced = LocalReducedMotion.current
+    val coral = LocalBrandColors.current.highlight
+    val come = remember { Animatable(0f) }
+    val go = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        come.animateTo(1f, tween(BUBBLE_IN_MS, easing = Motion.Pop))
+        delay(note.ms - BUBBLE_IN_MS)
+        go.animateTo(1f, tween(BUBBLE_OUT_MS, easing = Motion.Standard))
+        onGone()
+    }
+    val ground = if (note.loud) lerp(HuddleCardGround, coral, 0.45f) else HuddleCardGround
     Layout(
-        contents = listOf(details, seek, { if (view != null) CampReactionPicker(view, open, more, { more = it }, Modifier) }),
-        modifier = Modifier.fillMaxWidth(),
-    ) { (lines, bar, picker), constraints ->
-        val width = constraints.maxWidth
-        var y = 0
-        val column = (lines + bar).map { line ->
-            val room = if (constraints.hasBoundedHeight) (constraints.maxHeight - y).coerceAtLeast(0) else Constraints.Infinity
-            val placeable = line.measure(Constraints(maxWidth = width, maxHeight = room))
-            (placeable to y).also { y += placeable.height }
-        }
-        val height = y.coerceIn(constraints.minHeight, constraints.maxHeight)
-        val top = 16.dp.roundToPx()
-        val over = picker.singleOrNull()?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = (height - top).coerceAtLeast(0)))
-        layout(width, height) {
-            column.forEachIndexed { n, (line, at) ->
-                val covered = over != null && ((at < top + over.height && top < at + line.height) || (more && n >= lines.size))
-                if (!covered) line.place(0, at)
+        content = {
+            Box(
+                Modifier
+                    .testTag(CAMP_BUBBLE_TAG)
+                    .background(
+                        Brush.horizontalGradient(
+                            when {
+                                note.loud -> listOf(ground, HuddleCardGround)
+                                note.dedication -> listOf(HuddleCardGround, lerp(HuddleCardGround, HuddleGold, 0.28f))
+                                else -> listOf(ground, ground)
+                            },
+                        ),
+                        RoundedCornerShape(16.dp),
+                    )
+                    .border(1.dp, if (note.dedication) HuddleGold.copy(alpha = 0.35f) else BrandLilac.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
+                    .heightIn(min = 30.dp)
+                    .padding(start = if (note.face != null) 4.dp else 12.dp, end = if (note.reply != null) 4.dp else 12.dp, top = 3.dp, bottom = 3.dp),
+            ) {
+                if (note.announce) {
+                    Box(
+                        Modifier.matchParentSize().semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            contentDescription = note.words
+                        },
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.align(Alignment.CenterStart)) {
+                    note.face?.let { FriendFace(it.name, if (it.you) OwnFaceColor else friendColor(it.key), 22.dp, gap = Color.Transparent, id = if (it.you) HuddlePhotos.OWN else it.key) }
+                    Text(
+                        note.words,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandLilac,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
+                    )
+                    note.reply?.let { code ->
+                        Text(
+                            stringResource(if (code == "hello") R.string.camp_say_hi else R.string.camp_thanks),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = BrandInk,
+                            maxLines = 1,
+                            modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onReply(code) }.minimumInteractiveComponentSize().background(BrandLilac, CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
             }
-            over?.place(0, top)
+            Box(
+                Modifier
+                    .testTag(CAMP_BUBBLE_TAIL_TAG)
+                    .size(12.dp, 7.dp)
+                    .background(ground, GenericShape { size, _ ->
+                        moveTo(size.width / 2, 0f)
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }),
+            )
+        },
+        modifier = Modifier.fillMaxWidth().graphicsLayer {
+            transformOrigin = TransformOrigin((tail ?: (size.width - BUBBLE_REACH.toPx())) / size.width, 0f)
+            alpha = minOf(1f, come.value) * (1f - go.value)
+            if (reduced) return@graphicsLayer
+            val pop = (0.4f + 0.6f * come.value) * (1f - 0.06f * go.value)
+            scaleX = pop
+            scaleY = pop
+            translationY = -8.dp.toPx() * go.value
+        },
+    ) { (body, point), constraints ->
+        val edge = 2.dp.roundToPx()
+        val bubble = body.measure(Constraints(maxWidth = (constraints.maxWidth - 2 * edge).coerceAtLeast(0)))
+        val tip = point.measure(Constraints())
+        val at = tail?.roundToInt() ?: (constraints.maxWidth - BUBBLE_REACH.roundToPx())
+        val left = (at + BUBBLE_REACH.roundToPx() - bubble.width).coerceIn(edge, (constraints.maxWidth - edge - bubble.width).coerceAtLeast(edge))
+        layout(constraints.maxWidth, tip.height + bubble.height) {
+            bubble.place(left, tip.height - 1)
+            tip.place(at - tip.width / 2, 0)
         }
     }
 }
 
 /**
- * The reaction picker the react button opens ([CampReactions]; 4.4, rx2, the owner's layout B): this phone's six most sent
+ * The Camp's rain over the whole player (4.5, design 5.3): a celebration's 🍻 or 🤘 ([CELEBRATE_EMOJI]), or the host's
+ * closing line (design 3.7, [CLOSING_WORDS]) big with its emoji ([CLOSING_EMOJI]) raining ([CampRain]), the newest in
+ * place of the one before. The closing line comes as the Camp ends here, so it shows then, the player's Camp gone under it.
+ */
+@Composable
+internal fun CampRainHost() {
+    val camp = rememberCamp()
+    var rain by remember { mutableStateOf<IndexedValue<CampMoment>?>(null) }
+    // Never back to 1, as the bubble's (CampHeader).
+    var rains by remember { mutableIntStateOf(0) }
+    LaunchedEffect(camp) {
+        camp.moments.collect { moment ->
+            if (moment is CampMoment.Celebrated && moment.code in CELEBRATE_EMOJI || moment is CampMoment.Closed && moment.code in Messages.CAMP_CLOSERS) rain = IndexedValue(++rains, moment)
+        }
+    }
+    rain?.let { (n, moment) ->
+        key(n) {
+            when (moment) {
+                is CampMoment.Closed -> CampRain(CLOSING_EMOJI.getValue(moment.code), stringResource(CLOSING_WORDS[Messages.CAMP_CLOSERS.indexOf(moment.code)])) { if (rain?.index == n) rain = null }
+                is CampMoment.Celebrated -> CampRain(CELEBRATE_EMOJI.getValue(moment.code), null) { if (rain?.index == n) rain = null }
+                else -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * Emoji rain over the whole player (4.5, design 5.3, the owner's mockup): [RAIN_DROPS] [emoji] ([RAIN_CLOSING] under a
+ * closing line), each its own size, place, speed and spin, fall from above the top, bounce twice on a floor of their own
+ * near the foot, and fade from [RAIN_MS] for [RAIN_FADE_MS]; then it is gone ([onGone]). All on one Canvas moved by its
+ * transforms alone, so nothing recomposes while it falls. With animations removed [RAIN_STILL] drops hold still. The
+ * closing [line] (design 3.7) shows big in the middle, fading with them, and TalkBack hears it. Touches pass through.
+ */
+@Composable
+internal fun CampRain(emoji: String, line: String?, onGone: () -> Unit) {
+    val reduced = LocalReducedMotion.current
+    val time = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        time.animateTo((RAIN_MS + RAIN_FADE_MS).toFloat(), tween(RAIN_MS + RAIN_FADE_MS, easing = LinearEasing))
+        onGone()
+    }
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val drop = remember(emoji, density) { measurer.measure(emoji, TextStyle(fontSize = with(density) { RAIN_DROP.toSp() })) }
+    // Each drop's size, place across, height, sideways and downward speed, tilt, spin and floor, from 0 to 1.
+    val drops = remember { List(if (reduced) RAIN_STILL else if (line != null) RAIN_CLOSING else RAIN_DROPS) { FloatArray(8) { Random.nextFloat() } } }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = (1f - (time.value - RAIN_MS) / RAIN_FADE_MS).coerceIn(0f, 1f) }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val unit = 1.dp.toPx()
+            drops.forEach { d ->
+                val grow = (26f + 14f * d[0]) / RAIN_DROP.value
+                val box = RAIN_DROP.toPx() * grow
+                var x = (8f + d[1] * (size.width / unit - 56f)) * unit
+                var y = if (reduced) (80f + d[2] * (size.height / unit - 280f)) * unit else -(50f + 270f * d[2]) * unit
+                var turn = -25f + 50f * d[5]
+                if (!reduced) {
+                    // The mockup's steps: gravity, and two bounces off the floor, each losing most of its speed.
+                    var vx = (-40f + 80f * d[3]) * unit
+                    var vy = 140f * d[4] * unit
+                    var spin = -140f + 280f * d[6]
+                    val floor = size.height - (46f + 64f * d[7]) * unit - box
+                    var bounces = 0
+                    repeat((time.value * RAIN_STEPS / 1_000).toInt()) {
+                        vy += RAIN_FALL * unit / RAIN_STEPS
+                        x += vx / RAIN_STEPS
+                        y += vy / RAIN_STEPS
+                        turn += spin / RAIN_STEPS
+                        if (y > floor && vy > 0 && bounces < 2) {
+                            y = floor
+                            vy *= -0.36f
+                            vx *= 0.6f
+                            spin *= 0.4f
+                            bounces++
+                        }
+                    }
+                }
+                withTransform({
+                    translate(x, y)
+                    rotate(turn, Offset(box / 2, box / 2))
+                    scale(grow, grow, Offset.Zero)
+                }) { drawText(drop) }
+            }
+        }
+        line?.let {
+            Text(
+                it,
+                style = CampLine,
+                color = BrandLilac,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .background(HuddleCardGround.copy(alpha = 0.92f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+}
+
+/**
+ * The song's details under the cover: [details] (the title and its links, the chips), then the [seek] bar (with the
+ * part's A and B handles over it, their stems reaching into it) and its times, one under the other; each a slot of its
+ * own, so what one reads recomposes it alone. In a Camp the reaction picker opens over them ([CampPickerLayer]).
+ */
+@Composable
+internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        details()
+        seek()
+    }
+}
+
+/**
+ * "✉ For Auk, from Wren" under the artist while a dedicated song plays in [view]'s Camp (4.5, design 3.2, the owner's
+ * mockup), or "Wren dedicates this to you", each by the name this phone ([huddle]) knows them by ([campReactor]). The song
+ * playing now as the Camp walks on ([rememberCampPlaying]). Nothing for a song with no dedication, nor
+ * for someone this phone does not know.
+ */
+@Composable
+internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
+    val playing = rememberCampPlaying(view.timeline) ?: return
+    val dedication = playing.dedication ?: return
+    val from = campReactor(view, huddle, playing.by) ?: return
+    val to = campReactor(view, huddle, dedication.to) ?: return
+    val name = if (from.you) stringResource(R.string.camp_you) else from.name
+    val brand = LocalBrandColors.current
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.heightIn(min = 28.dp).background(brand.highlightContainer, RoundedCornerShape(14.dp)).padding(start = 8.dp, end = 12.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_mail), null, tint = brand.onHighlightContainer, modifier = Modifier.size(16.dp))
+            Text(
+                if (to.you) stringResource(R.string.camp_dedicates_you, name) else stringResource(R.string.camp_dedicated, to.name, name),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = brand.onHighlightContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * [state] moved on to the song really playing ([rebased]), read again as each song ends (4.5): the dedication chip and
+ * Skip? follow the song itself as the Camp walks on, not the last state's head. A song of unknown length plays on
+ * ([campPlace]) until a new state, so it is read once.
+ */
+@Composable
+internal fun rememberCampPlaying(state: Message.CampState?): Message.CampState? {
+    val camp = rememberCamp()
+    return produceState(remember(state) { state?.rebased(camp.serverNow() ?: System.currentTimeMillis()) }, state) {
+        while (true) {
+            val now = state?.rebased(camp.serverNow() ?: System.currentTimeMillis())
+            value = now
+            val song = now?.song?.takeIf { now.playing && it.durationMs > 0 } ?: break
+            delay((song.durationMs - now.positionMs).coerceAtLeast(0) + 1)
+        }
+    }.value
+}
+
+/**
+ * The react button at the end of the title row (4.5, design 5.1, the owner's mockup): opens or closes the picker ([open],
+ * [onOpen], [CampPickerLayer]). Nothing for a Camp that does not react ([campReacts]). TalkBack reads it by name.
+ */
+@Composable
+internal fun CampReactButton(view: CampView, open: Boolean, onOpen: (Boolean) -> Unit) {
+    if (!campReacts(view, rememberHuddleState() ?: HuddleState())) return
+    ChromeIconButton(if (open) R.drawable.ic_close else R.drawable.ic_add_reaction, stringResource(if (open) R.string.camp_react_close else R.string.camp_react), { onOpen(!open) })
+}
+
+/**
+ * Over the player's details and its two rows, drawn after them (4.5, design 5.1): while [open], a catcher as big as the
+ * player's middle, so a tap anywhere but the picker closes it and reaches nothing under it (Play), Back too; and the
+ * picker ([CampReactionPicker]) hanging 8 dp under [top], the title row's foot, never past [foot], the Camp row's (both
+ * in pixels in this layer), nor off the layer, its rows scrolling inside it when they do not fit; its hearts and phrases
+ * only in a Camp with its [social] side ([campSocial]). A Camp that stops taking reactions with it
+ * open (a member's host leaves their friends, or goes back to a KJB that sends none on) closes it: it never shows open
+ * again by itself. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
+ */
+@Composable
+internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boolean) -> Unit, top: Int, foot: Int) {
+    val loaded = rememberHuddleState()
+    val stops = loaded != null && !campReacts(view, loaded)
+    LaunchedEffect(stops) { if (stops) onOpen(false) }
+    BackHandler(open) { onOpen(false) }
+    // It opens with the other twelve hidden.
+    var more by remember(open) { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (open) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(onOpen) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false).consume()
+                        onOpen(false)
+                    }
+                },
+            )
+        }
+        CampReactionPicker(
+            view,
+            social,
+            open,
+            more,
+            { more = it },
+            { onOpen(false) },
+            Modifier
+                .offset { IntOffset(0, top) }
+                .padding(start = 20.dp, top = 8.dp, end = 20.dp)
+                .heightIn(max = with(LocalDensity.current) { minOf(foot.toDp(), maxHeight) - top.toDp() - 8.dp }.coerceAtLeast(0.dp)),
+        )
+    }
+}
+
+/**
+ * The reaction picker the react button opens ([CampReactButton]; 4.4, rx2, the owner's layout B): this phone's six most sent
  * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
- * its columns ([onMore] for More or Fewer); each a tap to send. The player lays it over the song's details ([CampDetails]),
- * 10 dp in at each side, as on the cover. A touch anywhere on it is its own, between its round emoji too, never what is
+ * its columns ([onMore] for More or Fewer), then in a Camp with its [social] side (4.5, design 5.1) the heart row
+ * ([Messages.CAMP_HEARTS], always in its own row); each a tap to send. Under them, in a [social] Camp, the phrases in one
+ * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
+ * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
+ * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
+ * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
+ * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
  * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
-internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, modifier: Modifier) {
+internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
     val camp = rememberCamp()
     val huddle = rememberHuddleState() ?: HuddleState()
     val scope = rememberCoroutineScope()
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
     // Its rows as this phone's counts were when it opened, once they are read: a picker open again after the screen is
     // rebuilt never keeps the defaults shown while they are read.
     val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
     val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
+    // One Skip? a song (design 2.5), a picker closed and opened again too: the song playing as the Camp walked on, which
+    // is how the Camp counts asks.
+    val playing = rememberCampPlaying(view.state)
+    // Grey from the tap, but only an ask that went stays grey on a rebuilt screen: one rebuilt mid-ask never sent it.
+    var asked by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
+    var asking by remember(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
+    val clean = settings?.camp?.cleanWords == true
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
     // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
     Column(
         modifier
-            .padding(horizontal = 10.dp)
             .testTag(CAMP_PICKER_TAG)
-            // Solid: over the title and links, words under it would show through.
+            // Solid: over the artist and the seek bar, what is under it would show through.
             .background(HuddleCardGround, RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(28.dp))
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
+            .verticalScroll(rememberScrollState())
             .padding(vertical = 2.dp),
     ) {
-        (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
+        (if (more) rows + listOfNotNull(Messages.CAMP_HEARTS.takeIf { social }) else rows.take(1)).forEachIndexed { n, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { emoji ->
-                    val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+                    val label = stringResource(REACTION_WORDS.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji)) ?: HEART_WORDS[Messages.CAMP_HEARTS.indexOf(emoji)])
                     // Its taps so far: each plays its emoji once. The emoji's own, not its place's: rows read again after a
                     // picker restored open would hand them to another.
                     var taps by remember(emoji) { mutableIntStateOf(0) }
@@ -993,6 +1477,66 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
                 }
             }
         }
+        if (social) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            ) {
+                // Messages.CAMP_CUES opens with the six lines.
+                (Messages.CAMP_CUES.take(6) + (if (clean) CLEAN_TWINS.values.distinct() else CLEAN_TWINS.keys) + listOfNotNull("skip".takeIf { view.phase != CampPhase.HOSTING })).forEach { code ->
+                    val words = cueWords(code, clean) ?: return@forEach
+                    val skip = code == "skip"
+                    Text(
+                        stringResource(words),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandLilac.copy(alpha = if (skip && (asked || asking)) 0.38f else 1f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !(skip && (asked || asking)), role = Role.Button) {
+                                // Set at the tap: a second in the same frame asks nothing.
+                                if (skip && (asked || asking)) return@clickable
+                                if (skip) asking = true
+                                onClose()
+                                scope.launch {
+                                    if (!skip) {
+                                        camp.cue(code)
+                                    } else if (camp.askSkip()) {
+                                        asked = true
+                                    } else {
+                                        asking = false
+                                        toasts.show(Toast(resources.getString(R.string.camp_skip_lost, view.hostName.orEmpty()), R.drawable.ic_skip_next_fill))
+                                    }
+                                }
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(vertical = 7.dp)
+                            .background(BrandLilac.copy(alpha = 0.1f), CircleShape)
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    )
+                }
+                Text(stringResource(R.string.camp_celebrate), style = MaterialTheme.typography.labelLarge, color = BrandLilac.copy(alpha = 0.7f), maxLines = 1, modifier = Modifier.padding(start = 8.dp, end = 2.dp))
+                CELEBRATE_EMOJI.forEach { (code, emoji) ->
+                    val label = stringResource(R.string.camp_celebrate_with, emoji)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp, 48.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                onClose()
+                                scope.launch { camp.cue(code) }
+                            }
+                            .clearAndSetSemantics {
+                                contentDescription = label
+                                role = Role.Button
+                            },
+                    ) { ReactionEmoji(emoji, 0, 26.dp) }
+                }
+            }
+        }
     }
 }
 
@@ -1002,7 +1546,7 @@ internal fun CampReactionPicker(view: CampView, open: Boolean, more: Boolean, on
  * once each time [taps], its cell's taps so far, goes up (from its start again if it still plays), then still again. The
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
  * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
- * emoji, still. All keep their [size] (32 dp, or 24 dp in an Insights chip) at every font, like an icon, so none is
+ * emoji, still; so is a heart ([Messages.CAMP_HEARTS], 4.5), which has no art here. All keep their [size] (32 dp, or 24 dp in an Insights chip) at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
 @OptIn(ExperimentalCoilApi::class)
@@ -1097,7 +1641,9 @@ internal fun CampfireButton(onClick: () -> Unit) {
 /**
  * The Camp's bars, above the Now bar and at the top of the player: Rejoin while this phone plays its own music in a Camp
  * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
- * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes.
+ * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes. Then the host's one banner
+ * at a time (4.5, design 5.3): the asks to skip the Camp shows ([CampView.skipAsks]) first, as its song plays now, Keep
+ * or Skip; else the first suggestion, Not now or Add, one answer each.
  */
 @Composable
 internal fun CampBars() {
@@ -1135,14 +1681,55 @@ internal fun CampBars() {
             )
         }
     }
+    val asks = view.skipAsks.takeIf { view.phase == CampPhase.HOSTING }.orEmpty()
+    val suggestion = view.suggestions.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }
+    if (asks.isNotEmpty()) {
+        CampBar(
+            stringResource(R.string.camp_skip_wants, asks.size, 1 + view.state?.members.orEmpty().size),
+            stringResource(R.string.camp_skip),
+            below = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                    // The line after them names them.
+                    Row(horizontalArrangement = Arrangement.spacedBy(-STACK_OVERLAP), modifier = Modifier.clearAndSetSemantics {}) {
+                        asks.forEach { ask -> FriendFace(ask.name, friendColor(ask.friendId), 22.dp, gap = HuddleCardGround, id = ask.friendId) }
+                    }
+                    Text(stringResource(R.string.camp_skip_asked, ListFormatter.getInstance().format(asks.map { it.name })), style = MaterialTheme.typography.bodySmall, color = CampEmberInk.copy(alpha = 0.8f))
+                }
+            },
+            second = stringResource(R.string.camp_keep),
+            onSecond = { scope.launch { camp.answerSkip(false) } },
+        ) { scope.launch { camp.answerSkip(true) } }
+    } else if (suggestion != null) {
+        val song = suggestion.song.song
+        // Set at the tap: the Camp answers the first listed, so a second tap before the banner shows the next would answer
+        // that one too.
+        var answered by remember(suggestion.id) { mutableStateOf(false) }
+        val answer = { add: Boolean ->
+            if (!answered) {
+                answered = true
+                scope.launch {
+                    camp.answerSuggestion(add)
+                    if (add) toasts.show(Toast(resources.getString(R.string.camp_suggest_added, song.title), R.drawable.ic_playlist_add))
+                }
+            }
+        }
+        CampBar(
+            stringResource(R.string.camp_suggests, suggestion.name, song.title),
+            stringResource(R.string.lib_add),
+            below = song.artist?.let { artist -> { Text(artist, style = MaterialTheme.typography.bodySmall, color = CampEmberInk.copy(alpha = 0.8f)) } },
+            second = stringResource(R.string.camp_not_now),
+            onSecond = { answer(false) },
+        ) { answer(true) }
+    }
 }
 
 /**
  * A slim warm bar with the campfire and its [text] (wrapping, never cut), and an [action] pill when a tap does [onClick];
- * [below] it, a line of its own (how much of a song came). Its words without a tap are said once as they come (TalkBack).
+ * [below] it, a line of its own (how much of a song came). With a [second] action ([onSecond]; 4.5, the host's banners)
+ * each pill is a button of its own, the [action] filled. Its words without a tap are said once as they come (TalkBack).
  */
 @Composable
-internal fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?) {
+internal fun CampBar(text: String, action: String?, below: (@Composable () -> Unit)? = null, second: String? = null, onSecond: (() -> Unit)? = null, onClick: (() -> Unit)?) {
     DarkGround {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1152,7 +1739,7 @@ internal fun CampBar(text: String, action: String?, below: (@Composable () -> Un
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(Brush.horizontalGradient(listOf(CampEmber, HuddleCardGround)))
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = action, onClick = onClick) else Modifier)
+                .then(if (onClick != null && second == null) Modifier.clickable(role = Role.Button, onClickLabel = action, onClick = onClick) else Modifier)
                 .heightIn(min = 48.dp)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
@@ -1161,7 +1748,24 @@ internal fun CampBar(text: String, action: String?, below: (@Composable () -> Un
                 Text(text, style = MaterialTheme.typography.bodyMedium, color = CampEmberInk, modifier = if (onClick == null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
                 below?.invoke()
             }
-            action?.let { Text(it, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = BrandLilac, modifier = Modifier.background(BrandLilac.copy(alpha = 0.16f), CircleShape).padding(horizontal = 10.dp, vertical = 3.dp)) }
+            second?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = BrandLilac,
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSecond?.invoke() }.minimumInteractiveComponentSize().background(BrandLilac.copy(alpha = 0.16f), CircleShape).padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
+            action?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (second != null) BrandInk else BrandLilac,
+                    modifier = (if (second != null && onClick != null) Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onClick).minimumInteractiveComponentSize() else Modifier)
+                        .background(if (second != null) BrandLilac else BrandLilac.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            }
         }
     }
 }
@@ -1182,6 +1786,11 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val now by rememberNow()
+    val context = LocalContext.current
+    // The Camp this phone was in last, ended or left, while its recap is here (4.5, design 3.8).
+    val recap by produceState<String?>(null, view.phase, view.campId) {
+        value = view.campId?.takeIf { (view.phase == CampPhase.ENDED || view.phase == CampPhase.LEFT) && campRecapHere(HuddleGraph.campLog(context), it) }
+    }
     var sheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     CampSheetsHost(sheet) { sheet = it }
     val player = { nav.show(FullScreen.Player) }
@@ -1208,8 +1817,11 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         )
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
-            CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), modifier) {
-                LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
+                CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), Modifier) {
+                    LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
+                }
             }
         }
     }
@@ -1253,9 +1865,12 @@ internal fun CampCardRow(label: String, song: CardSong?, action: String, modifie
     }
 }
 
-/** The Camp's card on its warm ground (the mockup's .campc): a campfire [kicker], its [title] and [line], and its buttons. */
+/**
+ * The Camp's card on its warm ground (the mockup's .campc): a campfire [kicker], its [title] and [line], and its buttons,
+ * the next under the first where they do not fit side by side.
+ */
 @Composable
-internal fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier, actions: @Composable RowScope.() -> Unit) {
+internal fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier, actions: @Composable FlowRowScope.() -> Unit) {
     val coral = LocalBrandColors.current.highlight
     DarkGround {
         Column(
@@ -1276,8 +1891,21 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
             }
             Text(title, style = CampCardTitle, color = BrandLilac, modifier = Modifier.semantics { heading() })
             Text(line, style = MaterialTheme.typography.bodyMedium, color = BrandLilac.copy(alpha = 0.88f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp), content = actions)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp), content = actions)
         }
+    }
+}
+
+/**
+ * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
+ * on, or who has the mic you passed as you left ([micTo]); the recap is ready and the rest is deleted; See the recap
+ * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights]).
+ */
+@Composable
+internal fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: () -> Unit, onRecap: () -> Unit) {
+    CampBandCard(stringResource(if (left) R.string.camp_left_card else R.string.camp_ended_card), micTo?.let { stringResource(R.string.camp_mic_has, it) } ?: stringResource(R.string.camp_plays_on), stringResource(R.string.camp_recap_ready), modifier) {
+        LyrifyButton(stringResource(R.string.camp_see_recap), onClick = onRecap, compact = true)
+        LyrifyButton(stringResource(R.string.recap_see_insights), onClick = onInsights, kind = ButtonKind.SECONDARY, compact = true)
     }
 }
 
@@ -1285,8 +1913,9 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
 
 /**
  * The Camp in the app, once (the shell, AppShell.kt): what it says once as messages ("Kit is hosting now", "Auk added
- * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip, the sheet for a song tapped in a Camp
- * ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the host's copy is here.
+ * Paper Lantern"), the Camp ending, the host's answer to a member asking to skip or to its suggestion (4.5), the sheet
+ * for a song tapped in a Camp ([CampPickSheet]), and Delete mine or Keep both for another version of a Camp song once the
+ * host's copy is here.
  */
 @Composable
 internal fun CampHost() {
@@ -1294,6 +1923,8 @@ internal fun CampHost() {
     val view = rememberCampView()
     val toasts = LocalToasts.current
     val resources = LocalResources.current
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
     LaunchedEffect(camp) {
         camp.said.collect { said ->
             val words = when (said) {
@@ -1303,7 +1934,7 @@ internal fun CampHost() {
                     if (said.more == 0) resources.getString(R.string.camp_added_said, said.name, said.song.title) else resources.getQuantityString(R.plurals.camp_added_said_more, said.more, said.name, said.song.title, said.more)
                 is CampSaid.NotSending -> resources.getString(R.string.camp_not_sending, said.name)
                 CampSaid.EndedEmpty -> resources.getString(R.string.camp_ended_empty)
-                // The host's answer sheet shows it.
+                // The host's skip banner and answer sheet show them.
                 is CampSaid.AsksToSkip -> null
                 is CampSaid.AsksToJoin -> null
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
@@ -1311,13 +1942,43 @@ internal fun CampHost() {
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }
     }
-    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them.
+    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them. As a Camp ends for this
+    // phone, its recap while it is here (4.5, design 3.8): over the player once the closing line has had its time, else
+    // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
+    // The Camp just ended here, from its end until its recap opens or is offered: a screen rebuilt meanwhile, a new
+    // process too (its Camp at NONE), opens that recap at once in the player, or offers it on a member's toast; another
+    // Camp on its way (an invite too), or the player shut without it, drops it.
+    var pending by rememberSaveable { mutableStateOf<String?>(null) }
+    var inPlayer by remember { mutableStateOf(FullScreen.Player in nav.state.views) }
+    LaunchedEffect(FullScreen.Player in nav.state.views) {
+        if (inPlayer && FullScreen.Player !in nav.state.views) pending = null
+        inPlayer = FullScreen.Player in nav.state.views
+    }
     LaunchedEffect(view.phase) {
-        if (view.phase == CampPhase.ENDED && (was == CampPhase.LISTENING || was == CampPhase.STEPPED_OUT)) {
-            toasts.show(Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department))
-        }
+        val before = was
         was = view.phase
+        if (view.phase !in listOf(CampPhase.NONE, CampPhase.ENDED, CampPhase.LEFT)) pending = null
+        // A rebuilt screen finishes the end's work at once: the rain has had its time.
+        val fresh = pending == null
+        if (fresh && (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT)) return@LaunchedEffect
+        val member = view.phase == CampPhase.ENDED && view.hostId != null
+        val ended = Toast(resources.getString(R.string.camp_ended_by, view.hostName.orEmpty()), R.drawable.ic_local_fire_department)
+        val player = FullScreen.Player in nav.state.views
+        val campId = pending ?: view.campId
+        pending = campId
+        if (fresh && member && player) launch { toasts.show(ended) }
+        // The closing line's time from the end: a late look has already had it.
+        val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }
+        val recap = campId?.takeIf { campRecapHere(HuddleGraph.campLog(context), it) }
+        if (fresh && recap != null && player) rain.join()
+        pending = null
+        when {
+            recap != null && player && FullScreen.Player in nav.state.views -> nav.show(FullScreen.CampRecap(recap))
+            !member -> Unit
+            recap != null -> if (toasts.show(Toast(resources.getString(R.string.camp_ended_recap), R.drawable.ic_local_fire_department, action = resources.getString(R.string.camp_see_recap)))) nav.show(FullScreen.CampRecap(recap))
+            !player -> toasts.show(ended)
+        }
     }
     // This phone's tap the Camp did nothing with, said once (18.26 item 3), not one standing as the app comes up, nor one
     // the view held while the app was away and that is old by the time it shows.
@@ -1327,8 +1988,26 @@ internal fun CampHost() {
         told = view.answer
         words?.let { toasts.show(Toast(resources.getString(it, view.hostName.orEmpty()), R.drawable.ic_info)) }
     }
+    // The host's answer to this member's suggestion (4.5, design 2.4), said once: not one standing as the app comes up,
+    // nor again as the host's states repeat it.
+    var heard by remember { mutableStateOf(view.suggestAnswer) }
+    LaunchedEffect(view.suggestAnswer) {
+        val answer = view.suggestAnswer?.takeIf { it != heard } ?: return@LaunchedEffect
+        heard = answer
+        toasts.show(Toast(resources.getString(if (answer.added) R.string.camp_suggest_yes else R.string.camp_suggest_no, view.hostName.orEmpty()), if (answer.added) R.drawable.ic_playlist_add else R.drawable.ic_info))
+    }
     CampAnswerSheets(view)
 }
+
+/**
+ * Whether [campId]'s recap is here ([CampLog.recapOf]), looked for once more after the closing line's time when it is not:
+ * a Camp's first look may not be written yet as it ends (4.5, design 3.8).
+ */
+private suspend fun campRecapHere(log: CampLog, campId: String): Boolean =
+    log.recapOf(campId) != null || run {
+        delay((RAIN_MS + RAIN_FADE_MS).toLong())
+        log.recapOf(campId) != null
+    }
 
 /** The header's who-can-change-songs words, for the tests (fx5). */
 const val CAMP_WHO_TAG: String = "camp who"
@@ -1342,6 +2021,39 @@ const val CAMP_REACTION_TAG: String = "camp reaction"
 /** The reaction picker's tag, for the tests (CampPlayerLayoutTest). */
 const val CAMP_PICKER_TAG: String = "camp reaction picker"
 
+/** A Camp bubble and its tail, for the tests (CampPlayerLayoutTest). */
+const val CAMP_BUBBLE_TAG: String = "camp bubble"
+const val CAMP_BUBBLE_TAIL_TAG: String = "camp bubble tail"
+
+/**
+ * A Camp bubble shows [NOTE_MS], a dedication [DEDICATION_MS], or [DEDICATION_YOURS_MS] when it is to you (design 5.2); it
+ * pops in for [BUBBLE_IN_MS] and goes in [BUBBLE_OUT_MS] (the owner's mockup), its end [BUBBLE_REACH] past its tail.
+ */
+private const val NOTE_MS = 3_400L
+private const val DEDICATION_MS = 6_500L
+private const val DEDICATION_YOURS_MS = 9_000L
+private const val BUBBLE_IN_MS = 380
+private const val BUBBLE_OUT_MS = 300
+private val BUBBLE_REACH = 26.dp
+
+/**
+ * The rain (design 5.3, the owner's mockup): [RAIN_MS], then a [RAIN_FADE_MS] fade; [RAIN_DROPS] drops, [RAIN_CLOSING]
+ * under a closing line, [RAIN_STILL] with animations removed, each up to [RAIN_DROP]; falling [RAIN_FALL] dp a second
+ * faster each second, worked out in [RAIN_STEPS] steps a second.
+ */
+private const val RAIN_MS = 2_100
+private const val RAIN_FADE_MS = 600
+private const val RAIN_DROPS = 18
+private const val RAIN_CLOSING = 22
+private const val RAIN_STILL = 6
+private val RAIN_DROP = 40.dp
+private const val RAIN_FALL = 1_900f
+private const val RAIN_STEPS = 60
+
+/** "Turn it up 🔊" thumps the cover twice to [THUMP_SCALE], [THUMP_MS] each (the owner's mockup). */
+private const val THUMP_SCALE = 1.025f
+private const val THUMP_MS = 460
+
 /** A reaction rises and fades in [REACTION_MS], swaying [REACTION_SWAY] each way; with animations removed it shows [REACTION_STILL_MS]. */
 private const val REACTION_MS = 2_300
 private const val REACTION_STILL_MS = 1_200
@@ -1353,7 +2065,7 @@ private const val PIG_FACE_MS = 1_600
 /**
  * The picker's three rows (4.4, rx2, the owner's layout B): this phone's six most [sent] of [Messages.CAMP_REACTIONS], ties
  * and the never sent in the list's order (so a new phone shows 4.3's six); then the other twelve in the list's order, six
- * to a row.
+ * to a row. A heart sent never counts here: the hearts keep their own row (4.5, the owner's mockup).
  */
 internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> {
     val first = Messages.CAMP_REACTIONS.sortedByDescending { sent[it] ?: 0 }.take(6)
@@ -1373,6 +2085,41 @@ internal val REACTION_WORDS: List<Int> = listOf(
     R.string.camp_react_pig_face, R.string.camp_react_pig, R.string.camp_react_angry, R.string.camp_react_guitar, R.string.camp_react_dance, R.string.camp_react_cry, R.string.camp_react_tear, R.string.camp_react_drum,
     R.string.camp_react_mind_blown, R.string.camp_react_heart_hands, R.string.camp_react_sleepy, R.string.camp_react_cool,
 )
+
+/** What TalkBack says for each of [Messages.CAMP_HEARTS]. */
+internal val HEART_WORDS: List<Int> = listOf(
+    R.string.camp_react_heart_eyes, R.string.camp_react_smiling_hearts, R.string.camp_react_purple_heart, R.string.camp_react_black_heart, R.string.camp_react_broken_heart, R.string.camp_react_holding_tears,
+)
+
+/** What each of [Messages.CAMP_BYES] says. */
+internal val BYE_WORDS: List<Int> = listOf(R.string.camp_bye_rock, R.string.camp_bye_cheers, R.string.camp_bye_peace, R.string.camp_bye_night)
+
+/** Celebrate's two cues and their emoji, on the picker and in the rain (4.5, design 3.7). */
+internal val CELEBRATE_EMOJI: Map<String, String> = mapOf("cheers" to "\uD83C\uDF7B", "rockout" to "\uD83E\uDD18")
+
+/** What each of [Messages.CAMP_CLOSERS] says. */
+internal val CLOSING_WORDS: List<Int> = listOf(R.string.camp_closing_goodnight, R.string.camp_closing_show, R.string.camp_closing_encore)
+
+/** The emoji each of [Messages.CAMP_CLOSERS] rains, its line's own (design 3.7). */
+internal val CLOSING_EMOJI: Map<String, String> = mapOf("goodnight" to "\uD83E\uDD18", "show" to "\uD83C\uDFB8", "encore" to "\uD83D\uDD25")
+
+/**
+ * The words a phrase cue's [code] says (4.5, design 2.2; the owner's mockup), the one place phrases get theirs: a swear
+ * line its clean twin's ([CLEAN_TWINS]) to a reader with Clean words on ([clean]). None for a code that is no phrase.
+ */
+@StringRes
+internal fun cueWords(code: String, clean: Boolean): Int? = CUE_WORDS[CLEAN_TWINS[code]?.takeIf { clean } ?: code]
+
+/** Each phrase cue's words ([cueWords]): the lines, the swear lines, the clean lines, Skip? and Say hi's hello. */
+private val CUE_WORDS: Map<String, Int> = mapOf(
+    "riff" to R.string.camp_cue_riff, "solo" to R.string.camp_cue_solo, "up" to R.string.camp_cue_up, "wait" to R.string.camp_cue_wait, "again" to R.string.camp_cue_again, "who" to R.string.camp_cue_who,
+    "shit" to R.string.camp_cue_shit, "fuck" to R.string.camp_cue_fuck, "fyeah" to R.string.camp_cue_fyeah, "holy" to R.string.camp_cue_holy, "damn" to R.string.camp_cue_damn,
+    "whoa" to R.string.camp_cue_whoa, "hellyeah" to R.string.camp_cue_hellyeah, "noway" to R.string.camp_cue_noway,
+    "skip" to R.string.camp_cue_skip, "hello" to R.string.camp_cue_hello,
+)
+
+/** Each swear line's clean twin (the owner's mockup's CLEANMAP): what a reader with Clean words on reads, and their picker offers. */
+private val CLEAN_TWINS: Map<String, String> = mapOf("shit" to "whoa", "fuck" to "hellyeah", "fyeah" to "hellyeah", "holy" to "noway", "damn" to "whoa")
 
 /**
  * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP
@@ -1399,3 +2146,4 @@ private const val STACK_FACES = 4
 
 private val CampTitle = display(16, 20, weight = 700)
 private val CampCardTitle = display(22, 27, -0.01, weight = 720)
+private val CampLine = display(26, 32, -0.01, weight = 700)

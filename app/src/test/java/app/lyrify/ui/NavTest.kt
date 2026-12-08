@@ -185,6 +185,22 @@ class NavTest {
     }
 
     @Test
+    fun `a Camp's recap is a full screen view that Back closes, See in Insights comes back to, and a turn of the phone keeps`() {
+        // 4.5 (design 3.8): from the Huddle page's Camp ended card, its toast, or Insights' Camp recaps.
+        val huddle = NavState.start(DockTab.TOOLS).open(Page.Huddle())
+        val recap = huddle.show(FullScreen.CampRecap("camp-1"))
+        assertEquals(listOf<FullScreen>(FullScreen.CampRecap("camp-1")), recap.views)
+        assertEquals(huddle, recap.back())
+        assertEquals(recap, NavState.decode(recap.encode()))
+        val insights = recap.open(Page.CampRecaps)
+        assertEquals(Page.CampRecaps, insights.pages.last())
+        assertEquals(emptyList<FullScreen>(), insights.views)
+        assertEquals(recap.views, insights.back()!!.views)
+        val fromInsights = NavState.start(DockTab.INSIGHTS).show(FullScreen.CampRecap("camp-1", fromInsights = true))
+        assertEquals(fromInsights, NavState.decode(fromInsights.encode()))
+    }
+
+    @Test
     fun `Huddle's history opens on Tools from the Huddle page, in Library from its friends row, on Huddle's own bar item there, and outlives a turn of the phone`() {
         val tools = NavState.start(DockTab.TOOLS).open(Page.Huddle()).open(Page.HuddleThread("f1")).open(Page.HuddlePlays("f1"))
         assertEquals(DockTab.TOOLS, tools.tab)

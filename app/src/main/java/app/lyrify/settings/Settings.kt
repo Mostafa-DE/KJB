@@ -427,7 +427,9 @@ data class SuggestionSettings(
  * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
  * your phone?", the next join's default (fx14). [join]: who can join (cm1): Invite only, Ask to join or Free to join.
  * [reactionsSent]: how many times this phone sent each of [app.lyrify.huddle.Messages.CAMP_REACTIONS] (4.4, rx2), for the
- * picker's first row; never sent to anyone, kept in KJB's backup like the other settings.
+ * picker's first row, and of [app.lyrify.huddle.Messages.CAMP_HEARTS] (4.5, social); never sent to anyone, kept in KJB's
+ * backup like the other settings. [cleanWords]: "Clean words" (4.5, design 2.2), this phone's own: its picker offers the
+ * clean lines, and a friend's swear line reads as its clean twin.
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
@@ -438,6 +440,7 @@ data class CampSettings(
     val keep: Boolean = true,
     val join: CampJoin = CampJoin.INVITE,
     val reactionsSent: Map<String, Int> = emptyMap(),
+    val cleanWords: Boolean = false,
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */
@@ -656,6 +659,7 @@ object SettingsJson {
                         "keep" to it.keep,
                         "join" to it.join.name,
                         "reactionsSent" to JsonObject(it.reactionsSent.mapValues { (_, sent) -> JsonPrimitive(sent) }),
+                        "cleanWords" to it.cleanWords,
                     )
                 },
                 "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
@@ -805,6 +809,7 @@ object SettingsJson {
                     keep = it.flag("keep", d.camp.keep),
                     join = it.choice("join", d.camp.join),
                     reactionsSent = (it["reactionsSent"] as? JsonObject)?.let(::reactionsSent) ?: d.camp.reactionsSent,
+                    cleanWords = it.flag("cleanWords", d.camp.cleanWords),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
@@ -830,9 +835,9 @@ object SettingsJson {
         output to ((late as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in CampSettings.LATE_MS } ?: return@mapNotNull null)
     }.toMap()
 
-    /** How often each reaction was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
+    /** How often each reaction or heart was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
     private fun reactionsSent(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (emoji, sent) ->
-        if (emoji !in Messages.CAMP_REACTIONS) return@mapNotNull null
+        if (emoji !in Messages.CAMP_REACTIONS && emoji !in Messages.CAMP_HEARTS) return@mapNotNull null
         emoji to ((sent as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return@mapNotNull null)
     }.toMap()
 

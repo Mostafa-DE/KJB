@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import app.lyrify.R
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMember
@@ -156,6 +157,14 @@ class CampScreenTest {
         val hosting = campFaces(host(state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")))), me)
         assertEquals(listOf(CampFace("Wren", "s-wren", you = true, host = true, away = false), CampFace("kit", "f-kit", you = false, host = false, away = false, canControl = true)), hosting)
         assertTrue(campFaces(host(away = StepOut.PAUSED), me).single().away)
+    }
+
+    @Test
+    fun `a face says whether that member grabs a drink or lost connection, as the host lists them (4_5)`() {
+        val members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", drink = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss", lost = true), CampMember("Wren", CampMemberState.LISTENING, "s-wren", drink = true))
+        val faces = campFaces(member(state = state(members = members)), me)
+        assertEquals(listOf(false, true, false, true), faces.map { it.drink })
+        assertEquals(listOf(false, false, true, false), faces.map { it.lost })
     }
 
     @Test
@@ -349,7 +358,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `the part's A and B handles go with the seek bar their stems reach into, so three rows of reactions hide them too`() {
+    fun `the part's A and B handles go with the seek bar their stems reach into`() {
         // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
         // them clear of the picker their stems stood in the bar's empty place.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
@@ -403,6 +412,46 @@ class CampScreenTest {
         val rows = campReactionRows(mapOf("🥁" to 5, "🐷" to 3, "🔥" to 3, "🎸" to 1, "🦄" to 50))
         assertEquals(listOf("🥁", "🔥", "🐷", "🎸", "❤️", "😂"), rows[0])
         assertEquals(listOf(listOf("😮", "👏", "🤘", "🐖", "😡", "💃"), listOf("😭", "😢", "🤯", "🫶", "😴", "😎")), rows.drop(1))
+    }
+
+    @Test
+    fun `each of the six hearts has its TalkBack words and no Noto art, so it shows as the phone's emoji, and never takes the first row (4_5)`() {
+        assertEquals(6, Messages.CAMP_HEARTS.size)
+        assertEquals(Messages.CAMP_HEARTS.size, HEART_WORDS.distinct().size)
+        assertTrue(HEART_WORDS.none { it in REACTION_WORDS })
+        assertTrue(Messages.CAMP_HEARTS.none { it in Messages.CAMP_REACTIONS })
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(">Heart eyes<", ">Smiling with hearts<", ">Purple heart<", ">Black heart<", ">Broken heart<", ">Holding back tears<")) {
+            assertTrue(words, words in strings)
+        }
+        // The hearts stay in their own row (the owner's mockup): sent most, the first row is still of the eighteen.
+        assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(Messages.CAMP_HEARTS.associateWith { 9 }))
+    }
+
+    @Test
+    fun `a phrase reads its own words, and a swear line its clean twin for a reader with Clean words on (4_5, design 2_2)`() {
+        val lines = listOf("riff" to R.string.camp_cue_riff, "solo" to R.string.camp_cue_solo, "up" to R.string.camp_cue_up, "wait" to R.string.camp_cue_wait, "again" to R.string.camp_cue_again, "who" to R.string.camp_cue_who)
+        val loud = listOf("shit" to R.string.camp_cue_shit, "fuck" to R.string.camp_cue_fuck, "fyeah" to R.string.camp_cue_fyeah, "holy" to R.string.camp_cue_holy, "damn" to R.string.camp_cue_damn)
+        val clean = listOf("whoa" to R.string.camp_cue_whoa, "hellyeah" to R.string.camp_cue_hellyeah, "noway" to R.string.camp_cue_noway)
+        val all = lines + loud + clean + ("skip" to R.string.camp_cue_skip)
+        assertTrue(all.all { (code, _) -> code in Messages.CAMP_CUES })
+        all.forEach { (code, words) -> assertEquals(code, words, cueWords(code, clean = false)) }
+        (lines + clean + ("skip" to R.string.camp_cue_skip)).forEach { (code, words) -> assertEquals(code, words, cueWords(code, clean = true)) }
+        // The owner's mockup's CLEANMAP.
+        assertEquals(
+            listOf(R.string.camp_cue_whoa, R.string.camp_cue_hellyeah, R.string.camp_cue_hellyeah, R.string.camp_cue_noway, R.string.camp_cue_whoa),
+            loud.map { (code, _) -> cueWords(code, clean = true) },
+        )
+        assertNull(cueWords("zap", clean = false))
+        assertNull(cueWords("zap", clean = true))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        for (words in listOf(
+            ">This riff! 🎸<", ">Solo time 🔥<", ">Turn it up 🔊<", ">Wait for it…<", ">Play it again<", ">Who\\'s this?<",
+            ">Shiiiit 🤯<", ">Fuuuuck 🔥<", ">Fuck yeah 🤘<", ">Holy shit 😱<", ">Damn! 🔥<", ">Whoa 🤯<", ">Hell yeah 🤘<", ">No way 😱<", ">Skip?<",
+            ">Celebrate<", ">Just you<", ">Clean words<", ">Swaps the swear lines for Whoa 🤯, Hell yeah 🤘 and No way 😱<",
+        )) {
+            assertTrue(words, words in strings)
+        }
     }
 
     @Test
@@ -707,7 +756,7 @@ class CampScreenTest {
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
         for (words in listOf(
             ">Start a Camp<", ">Your Camp<", ">Camp with %1\$s<", ">Rejoin<", ">Ask to skip<", ">Listen on my own<", ">Add to the Camp<", ">Play just for me<",
-            ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Hand the Camp to:<", ">End for everyone<",
+            ">Playing your music. You\\'ll rejoin Camp at the next song you have.<", ">Or pass the mic and leave<", ">End for everyone<",
             ">Send only songs you\\'re allowed to share.<", ">My speaker is late<", ">Delete mine<", ">Keep both<", ">added by %1\$s<", ">added by you<",
         )) {
             assertTrue(words, words in strings)
@@ -787,7 +836,7 @@ class CampScreenTest {
         val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
         assertTrue(answers.contains("onActed = { trashing?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n            sheets.show("))
-        assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("if (asking != null)"))
+        assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
 
     @Test
@@ -858,5 +907,68 @@ class CampScreenTest {
         val copy3 = SongRef("/storage/emulated/0/Download/KJB/Lantern Moss 3 (copy).mp3")
         val twice = member.copy(state = state.copy(next = state.next + CampSong(card(2), "h-2")), copies = mapOf("h-3" to copy3))
         assertEquals(listOf(ref(1), ref(2), copy3, ref(4)), campSongs(twice, 1_000, { error("no host rows") }, match))
+    }
+
+    @Test
+    fun `a dedication's note is cut at 60 characters where a grapheme ends, so a ZWJ emoji is never split (4_5, design 2_3)`() {
+        // Man, woman and girl joined by ZWJs: one emoji of 8 characters.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals(8, family.length)
+        assertEquals("a".repeat(52) + family, campNoteCut("a".repeat(52) + family))
+        assertEquals("the family would end past 60", "a".repeat(53), campNoteCut("a".repeat(53) + family))
+        assertEquals("a".repeat(59), campNoteCut("a".repeat(59) + family + "b"))
+        // A flag is two letters of 2 characters each.
+        val flag = "\uD83C\uDDEF\uD83C\uDDF4"
+        assertEquals("a".repeat(56) + flag, campNoteCut("a".repeat(56) + flag + "b"))
+        assertEquals("a".repeat(57), campNoteCut("a".repeat(57) + flag + "b"))
+        assertEquals("a".repeat(Messages.CAMP_NOTE_MAX), campNoteCut("a".repeat(61)))
+        assertEquals("this solo is yours 🎸", campNoteCut("this solo is yours 🎸"))
+    }
+
+    @Test
+    fun `a member the host lets add nothing suggests a song once the host has the Camp's social side, never the host or one who may add (4_5, design 2_4)`() {
+        assertTrue(campSuggests(member(), "s-wren", social = true))
+        assertTrue(campSuggests(member(CampPhase.STEPPED_OUT, StepOut.OWN), "s-wren", social = true))
+        assertFalse("a host before 4.5", campSuggests(member(), "s-wren", social = false))
+        assertFalse(campSuggests(member(state = state(membersAdd = true)), "s-wren", social = true))
+        assertFalse(campSuggests(member(state = state(control = CampControl.EVERYONE)), "s-wren", social = true))
+        assertFalse("let control", campSuggests(member(state = state(members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))), "s-wren", social = true))
+        assertFalse(campSuggests(host(), "s-wren", social = true))
+        assertFalse(campSuggests(member(CampPhase.JOINING), "s-wren", social = true))
+    }
+
+    @Test
+    fun `a one-song Add is dedicated to anyone in the Camp but you, the host first, by the name you call them (4_5, design 2_3)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"), CampMember("Pip", CampMemberState.LISTENING))
+        val onMember = campDedicatees(member(state = state(members = members)), me)
+        assertEquals(listOf("s-kit", "s-auk", "s-moss"), onMember.keys.toList())
+        assertEquals(listOf("kit", "Auk B", "moss"), onMember.values.map { it.name })
+        assertTrue(onMember.getValue("s-kit").host)
+        assertEquals("the host is you", listOf("s-auk", "s-moss"), campDedicatees(host(state(members = members)), me).keys.toList())
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(host(state()), me))
+    }
+
+    @Test
+    fun `no one to dedicate an Add to while a dedicated song of yours is still to come, on a member's phone and the host's (4_5, design 2_3)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"))
+        fun waiting(by: String, to: String?) = state(members = members).let { state -> state.copy(next = state.next + CampSong(lantern, "h-lantern-2", by, dedication = to?.let { CampDedication(it) })) }
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(member(state = waiting("s-wren", "s-auk")), me))
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(host(waiting("s-wren", "s-auk")), me))
+        // Someone else's dedication, or a song of yours with none, leaves you yours.
+        assertEquals(listOf("s-kit", "s-auk"), campDedicatees(member(state = waiting("s-kit", "s-auk")), me).keys.toList())
+        assertEquals(listOf("s-kit", "s-auk"), campDedicatees(member(state = waiting("s-wren", null)), me).keys.toList())
+    }
+
+    @Test
+    fun `a Camp queue's row says who its song is for, you or a friend by the name you call them, none for one this phone does not know (4_5, design 3_2)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
+        val view = member(state = state(members = members))
+        fun to(self: String?) = campQueueRow(CampSong(bell, "h-bell", "s-kit", dedication = self?.let { CampDedication(it, "this solo is yours 🎸") }), view, me, now = false, local = null).to
+        assertEquals("Auk B", to("s-auk")?.name)
+        assertEquals("moss", to("s-moss")?.name)
+        assertTrue(to("s-wren")!!.you)
+        assertEquals("the host", "kit", to("s-kit")?.name)
+        assertNull("one who left", to("s-gone"))
+        assertNull(to(null))
     }
 }

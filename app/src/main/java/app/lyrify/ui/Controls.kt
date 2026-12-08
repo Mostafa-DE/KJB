@@ -371,7 +371,7 @@ fun LyrifyCheckbox(checked: Boolean, modifier: Modifier = Modifier) {
 /**
  * KJB's text field: a 52 dp filled box, no outline, the [label] above it (inside the field's semantics, so TalkBack
  * reads it with the field); a coral caret, and a coral [ring] while focused. [isError] swaps the ring for red and adds a
- * line under it.
+ * line under it. Not [enabled], it takes no text and shows dimmed.
  */
 @Composable
 fun LyrifyField(
@@ -388,13 +388,15 @@ fun LyrifyField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
+    enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        modifier = modifier.onFocusChanged { focused = it.isFocused }.alpha(if (enabled) 1f else DISABLED_CONTENT),
+        enabled = enabled,
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(LocalBrandColors.current.highlight),

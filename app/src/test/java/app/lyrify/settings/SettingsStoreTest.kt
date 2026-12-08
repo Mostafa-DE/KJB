@@ -133,7 +133,8 @@ class SettingsStoreTest {
         widget = WidgetSettings(theme = WidgetTheme.SYSTEM, transparency = 35, cover = false, controls = setOf(WidgetControl.SHUFFLE, WidgetControl.ADD)),
         camp = CampSettings(
             CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20), keep = false,
-            reactionsSent = mapOf("🎸" to 4, "❤️" to 2),
+            reactionsSent = mapOf("🎸" to 4, "❤️" to 2, "💜" to 1),
+            cleanWords = true,
         ),
         // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
         huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
@@ -187,6 +188,8 @@ class SettingsStoreTest {
         assertEquals(CampSettings(CampControl.HOST, membersAdd = false, autoSend = true, membersKeep = true, lateMs = emptyMap(), keep = true), s.camp)
         // No reaction sent yet (4.4, rx2): the picker's first row is 4.3's six.
         assertEquals(emptyMap<String, Int>(), s.camp.reactionsSent)
+        // Clean words off (4.5, design 3.3).
+        assertFalse(s.camp.cleanWords)
         assertEquals(51, CampSettings.LATE_MS.count())
         assertEquals(listOf(0, 10, 500), listOf(CampSettings.LATE_MS.first, CampSettings.LATE_MS.elementAt(1), CampSettings.LATE_MS.last))
     }
@@ -198,11 +201,12 @@ class SettingsStoreTest {
         )!!.camp
         assertEquals(CampSettings(CampControl.EVERYONE, membersAdd = false, autoSend = true, lateMs = mapOf("speaker" to 40, "bluetooth:Harbour Buds" to 500)), read)
         assertEquals(CampSettings(), SettingsJson.decode("""{"camp":{"control":"EVERYONE_ELSE"}}""")!!.camp)
-        // How often each reaction was sent: an emoji KJB does not have, a count below 0 or not a number is left out.
+        // How often each reaction was sent, a heart's too (4.5): an emoji KJB does not have, a count below 0 or not a number is left out.
         assertEquals(
-            mapOf("🎸" to 4, "🐷" to 0),
-            SettingsJson.decode("""{"camp":{"reactionsSent":{"🎸":4,"🐷":0,"🦄":9,"🔥":-1,"😭":"3","🎶":2.5}}}""")!!.camp.reactionsSent,
+            mapOf("🎸" to 4, "🐷" to 0, "🥹" to 2),
+            SettingsJson.decode("""{"camp":{"reactionsSent":{"🎸":4,"🐷":0,"🦄":9,"🔥":-1,"😭":"3","🎶":2.5,"🥹":2}}}""")!!.camp.reactionsSent,
         )
+        assertFalse(SettingsJson.decode("""{"camp":{"cleanWords":"yes"}}""")!!.camp.cleanWords)
     }
 
     @Test

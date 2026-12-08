@@ -1,19 +1,26 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import app.lyrify.huddle.CampRecap
+import app.lyrify.data.LedgerState
+import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
@@ -25,7 +32,9 @@ import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
 import app.lyrify.stats.fakeInsightsPage
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -226,8 +235,76 @@ class CampRecapTest {
         compose.onNodeWithText("Nothing yet").assertExists()
     }
 
+    @Test
+    fun aRecapRowInInsightsOpensItsRecapWithoutSeeInInsights() {
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(quiet), names = mapOf(wren.id to wren, auk.id to auk))
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS))
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
+        }
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").performClick()
+        compose.runOnIdle { assertEquals(listOf<FullScreen>(FullScreen.CampRecap("c-1", fromInsights = true)), nav.state.views) }
+    }
+
+    @Test
+    fun aRecapRowInViewAllOpensItsRecapToo() {
+        val camp = CampCard(0, 1, 0, 2, emptyList(), 0, emptyList(), 0, emptyList(), recaps = listOf(quiet), names = mapOf(wren.id to wren, auk.id to auk))
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS).open(Page.CampRecaps))
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampRecapsPage(fakeInsightsPage().let { it.copy(cards = it.cards.copy(camp = camp)) }, "All time", onBack = {}) } }
+        }
+        compose.onNodeWithText("Jamming with Wren and Auk 🤘").performClick()
+        compose.runOnIdle { assertEquals(listOf<FullScreen>(FullScreen.CampRecap("c-1", fromInsights = true)), nav.state.views) }
+    }
+
+    @Test
+    fun theRouteShowsTheCampsRecapFromItsLogWithSeeInInsightsAndCloseClosesIt() {
+        val now = System.currentTimeMillis()
+        val log = HuddleGraph.campLog(compose.activity)
+        assertTrue(runBlocking { log.keepCamp(CampVisit("camp-route", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
+        assertTrue(runBlocking { log.keepCampSong(KeptCampSong("camp-route", now - 500_000, "h-lantern", lantern)) })
+        val view = FullScreen.CampRecap("camp-route")
+        val nav = Navigator(NavState.start(DockTab.TOOLS).open(Page.Huddle()).show(view))
+        compose.setContent { Route(nav, view) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(LOCK).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Relive it in Insights").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(Page.CampRecaps, nav.state.pages.last()) }
+        compose.runOnIdle { nav.back() }
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
+    }
+
+    @Test
+    fun theRouteFromInsightsHasNoSeeInInsights() {
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(compose.activity).keepCamp(CampVisit("camp-insights", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
+        val view = FullScreen.CampRecap("camp-insights", fromInsights = true)
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS).show(view))
+        compose.setContent { Route(nav, view) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(LOCK).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Relive it in Insights").assertDoesNotExist()
+    }
+
+    @Test
+    fun theRouteOfACampWithNoRecapShowsNothingAndCloses() {
+        val view = FullScreen.CampRecap("camp-none")
+        val nav = Navigator(NavState.start(DockTab.TOOLS).show(view))
+        compose.setContent { Route(nav, view) }
+        compose.waitUntil(10_000) { nav.state.views.isEmpty() }
+        compose.onNodeWithText(LOCK).assertDoesNotExist()
+    }
+
+    /** [view] as the shell draws it, over [nav]. */
+    @Composable
+    private fun Route(nav: Navigator, view: FullScreen.CampRecap) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }, LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
+            LyrifyTheme { CampRecapView(view) }
+        }
+    }
+
     private companion object {
         const val T0 = 1_764_000_000_000L
         const val HOUR = 3_600_000L
+        const val LOCK = "Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone."
     }
 }

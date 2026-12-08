@@ -84,6 +84,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -149,6 +150,9 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
 import app.lyrify.books.bookNow
@@ -191,6 +195,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // The player (P1): the flip area (the cover, the lyrics panel on its back), the title and links, the chips, the
 // progress bar, the main row and the secondary row near the thumb. P2 and P3 fill the routes declared in PlayerRoute
@@ -739,9 +744,17 @@ fun PlayerView(settings: Settings) {
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
-    // The Camp's reaction picker, open or not: its button on the cover, the picker under it (CampScreen.kt). Closed again
-    // as each Camp starts.
+    // The Camp's reaction picker, open or not: its button ends the title row, the picker hangs from it (CampScreen.kt).
+    // Closed again as each Camp starts.
     var reacting by rememberSaveable(inCamp) { mutableStateOf(false) }
+    // The cover's scale, which a Camp's "Turn it up 🔊" thumps (CampReactions).
+    val thump = remember { Animatable(1f) }
+    // Where the picker hangs from and how far it may reach, in the box under the Camp's header: the title row's foot and
+    // the Camp row's (design 5.1).
+    val details = remember { Kept<LayoutCoordinates?>(null) }
+    var pickerTop by remember { mutableIntStateOf(0) }
+    var pickerFoot by remember { mutableIntStateOf(0) }
+    fun footIn(row: LayoutCoordinates) = details.value?.localPositionOf(row, Offset(0f, row.size.height.toFloat()))?.y?.roundToInt() ?: 0
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
@@ -783,77 +796,90 @@ fun PlayerView(settings: Settings) {
                 ) {
                     if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
                     CampBars()
-                    Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 4.dp)) {
-                        // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
-                        Box(Modifier.weight(1f)) {
-                            FlipArea(
-                                ui = ui,
+                    Box(Modifier.weight(1f).onGloballyPositioned { details.value = it }) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
+                            // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
+                            Box(Modifier.weight(1f)) {
                                 // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
                                 // stays as the user left it.
-                                showLyrics = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS),
-                                flips = !bookPart,
-                                onFlip = { lyrics ->
-                                    if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
-                                    if (!bookPart) lyricsSide = lyrics
-                                    writing++
-                                    scope.launch {
-                                        store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
-                                        writing--
-                                    }
+                                val lyricsShown = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS)
+                                FlipArea(
+                                    ui = ui,
+                                    showLyrics = lyricsShown,
+                                    flips = !bookPart,
+                                    onFlip = { lyrics ->
+                                        if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                                        if (!bookPart) lyricsSide = lyrics
+                                        writing++
+                                        scope.launch {
+                                            store.update { it.copy(playerUi = flipped(it.playerUi, lyrics, bookPart)) }
+                                            writing--
+                                        }
+                                    },
+                                    onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
+                                    onPlay = connection::play,
+                                    // In a book the swipe goes by chapter, as the buttons under it do.
+                                    book = bookNow,
+                                    onNext = {
+                                        when {
+                                            steer != null -> steer(CampAction.NEXT, null)
+                                            bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
+                                            else -> connection.next()
+                                        }
+                                    },
+                                    onPrevious = {
+                                        when {
+                                            steer != null -> steer(CampAction.PREVIOUS, null)
+                                            bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
+                                            else -> connection.previous()
+                                        }
+                                    },
+                                    onRoute = route,
+                                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                                        scaleX = thump.value
+                                        scaleY = thump.value
+                                    },
+                                )
+                                if (inCamp) CampReactions(campView, Modifier.matchParentSize(), thump.takeUnless { lyricsShown })
+                            }
+                            CampDetails(
+                                details = {
+                                    TitleAndLinks(
+                                        ui,
+                                        settings.library,
+                                        bookNow,
+                                        react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
+                                        onTitleRow = { pickerTop = footIn(it) },
+                                    ) { chapterSheet = true }
+                                    if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
+                                    // A friend playing this song, or its artist, now (Huddle).
+                                    ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
+                                    // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
+                                    // so the cover and everything under it sit where they do for such a song (fx10).
+                                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
+                                    PlayerChips(ui, extras, inCamp)
+                                    Spacer(Modifier.height(LINKS_GAP))
                                 },
-                                onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) },
-                                onPlay = connection::play,
-                                // In a book the swipe goes by chapter, as the buttons under it do.
-                                book = bookNow,
-                                onNext = {
-                                    when {
-                                        steer != null -> steer(CampAction.NEXT, null)
-                                        bookNow != null -> chapterStep(connection, ui, bookNow, forward = true)
-                                        else -> connection.next()
-                                    }
+                                // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
+                                // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
+                                // starting and ending recomposes this slot alone.
+                                seek = {
+                                    if (!inCamp) PartHandles(ui, extras)
+                                    ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                                 },
-                                onPrevious = {
-                                    when {
-                                        steer != null -> steer(CampAction.PREVIOUS, null)
-                                        bookNow != null -> chapterStep(connection, ui, bookNow, forward = false)
-                                        else -> connection.previous()
-                                    }
-                                },
-                                onRoute = route,
-                                modifier = Modifier.fillMaxSize(),
                             )
-                            if (inCamp) CampReactions(campView, reacting, { reacting = it }, Modifier.matchParentSize())
+                            QueueSwipe(ui, settings.library, queue) {
+                                MainRow(ui, settings, connection, bookNow, steer = steer)
+                                if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = if (campView.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave }, modifier = Modifier.onGloballyPositioned { pickerFoot = footIn(it) }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                            }
                         }
-                        // In a Camp, its reaction picker opens over the song's details, under the cover and away from Lyrics and
-                        // the react button, and never reaches Play's row; each line under it is hidden while it is open (rp1).
-                        CampDetails(
-                            campView.takeIf { inCamp },
-                            reacting,
-                            details = {
-                                TitleAndLinks(ui, settings.library, bookNow) { chapterSheet = true }
-                                // A friend playing this song, or its artist, now (Huddle).
-                                ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                                // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
-                                // so the cover and everything under it sit where they do for such a song (fx10).
-                                if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
-                                PlayerChips(ui, extras, inCamp)
-                                Spacer(Modifier.height(LINKS_GAP))
-                            },
-                            // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
-                            // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
-                            // starting and ending recomposes this slot alone.
-                            seek = {
-                                if (!inCamp) PartHandles(ui, extras)
-                                ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
-                            },
-                        )
-                        QueueSwipe(ui, settings.library, queue) {
-                            MainRow(ui, settings, connection, bookNow, steer = steer)
-                            if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
-                        }
+                    // Drawn last, over the details and both rows under them.
+                    if (inCamp) CampPickerLayer(campView, campSocial(campView, rememberHuddleState() ?: HuddleState()), reacting, { reacting = it }, pickerTop, pickerFoot)
                     }
                 }
             }
+            // A Camp's rain, and its closing line as it ends (CampScreen.kt).
+            if (inCamp || campView.phase == CampPhase.ENDED) CampRainHost()
             // The message floats down from under the top bar, over the cover, as the prototype's does; the controls stay clear.
             ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
         }
@@ -1915,23 +1941,30 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * squeezed it; they are the "⋯" sheet's first tiles, and a Camp's More), then "Artist · Album" as one line of words, cut
  * at its end so the artist comes whole first: each tag opens its page (a tag of several artists asks which first), in the
  * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
- * ink and does nothing ([metaLine]). A song that is not on the phone says so.
+ * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
+ * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
+ * line; the button reaches past the row's top and foot, so the row is no taller than the title and the cover keeps its
+ * size.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
-    Text(
-        // A book: the chapter playing, else the book's title (BooksScreen.kt).
-        book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-            ?: shownTitle(ui, settings),
-        style = MaterialTheme.typography.headlineSmall,
-        textAlign = TextAlign.Center,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-    )
+    Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
+        Text(
+            // A book: the chapter playing, else the book's title (BooksScreen.kt).
+            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
+                ?: shownTitle(ui, settings),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+            maxLines = if (react != null) 1 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
+        )
+        if (react != null) Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) { react() }
+    }
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
         val opened = ui.opened
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
