@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
@@ -33,7 +34,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -180,7 +180,8 @@ abstract class Shots45 {
         runBlocking { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = listOf(auk, lark)) }) }
         val sent = SystemClock.elapsedRealtimeNanos()
         assertTrue(clock.add(ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)))
-        settings { it.copy(camp = it.camp.copy(reactionsSent = mapOf("🤘" to 40, "🔥" to 31, "❤️" to 22, "😂" to 14, "🎸" to 9, "😮" to 6), cleanWords = false)) }
+        // The cover's one-time lyrics tip already seen, so it never sits over a Camp banner in a shot.
+        settings { it.copy(camp = it.camp.copy(reactionsSent = mapOf("🤘" to 40, "🔥" to 31, "❤️" to 22, "😂" to 14, "🎸" to 9, "😮" to 6), cleanWords = false), playerUi = it.playerUi.copy(flipHintShown = true)) }
         putBack = {
             camp.attach(null)
             HuddleGraph.camp(activity).putView(CampView())
@@ -188,7 +189,7 @@ abstract class Shots45 {
             server.set(huddle, real)
             clock.clear()
             Camp::class.java.getDeclaredMethod("reset").apply { isAccessible = true }.invoke(camp)
-            settings { it.copy(camp = it.camp.copy(reactionsSent = emptyMap(), cleanWords = false)) }
+            settings { it.copy(camp = it.camp.copy(reactionsSent = emptyMap(), cleanWords = false), playerUi = it.playerUi.copy(flipHintShown = false)) }
             made.set(PlayerGraph, connection)
             LibraryGraph.putRepository(library)
         }
@@ -262,17 +263,22 @@ abstract class Shots45 {
 
     /** The screen as the phone shows it, every window on it (a sheet's too), saved as [name]-[theme].png. */
     private fun shot(name: String) {
-        if (compose.mainClock.autoAdvance) compose.waitForIdle()
-        val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
-        val image = if (roots == 1) {
-            compose.onRoot().captureToImage().asAndroidBitmap()
-        } else {
-            val layers = (0 until roots).map { compose.onAllNodes(isRoot())[it].captureToImage().asAndroidBitmap() }
-            val base = layers.maxBy { it.width * it.height }
-            Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
-                val canvas = Canvas(out)
-                layers.forEach { canvas.drawBitmap(it, 0f, (base.height - it.height).toFloat(), null) }
-            }
+        // Coil loads the reaction art off the main thread, out of Compose's sight: give it time, then draw what came.
+        Thread.sleep(1_500)
+        shadowOf(Looper.getMainLooper()).idle()
+        if (compose.mainClock.autoAdvance) compose.waitForIdle() else compose.mainClock.advanceTimeByFrame()
+        // The activity's window first, then each sheet or popup window over it where it sits on the screen.
+        val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
+        val views = roots.map { (it.root as ViewRootForTest).view }
+        val main = compose.activity.window.decorView
+        val layers = views.indices.sortedBy { if (views[it].rootView === main) 0 else 1 }.map { i ->
+            val at = IntArray(2).also(views[i]::getLocationOnScreen)
+            Triple(compose.onAllNodes(isRoot())[i].captureToImage().asAndroidBitmap(), at[0].toFloat(), at[1].toFloat())
+        }
+        val base = layers.first().first
+        val image = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
+            val canvas = Canvas(out)
+            layers.forEach { (layer, x, y) -> canvas.drawBitmap(layer, x, y, null) }
         }
         val file = File("build/shots45/$name-$theme.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -301,6 +307,9 @@ abstract class Shots45 {
         shot("01a-react-row")
         tap(R.string.camp_react_more)
         shot("01b-react-full")
+        compose.onNodeWithText(words(R.string.camp_cue_who)).performScrollTo()
+        compose.waitForIdle()
+        shot("01c-react-lines-middle")
         compose.onNodeWithText(words(R.string.camp_celebrate)).performScrollTo()
         compose.waitForIdle()
         shot("01c-react-lines")
@@ -424,6 +433,14 @@ abstract class Shots45 {
     }
 
     // 7. Who's in the Camp
+
+    @Test
+    fun s07MembersDrink() {
+        player(member(state(members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("Lark", CampMemberState.STEPPED_OUT, "s-lark", lost = true)))))
+        compose.onNodeWithTag(CAMP_FACES_TAG).performClick()
+        compose.waitForIdle()
+        shot("07a-members-drink")
+    }
 
     @Test
     fun s07Members() {
@@ -603,9 +620,9 @@ abstract class Shots45 {
         }
         compose.waitForIdle()
         shot("12a-recap-top")
-        compose.onNodeWithText(words(R.string.recap_top_reactions)).performScrollTo()
+        compose.onNodeWithText(words(R.string.recap_lock)).performScrollTo()
         compose.waitForIdle()
-        shot("12b-recap-middle")
+        shot("12b-recap-bottom")
         compose.onNodeWithText(words(R.string.recap_save)).performScrollTo().performClick()
         compose.waitUntil(10_000) { toasts.current != null }
         compose.waitForIdle()
