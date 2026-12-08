@@ -617,7 +617,8 @@ private fun CampInviteTile(friend: Friend, on: Boolean, line: String?, modifier:
 }
 
 /**
- * Camp settings (flow 3): "My speaker is late" (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), and for the host Who controls and the switches
+ * Camp settings (flow 3): "My speaker is late" (0 to 500 ms in 10 ms steps, this phone's output's own, [lateMs]), Clean words
+ * under "Just you" ([cleanWords], [onCleanWords]; 4.5, design 3.3), and for the host Who controls and the switches
  * ([rules], changed while the Camp runs; Friends can add songs while only the host controls, Friends can keep the songs
  * while it sends them, fx14), then Leave and End the
  * Camp; for a member, while the host sends songs, whether it [keep]s them ([onKeep], from the next song), or that the host
@@ -673,6 +674,8 @@ internal fun CampSettingsSheet(
             )
             Text(stringResource(R.string.camp_late_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
+        Text(stringResource(R.string.camp_just_you), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        SheetSwitch(R.drawable.ic_voice_over_off, stringResource(R.string.camp_clean_words), stringResource(R.string.camp_clean_words_text), cleanWords, onCleanWords)
         if (hosting) {
             CampJoinChoice(rules.join) { onRules(rules.copy(join = it)) }
             Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -888,7 +890,8 @@ internal fun CampReactButton(view: CampView, open: Boolean, onOpen: (Boolean) ->
  * Over the player's details and its two rows, drawn after them (4.5, design 5.1): while [open], a catcher as big as the
  * player's middle, so a tap anywhere but the picker closes it and reaches nothing under it (Play), Back too; and the
  * picker ([CampReactionPicker]) hanging 8 dp under [top], the title row's foot, never past [foot], the Camp row's (both
- * in pixels in this layer), nor off the layer, its rows scrolling inside it when they do not fit. A Camp that stops taking reactions with it
+ * in pixels in this layer), nor off the layer, its rows scrolling inside it when they do not fit; its hearts and phrases
+ * only in a Camp with its [social] side ([campSocial]). A Camp that stops taking reactions with it
  * open (a member's host leaves their friends, or goes back to a KJB that sends none on) closes it: it never shows open
  * again by itself. Not before the Huddle is read, so a screen rebuilt with it open keeps it open.
  */
@@ -929,7 +932,11 @@ internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onO
 /**
  * The reaction picker the react button opens ([CampReactButton]; 4.4, rx2, the owner's layout B): this phone's six most sent
  * ([campReactionRows], as they were when it opened) and, with [more], the other twelve in two rows of six under them, in
- * its columns ([onMore] for More or Fewer); each a tap to send. The player hangs it from the title row ([CampPickerLayer]);
+ * its columns ([onMore] for More or Fewer), then in a Camp with its [social] side (4.5, design 5.1) the heart row
+ * ([Messages.CAMP_HEARTS], always in its own row); each a tap to send. Under them, in a [social] Camp, the phrases in one
+ * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
+ * a member (one a song, greyed until another plays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
+ * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
@@ -945,7 +952,10 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
     val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = null)
     val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
+    // One Skip? a song (design 2.5), a picker closed and opened again too.
+    var skipped by rememberSaveable(view.state?.hash, view.state?.c) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
+    val clean = settings?.camp?.cleanWords == true
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
     // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.
@@ -959,10 +969,10 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
             .verticalScroll(rememberScrollState())
             .padding(vertical = 2.dp),
     ) {
-        (if (more) rows else rows.take(1)).forEachIndexed { n, row ->
+        (if (more) rows + listOfNotNull(Messages.CAMP_HEARTS.takeIf { social }) else rows.take(1)).forEachIndexed { n, row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { emoji ->
-                    val label = stringResource(REACTION_WORDS[Messages.CAMP_REACTIONS.indexOf(emoji)])
+                    val label = stringResource(REACTION_WORDS.getOrNull(Messages.CAMP_REACTIONS.indexOf(emoji)) ?: HEART_WORDS[Messages.CAMP_HEARTS.indexOf(emoji)])
                     // Its taps so far: each plays its emoji once. The emoji's own, not its place's: rows read again after a
                     // picker restored open would hand them to another.
                     var taps by remember(emoji) { mutableIntStateOf(0) }
@@ -1004,6 +1014,58 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                 }
             }
         }
+        if (social) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            ) {
+                // Messages.CAMP_CUES opens with the six lines.
+                (Messages.CAMP_CUES.take(6) + (if (clean) CLEAN_TWINS.values.distinct() else CLEAN_TWINS.keys) + listOfNotNull("skip".takeIf { view.phase != CampPhase.HOSTING })).forEach { code ->
+                    val words = cueWords(code, clean) ?: return@forEach
+                    val skip = code == "skip"
+                    Text(
+                        stringResource(words),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandLilac.copy(alpha = if (skip && skipped) 0.38f else 1f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !(skip && skipped), role = Role.Button) {
+                                if (skip) skipped = true
+                                onClose()
+                                scope.launch {
+                                    camp.cue(code)
+                                    if (skip) camp.askSkip()
+                                }
+                            }
+                            .heightIn(min = 48.dp)
+                            .padding(vertical = 7.dp)
+                            .background(BrandLilac.copy(alpha = 0.1f), CircleShape)
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                    )
+                }
+                Text(stringResource(R.string.camp_celebrate), style = MaterialTheme.typography.labelLarge, color = BrandLilac.copy(alpha = 0.7f), maxLines = 1, modifier = Modifier.padding(start = 8.dp, end = 2.dp))
+                listOf("cheers" to "\uD83C\uDF7B", "rockout" to "\uD83E\uDD18").forEach { (code, emoji) ->
+                    val label = stringResource(R.string.camp_celebrate_with, emoji)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp, 48.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                onClose()
+                                scope.launch { camp.cue(code) }
+                            }
+                            .clearAndSetSemantics {
+                                contentDescription = label
+                                role = Role.Button
+                            },
+                    ) { ReactionEmoji(emoji, 0, 26.dp) }
+                }
+            }
+        }
     }
 }
 
@@ -1013,7 +1075,7 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
  * once each time [taps], its cell's taps so far, goes up (from its start again if it still plays), then still again. The
  * pig face, which Noto does not animate, is its still Noto image bouncing (the owner's mockup). With animations removed,
  * should its animation not load, or for a reaction no phone offers any more ([Messages.CAMP_REACTIONS_RETIRED]), the plain
- * emoji, still. All keep their [size] (32 dp, or 24 dp in an Insights chip) at every font, like an icon, so none is
+ * emoji, still; so is a heart ([Messages.CAMP_HEARTS], 4.5), which has no art here. All keep their [size] (32 dp, or 24 dp in an Insights chip) at every font, like an icon, so none is
  * cut by its cell. Decorative: its button or bubble says it.
  */
 @OptIn(ExperimentalCoilApi::class)
@@ -1364,7 +1426,7 @@ private const val PIG_FACE_MS = 1_600
 /**
  * The picker's three rows (4.4, rx2, the owner's layout B): this phone's six most [sent] of [Messages.CAMP_REACTIONS], ties
  * and the never sent in the list's order (so a new phone shows 4.3's six); then the other twelve in the list's order, six
- * to a row.
+ * to a row. A heart sent never counts here: the hearts keep their own row (4.5, the owner's mockup).
  */
 internal fun campReactionRows(sent: Map<String, Int>): List<List<String>> {
     val first = Messages.CAMP_REACTIONS.sortedByDescending { sent[it] ?: 0 }.take(6)
@@ -1390,8 +1452,23 @@ internal val HEART_WORDS: List<Int> = listOf(
     R.string.camp_react_heart_eyes, R.string.camp_react_smiling_hearts, R.string.camp_react_purple_heart, R.string.camp_react_black_heart, R.string.camp_react_broken_heart, R.string.camp_react_holding_tears,
 )
 
+/**
+ * The words a phrase cue's [code] says (4.5, design 2.2; the owner's mockup), the one place phrases get theirs: a swear
+ * line its clean twin's ([CLEAN_TWINS]) to a reader with Clean words on ([clean]). None for a code that is no phrase.
+ */
 @StringRes
-internal fun cueWords(code: String, clean: Boolean): Int? = null
+internal fun cueWords(code: String, clean: Boolean): Int? = CUE_WORDS[CLEAN_TWINS[code]?.takeIf { clean } ?: code]
+
+/** Each phrase cue's words ([cueWords]): the lines, the swear lines, the clean lines and Skip?. */
+private val CUE_WORDS: Map<String, Int> = mapOf(
+    "riff" to R.string.camp_cue_riff, "solo" to R.string.camp_cue_solo, "up" to R.string.camp_cue_up, "wait" to R.string.camp_cue_wait, "again" to R.string.camp_cue_again, "who" to R.string.camp_cue_who,
+    "shit" to R.string.camp_cue_shit, "fuck" to R.string.camp_cue_fuck, "fyeah" to R.string.camp_cue_fyeah, "holy" to R.string.camp_cue_holy, "damn" to R.string.camp_cue_damn,
+    "whoa" to R.string.camp_cue_whoa, "hellyeah" to R.string.camp_cue_hellyeah, "noway" to R.string.camp_cue_noway,
+    "skip" to R.string.camp_cue_skip,
+)
+
+/** Each swear line's clean twin (the owner's mockup's CLEANMAP): what a reader with Clean words on reads, and their picker offers. */
+private val CLEAN_TWINS: Map<String, String> = mapOf("shit" to "whoa", "fuck" to "hellyeah", "fyeah" to "hellyeah", "holy" to "noway", "damn" to "whoa")
 
 /**
  * Each of [Messages.CAMP_REACTIONS] as Google's Noto Animated Emoji (CC BY 4.0, credited in NOTICE): its animated WebP

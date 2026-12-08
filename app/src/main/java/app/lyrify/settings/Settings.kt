@@ -659,6 +659,7 @@ object SettingsJson {
                         "keep" to it.keep,
                         "join" to it.join.name,
                         "reactionsSent" to JsonObject(it.reactionsSent.mapValues { (_, sent) -> JsonPrimitive(sent) }),
+                        "cleanWords" to it.cleanWords,
                     )
                 },
                 "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
@@ -808,6 +809,7 @@ object SettingsJson {
                     keep = it.flag("keep", d.camp.keep),
                     join = it.choice("join", d.camp.join),
                     reactionsSent = (it["reactionsSent"] as? JsonObject)?.let(::reactionsSent) ?: d.camp.reactionsSent,
+                    cleanWords = it.flag("cleanWords", d.camp.cleanWords),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
@@ -833,9 +835,9 @@ object SettingsJson {
         output to ((late as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in CampSettings.LATE_MS } ?: return@mapNotNull null)
     }.toMap()
 
-    /** How often each reaction was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
+    /** How often each reaction or heart was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
     private fun reactionsSent(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (emoji, sent) ->
-        if (emoji !in Messages.CAMP_REACTIONS) return@mapNotNull null
+        if (emoji !in Messages.CAMP_REACTIONS && emoji !in Messages.CAMP_HEARTS) return@mapNotNull null
         emoji to ((sent as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return@mapNotNull null)
     }.toMap()
 

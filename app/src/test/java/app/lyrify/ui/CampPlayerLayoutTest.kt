@@ -1561,7 +1561,9 @@ class CampPlayerLayoutTest {
         val picker = compose.onNodeWithTag(CAMP_PICKER_TAG).getBoundsInRoot()
         assertTrue("$picker", picker.bottom <= with(compose.density) { 700.toDp() } + 0.5.dp)
         val cells = HEART_WORDS.map(activity::getString) + listOf(R.string.camp_cue_riff, R.string.camp_cue_damn).map(activity::getString) + activity.getString(R.string.camp_celebrate_with, "🤘")
-        cells.forEach { words ->
+        cells.forEachIndexed { n, words ->
+            // The phrases' row at the picker's foot first: a scroll to a phrase moves its row alone.
+            if (n == HEART_WORDS.size) compose.onNodeWithTag(CAMP_PICKER_TAG).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
             val cell = compose.onNode(hasText(words) or hasContentDescription(words)).performScrollTo().getBoundsInRoot()
             assertTrue("$words at $cell, the picker at $picker", cell.left >= picker.left - 0.5.dp && cell.right <= picker.right + 0.5.dp && cell.top >= picker.top - 0.5.dp && cell.bottom <= picker.bottom + 0.5.dp)
             assertTrue("$words at $cell", cell.bottom - cell.top >= 48.dp - 0.5.dp)
