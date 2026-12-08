@@ -1014,6 +1014,9 @@ data class CampKnock(val friendId: String, val name: String)
 /** A member [friendId] ([name]) asks the host to skip the song of state [seq], the [song] playing then: Skip or Keep, for [Camp.ASK_MS]. */
 data class CampAsk(val friendId: String, val name: String, val seq: Long, val song: CampSong? = null)
 
+/** A member [friendId] ([name]) suggests [song] (4.5, social), its ADD's message [id]: the host's Add or Not now. */
+data class CampSuggestion(val id: String, val friendId: String, val name: String, val song: CampSong)
+
 /** What a Camp tells the user once (toasts, lines on the Camp screen; lane A4). */
 sealed interface CampSaid {
     /** "<name> is hosting now"; null: this phone hosts now. */
@@ -1039,6 +1042,50 @@ sealed interface CampSaid {
 
     /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
+}
+
+/**
+ * What happened in a Camp, as this phone saw it (4.5, social; [Camp.moments]): each of the Camp [campId], whoever it was
+ * named by their [HuddleState.self]. The Camp screen shows them; the Camp log keeps all but [Said].
+ */
+sealed interface CampMoment {
+    val campId: String
+
+    /** [self] came in. */
+    data class Joined(override val campId: String, val self: String) : CampMoment
+
+    /** [self] left, with their [bye] ([Messages.CAMP_BYES]) or none. */
+    data class Left(override val campId: String, val self: String, val bye: String?) : CampMoment
+
+    /** [self] grabs a drink. */
+    data class Break(override val campId: String, val self: String?) : CampMoment
+
+    /** [self] is back from a drink. */
+    data class Back(override val campId: String, val self: String?) : CampMoment
+
+    /** The host lost [self] for a while. */
+    data class Lost(override val campId: String, val self: String) : CampMoment
+
+    /** [self] is back in sync. */
+    data class Found(override val campId: String, val self: String) : CampMoment
+
+    /** [self] starts a celebration ([code]: cheers or rockout). */
+    data class Celebrated(override val campId: String, val self: String?, val code: String) : CampMoment
+
+    /** The song of [hash] starts, given by [by] to [to] with its [note]. */
+    data class Dedicated(override val campId: String, val by: String?, val to: String, val note: String?, val hash: String) : CampMoment
+
+    /** [self] thanks for the song of [hash]. */
+    data class Thanked(override val campId: String, val self: String?, val hash: String?) : CampMoment
+
+    /** [self] hosts now, the old host's [bye] with it when this phone shows it. */
+    data class NewHost(override val campId: String, val self: String?, val bye: String?) : CampMoment
+
+    /** The host ends the Camp with the closing line [code] ([Messages.CAMP_CLOSERS]). */
+    data class Closed(override val campId: String, val code: String) : CampMoment
+
+    /** [self] says the phrase [code], shown and never kept. */
+    data class Said(override val campId: String, val self: String?, val code: String) : CampMoment
 }
 
 /**
@@ -1081,6 +1128,9 @@ data class CampView(
     val lookedUp: Set<String> = emptySet(),
     val real: Message.CampState? = null,
     val answer: Timeline.Answer? = null,
+    val skipAsks: List<CampAsk> = emptyList(),
+    val suggestions: List<CampSuggestion> = emptyList(),
+    val suggestAnswer: CampSuggestAnswer? = null,
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1118,6 +1168,12 @@ fun campQueueTaps(view: CampView, huddle: HuddleState): Boolean = when (view.pha
  */
 fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
     view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.LYRICS_LEVEL }
+
+/**
+ * Whether [view]'s Camp has its social side (4.5): cues, the heart row, dedications, suggestions and goodbyes. The host's;
+ * a member's while its host is on 4.5 ([huddle]'s friend at [Messages.SOCIAL_LEVEL]); with a host before, today's Camp.
+ */
+fun campSocial(view: CampView, huddle: HuddleState): Boolean = false
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -1338,6 +1394,11 @@ class Camp(
 
     /** Reactions to float up on the Camp screen as they come: this phone's own at once. None waits for a screen not open. */
     val reactions: SharedFlow<CampReaction> = _reactions.asSharedFlow()
+
+    private val _moments = MutableSharedFlow<CampMoment>(extraBufferCapacity = MOMENTS_BUFFER)
+
+    /** What happens in the Camp as this phone sees it (4.5, social), this phone's own at once. */
+    val moments: SharedFlow<CampMoment> = _moments.asSharedFlow()
 
     /** The player while it runs ([attach]). */
     @Volatile
@@ -1876,9 +1937,10 @@ class Camp(
     /**
      * Leaves the Camp. A member tells the host; the host hands it to the member [handTo] ("Hand the Camp to:"), or ends it
      * for everyone without one ([end]). False when [handTo] is in the Camp no more (they left a moment ago, before the state
-     * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end.
+     * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end. Its [bye]
+     * (4.5, social, [Messages.CAMP_BYES]) goes with it.
      */
-    suspend fun leave(handTo: String? = null): Boolean {
+    suspend fun leave(handTo: String? = null, bye: String? = null): Boolean {
         val v = _view.value
         if (v.phase == CampPhase.HOSTING && handTo == null) {
             end()
@@ -1956,9 +2018,9 @@ class Camp(
 
     /**
      * The host's End for everyone: a last state with `ended` to the members, an END to every friend invited; it plays on with
-     * the Camp's songs ([playsOn]). A member leaves.
+     * the Camp's songs ([playsOn]), and its [closing] line (4.5, social, [Messages.CAMP_CLOSERS]) with them. A member leaves.
      */
-    suspend fun end() {
+    suspend fun end(closing: String? = null) {
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
             return
@@ -2034,6 +2096,24 @@ class Camp(
         // The player goes to the timeline's place, no place of its own: while it waits for that place's data, the timeline.
         changed(player = false)
     }
+
+    /**
+     * This phone's cue [code], one of [Messages.CAMP_CUES], in the Camp it hosts or listens to while [campSocial] (4.5): it
+     * shows here at once ([moments]) and rides the reactions' sends. False for another, out of a Camp, or past its limits.
+     */
+    suspend fun cue(code: String): Boolean = false
+
+    /** This member grabs a drink ([on]) or is back (4.5, social): its cue, and its next HERE says so. False within a toggle's wait. */
+    suspend fun drink(on: Boolean): Boolean = false
+
+    /**
+     * A member who may not add suggests [song] to a host on 4.5 (social): an ADD that asks, answered in its state. False
+     * when it cannot: one waiting, or within the wait after an answer.
+     */
+    suspend fun suggest(song: SongRef): Boolean = false
+
+    /** The host's answer to the first suggestion listed ([CampView.suggestions]): Add puts the song in as a member's ADD does, or Not now. */
+    suspend fun answerSuggestion(add: Boolean) = Unit
 
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
@@ -2126,9 +2206,10 @@ class Camp(
     /**
      * Add to Camp: [songs], the first [Messages.CAMP_ADD_MAX] of them, go after the song playing and earlier additions, in
      * their order. The host adds them in one step; a member asks the host, when it lets members add (or the member
-     * controls): one song in an ADD as before, several in one ADD while [campAddsMany] (ma1). False when it cannot.
+     * controls): one song in an ADD as before, several in one ADD while [campAddsMany] (ma1). A one-song add carries its
+     * [dedication] (4.5, social). False when it cannot.
      */
-    suspend fun add(songs: List<SongRef>): Boolean {
+    suspend fun add(songs: List<SongRef>, dedication: CampDedication? = null): Boolean {
         val v = _view.value
         val player = player ?: return false
         val adding = songs.distinctBy { it.path }.take(Messages.CAMP_ADD_MAX)
@@ -3889,6 +3970,7 @@ class Camp(
         /** A Camp's id, and a reaction's: 16 random bytes. */
         private const val ID_BYTES = 16
         private const val SAID_BUFFER = 16
+        private const val MOMENTS_BUFFER = 256
 
         private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
         private val MEMBER = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT)

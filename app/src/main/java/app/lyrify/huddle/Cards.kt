@@ -103,16 +103,18 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
  * [name] the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
  * itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
- * cm1; a KJB before passes over both and reads the member as it was).
+ * cm1; a KJB before passes over both and reads the member as it was). Whether they are grabbing a [drink], as their HERE
+ * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
+ * both).
  */
-data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false)
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false, val drink: Boolean = false, val lost: Boolean = false)
 
 /**
  * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
  * [HuddleState.self]), and whether it was one of their [favourite]s when they added it (4.3; none from a KJB before), and its
- * Timeline entry [id] from a Timeline host (4.4, tl2a; none in an ADD).
+ * Timeline entry [id] from a Timeline host (4.4, tl2a; none in an ADD); its [dedication] (4.5, social).
  */
-data class CampSong(val song: CardSong, val hash: String, val by: String? = null, val favourite: Boolean = false, val id: Long? = null)
+data class CampSong(val song: CardSong, val hash: String, val by: String? = null, val favourite: Boolean = false, val id: Long? = null, val dedication: CampDedication? = null)
 
 /**
  * One tap on a Camp's reactions (4.3, rx1): its random [id], one of [Messages.CAMP_REACTIONS], when on the server's clock
@@ -120,6 +122,24 @@ data class CampSong(val song: CardSong, val hash: String, val by: String? = null
  * member's own message carries none).
  */
 data class CampReaction(val id: String, val emoji: String, val at: Long, val self: String? = null)
+
+/**
+ * A cue on a Camp's reactions channel (4.5, social): its random [id], one of [Messages.CAMP_CUES] (a phrase, Skip?, a
+ * moment), when on the server's clock ([at]), and who sent it ([self], as a [CampReaction]'s). Each reader words it.
+ */
+data class CampCue(val id: String, val code: String, val at: Long, val self: String? = null)
+
+/** A Camp song given to the member [to] (their [HuddleState.self]) with a one-line [note] (4.5, social); it is from whoever added it. */
+data class CampDedication(val to: String, val note: String? = null)
+
+/**
+ * One who left a Camp, on its state's gone list for a while (4.5, social): who ([self]), the goodbye they left with
+ * ([bye], one of [Messages.CAMP_BYES]; none for Just leave), and when on the server's clock ([at]).
+ */
+data class CampGone(val self: String, val bye: String? = null, val at: Long)
+
+/** The host's answer to a member's suggestion (4.5, social): the suggestion ADD's message [id], and whether it was [added] (else Not now). */
+data class CampSuggestAnswer(val id: String, val added: Boolean)
 
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
@@ -212,7 +232,9 @@ sealed interface Message {
      * (another song, a seek) starts on every phone at [startMs] on the server's clock (4.4, ss1): its [positionMs] is the
      * place then, and [serverMs] is still when the state went; null for a state whose place is at [serverMs]. From a
      * Timeline host (4.4, tl2a, Timeline.Sent): the song's entry [c] in its start [cn], the [rev], and this member's last
-     * answer [k]; none from a host on its own queue.
+     * answer [k]; none from a host on its own queue. From a host on 4.5 (social; a KJB before passes over them): the song's
+     * [dedication], everyone's [cues] of the last moments, the [gone] list, an ended Camp's [closing] line
+     * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]).
      */
     data class CampState(
         override val id: String,
@@ -241,14 +263,19 @@ sealed interface Message {
         val cn: Long? = null,
         val rev: Long? = null,
         val k: Timeline.Answer? = null,
+        val dedication: CampDedication? = null,
+        val cues: List<CampCue> = emptyList(),
+        val gone: List<CampGone> = emptyList(),
+        val closing: String? = null,
+        val suggestAnswer: CampSuggestAnswer? = null,
     ) : Message
 
     /**
      * A member's [reactions] to its host's Camp [campId] (4.3, server kind `camp`: the member's own Camp slot to its host,
      * which no state uses, never acknowledged and never kept on the phone), only to a host at [Messages.LYRICS_LEVEL]. The
-     * host floats them and sends them on in its states.
+     * host floats them and sends them on in its states. Its [cues] go only to a host at [Messages.SOCIAL_LEVEL] (4.5).
      */
-    data class CampReact(override val id: String, override val at: Long, val campId: String, val reactions: List<CampReaction>) : Message
+    data class CampReact(override val id: String, override val at: Long, val campId: String, val reactions: List<CampReaction>, val cues: List<CampCue> = emptyList()) : Message
 
     /**
      * A Camp's signal (spec 2.3, server kind `signal`, kept until acknowledged): its [type] in the Camp [campId] (none for
@@ -266,7 +293,9 @@ sealed interface Message {
      * of the next songs after it are of that hash too (4.3, pk1: the same song may come twice). A member's CONTROL, PICK
      * and REMOVE carry its tap [t], its unanswered tap before it [a], and a CONTROL's or a REMOVE's [face], the start its
      * screen showed; a CONTROL the [seq] it saw, a PICK's or a REMOVE's [entry], and a HERE the [length] it heard of a song
-     * (4.4, tl2a). One without the extras its type takes does not open.
+     * (4.4, tl2a). From 4.5 (social; a KJB before passes over them): an ADD's [dedication] of its first song and whether it
+     * is a [suggest]ion (only to a host at [Messages.SOCIAL_LEVEL]); a LEAVE's or a HAND_OVER's [bye]
+     * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. One without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -291,6 +320,11 @@ sealed interface Message {
         val face: Timeline.Start? = null,
         val entry: Long? = null,
         val length: Timeline.Command.Length? = null,
+        val dedication: CampDedication? = null,
+        val suggest: Boolean = false,
+        val bye: String? = null,
+        val closing: String? = null,
+        val drink: Boolean = false,
     ) : Message
 }
 
@@ -345,9 +379,10 @@ object Messages {
     /**
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
      * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
-     * start at one time on every phone, [CAMP_LEVEL]). A friend's KJB tells its own.
+     * start at one time on every phone, [CAMP_LEVEL]), 5 from 4.5 (a Camp's cues, dedications, suggestions and goodbyes,
+     * [SOCIAL_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 4
+    const val LEVEL: Int = 5
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
@@ -361,6 +396,12 @@ object Messages {
      * keeps only friends at it; a phone at it joins only a host at it ([campJoins]). Below it a friend reads "Needs KJB 4.4".
      */
     const val CAMP_LEVEL: Int = 4
+
+    /**
+     * A Camp's host at this level or more (KJB 4.5, social) reads its members' cues, dedications, suggestions and
+     * goodbyes; a member gets today's Camp from one below it ([campSocial]), and a phone below it still joins.
+     */
+    const val SOCIAL_LEVEL: Int = 5
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
@@ -401,8 +442,41 @@ object Messages {
      */
     val CAMP_REACTIONS_RETIRED: List<String> = listOf("\uD83C\uDFB6")
 
+    /**
+     * The heart row (4.5, social): heart eyes, smiling with hearts, a purple heart, a black heart, a broken heart, holding
+     * back tears. Sent only to a host at [SOCIAL_LEVEL] ([campSocial]): a KJB before leaves them out.
+     */
+    val CAMP_HEARTS: List<String> = listOf("\uD83D\uDE0D", "\uD83E\uDD70", "\uD83D\uDC9C", "\uD83D\uDDA4", "\uD83D\uDC94", "\uD83E\uDD79")
+
     /** The reactions a Camp's state or a member's reactions carry at most, the newest: a few seconds' worth of everyone's. */
     const val CAMP_REACTIONS_MAX: Int = 12
+
+    /**
+     * A Camp's cues (4.5, social), each reader wording them: the lines, the loud lines, the clean lines (the loud ones' twins
+     * for a reader with Clean words on), Skip?, and the moments (Say hi, a drink and back, Celebrate's two, Thanks).
+     */
+    val CAMP_CUES: List<String> = listOf(
+        "riff", "solo", "up", "wait", "again", "who",
+        "shit", "fuck", "fyeah", "holy", "damn",
+        "whoa", "hellyeah", "noway",
+        "skip",
+        "hello", "drink", "back", "cheers", "rockout", "thanks",
+    )
+
+    /** The cues a Camp's state or a member's reactions carry at most, the newest. */
+    const val CAMP_CUES_MAX: Int = 6
+
+    /** A Camp's goodbyes (4.5, social): Rock on, Cheers, Peace out, Goodnight, rockers. */
+    val CAMP_BYES: List<String> = listOf("rock", "cheers", "peace", "night")
+
+    /** A Camp's closing lines (4.5, social): Thank you, goodnight!, That's the show, Encore next time. */
+    val CAMP_CLOSERS: List<String> = listOf("goodnight", "show", "encore")
+
+    /** The longest dedication note, in characters (4.5, social). */
+    const val CAMP_NOTE_MAX: Int = 60
+
+    /** The goodbyes a Camp's gone list holds at most (4.5, social). */
+    const val CAMP_GONE_MAX: Int = 4
 
     /** A now's cover is cut square to this many pixels a side: a friend's face on the friends row. */
     const val COVER_PX: Int = 96
