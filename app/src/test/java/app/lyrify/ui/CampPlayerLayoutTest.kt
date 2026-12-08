@@ -3078,6 +3078,20 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun seeInInsightsOnTheCampEndedCardOpensInsightsCampRecaps() {
+        // 4.5 (design 3.8, the owner's mockup): beside See the recap, as the recap's own button does.
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit("camp-seen", now - 600_000, hosted = false, endedAt = now, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.TOOLS).open(Page.Huddle()))
+        camp(CampView(CampPhase.ENDED, "camp-seen", "f-kit", "Kit"))
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampCardHost(Modifier, start = true) } } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("CAMP ENDED").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(activity.getString(R.string.recap_see_insights)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(Page.CampRecaps, nav.state.pages.last()) }
+    }
+
+    @Test
     fun aMembersCampEndedOutOfThePlayerSaysSoWithSeeTheRecapAndInThePlayerAsBefore() {
         // 4.5 (design 3.8): "The Camp ended." with See the recap while its recap is here; in the player, who ended it.
         val activity = compose.activity
