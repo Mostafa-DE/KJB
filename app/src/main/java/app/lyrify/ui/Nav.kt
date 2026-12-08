@@ -120,6 +120,10 @@ sealed interface Page {
     @Serializable @SerialName("topList")
     data class TopList(val kind: TopKind, val month: String? = null) : ListeningPages
 
+    /** "View all" of Insights' Camp recaps, for the period Insights shows (KJB 4.5). */
+    @Serializable @SerialName("campRecaps")
+    data object CampRecaps : ListeningPages
+
     /** A month's recap page (KJB 4.2), opened by Library's recap card: [month] as "2026-10". */
     @Serializable @SerialName("monthRecap")
     data class MonthRecap(val month: String) : ListeningPages

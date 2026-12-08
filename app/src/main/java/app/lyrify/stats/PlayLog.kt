@@ -274,6 +274,11 @@ object PlaysSchema {
      * Version 10: the Camp log (huddle/CampLog.kt, KJB 4.4 ci1): each Camp this phone was in, one row per Camp id ([CampVisit]),
      * each friend's time in it, the reactions sent and received (one row per reaction id) and the songs it played. On the
      * phone only: never in a backup, never sent.
+     * Version 11: Camp recaps (KJB 4.5): each Camp's moments ([KeptMoment]) and, once it ended, its recap ([CampRecap]), one
+     * row per Camp id, which a sweep folds the Camp's raw rows into; and a Camp's host and how many in it were no friend.
+     * Version 12: the time this phone was in each Camp ([CampVisit.inMs]); its own step because debug builds of 4.5 already
+     * left files at version 11 without it. The Camps from before keep NULL there.
+     * Tables and columns only: no row is rewritten here.
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
@@ -333,6 +338,16 @@ object PlaysSchema {
                 "album TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (camp_id, at)) WITHOUT ROWID",
             "CREATE INDEX IF NOT EXISTS camp_songs_by_time ON camp_songs (at)",
         ),
+        listOf(
+            "CREATE TABLE IF NOT EXISTS camp_moments (camp_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, friend TEXT, code TEXT, note TEXT, hash TEXT)",
+            "CREATE INDEX IF NOT EXISTS camp_moments_by_camp ON camp_moments (camp_id)",
+            "CREATE TABLE IF NOT EXISTS camp_recaps (camp_id TEXT NOT NULL PRIMARY KEY, started_at INTEGER NOT NULL, ended_at INTEGER, hosted INTEGER NOT NULL DEFAULT 0, " +
+                "recap TEXT NOT NULL) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS camp_recaps_by_start ON camp_recaps (started_at)",
+            "ALTER TABLE camp_visits ADD COLUMN host TEXT",
+            "ALTER TABLE camp_visits ADD COLUMN others INTEGER",
+        ),
+        listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"),
     )
 
     val VERSION: Int = STEPS.size
@@ -513,12 +528,15 @@ object PlaysSchema {
 
     /**
      * A Camp this phone is in, written again as it goes ([CampLog.keepCamp]): one of the same Camp id is the same Camp (rejoined
-     * after Leave too), which keeps its first start and whether this phone started it, takes the end as last written (none
-     * while it goes on again) and the latest look, and adds the time together. Its values: [campVisitArgs].
+     * after Leave too), which keeps its first start as first written (a rejoin with the clock set back moves nothing) and
+     * whether this phone started it, takes the end as last written (none while it goes on again) and the latest look, and
+     * adds the time together and in it; it keeps its host as first written, none staying none (a host forgotten is never
+     * written back), and the most others it saw. Its values: [campVisitArgs].
      */
-    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms) VALUES (?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT (camp_id) DO UPDATE SET started_at = min(started_at, excluded.started_at), ended_at = excluded.ended_at, " +
-        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms"
+    const val CAMP_VISIT: String = "INSERT INTO camp_visits (camp_id, started_at, hosted, ended_at, last_seen, together_ms, host, others, in_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (camp_id) DO UPDATE SET ended_at = excluded.ended_at, " +
+        "last_seen = max(last_seen, excluded.last_seen), together_ms = together_ms + excluded.together_ms, " +
+        "others = max(coalesce(others, 0), coalesce(excluded.others, 0)), in_ms = coalesce(in_ms, 0) + excluded.in_ms"
 
     /** A friend's time in a Camp (its Camp id, the friend id, the time), added to what that Camp kept of them. */
     const val CAMP_FRIEND: String = "INSERT INTO camp_friends (camp_id, friend, together_ms) VALUES (?, ?, ?) " +
@@ -533,10 +551,12 @@ object PlaysSchema {
     /** The Camps still going when the app last stopped (a crash, a kill): each ends at its last look. */
     const val CLOSE_CAMPS: String = "UPDATE camp_visits SET ended_at = last_seen WHERE ended_at IS NULL"
 
+    private const val CAMP_VISIT_COLUMNS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, " +
+        "v.last_seen AS last_seen, v.together_ms AS together_ms, v.host AS host, v.others AS others, v.in_ms AS in_ms, f.friend AS friend, f.together_ms AS friend_ms " +
+        "FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id"
+
     /** The Camps started from a time on (inclusive), each row with one friend of it (none: NULL), the oldest first ([campVisitsOf]). */
-    const val CAMP_VISITS: String = "SELECT v.camp_id AS camp_id, v.started_at AS started_at, v.hosted AS hosted, v.ended_at AS ended_at, v.last_seen AS last_seen, " +
-        "v.together_ms AS together_ms, f.friend AS friend, f.together_ms AS friend_ms FROM camp_visits AS v LEFT JOIN camp_friends AS f ON f.camp_id = v.camp_id " +
-        "WHERE v.started_at >= CAST(? AS INTEGER) ORDER BY v.started_at, v.camp_id, f.friend"
+    const val CAMP_VISITS: String = "$CAMP_VISIT_COLUMNS WHERE v.started_at >= CAST(? AS INTEGER) ORDER BY v.started_at, v.camp_id, f.friend"
 
     /** The reactions from a time on (inclusive), the oldest first ([keptReactionOf]). */
     const val CAMP_REACTIONS: String = "SELECT id, camp_id, at, emoji, sent, friend, hash FROM camp_reactions WHERE at >= CAST(? AS INTEGER) ORDER BY at, id"
@@ -544,9 +564,61 @@ object PlaysSchema {
     /** The songs Camps played from a time on (inclusive), the oldest first ([keptCampSongOf]). */
     const val CAMP_SONGS: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE at >= CAST(? AS INTEGER) ORDER BY at, camp_id"
 
+    /** A moment of a Camp (KJB 4.5). Its values: [keptMomentArgs]. */
+    const val CAMP_MOMENT: String = "INSERT INTO camp_moments (camp_id, at, kind, friend, code, note, hash) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+    /** A Camp's recap, written over the one it had. Its values: [campRecapArgs]. */
+    const val CAMP_RECAP: String = "INSERT OR REPLACE INTO camp_recaps (camp_id, started_at, ended_at, hosted, recap) VALUES (?, ?, ?, ?, ?)"
+
+    /**
+     * The recaps of the Camps started from a time on (inclusive), and of each Camp rejoined from then (its raw rows started
+     * then), both bounds the same time; the oldest first ([campRecapOf]).
+     */
+    const val CAMP_RECAPS: String = "SELECT recap FROM camp_recaps WHERE started_at >= CAST(? AS INTEGER) " +
+        "OR camp_id IN (SELECT camp_id FROM camp_visits WHERE started_at >= CAST(? AS INTEGER)) ORDER BY started_at, camp_id"
+
+    /** The Camps with raw rows and none still going: what a sweep folds. */
+    const val CAMPS_TO_FOLD: String = "SELECT camp_id FROM (SELECT camp_id FROM camp_visits UNION SELECT camp_id FROM camp_friends UNION " +
+        "SELECT camp_id FROM camp_reactions UNION SELECT camp_id FROM camp_songs UNION SELECT camp_id FROM camp_moments) " +
+        "WHERE camp_id NOT IN (SELECT camp_id FROM camp_visits WHERE ended_at IS NULL) ORDER BY camp_id"
+
+    /** One Camp's rows, by its id ([campRowsOf]): its visit with each friend, its reactions, songs and moments, the oldest first, and its recap. */
+    const val CAMP_VISIT_OF: String = "$CAMP_VISIT_COLUMNS WHERE v.camp_id = ? ORDER BY f.friend"
+    const val CAMP_REACTIONS_OF: String = "SELECT id, camp_id, at, emoji, sent, friend, hash FROM camp_reactions WHERE camp_id = ? ORDER BY at, id"
+    const val CAMP_SONGS_OF: String = "SELECT camp_id, at, hash, title, artist, album, duration_ms FROM camp_songs WHERE camp_id = ? ORDER BY at"
+    const val CAMP_MOMENTS_OF: String = "SELECT camp_id, at, kind, friend, code, note, hash FROM camp_moments WHERE camp_id = ? ORDER BY at, rowid"
+    const val CAMP_RECAP_OF: String = "SELECT recap FROM camp_recaps WHERE camp_id = ?"
+
+    /** A Camp folded: its raw rows go, its recap kept. Each statement's value: the Camp's id. */
+    val CAMP_FOLDED: List<String> = listOf("camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments").map { "DELETE FROM $it WHERE camp_id = ?" }
+
+    /** The moments of a Camp with neither a visit nor a recap, by its id. */
+    const val CAMP_MOMENTS_DROPPED: String = "DELETE FROM camp_moments WHERE camp_id = ?"
+
+    /** A recap that names a friend forgotten but cannot be read, by its Camp's id. */
+    const val CAMP_RECAP_DROPPED: String = "DELETE FROM camp_recaps WHERE camp_id = ?"
+
+    /** The Camps whose recap may name a friend, by the friend's id. */
+    const val RECAPS_WITH: String = "SELECT camp_id FROM camp_recaps WHERE instr(recap, ?) > 0 ORDER BY camp_id"
+
     const val FORGET_FRIEND_CAMPS: String = "DELETE FROM camp_friends WHERE friend = ?"
 
-    const val FORGET_FRIEND_REACTIONS: String = "DELETE FROM camp_reactions WHERE friend = ?"
+    /** A friend forgotten: their reactions a stranger's, still counted; values: the friend's id. */
+    const val FORGET_FRIEND_REACTIONS: String = "UPDATE camp_reactions SET friend = NULL WHERE friend = ?"
+
+    /**
+     * A friend forgotten still counts among the people of each Camp they were in or hosted, as one who is no friend, as
+     * [CampRecap.without] keeps them; before [FORGET_FRIEND_CAMPS] and [FORGET_FRIEND_HOST]. Values: the friend's id, twice.
+     */
+    const val FORGET_FRIEND_PEOPLE: String = "UPDATE camp_visits SET others = coalesce(others, 0) + 1 WHERE host = ? OR camp_id IN (SELECT camp_id FROM camp_friends WHERE friend = ?)"
+
+    /** A friend forgotten (KJB 4.5) is no Camp's host, and their moments are a stranger's, with no note; values: the friend's id. */
+    const val FORGET_FRIEND_HOST: String = "UPDATE camp_visits SET host = NULL WHERE host = ?"
+
+    const val FORGET_FRIEND_MOMENTS: String = "UPDATE camp_moments SET friend = NULL, note = NULL WHERE friend = ?"
+
+    /** A dedication to a friend forgotten, with its note; values: the dedication's kind, the friend's id. */
+    const val FORGET_FRIEND_DEDICATED: String = "UPDATE camp_moments SET code = NULL, note = NULL WHERE kind = ? AND code = ?"
 
     /** Per play still going: path, start, id hint, time heard, counted, length, position, parts heard, real minutes ([storedPlayOf]). */
     const val OPEN_PLAYS: String = "SELECT o.path, o.started_at, p.media_id, p.heard_ms, p.counted, o.duration_ms, o.position_ms, o.spans, p.clock_ms AS clock_ms " +
