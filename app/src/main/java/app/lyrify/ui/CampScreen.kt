@@ -1281,14 +1281,12 @@ internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -
 /**
  * "✉ For Auk, from Wren" under the artist while a dedicated song plays in [view]'s Camp (4.5, design 3.2, the owner's
  * mockup), or "Wren dedicates this to you", each by the name this phone ([huddle]) knows them by ([campReactor]). The song
- * playing now, the Camp walked on from its state as its queue does ([rebased]). Nothing for a song with no dedication, nor
+ * playing now as the Camp walks on ([rememberCampPlaying]). Nothing for a song with no dedication, nor
  * for someone this phone does not know.
  */
 @Composable
 internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
-    val camp = rememberCamp()
-    val now = rememberNow().value
-    val playing = view.timeline?.rebased(camp.serverNow() ?: now) ?: return
+    val playing = rememberCampPlaying(view.timeline) ?: return
     val dedication = playing.dedication ?: return
     val from = campReactor(view, huddle, playing.by) ?: return
     val to = campReactor(view, huddle, dedication.to) ?: return
@@ -1310,6 +1308,23 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
             )
         }
     }
+}
+
+/**
+ * [state] moved on to the song really playing ([rebased]), read again as each song ends (4.5): the dedication chip and
+ * Skip? follow the song itself as the Camp walks on, not the last state's head.
+ */
+@Composable
+internal fun rememberCampPlaying(state: Message.CampState?): Message.CampState? {
+    val camp = rememberCamp()
+    return produceState(state?.rebased(camp.serverNow() ?: System.currentTimeMillis()), state) {
+        while (true) {
+            val now = state?.rebased(camp.serverNow() ?: System.currentTimeMillis())
+            value = now
+            val song = now?.song?.takeIf { now.playing } ?: break
+            delay((song.durationMs - now.positionMs).coerceAtLeast(0) + 1)
+        }
+    }.value
 }
 
 /**
@@ -1393,8 +1408,7 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
     val rows = remember(open, settings != null) { campReactionRows(settings?.camp?.reactionsSent.orEmpty()) }
     // One Skip? a song (design 2.5), a picker closed and opened again too: the song playing as the Camp walked on, which
     // is how the Camp counts asks.
-    val now = rememberNow().value
-    val playing = view.state?.rebased(camp.serverNow() ?: now)
+    val playing = rememberCampPlaying(view.state)
     var skipped by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
     val clean = settings?.camp?.cleanWords == true
