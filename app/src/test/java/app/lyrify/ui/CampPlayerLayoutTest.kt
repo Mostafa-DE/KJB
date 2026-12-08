@@ -2934,6 +2934,34 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersSuggestionThatDoesNotGetThroughSaysSo() {
+        // 4.5 (design 2.4): Camp.suggest's NOT_SENT has its own line; WAIT keeps "One song at a time".
+        val activity = compose.activity
+        val camp = HuddleGraph.camp(activity)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        val cards = listOf(ReadCard("c1", "f-kit", opened = false, songs = listOf(song("Music/Made up/Brass-Bell.mp3"))))
+        // The server never answers: the ADD does not get through.
+        inTheAppsCamp(listOf(kit), answer = PostAnswer.NO_ANSWER) {
+            camp.attach(NotedPlayer())
+            camp(member.copy(campId = CAMP_ID, state = state.copy(campId = CAMP_ID), keep = false))
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            compose.runOnIdle { playCards(activity, activity.lifecycleScope, toasts, activity.resources, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.remove_cancel))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(activity.getString(R.string.camp_suggest)) and hasClickAction()).performScrollTo().performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current?.toast?.text == "Your suggestion didn't get through. Hit it again 🤘"
+            }
+        }
+    }
+
+    @Test
     fun aMembersSkipOnTheAppsCampAsksTheHostOnceWithItsCueAndStaysGreyedWhileUnanswered() {
         // 4.5 (design 2.5): Camp.askSkip sends ASK_SKIP and the cue Skip?; one a song, so the picker sends no second one.
         val activity = compose.activity
@@ -3022,9 +3050,10 @@ class CampPlayerLayoutTest {
         // 4.5 (design 3.8 and 10, the owner's mockup).
         val activity = compose.activity
         var left by mutableStateOf(false)
+        var micTo by mutableStateOf<String?>(null)
         var opened = 0
         var insights = 0
-        compose.setContent { Shell(fontScale) { Box(Modifier.width(360.dp)) { CampEndedCard(left, Modifier, onInsights = { insights++ }) { opened++ } } } }
+        compose.setContent { Shell(fontScale) { Box(Modifier.width(360.dp)) { CampEndedCard(left, micTo, Modifier, onInsights = { insights++ }) { opened++ } } } }
         compose.onNodeWithText("CAMP ENDED").assertExists()
         compose.onNodeWithText(activity.getString(R.string.camp_plays_on)).assertExists()
         compose.onNodeWithText(activity.getString(R.string.camp_recap_ready)).assertExists()
@@ -3046,6 +3075,10 @@ class CampPlayerLayoutTest {
         left = true
         compose.onNodeWithText("YOU LEFT THE CAMP").assertExists()
         compose.onNodeWithText("CAMP ENDED").assertDoesNotExist()
+        // Left by passing the mic: who has it now, in place of the song playing on (the owner's mockup).
+        micTo = "Auk"
+        compose.onNodeWithText("Auk has the mic 🎤").assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_plays_on)).assertDoesNotExist()
         // Section 10's words.
         assertEquals("The song plays on, just for you", activity.getString(R.string.camp_plays_on))
         assertEquals("Your recap is ready. Everything else from the Camp is deleted.", activity.getString(R.string.camp_recap_ready))
@@ -3066,6 +3099,11 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(activity.getString(R.string.camp_card_text)).assertExists()
         camp(CampView(CampPhase.LEFT, "camp-ended", "f-kit", "Kit"))
         compose.waitUntil(10_000) { shows("YOU LEFT THE CAMP") }
+        assertFalse(shows("Auk has the mic 🎤"))
+        // The mic passed as this phone left: the card for that Camp says who has it.
+        camp(CampView(CampPhase.LEFT, "camp-ended", "f-kit", "Kit", micTo = "Auk"))
+        compose.waitUntil(10_000) { shows("Auk has the mic 🎤") }
+        assertFalse(shows(activity.getString(R.string.camp_plays_on)))
         // A Camp with no recap here shows none, nor does Library's card.
         camp(CampView(CampPhase.ENDED, "camp-unknown", "f-kit", "Kit"))
         compose.waitUntil(10_000) { !shows("CAMP ENDED") }
@@ -3157,10 +3195,10 @@ class CampPlayerLayoutTest {
      * [test] in the app's Camp with its social side at hand: this phone is Wren (s-wren) with [friends], and the server's
      * clock is known, so a cue, a reaction or an End goes as on a phone; [test] hears each moment the Camp says. What
      * Huddle sends lands in [sent], never on the network: a friend's message goes once their key is readable; made-up
-     * keys seal nothing, as before. Wren's Huddle, its server, the clock and the Camp's own social state (a drink, the cues'
+     * keys seal nothing, as before; the server's [answer] to each. Wren's Huddle, its server, the clock and the Camp's own social state (a drink, the cues'
      * limits) are as before after it.
      */
-    private fun inTheAppsCamp(friends: List<Friend> = emptyList(), test: (moments: List<CampMoment>) -> Unit) {
+    private fun inTheAppsCamp(friends: List<Friend> = emptyList(), answer: PostAnswer = PostAnswer.POSTED, test: (moments: List<CampMoment>) -> Unit) {
         val activity = compose.activity
         val camp = HuddleGraph.camp(activity)
         val huddle = HuddleGraph.huddle(activity)
@@ -3177,7 +3215,7 @@ class CampPlayerLayoutTest {
                 object : HuddleServer by real {
                     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
                         sent += box to data
-                        return PostAnswer.POSTED
+                        return answer
                     }
                 },
             )

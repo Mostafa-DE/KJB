@@ -73,6 +73,7 @@ import app.lyrify.R
 import app.lyrify.audio.LiveEq
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
+import app.lyrify.huddle.CampSuggested
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
@@ -1223,7 +1224,7 @@ internal fun CampAnswerSheets(view: CampView) {
                 } else if (chosen == CampPick.SUGGEST) {
                     connection.picked(play = false)
                     scope.launch {
-                        toasts.show(Toast(if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait), R.drawable.ic_playlist_add))
+                        toasts.show(Toast(if (camp.suggest(ref) == CampSuggested.SENT) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait), R.drawable.ic_playlist_add))
                     }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.

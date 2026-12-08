@@ -703,12 +703,14 @@
     <string name="camp_suggest_text">%1$s adds it for everyone or says not now.</string>
     <string name="camp_suggest_sent">Sent to %1$s. Fingers crossed 🤘</string>
     <string name="camp_suggest_wait">One song at a time. Try again soon 🤘</string>
+    <string name="camp_suggest_lost">Your suggestion didn\'t get through. Hit it again 🤘</string>
     <string name="camp_suggest_yes">%1$s added your song 🤘</string>
     <string name="camp_suggest_no">%1$s says not now</string>
     <!-- The Huddle page's card once a Camp ended or you left it, while its recap is here (4.5), and the toast as it ends. -->
     <string name="camp_ended_card">Camp ended</string>
     <string name="camp_left_card">You left the Camp</string>
     <string name="camp_plays_on">The song plays on, just for you</string>
+    <string name="camp_mic_has">%1$s has the mic 🎤</string>
     <string name="camp_recap_ready">Your recap is ready. Everything else from the Camp is deleted.</string>
     <string name="camp_see_recap">See the recap</string>
     <string name="camp_ended_recap">The Camp ended.</string>
