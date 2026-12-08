@@ -151,6 +151,7 @@ import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookState
@@ -862,7 +863,7 @@ fun PlayerView(settings: Settings) {
                             )
                             QueueSwipe(ui, settings.library, queue) {
                                 MainRow(ui, settings, connection, bookNow, steer = steer)
-                                if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = CampSheet.End }, modifier = Modifier.onGloballyPositioned { pickerFoot = footIn(it) }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
+                                if (inCamp) CampRow(campView, ui, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = { campMore = it }, onEnd = { campSheet = if (campView.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave }, modifier = Modifier.onGloballyPositioned { pickerFoot = footIn(it) }) else SecondaryRow(ui, connection, onQueue = queue::open, onLibrary = { nav.select(DockTab.LIBRARY) }, book = bookNow, onChapters = { chapterSheet = true })
                             }
                         }
                     // Drawn last, over the details and both rows under them.

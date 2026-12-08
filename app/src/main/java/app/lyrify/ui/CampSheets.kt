@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -45,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onSizeChanged
@@ -92,6 +90,7 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campQueueTaps
+import app.lyrify.huddle.campSocial
 import app.lyrify.huddle.rebased
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -113,8 +112,8 @@ import kotlin.math.roundToInt
 
 // The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
 // switches and the first send's note, Camp settings with "My speaker is late", the Camp queue, a member's Next, the
-// host's Leave ("Hand the Camp to:") and End for everyone; and, from anywhere (CampHost), the host's answer to Ask to
-// skip, a song tapped in a Camp, and Delete mine or Keep both. Each sheet is drawn from what it is handed; its host
+// host's End (a closing line, or pass the mic) and a member's Leave with a goodbye (4.5); and, from anywhere (CampHost), a
+// song tapped in a Camp, and Delete mine or Keep both. Each sheet is drawn from what it is handed; its host
 // reads the Camp and acts.
 
 /** A Camp sheet asked for from the player or a card ([CampSheetsHost]); kept across a turn of the phone. */
@@ -134,10 +133,11 @@ sealed interface CampSheet {
     @Serializable @SerialName("next")
     data object Next : CampSheet
 
-    /** The host's Leave: "Hand the Camp to:", or End for everyone. */
+    /** A member's Leave in a Camp with its social side (4.5): a goodbye, then Leave. */
     @Serializable @SerialName("leave")
     data object Leave : CampSheet
 
+    /** The host's End (4.5): a closing line and End for everyone, or pass the mic and leave. */
     @Serializable @SerialName("end")
     data object End : CampSheet
 
@@ -248,13 +248,15 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 onLate = { ms -> scope.launch { store.update { it.copy(camp = it.camp.copy(lateMs = it.camp.lateMs + (output.id to ms))) } } },
                 onCleanWords = { on -> scope.launch { store.update { it.copy(camp = it.camp.copy(cleanWords = on)) } } },
                 onLeave = {
-                    if (view.phase == CampPhase.HOSTING) {
-                        onSheet(CampSheet.Leave)
-                    } else {
-                        close()
-                        lifecycle.launch {
-                            camp.leave()
-                            toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                    when {
+                        view.phase == CampPhase.HOSTING -> onSheet(CampSheet.End)
+                        campSocial(view, huddle) -> onSheet(CampSheet.Leave)
+                        else -> {
+                            close()
+                            lifecycle.launch {
+                                camp.leave()
+                                toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                            }
                         }
                     }
                 },
@@ -292,32 +294,34 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             )
         }
         CampSheet.Leave -> LeaveCampSheet(
+            onLeave = { bye ->
+                close()
+                lifecycle.launch {
+                    camp.leave(bye = bye)
+                    toasts.show(Toast(resources.getString(R.string.camp_left), R.drawable.ic_logout))
+                }
+            },
+            onDismiss = close,
+        )
+        CampSheet.End -> EndCampSheet(
+            campSocial(view, huddle),
             campHeirs(view, huddle),
-            onHand = { friend ->
+            onEnd = { closing ->
+                close()
+                lifecycle.launch {
+                    camp.end(closing)
+                    toasts.show(Toast(resources.getString(R.string.camp_ended), R.drawable.ic_local_fire_department))
+                }
+            },
+            onPass = { friend, bye ->
                 close()
                 lifecycle.launch {
                     // One who left a moment ago is handed nothing: the Camp stays yours, and the toast says so, with the info icon (fx17).
-                    if (camp.leave(friend.id)) {
+                    if (camp.leave(friend.id, bye)) {
                         toasts.show(Toast(resources.getString(R.string.camp_handed, friend.shownName), R.drawable.ic_logout))
                     } else {
                         toasts.show(Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info))
                     }
-                }
-            },
-            onEnd = { onSheet(CampSheet.End) },
-            onDismiss = close,
-        )
-        CampSheet.End -> ConfirmDialog(
-            title = stringResource(R.string.camp_end_title),
-            text = stringResource(R.string.camp_end_text),
-            confirm = stringResource(R.string.camp_end),
-            dismiss = stringResource(R.string.remove_cancel),
-            icon = R.drawable.ic_stop_circle,
-            onConfirm = {
-                close()
-                lifecycle.launch {
-                    camp.end()
-                    toasts.show(Toast(resources.getString(R.string.camp_ended), R.drawable.ic_local_fire_department))
                 }
             },
             onDismiss = close,
@@ -325,11 +329,15 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.Members -> {
             val now by rememberNow()
             val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
+            val faces = campFaces(view, huddle)
+            // A member's HERE tells the host a gap later: their own row shows the tap at once.
+            var drinking by remember { mutableStateOf(faces.any { it.you && it.drink }) }
             CampMembersSheet(
-                campFaces(view, huddle),
+                faces.map { if (it.you) it.copy(drink = drinking) else it },
                 getting = campMissing(view, playing, camp.files),
                 onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
                 onInvite = if (view.phase == CampPhase.HOSTING) { { onSheet(CampSheet.Invite) } } else null,
+                onDrink = if (view.phase != CampPhase.HOSTING && campSocial(view, huddle)) { on -> scope.launch { if (camp.drink(on)) drinking = on } } else null,
                 onDismiss = close,
             )
         }
@@ -881,54 +889,71 @@ internal fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOw
 }
 
 /**
- * The host's Leave (flow 9, item 127): "Hand the Camp to:" with the members who are its friends ([heirs]), the first
- * listed picked (listening first, Q14); Hand it over and leave, or End for everyone. Nobody yet: it can only end.
+ * The host's End (4.5, design 3.7, the owner's mockup), from End and Camp settings' Leave and End the Camp: in a Camp with
+ * its [social] side, a closing line everyone sees ([Messages.CAMP_CLOSERS], That's the show picked) or Just end; that it
+ * leaves a recap; End for everyone ([onEnd], with the line). Then, with friends in it ([heirs], [campHeirs]), Or pass the
+ * mic and leave: who gets it (nobody picked at first), a goodbye ([Messages.CAMP_BYES], Rock on picked) or Just leave, and
+ * Pass the mic to them ([onPass]). Without its social side no line goes, as in a 4.4 Camp.
  */
 @Composable
-internal fun LeaveCampSheet(heirs: List<Friend>, onHand: (Friend) -> Unit, onEnd: () -> Unit, onDismiss: () -> Unit) {
-    var picked by rememberSaveable { mutableStateOf(heirs.firstOrNull()?.id) }
+internal fun EndCampSheet(social: Boolean, heirs: List<Friend>, onEnd: (String?) -> Unit, onPass: (Friend, String?) -> Unit, onDismiss: () -> Unit) {
+    var closing by rememberSaveable { mutableStateOf<String?>("show") }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    var bye by rememberSaveable { mutableStateOf<String?>("rock") }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
-        Text(stringResource(R.string.camp_leave_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-        Text(stringResource(R.string.camp_leave_text), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        if (heirs.isEmpty()) {
-            Text(stringResource(R.string.camp_nobody), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-        } else {
-            Text(stringResource(R.string.camp_hand_to), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Column(Modifier.selectableGroup()) {
+        Text(stringResource(R.string.camp_end_camp), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        if (social) {
+            Text(stringResource(R.string.camp_end_line), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            CampLineChips(Messages.CAMP_CLOSERS, CLOSING_WORDS, R.string.camp_closing_none, closing) { closing = it }
+        }
+        Text(stringResource(R.string.camp_end_recap), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        LyrifyButton(stringResource(R.string.camp_end_all), onClick = { onEnd(closing.takeIf { social }) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
+        if (heirs.isNotEmpty()) {
+            Text(stringResource(R.string.camp_pass_or), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp).semantics { heading() })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
                 heirs.forEach { friend ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (friend.id == picked) LocalBrandColors.current.highlightContainer else Color.Transparent)
-                            .selectable(friend.id == picked, role = Role.RadioButton) { picked = friend.id }
-                            .heightIn(min = 56.dp)
-                            .padding(horizontal = 8.dp),
-                    ) {
-                        FriendFace(friend.shownName, friendColor(friend.id), 36.dp, gap = LocalChromeColors.current.sheet, id = friend.id)
-                        Text(friend.shownName, style = MaterialTheme.typography.bodyLarge, color = if (friend.id == picked) LocalBrandColors.current.onHighlightContainer else colors.onSurface, modifier = Modifier.weight(1f))
-                        if (friend.id == picked) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = LocalBrandColors.current.highlight, modifier = Modifier.size(22.dp))
+                    LyrifyChip(friend.id == picked, onClick = { picked = friend.id }, role = Role.RadioButton, leading = { FriendFace(friend.shownName, friendColor(friend.id), 28.dp, id = friend.id) }) {
+                        Text(friend.shownName)
                     }
                 }
             }
-            LyrifyButton(stringResource(R.string.camp_hand_over), onClick = { heirs.firstOrNull { it.id == picked }?.let(onHand) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_logout, enabled = picked != null)
+            if (social) {
+                Text(stringResource(R.string.camp_say_goodbye), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                CampLineChips(Messages.CAMP_BYES, BYE_WORDS, R.string.camp_bye_none, bye) { bye = it }
+            }
+            val heir = heirs.firstOrNull { it.id == picked }
+            LyrifyButton(
+                heir?.let { stringResource(R.string.camp_pass_to, it.shownName) } ?: stringResource(R.string.camp_pass_pick),
+                onClick = { heir?.let { onPass(it, bye.takeIf { social }) } },
+                modifier = Modifier.fillMaxWidth(),
+                kind = ButtonKind.SECONDARY,
+                icon = R.drawable.ic_logout,
+                enabled = heir != null,
+            )
         }
-        LyrifyButton(stringResource(R.string.camp_end_all), onClick = onEnd, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = R.drawable.ic_stop_circle)
-        LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }
 
-@Composable
-internal fun EndCampSheet(social: Boolean, heirs: List<Friend>, onEnd: (String?) -> Unit, onPass: (Friend, String?) -> Unit, onDismiss: () -> Unit) {
-    LyrifySheet(onDismiss = onDismiss) {}
-}
-
+/** A member's Leave in a Camp with its social side (4.5, design 3.7): Say goodbye ([Messages.CAMP_BYES], Rock on picked) or Just leave, then Leave ([onLeave]). */
 @Composable
 internal fun LeaveCampSheet(onLeave: (String?) -> Unit, onDismiss: () -> Unit) {
-    LyrifySheet(onDismiss = onDismiss) {}
+    var bye by rememberSaveable { mutableStateOf<String?>("rock") }
+    LyrifySheet(onDismiss = onDismiss, spacing = 8.dp) {
+        Text(stringResource(R.string.camp_leave_camp), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.camp_say_goodbye), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+        CampLineChips(Messages.CAMP_BYES, BYE_WORDS, R.string.camp_bye_none, bye) { bye = it }
+        LyrifyButton(stringResource(R.string.camp_leave), onClick = { onLeave(bye) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_logout)
+    }
+}
+
+/** One of a Camp's lines to pick: each of [codes] in its [words], or none ([none]: Just end, Just leave); [picked] is chosen. */
+@Composable
+private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none: Int, picked: String?, onPick: (String?) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
+        codes.zip(words).forEach { (code, line) -> LyrifyChip(code == picked, onClick = { onPick(code) }, role = Role.RadioButton) { Text(stringResource(line)) } }
+        LyrifyChip(picked == null, onClick = { onPick(null) }, role = Role.RadioButton) { Text(stringResource(none)) }
+    }
 }
 
 /**
@@ -937,7 +962,9 @@ internal fun LeaveCampSheet(onLeave: (String?) -> Unit, onDismiss: () -> Unit) {
  * words, where they are: away (their own Pause or music, or not heard from for a while), getting the song (yours as
  * this phone knows it, [getting]; a member's as the host lists them), or listening, and whether they can control (cm1).
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
- * below them all, Invite a friend ([onInvite], cj1). Names wrap, never cut; TalkBack reads each row as one.
+ * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
+ * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]). Names wrap, never cut;
+ * TalkBack reads each row as one.
  */
 @Composable
 internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
@@ -958,6 +985,8 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                             stringResource(R.string.camp_you).takeIf { face.you },
                             stringResource(
                                 when {
+                                    face.lost -> R.string.camp_lost
+                                    face.drink -> R.string.camp_drink
                                     face.away -> R.string.camp_away
                                     face.getting || face.you && getting -> R.string.camp_getting_song
                                     else -> R.string.camp_listening
@@ -969,6 +998,9 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (face.you && onDrink != null) {
+                    LyrifyButton(stringResource(if (face.drink) R.string.camp_drink_back else R.string.camp_drink), onClick = { onDrink(!face.drink) }, kind = ButtonKind.SECONDARY, compact = true)
+                }
                 if (onControl != null && face.canControl) {
                     LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }
@@ -979,8 +1011,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
 }
 
 /**
- * The host's answer to a member's ask, while it lasts: "<name> asks to skip" the song (flow 4), Keep playing or Skip; or
- * "<name> asks to join" (cm1), Not now or Let in. [title] and [line] over [no] and [yes] ([yesIcon]); away is [onNo].
+ * The host's answer to a friend's ask, while it lasts: "<name> asks to join" (cm1), Not now or Let in. [title] and [line] over [no] and [yes] ([yesIcon]); away is [onNo].
  */
 @Composable
 internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String, @DrawableRes yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit) {
@@ -1039,7 +1070,7 @@ internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, 
  * The Camp's sheets from anywhere ([CampHost]): a member's "Keep this Camp's songs on your phone?", once per join
  * ([campKeepAsk], fx14, in place of fx5's one-time note: the card's Join and the notification's join at once, with no step
  * before, so it comes as the Camp is joined; its last answer is the filled button and back's, and is kept for the next
- * join), the host's answer to Ask to skip, a song tapped in a Camp waiting in the player
+ * join), a song tapped in a Camp waiting in the player
  * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
  * both, one song at a time, once the host's copy of it is here.
  */
@@ -1082,20 +1113,6 @@ internal fun CampAnswerSheets(view: CampView) {
     var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
     rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed = { trashing?.let(camp::settled) }) }
     val host = view.hostName.orEmpty()
-    val asking = view.asking?.takeIf { view.phase == CampPhase.HOSTING }
-    if (asking != null) {
-        AskAnswerSheet(
-            stringResource(R.string.camp_asks_skip, asking.name),
-            // The song asked about: once another plays, the ask goes (Camp.answerSkip).
-            asking.song?.song?.title.orEmpty(),
-            stringResource(R.string.camp_keep),
-            stringResource(R.string.camp_skip),
-            R.drawable.ic_skip_next_fill,
-            onNo = { scope.launch { camp.answerSkip(false) } },
-            onYes = { scope.launch { camp.answerSkip(true) } },
-        )
-        return
-    }
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->
         AskAnswerSheet(

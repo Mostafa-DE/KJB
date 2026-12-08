@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -266,42 +267,40 @@ class CampScreenDeviceTest {
     }
 
     @Test
-    fun leaveHandsTheCampToTheLongestPresentFriendByDefaultOrEndsItForEveryone() {
-        var handed: Friend? = null
-        var ended = 0
-        compose.setContent { Shell(2f) { LeaveCampSheet(listOf(friend("Auk"), friend("Ouzel")), onHand = { handed = it }, onEnd = { ended++ }, onDismiss = {}) } }
-        assertWhole(context.getString(R.string.camp_hand_to), "Hand the Camp to:")
-        compose.onNodeWithText(context.getString(R.string.camp_hand_over)).performClick()
-        compose.runOnIdle { assertEquals("f-Auk", handed?.id) }
-        compose.onNodeWithText("Ouzel").performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_hand_over)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_end_all)).performClick()
+    fun theEndSheetEndsWithThatsTheShowOrPassesTheMicToAPickedFriendWithRockOnItsWordsWhole() {
+        var ended: String? = null
+        var passed: Pair<String, String?>? = null
+        compose.setContent { Shell(2f) { EndCampSheet(social = true, listOf(friend("Auk"), friend("Ouzel")), onEnd = { ended = it }, onPass = { heir, bye -> passed = heir.id to bye }, onDismiss = {}) } }
+        assertWhole(context.getString(R.string.camp_end_line), "the closing line's ask")
+        compose.onNodeWithText(context.getString(R.string.camp_end_all)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.camp_pass_pick)).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Ouzel").performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.camp_pass_to, "Ouzel")).performScrollTo().performClick()
         compose.runOnIdle {
-            assertEquals("f-Ouzel", handed?.id)
-            assertEquals(1, ended)
+            assertEquals("show", ended)
+            assertEquals("f-Ouzel" to "rock", passed)
         }
     }
 
     @Test
-    fun leaveWithNobodyInTheCampCanOnlyEnd() {
-        compose.setContent { Shell(1f) { LeaveCampSheet(emptyList(), onHand = {}, onEnd = {}, onDismiss = {}) } }
-        compose.onNodeWithText(context.getString(R.string.camp_nobody)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.camp_hand_over)).assertDoesNotExist()
+    fun theEndSheetWithNobodyInTheCampCanOnlyEnd() {
+        compose.setContent { Shell(1f) { EndCampSheet(social = true, emptyList(), onEnd = {}, onPass = { _, _ -> }, onDismiss = {}) } }
+        compose.onNodeWithText(context.getString(R.string.camp_pass_or)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.camp_end_all)).assertIsEnabled()
     }
 
     @Test
-    fun theHostAnswersAnAskToSkipWithKeepPlayingOrSkip() {
+    fun theHostAnswersAnAskToJoinWithNotNowOrLetIn() {
         val done = mutableListOf<String>()
         compose.setContent {
             Shell(2f) {
-                AskAnswerSheet(context.getString(R.string.camp_asks_skip, "Kit"), "Paper Lantern", context.getString(R.string.camp_keep), context.getString(R.string.camp_skip), R.drawable.ic_skip_next_fill, onNo = { done += "keep" }, onYes = { done += "skip" })
+                AskAnswerSheet(context.getString(R.string.camp_asks_join, "Kit"), context.getString(R.string.camp_asks_join_text), context.getString(R.string.camp_not_now), context.getString(R.string.camp_let_in), R.drawable.ic_check, onNo = { done += "no" }, onYes = { done += "in" })
             }
         }
-        assertWhole(context.getString(R.string.camp_asks_skip, "Kit"), "the ask")
-        compose.onNodeWithText(context.getString(R.string.camp_skip)).performClick()
-        compose.onNodeWithText(context.getString(R.string.camp_keep)).performClick()
-        compose.runOnIdle { assertEquals(listOf("skip", "keep"), done) }
+        assertWhole(context.getString(R.string.camp_asks_join, "Kit"), "the ask")
+        compose.onNodeWithText(context.getString(R.string.camp_let_in)).performClick()
+        compose.onNodeWithText(context.getString(R.string.camp_not_now)).performClick()
+        compose.runOnIdle { assertEquals(listOf("in", "no"), done) }
     }
 
     @Test

@@ -535,9 +535,8 @@
     <string name="camp_tap_unread">Couldn\'t play that song.</string>
     <!-- tl3: the host's Camp queue, under the last song, while nothing is left to play. -->
     <string name="camp_ran_out_text">Add a song to keep the Camp going.</string>
-    <!-- The host's answer to "Auk asks to skip". -->
-    <string name="camp_asks_skip">%1$s asks to skip</string>
-    <string name="camp_keep">Keep playing</string>
+    <!-- The host's skip banner (4.5): Keep or Skip. -->
+    <string name="camp_keep">Keep</string>
     <string name="camp_skip">Skip</string>
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
@@ -570,19 +569,12 @@
     <string name="camp_keep_both">Keep both</string>
     <string name="camp_keep_both_text">KJB plays the one in its folder first.</string>
     <!-- Leaving and ending. -->
-    <string name="camp_leave_title">Leave your Camp?</string>
-    <string name="camp_leave_text">Hand it to a friend so it goes on without you, or end it for everyone.</string>
-    <string name="camp_hand_to">Hand the Camp to:</string>
-    <string name="camp_hand_over">Hand it over and leave</string>
-    <string name="camp_nobody">Nobody has joined yet, so it can only end.</string>
     <string name="camp_end_all">End for everyone</string>
-    <string name="camp_end_title">End Camp for everyone?</string>
-    <string name="camp_end_text">The song carries on, just for each of you. You can start a new Camp any time.</string>
     <string name="camp_ended">The Camp ended. The song plays on.</string>
     <string name="camp_ended_empty">Your Camp ended because no one was in it.</string>
     <string name="camp_ended_by">%1$s ended the Camp. The song plays on, just for you.</string>
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
-    <string name="camp_handed">You left. %1$s hosts the Camp now.</string>
+    <string name="camp_handed">%1$s has the mic. You left the Camp.</string>
     <string name="camp_not_handed">%1$s just left, so the Camp is still yours.</string>
     <!-- What the Camp says once. -->
     <string name="camp_hosting_you">You\'re the host now</string>
