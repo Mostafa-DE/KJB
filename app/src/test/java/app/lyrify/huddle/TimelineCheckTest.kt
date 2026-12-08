@@ -1064,8 +1064,8 @@ class TimelineCheckTest {
      * the search fits a test JVM, and the rooms [SPLIT] events in are walked on [SEARCH_THREADS] threads.
      */
     private fun search(profile: Profile, depth: Int): List<String> {
-        // Past the gate's depth (the full run, its JVM given 2 GB) the memo is twice as large.
-        val bits = if (depth > GATE_DEPTH) MEMO_BITS + 1 else MEMO_BITS
+        // The gate's memo fits a default test fork; past its depth (the full run, its JVM given 2 GB) it is 8 times larger.
+        val bits = if (depth > GATE_DEPTH) MEMO_BITS else GATE_MEMO_BITS
         val memo = AtomicLongArray(1 shl bits)
         val rooms = AtomicLong()
         val ranOut = AtomicLong()
@@ -1395,10 +1395,11 @@ class TimelineCheckTest {
         /** Time stops here, inside the log's minute (17.3) with a start's lead to spare, so a trace never outlives the log. */
         const val TIME_MAX: Long = 50_000
 
-        /** The search walks the rooms this many events in on [SEARCH_THREADS] threads; its memo has 2^[MEMO_BITS] slots (256 MB) at the gate, twice that past it. */
+        /** The search walks the rooms this many events in on [SEARCH_THREADS] threads; its memo has 2^[GATE_MEMO_BITS] slots (64 MB) at the gate, 2^[MEMO_BITS] (512 MB) past it. */
         const val SPLIT = 4
         const val SEARCH_THREADS = 8
-        const val MEMO_BITS = 25
+        const val GATE_MEMO_BITS = 23
+        const val MEMO_BITS = 26
 
         /**
          * The search's default bounds besides its depth, per trace: taps in all, and how often time moves, the host sends,
