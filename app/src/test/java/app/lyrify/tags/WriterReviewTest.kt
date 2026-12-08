@@ -1,5 +1,6 @@
 package app.lyrify.tags
 
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.PathLocks
 import app.lyrify.lyrics.FakeLrclib
 import app.lyrify.lyrics.LocalTrack
@@ -1247,7 +1248,7 @@ class WriterReviewTest {
      */
     @Test
     fun `a backup is deleted only through releaseBackup`() {
-        val roots = listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify", "../shared/src/commonMain/kotlin/app/lyrify", "../shared/src/androidMain/kotlin/app/lyrify").map(::File)
+        val roots = (listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify") + SHARED_SOURCE_ROOTS.map { "$it/app/lyrify" }).map(::File)
         assertTrue("run from the app module: ${File("").absolutePath}", roots[0].isDirectory)
         val deletes = Regex("""\.delete\(\)|deleteIfExists\(|deleteRecursively\(|Files\.delete\(""")
         val found = roots.flatMap { root ->

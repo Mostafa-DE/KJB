@@ -20,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.audio.ALBUM
 import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.FadeRig
@@ -1750,7 +1751,7 @@ class CampPartTest {
         assertFalse(onLiveCamp(queue, null))
         assertFalse(onLiveCamp(QueueBook().play(tones(2).map { it.ref }, 0, PLAYLIST, 1).book.current!!, "camp-1"))
         assertFalse(onLiveCamp(null, "camp-1"))
-        val copies = listOf("src/main/java/app/lyrify", "../shared/src/commonMain/kotlin/app/lyrify", "../shared/src/androidMain/kotlin/app/lyrify").flatMap { root -> File(root).walk().filter { it.extension == "kt" } }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
+        val copies = (listOf("src/main/java/app/lyrify") + SHARED_SOURCE_ROOTS.map { "$it/app/lyrify" }).flatMap { root -> File(root).walk().filter { it.extension == "kt" } }.sumOf { file -> Regex("""kind == SourceKind\.CAMP &&""").findAll(file.readText()).count() }
         assertEquals(1, copies)
     }
 

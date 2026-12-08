@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.unit.Density
 import app.lyrify.R
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -266,7 +267,7 @@ class SongRowsTest {
         // The owner's 4.2 report (fx15): a long press and move reordered while scrolling, so the handle moved to the row's
         // start and lifts its row at once (item 67's hold before a drag is gone). Unit tests run in the module's folder;
         // the files that draw a grip are read whole, wherever their gestures sit (ReorderHandleTest drags them).
-        val handles = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
+        val handles = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .map { it.name to it.readText() }.filter { (_, source) -> "R.drawable.ic_drag_indicator" in source }.toList()
 
         // The queue's (the Queue sheet and a queue's page), and DragHandle's (Favourites and playlists).

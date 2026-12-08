@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import app.lyrify.R
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.settings.DockTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -151,7 +152,7 @@ class VectorIconsTest {
         assertEquals(NOTE_ARM_SMALL, paths(small).map { it.first.attr("pathData") })
         assertTrue(paths(small).all { (path, _) -> path.attr("fillColor") == "#FFFFFFFF" && gradient(path) == null })
 
-        val calls = listOf("src/main/java", "src/debug/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root ->
+        val calls = (listOf("src/main/java", "src/debug/java") + SHARED_SOURCE_ROOTS).flatMap { root ->
             File(root).walkTopDown().filter { it.isFile && it.extension == "kt" }.flatMap { SMALL_ICON.findAll(it.readText()).map { call -> call.groupValues[1] } }.toList()
         }
         // The AI's night run, the model download, the debug build's AI notice, the player's media notification, the

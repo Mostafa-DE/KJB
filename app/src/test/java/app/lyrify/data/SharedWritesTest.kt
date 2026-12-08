@@ -3,6 +3,7 @@ package app.lyrify.data
 import android.database.Cursor
 import android.provider.MediaStore
 import app.lyrify.BuildConfig
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.ai.ArrayMix
 import app.lyrify.data.PathLocks
 import app.lyrify.dupes.LibraryRead
@@ -377,7 +378,7 @@ class SharedWritesTest {
     fun `every writer is known, and every writer to shared storage asks the checkpoint`() {
         // KJB's own code, what it ships of the code it shares with the AI add-on (which writes only its own storage), and
         // :shared's.
-        val roots = listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify", "../ai-shared/src/main/java/app/lyrify", "../shared/src/commonMain/kotlin/app/lyrify", "../shared/src/androidMain/kotlin/app/lyrify").map(::File)
+        val roots = (listOf("src/main/java/app/lyrify", "src/debug/java/app/lyrify", "../ai-shared/src/main/java/app/lyrify") + SHARED_SOURCE_ROOTS.map { "$it/app/lyrify" }).map(::File)
         assertTrue("run from the app module: ${File("").absolutePath}", roots[0].isDirectory)
         val writers = roots.flatMap { root ->
             root.walkTopDown().filter { it.isFile && it.extension == "kt" && WRITE_CALLS.containsMatchIn(it.readText()) }

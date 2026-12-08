@@ -3,6 +3,7 @@ package app.lyrify.auto
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.media3.common.Player
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.library.song
 import app.lyrify.player.Found
 import app.lyrify.player.QueueSource
@@ -385,7 +386,7 @@ class CarAccessTest {
         listOf("android:permission", "android:readPermission", "android:writePermission", "android:grantUriPermissions")
             .forEach { assertEquals(it, "", covers.getAttribute(it)) }
         // Nothing hands out or takes back uri grants any more: each cover's uri is its own key.
-        val granting = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
+        val granting = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .filter { Regex("""(grant|revoke)UriPermission\(""").containsMatchIn(it.readText()) }.map { it.name }.toList()
         assertEquals(emptyList<String>(), granting)
     }

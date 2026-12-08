@@ -3,6 +3,7 @@ package app.lyrify.audio
 import android.media.AudioDeviceInfo
 import android.os.Build
 import app.lyrify.R
+import app.lyrify.SHARED_SOURCE_ROOTS
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -581,7 +582,7 @@ class OutputRoutesTest {
 
     @Test
     fun `the equalizer's code never reads a device's address`() {
-        val sources = listOf("src/main/java/app/lyrify/audio", "../shared/src/commonMain/kotlin/app/lyrify/audio", "../shared/src/androidMain/kotlin/app/lyrify/audio")
+        val sources = (listOf("src/main/java/app/lyrify/audio") + SHARED_SOURCE_ROOTS.map { "$it/app/lyrify/audio" })
             .flatMap { File(it).listFiles().orEmpty().toList() } + File("src/main/java/app/lyrify/ui/AudioScreens.kt")
         assertTrue(sources.size > 3)
         for (source in sources) {

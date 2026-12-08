@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.backup.ImportPlan
 import app.lyrify.backup.PlacedQueue
 import app.lyrify.backup.RestorePlan
@@ -463,7 +464,7 @@ class QueueWritesTest {
         // Every source set the app is built from (debug's tools too), not the tests, and :shared's code.
         val src = File("src")
         val writers = (src.walkTopDown().onEnter { it.parentFile != src || it.name !in setOf("test", "androidTest") } +
-            sequenceOf("../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { File(it).walkTopDown() })
+            SHARED_SOURCE_ROOTS.asSequence().flatMap { File(it).walkTopDown() })
             .filter { it.extension == "kt" && Regex("\\bcampWrite\\b") in it.readText() }.map { it.relativeTo(src).invariantSeparatorsPath }.toSet()
         assertEquals(setOf("main/java/app/lyrify/player/CampPart.kt", "main/java/app/lyrify/player/PlayerGraph.kt"), writers)
     }

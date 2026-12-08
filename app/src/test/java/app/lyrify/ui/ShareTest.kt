@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.content.Intent
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
 import org.junit.Assert.assertEquals
@@ -254,7 +255,7 @@ class ShareTest {
 
     @Test
     fun `every share sheet KJB opens is the share helper's`() {
-        val choosers = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" && "createChooser(" in it.readText() } }.map { it.name }
+        val choosers = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" && "createChooser(" in it.readText() } }.map { it.name }
         assertEquals(listOf("Share.kt"), choosers)
     }
 

@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.searchSource
 import org.junit.Assert.assertEquals
@@ -386,7 +387,7 @@ class QueuesTest {
     @Test
     fun `no place mints its own picked key, so songs picked by hand are one place`() {
         // Unit tests run in the module's folder.
-        val minted = listOf("src/main/java", "../shared/src/commonMain/kotlin", "../shared/src/androidMain/kotlin").flatMap { root -> File(root).walk().filter { it.extension == "kt" && it.readText().contains("\"picked:") } }.map { it.name }
+        val minted = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walk().filter { it.extension == "kt" && it.readText().contains("\"picked:") } }.map { it.name }
         assertEquals(emptyList<String>(), minted)
     }
 
