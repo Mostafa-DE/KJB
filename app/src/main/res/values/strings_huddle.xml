@@ -690,6 +690,21 @@
     <string name="camp_dedication_note">%1$s: %2$s</string>
     <string name="camp_thanks">❤️ Thanks</string>
     <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- A one-song Add's dedication on the pick sheet (4.5, social): a friend in the Camp, then a one-line note. -->
+    <string name="camp_dedicate_to">Dedicate to… (optional)</string>
+    <string name="camp_dedicate_note">Add a note, like: this solo is yours 🎸</string>
+    <string name="camp_dedicate_first">Pick a friend first</string>
+    <string name="camp_dedicate_hint">Everyone sees it when the song starts. It stays in the Camp recap.</string>
+    <!-- A Camp queue row's dedication, after who added it: "added by Wren · For Auk". -->
+    <string name="camp_queue_for">For %1$s</string>
+    <!-- Song requests (4.5, social): a member the host doesn't let add suggests one song. "Sent to Kit. Fingers crossed 🤘". -->
+    <string name="camp_suggest_song">Suggest a song</string>
+    <string name="camp_suggest">Suggest</string>
+    <string name="camp_suggest_text">%1$s adds it for everyone or says not now.</string>
+    <string name="camp_suggest_sent">Sent to %1$s. Fingers crossed 🤘</string>
+    <string name="camp_suggest_wait">One song at a time. Try again soon 🤘</string>
+    <string name="camp_suggest_yes">%1$s added your song 🤘</string>
+    <string name="camp_suggest_no">%1$s says not now</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
     <string name="huddle_camp_channel">Camp invites</string>
     <string name="huddle_songs_channel">Songs from friends</string>

@@ -308,7 +308,7 @@ class CampScreenDeviceTest {
         val picked = mutableListOf<CampPick>()
         var cancelled = 0
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
-        compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { picked += it }, onDismiss = { cancelled++ }) } }
+        compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { pick, _ -> picked += pick }, onDismiss = { cancelled++ }) } }
         compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_just_me)).performClick()
         compose.onNodeWithText(context.getString(R.string.camp_no_adding, "Korrimandel")).assertDoesNotExist()

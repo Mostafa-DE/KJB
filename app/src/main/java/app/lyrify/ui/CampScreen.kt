@@ -389,6 +389,12 @@ fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
     view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
 
 /**
+ * Who a one-song Add can be dedicated to (4.5, design 2.3), by their self: everyone in [view]'s Camp but you, the host
+ * first, each as this phone knows them ([campReactor]).
+ */
+fun campDedicatees(view: CampView, huddle: HuddleState): Map<String, CampFace> = emptyMap()
+
+/**
  * The react button (4.3, rx1) shows in the Camp's player ([campPlayer]) of its host, and of a member whose host's KJB sends
  * reactions on ([Messages.LYRICS_LEVEL]): a host on 4.2 sends none on, so its members have none, and nothing says so.
  */
@@ -549,8 +555,8 @@ fun campAnswerWords(outcome: Timeline.Outcome): Int? = when (outcome) {
     Timeline.Outcome.HELD, Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER -> null
 }
 
-/** What a song tapped in a Camp can do, besides Cancel. */
-enum class CampPick { ADD, NOW, JUST_ME }
+/** What a song tapped in a Camp can do, besides Cancel; [SUGGEST] for a member who may not add ([campSuggests], 4.5). */
+enum class CampPick { ADD, NOW, JUST_ME, SUGGEST }
 
 /**
  * The host on its own queue adds the song or plays it now (the Camp follows); a host on its Timeline adds it, plays it
@@ -571,6 +577,12 @@ fun campPicks(view: CampView, self: String?): List<CampPick> = when {
  */
 fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
     campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
+
+/**
+ * Whether this member suggests songs to [view]'s Camp in place of adding them (4.5, design 2.4): its host lets it add
+ * nothing ([campPicks]) and has the Camp's [social] side ([campSocial]).
+ */
+fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean = false
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) && source.kind != SourceKind.CAMP
@@ -1247,6 +1259,15 @@ internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -
         details()
         seek()
     }
+}
+
+/**
+ * "✉ For Auk, from Wren" under the artist while a dedicated song plays in [view]'s Camp (4.5, design 3.2, the owner's
+ * mockup), or "Wren dedicates this to you", each by the name this phone ([huddle]) knows them by ([campReactor]). Nothing
+ * for a song with no dedication, nor for someone this phone does not know.
+ */
+@Composable
+internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
 }
 
 /**

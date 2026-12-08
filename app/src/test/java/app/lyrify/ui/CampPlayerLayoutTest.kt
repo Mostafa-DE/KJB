@@ -113,6 +113,10 @@ import android.view.WindowInsets
 import androidx.compose.ui.Alignment
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMoment
+import app.lyrify.huddle.CampDedication
+import app.lyrify.huddle.HuddleState
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampKnock
@@ -555,6 +559,126 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText(activity.getString(R.string.camp_pass_or)).assertDoesNotExist()
         compose.onNodeWithText(activity.getString(R.string.camp_pass_pick)).assertDoesNotExist()
         compose.onNode(hasText(activity.getString(R.string.camp_end_all)) and hasClickAction()).assertIsEnabled()
+    }
+
+    @Test
+    fun aOneSongAddIsDedicatedToSomeoneInTheCampWithANoteThatWaitsForAFriendAndIsCutWhole() {
+        // 4.5 (design 2.3 and 3.2, the owner's mockup): Kit (the host) and Auk to pick, nobody at first; picked again, let go.
+        val activity = compose.activity
+        val picked = mutableListOf<Pair<CampPick, CampDedication?>>()
+        val dedicate = mapOf("s-kit" to CampFace("Kit", "f-kit", you = false, host = true, away = false), "s-auk" to CampFace("Auk", "f-auk", you = false, host = false, away = false))
+        compose.setContent { Shell(1f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", listOf(CampPick.ADD, CampPick.JUST_ME), "Kit", dedicate = dedicate, onPick = { pick, dedication -> picked += pick to dedication }, onDismiss = {}) } }
+        fun chip(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo()
+        val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+        val add = compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction())
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_to)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_hint)).performScrollTo().assertExists()
+        chip("Kit").assertIsNotSelected()
+        chip("Auk").assertIsNotSelected()
+        field.performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_first), useUnmergedTree = true).assertExists()
+        add.performScrollTo().performClick()
+        chip("Auk").performClick().assertIsSelected()
+        field.performScrollTo().assertIsEnabled()
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_note), useUnmergedTree = true).assertExists()
+        field.performTextInput("this solo is yours 🎸")
+        add.performScrollTo().performClick()
+        // A ZWJ family that would end past 60 characters stays out whole.
+        field.performTextReplacement("a".repeat(55) + "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67")
+        add.performScrollTo().performClick()
+        chip("Auk").performClick().assertIsNotSelected()
+        field.performScrollTo().assertIsNotEnabled()
+        add.performScrollTo().performClick()
+        chip("Kit").performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_just_me)) and hasClickAction()).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(
+                    CampPick.ADD to null,
+                    CampPick.ADD to CampDedication("s-auk", "this solo is yours 🎸"),
+                    CampPick.ADD to CampDedication("s-auk", "a".repeat(55)),
+                    CampPick.ADD to null,
+                    CampPick.JUST_ME to null,
+                ),
+                picked,
+            )
+        }
+        // Section 10's words.
+        assertEquals("Dedicate to… (optional)", activity.getString(R.string.camp_dedicate_to))
+        assertEquals("Add a note, like: this solo is yours 🎸", activity.getString(R.string.camp_dedicate_note))
+        assertEquals("Pick a friend first", activity.getString(R.string.camp_dedicate_first))
+        assertEquals("Everyone sees it when the song starts. It stays in the Camp recap.", activity.getString(R.string.camp_dedicate_hint))
+    }
+
+    @Test
+    fun aMemberWhoMayNotAddSuggestsTheSongWithNoDedicationAndAnAddOfSeveralSongsHasNone() {
+        // 4.5 (design 2.4 and 3.4): the pick sheet says Suggest; a dedication goes only with Add.
+        val activity = compose.activity
+        val picked = mutableListOf<Pair<CampPick, CampDedication?>>()
+        val dedicate = mapOf("s-kit" to CampFace("Kit", "f-kit", you = false, host = true, away = false))
+        var picks by mutableStateOf(listOf(CampPick.SUGGEST, CampPick.JUST_ME))
+        var to by mutableStateOf(dedicate)
+        compose.setContent { Shell(1f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Kit", dedicate = to, onPick = { pick, dedication -> picked += pick to dedication }, onDismiss = {}) } }
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_to)).assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.camp_suggest_text, "Kit"), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.camp_no_adding, "Kit")).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_suggest)) and hasClickAction()).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf(CampPick.SUGGEST to null), picked) }
+        // Several songs: the caller offers nobody to dedicate them to.
+        picks = listOf(CampPick.ADD, CampPick.JUST_ME)
+        to = emptyMap()
+        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicate_to)).assertDoesNotExist()
+        compose.onNodeWithText(activity.getString(R.string.camp_suggest)).assertDoesNotExist()
+        // Section 10's words.
+        assertEquals("Suggest a song", activity.getString(R.string.camp_suggest_song))
+        assertEquals("Suggest", activity.getString(R.string.camp_suggest))
+        assertEquals("Sent to Kit. Fingers crossed 🤘", activity.getString(R.string.camp_suggest_sent, "Kit"))
+        assertEquals("Kit added your song 🤘", activity.getString(R.string.camp_suggest_yes, "Kit"))
+        assertEquals("Kit says not now", activity.getString(R.string.camp_suggest_no, "Kit"))
+    }
+
+    @Test
+    fun whileADedicatedSongPlaysItsChipSaysWhoItIsForAndFromByTheNamesThisPhoneKnows() {
+        // 4.5 (design 3.2, the owner's mockup): "✉ For Auk, from Kit" under the artist, on one line.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(kit, friend))
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        fun playing(by: String?, dedication: CampDedication?) = CampView(CampPhase.LISTENING, "camp-1", "f-kit", "Kit", state.copy(by = by, dedication = dedication, members = members))
+        var view by mutableStateOf(playing("s-kit", CampDedication("s-auk", "this solo is yours 🎸")))
+        compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { CampDedicationChip(view, wren) } } }
+        val forAuk = activity.getString(R.string.camp_dedicated, "Auk", "Kit")
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(forAuk).assertExists().fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertFalse("\"$forAuk\" is cut", results.single().isLineEllipsized(0))
+        view = playing("s-kit", CampDedication("s-wren"))
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicates_you, "Kit")).assertExists()
+        view = playing("s-wren", CampDedication("s-auk"))
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicated, "Auk", activity.getString(R.string.camp_you))).assertExists()
+        for (none in listOf(playing("s-kit", null), playing("s-kit", CampDedication("s-gone")), playing("s-gone", CampDedication("s-auk")))) {
+            view = none
+            compose.onNodeWithText("Auk", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Kit", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aCampQueueRowSaysWhoItsSongIsForAfterWhoAddedIt() {
+        // 4.5 (design 3.2, section 10's queue "For %s"): "added by Wren · For Auk".
+        val activity = compose.activity
+        val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
+        val rows = listOf(
+            CampQueueRow(lantern, "Wren", now = true, local = null, to = auk),
+            CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Kit", now = false, local = null, to = CampFace("Wren", "s-wren", you = true, host = false, away = false)),
+            CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null, to = auk),
+        )
+        compose.setContent { Shell(1f) { CampQueueSheet(rows, "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {}) } }
+        val forAuk = activity.getString(R.string.camp_queue_for, "Auk")
+        compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Wren") + " · " + forAuk, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· " + activity.getString(R.string.camp_added_by, "Kit") + " · " + activity.getString(R.string.camp_queue_for, activity.getString(R.string.camp_you_in_list)), useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("· $forAuk", useUnmergedTree = true).assertExists()
+        assertEquals("For Auk", forAuk)
     }
 
     @Test

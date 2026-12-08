@@ -3,6 +3,7 @@ package app.lyrify.ui
 import app.lyrify.R
 import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampMember
@@ -942,5 +943,77 @@ class CampScreenTest {
         val copy3 = SongRef("/storage/emulated/0/Download/KJB/Lantern Moss 3 (copy).mp3")
         val twice = member.copy(state = state.copy(next = state.next + CampSong(card(2), "h-2")), copies = mapOf("h-3" to copy3))
         assertEquals(listOf(ref(1), ref(2), copy3, ref(4)), campSongs(twice, 1_000, { error("no host rows") }, match))
+    }
+
+    @Test
+    fun `a dedication's note is cut at 60 characters where a grapheme ends, so a ZWJ emoji is never split (4_5, design 2_3)`() {
+        // Man, woman and girl joined by ZWJs: one emoji of 8 characters.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals(8, family.length)
+        assertEquals("a".repeat(52) + family, campNoteCut("a".repeat(52) + family))
+        assertEquals("the family would end past 60", "a".repeat(53), campNoteCut("a".repeat(53) + family))
+        assertEquals("a".repeat(59), campNoteCut("a".repeat(59) + family + "b"))
+        // A flag is two letters of 2 characters each.
+        val flag = "\uD83C\uDDEF\uD83C\uDDF4"
+        assertEquals("a".repeat(56) + flag, campNoteCut("a".repeat(56) + flag + "b"))
+        assertEquals("a".repeat(57), campNoteCut("a".repeat(57) + flag + "b"))
+        assertEquals("a".repeat(Messages.CAMP_NOTE_MAX), campNoteCut("a".repeat(61)))
+        assertEquals("this solo is yours 🎸", campNoteCut("this solo is yours 🎸"))
+    }
+
+    @Test
+    fun `a member the host lets add nothing suggests a song once the host has the Camp's social side, never the host or one who may add (4_5, design 2_4)`() {
+        assertTrue(campSuggests(member(), "s-wren", social = true))
+        assertTrue(campSuggests(member(CampPhase.STEPPED_OUT, StepOut.OWN), "s-wren", social = true))
+        assertFalse("a host before 4.5", campSuggests(member(), "s-wren", social = false))
+        assertFalse(campSuggests(member(state = state(membersAdd = true)), "s-wren", social = true))
+        assertFalse(campSuggests(member(state = state(control = CampControl.EVERYONE)), "s-wren", social = true))
+        assertFalse("let control", campSuggests(member(state = state(members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))), "s-wren", social = true))
+        assertFalse(campSuggests(host(), "s-wren", social = true))
+        assertFalse(campSuggests(member(CampPhase.JOINING), "s-wren", social = true))
+    }
+
+    @Test
+    fun `a one-song Add is dedicated to anyone in the Camp but you, the host first, by the name you call them (4_5, design 2_3)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"), CampMember("Pip", CampMemberState.LISTENING))
+        val onMember = campDedicatees(member(state = state(members = members)), me)
+        assertEquals(listOf("s-kit", "s-auk", "s-moss"), onMember.keys.toList())
+        assertEquals(listOf("kit", "Auk B", "moss"), onMember.values.map { it.name })
+        assertTrue(onMember.getValue("s-kit").host)
+        assertEquals("the host is you", listOf("s-auk", "s-moss"), campDedicatees(host(state(members = members)), me).keys.toList())
+        assertEquals(emptyMap<String, CampFace>(), campDedicatees(host(state()), me))
+    }
+
+    @Test
+    fun `a Camp queue's row says who its song is for, you or a friend by the name you call them, none for one this phone does not know (4_5, design 3_2)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"), CampMember("moss", CampMemberState.LISTENING, "s-moss"))
+        val view = member(state = state(members = members))
+        fun to(self: String?) = campQueueRow(CampSong(bell, "h-bell", "s-kit", dedication = self?.let { CampDedication(it, "this solo is yours 🎸") }), view, me, now = false, local = null).to
+        assertEquals("Auk B", to("s-auk")?.name)
+        assertEquals("moss", to("s-moss")?.name)
+        assertTrue(to("s-wren")!!.you)
+        assertEquals("the host", "kit", to("s-kit")?.name)
+        assertNull("one who left", to("s-gone"))
+        assertNull(to(null))
+    }
+
+    @Test
+    fun `a one-song Add carries its dedication, a member who may not add suggests, the host's answer is said once, and the player and queue show who a song is for (4_5)`() {
+        val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().replace(Regex("\\s+"), " ")
+        val screen = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().replace(Regex("\\s+"), " ")
+        val answers = sheets.substringAfter("internal fun CampAnswerSheets(")
+        for (wired in listOf(
+            "if (refs.size == 1 && campSuggests(view, huddle?.self, social)) listOf(CampPick.SUGGEST) + it else it",
+            "if (social && refs.size == 1 && huddle != null) campDedicatees(view, huddle) else emptyMap()",
+            "val added = camp.add(refs, dedication)",
+            "if (camp.suggest(ref)) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait)",
+        )) assertTrue(wired, wired in answers)
+        val queue = sheets.substringAfter("internal fun CampQueue(").substringBefore("internal fun CampQueueSheet(")
+        for (wired in listOf("dedication = entry.dedication", "dedication = state.dedication")) assertTrue(wired, wired in queue)
+        val campHost = screen.substringAfter("internal fun CampHost(")
+        for (wired in listOf("view.suggestAnswer", "if (answer.added) R.string.camp_suggest_yes else R.string.camp_suggest_no")) assertTrue(wired, wired in campHost)
+        val row = screen.substringAfter("internal fun CampRow(").substringBefore("internal fun CampReactions(")
+        for (wired in listOf("campSuggests(view, huddle.self, campSocial(view, huddle))", "R.string.camp_suggest_song")) assertTrue(wired, wired in row)
+        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }"))
     }
 }

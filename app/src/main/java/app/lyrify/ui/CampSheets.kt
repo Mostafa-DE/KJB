@@ -72,6 +72,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.audio.LiveEq
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
@@ -109,6 +110,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
+import java.text.BreakIterator
 
 // The Camp's sheets (lane A4, the approved mockup's flows 1, 3, 4, 6, 7, 8, 9 and 10): Start a Camp with its invites and
 // switches and the first send's note, Camp settings with "My speaker is late", the Camp queue, a member's Next, the
@@ -713,7 +715,7 @@ internal fun CampSettingsSheet(
  * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone).
  */
-data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null)
+data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, @StringRes val wait: Int? = null, val to: CampFace? = null)
 
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
@@ -1035,21 +1037,28 @@ internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String
  * them, or why these songs cannot go at once ([limit], [campAddLimit]); or Cancel.
  */
 @Composable
-internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, limit: String? = null, onPick: (CampPick) -> Unit, onDismiss: () -> Unit) {
+internal fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: String, limit: String? = null, dedicate: Map<String, CampFace> = emptyMap(), onPick: (CampPick, CampDedication?) -> Unit, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
         line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
         picks.forEach { pick ->
             when (pick) {
-                CampPick.ADD -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_add), supporting = stringResource(R.string.camp_add_text)) { onPick(pick) }
-                CampPick.NOW -> ActionRow(R.drawable.ic_local_fire_department, stringResource(R.string.camp_play_now), supporting = stringResource(R.string.camp_play_now_text)) { onPick(pick) }
-                CampPick.JUST_ME -> ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_just_me), supporting = stringResource(R.string.camp_just_me_text)) { onPick(pick) }
+                CampPick.ADD -> ActionRow(R.drawable.ic_playlist_add, stringResource(R.string.camp_add), supporting = stringResource(R.string.camp_add_text)) { onPick(pick, null) }
+                CampPick.NOW -> ActionRow(R.drawable.ic_local_fire_department, stringResource(R.string.camp_play_now), supporting = stringResource(R.string.camp_play_now_text)) { onPick(pick, null) }
+                CampPick.JUST_ME -> ActionRow(R.drawable.ic_headphones, stringResource(R.string.camp_just_me), supporting = stringResource(R.string.camp_just_me_text)) { onPick(pick, null) }
+                CampPick.SUGGEST -> Unit
             }
         }
         if (CampPick.ADD !in picks) Text(limit ?: stringResource(R.string.camp_no_adding, host), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         LyrifyButton(stringResource(R.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }
+
+/**
+ * A dedication's [note] as its field takes it (4.5, design 2.3): at most [Messages.CAMP_NOTE_MAX] characters, cut where
+ * a grapheme ends ([BreakIterator]), so an emoji of several (a ZWJ family, a flag) is never split.
+ */
+fun campNoteCut(note: String): String = note
 
 /**
  * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash) or
@@ -1156,7 +1165,7 @@ internal fun CampAnswerSheets(view: CampView) {
             if (limit == null) picks else picks - CampPick.ADD,
             host,
             limit?.let { campAddLimitWords(it, host) },
-            onPick = { chosen ->
+            onPick = { chosen, _ ->
                 if (chosen == CampPick.ADD) {
                     // The pick as it is now: its note and ahead may have come after this sheet was composed.
                     val gone = connection.picked(play = false)
