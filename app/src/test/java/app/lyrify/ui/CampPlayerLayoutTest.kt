@@ -3023,12 +3023,26 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         var left by mutableStateOf(false)
         var opened = 0
-        compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { CampEndedCard(left, Modifier) { opened++ } } } }
+        var insights = 0
+        compose.setContent { Shell(fontScale) { Box(Modifier.width(360.dp)) { CampEndedCard(left, Modifier, onInsights = { insights++ }) { opened++ } } } }
         compose.onNodeWithText("CAMP ENDED").assertExists()
         compose.onNodeWithText(activity.getString(R.string.camp_plays_on)).assertExists()
         compose.onNodeWithText(activity.getString(R.string.camp_recap_ready)).assertExists()
         compose.onNode(hasText(activity.getString(R.string.camp_see_recap)) and hasClickAction()).performClick()
-        compose.runOnIdle { assertEquals(1, opened) }
+        compose.onNode(hasText(activity.getString(R.string.recap_see_insights)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(1 to 1, opened to insights) }
+        // Side by side, or the second under the first where they do not fit (the mockup's wrap): each whole on one line.
+        for (scale in listOf(1f, 1.5f)) {
+            fontScale = scale
+            compose.waitForIdle()
+            for (words in listOf(activity.getString(R.string.camp_see_recap), activity.getString(R.string.recap_see_insights))) {
+                val node = compose.onNodeWithText(words, useUnmergedTree = true)
+                val layout = mutableListOf<TextLayoutResult>().also { node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+                assertEquals("$words at $scale", 1, layout.lineCount)
+                assertFalse("$words at $scale", layout.isLineEllipsized(0))
+                assertTrue("$words at $scale", node.getBoundsInRoot().right <= 360.dp)
+            }
+        }
         left = true
         compose.onNodeWithText("YOU LEFT THE CAMP").assertExists()
         compose.onNodeWithText("CAMP ENDED").assertDoesNotExist()

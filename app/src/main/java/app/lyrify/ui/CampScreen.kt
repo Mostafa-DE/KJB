@@ -11,7 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -1771,7 +1772,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, Modifier) { nav.show(FullScreen.CampRecap(campId)) } }
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
                 }
@@ -1818,9 +1819,12 @@ internal fun CampCardRow(label: String, song: CardSong?, action: String, modifie
     }
 }
 
-/** The Camp's card on its warm ground (the mockup's .campc): a campfire [kicker], its [title] and [line], and its buttons. */
+/**
+ * The Camp's card on its warm ground (the mockup's .campc): a campfire [kicker], its [title] and [line], and its buttons,
+ * the next under the first where they do not fit side by side.
+ */
 @Composable
-internal fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier, actions: @Composable RowScope.() -> Unit) {
+internal fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier, actions: @Composable FlowRowScope.() -> Unit) {
     val coral = LocalBrandColors.current.highlight
     DarkGround {
         Column(
@@ -1841,19 +1845,21 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
             }
             Text(title, style = CampCardTitle, color = BrandLilac, modifier = Modifier.semantics { heading() })
             Text(line, style = MaterialTheme.typography.bodyMedium, color = BrandLilac.copy(alpha = 0.88f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp), content = actions)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp), content = actions)
         }
     }
 }
 
 /**
  * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
- * on, the recap is ready and the rest is deleted, and See the recap ([onRecap]).
+ * on, the recap is ready and the rest is deleted, See the recap ([onRecap]) and, beside it, Insights' Camp recaps
+ * ([onInsights]).
  */
 @Composable
-internal fun CampEndedCard(left: Boolean, modifier: Modifier, onRecap: () -> Unit) {
+internal fun CampEndedCard(left: Boolean, modifier: Modifier, onInsights: () -> Unit, onRecap: () -> Unit) {
     CampBandCard(stringResource(if (left) R.string.camp_left_card else R.string.camp_ended_card), stringResource(R.string.camp_plays_on), stringResource(R.string.camp_recap_ready), modifier) {
         LyrifyButton(stringResource(R.string.camp_see_recap), onClick = onRecap, compact = true)
+        LyrifyButton(stringResource(R.string.recap_see_insights), onClick = onInsights, kind = ButtonKind.SECONDARY, compact = true)
     }
 }
 
