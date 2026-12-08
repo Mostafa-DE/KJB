@@ -1007,7 +1007,7 @@ enum class StepOut { PAUSED, OWN }
 
 /**
  * How a member's [Camp.suggest] went (4.5): [SENT]; held by the [WAIT] (one waiting for its answer, or the 2 min after
- * one); or [NOT_SENT] (it could not go, or the server never took it), to try again.
+ * one); or [NOT_SENT] (it could not go, the server never took it, or the host or Camp changed on the way).
  */
 enum class CampSuggested { SENT, WAIT, NOT_SENT }
 
@@ -1110,7 +1110,7 @@ sealed interface CampMoment {
  * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7). While a member's own control shows
  * ahead of the host's answer, the host's last [real] state ([timeline]). The latest [answer] to this phone's own tap that
  * says why it did nothing (once per tap, 18.26 item 3). The friend this phone passed the mic to as it left, by name
- * ([micTo], 4.5).
+ * ([micTo], 4.5), till its next Camp or no invite is left.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1981,7 +1981,8 @@ class Camp(
     fun notNow(campId: String) {
         _view.update { v ->
             val left = v.invites.filterNot { it.campId == campId }
-            v.copy(invites = left, phase = if (v.phase == CampPhase.INVITED && left.isEmpty()) CampPhase.NONE else v.phase)
+            val phase = if (v.phase == CampPhase.INVITED && left.isEmpty()) CampPhase.NONE else v.phase
+            v.copy(invites = left, phase = phase, micTo = v.micTo.takeIf { phase != CampPhase.NONE })
         }
     }
 
@@ -2209,18 +2210,21 @@ class Camp(
         val huddle = link.huddle()
         if (!campSocial(v, huddle) || state.membersAdd || campControls(state, huddle.self)) return CampSuggested.NOT_SENT
         val camp = player.campSong(song) ?: return CampSuggested.NOT_SENT
-        lock.withLock {
+        val hold = "" to nowMs()
+        val gen = lock.withLock {
             if (suggesting != null || nowMs() - suggestAnsweredAt < SUGGEST_WAIT_MS) return CampSuggested.WAIT
             mine[camp.hash] = song
             // Held from now, so a second one never goes while this one is on its way.
-            suggesting = "" to nowMs()
+            suggesting = hold
+            generation
         }
         var sentId: String? = null
         val answer = link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.ADD, song = camp.song, hash = camp.hash, favourite = camp.favourite, suggest = true).also { sentId = id } }
         // Only one the server took waits for its answer, as a tap's; any other may go again.
         val sent = answer == PostAnswer.POSTED || answer == PostAnswer.WAKE_GONE
-        lock.withLock { suggesting = sentId?.takeIf { sent }?.let { it to nowMs() } }
-        return if (sent) CampSuggested.SENT else CampSuggested.NOT_SENT
+        // A new host or Camp on the way let this hold go, and a newer one may be held now: that one stays.
+        val kept = lock.withLock { (suggesting === hold && generation == gen).also { if (it) suggesting = sentId?.takeIf { sent }?.let { id -> id to nowMs() } } }
+        return if (kept && sent) CampSuggested.SENT else CampSuggested.NOT_SENT
     }
 
     /** The host's answer to the first suggestion listed ([CampView.suggestions]): Add puts the song in as a member's ADD does, or Not now. */
@@ -3082,7 +3086,7 @@ class Camp(
                 v.phase == CampPhase.INVITED && left.isEmpty() -> CampPhase.NONE
                 else -> v.phase
             }
-            _view.update { it.copy(phase = phase, invites = left, waiting = false) }
+            _view.update { it.copy(phase = phase, invites = left, waiting = false, micTo = it.micTo.takeIf { phase != CampPhase.NONE }) }
         }
     }
 
