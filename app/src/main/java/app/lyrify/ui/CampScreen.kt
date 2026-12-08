@@ -1772,7 +1772,7 @@ internal fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(R.string.camp_with, card.hostName), card.song, stringResource(R.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, null, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(R.string.camp_new), stringResource(R.string.camp_start), stringResource(R.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(R.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = R.drawable.ic_local_fire_department, compact = true)
                 }
@@ -1852,12 +1852,12 @@ internal fun CampBandCard(kicker: String, title: String, line: String, modifier:
 
 /**
  * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
- * on, the recap is ready and the rest is deleted, See the recap ([onRecap]) and, beside it, Insights' Camp recaps
- * ([onInsights]).
+ * on, or who has the mic you passed as you left ([micTo]); the recap is ready and the rest is deleted; See the recap
+ * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights]).
  */
 @Composable
 internal fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: () -> Unit, onRecap: () -> Unit) {
-    CampBandCard(stringResource(if (left) R.string.camp_left_card else R.string.camp_ended_card), stringResource(R.string.camp_plays_on), stringResource(R.string.camp_recap_ready), modifier) {
+    CampBandCard(stringResource(if (left) R.string.camp_left_card else R.string.camp_ended_card), micTo?.let { stringResource(R.string.camp_mic_has, it) } ?: stringResource(R.string.camp_plays_on), stringResource(R.string.camp_recap_ready), modifier) {
         LyrifyButton(stringResource(R.string.camp_see_recap), onClick = onRecap, compact = true)
         LyrifyButton(stringResource(R.string.recap_see_insights), onClick = onInsights, kind = ButtonKind.SECONDARY, compact = true)
     }

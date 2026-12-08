@@ -1224,7 +1224,12 @@ internal fun CampAnswerSheets(view: CampView) {
                 } else if (chosen == CampPick.SUGGEST) {
                     connection.picked(play = false)
                     scope.launch {
-                        toasts.show(Toast(if (camp.suggest(ref) == CampSuggested.SENT) resources.getString(R.string.camp_suggest_sent, host) else resources.getString(R.string.camp_suggest_wait), R.drawable.ic_playlist_add))
+                        val words = when (camp.suggest(ref)) {
+                            CampSuggested.SENT -> resources.getString(R.string.camp_suggest_sent, host)
+                            CampSuggested.WAIT -> resources.getString(R.string.camp_suggest_wait)
+                            CampSuggested.NOT_SENT -> resources.getString(R.string.camp_suggest_lost)
+                        }
+                        toasts.show(Toast(words, R.drawable.ic_playlist_add))
                     }
                 } else if (chosen == CampPick.JUST_ME) {
                     // Out of the Camp first: the Play after a Pause of one's own would rejoin it.
