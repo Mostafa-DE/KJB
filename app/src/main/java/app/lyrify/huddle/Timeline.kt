@@ -223,7 +223,7 @@ data class Timeline(
         // A phone's latest folded tap, HELD while a move of that phone waits in the held slot, so its guess and its next tap's chain keep the hold (18.18).
         val k = taps.groupBy { it.by.phone }.mapValues { (_, records) -> Answer(records.last().by.t, if (records.any { it.outcome == Outcome.HELD }) Outcome.HELD else records.last().outcome) }
         val stopped = template.copy(seq = seq, serverMs = serverNow, startMs = null, positionMs = 0, playing = true, ended = now.mode == Mode.ENDED)
-        if (place == null || entry == null) return Sent(stopped.copy(song = null, hash = null, fileId = null, next = emptyList()), null, 0, emptyList(), rev, k)
+        if (place == null || entry == null) return Sent(stopped.copy(song = null, hash = null, fileId = null, next = emptyList(), dedication = null), null, 0, emptyList(), rev, k)
         val positionMs = now.msOf(place, serverNow)
         // A removed song sounds on only while it runs behind a move held (14.3); else it stands at its end like a boundary wait.
         val ended = now.mode == Mode.RAN_OUT || entry.gone && (now.mode != Mode.PLAYING || now.held == null || place.atMs > serverNow) || entry.card.durationMs in 1..positionMs
@@ -237,7 +237,8 @@ data class Timeline(
             fileId = null,
             by = entry.by,
             favourite = entry.favourite,
-            next = window.mapNotNull { next -> next.hash?.let { CampSong(next.card, it, next.by, next.favourite) } },
+            dedication = entry.dedication,
+            next = window.mapNotNull { next -> next.hash?.let { CampSong(next.card, it, next.by, next.favourite, dedication = next.dedication) } },
         )
         return Sent(state, entry.id, place.n, window.map { it.id }, rev, k)
     }
@@ -711,7 +712,7 @@ data class Timeline(
             val entries = if (state.song == null || c == null) {
                 emptyList()
             } else {
-                listOf(Entry(c, state.song, state.hash, state.by, state.favourite)) + state.next.zip(last.ids) { next, id -> Entry(id, next.song, next.hash, next.by, next.favourite) }
+                listOf(Entry(c, state.song, state.hash, state.by, state.favourite, dedication = state.dedication)) + state.next.zip(last.ids) { next, id -> Entry(id, next.song, next.hash, next.by, next.favourite, dedication = next.dedication) }
             }
             val rebuilt = Timeline(host, entries, rev = rev, seq = seq, starts = last.cn, nextId = (entries.maxOfOrNull { it.id } ?: 0) + 1, logFrom = seq + 1)
             if (c == null) return rebuilt
