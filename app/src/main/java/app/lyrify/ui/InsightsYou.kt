@@ -77,12 +77,14 @@ import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.Messages
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.Comeback
 import app.lyrify.stats.FavouritesCard
 import app.lyrify.stats.FoundCard
+import app.lyrify.stats.FriendName
 import app.lyrify.stats.FriendsCard
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.stats.LyricsCard
@@ -92,6 +94,7 @@ import app.lyrify.stats.PagePeriod
 import app.lyrify.stats.PlaylistsCard
 import app.lyrify.stats.SearchesCard
 import app.lyrify.stats.Top
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -368,6 +371,7 @@ internal fun YouAndFriends(friends: FriendsCard, settings: Settings) {
  * as Top artists' rows, each bar in the friend's own colour (one friend alone, without a rank or a bar); the reactions you
  * sent and got, with the emojis you sent most as still frames; and the songs Camps played most as Top songs' rows, with the time
  * they played rather than their length (one in the library opens its song sheet; one that is not shows as the Camp told it, without a cover).
+ * Under it the period's Camp recaps, the latest [RECAPS_SHOWN], with View all for every one ([Page.CampRecaps]).
  */
 @Composable
 internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) -> Unit) {
@@ -507,6 +511,50 @@ internal fun CampTogether(camp: CampCard, settings: Settings, onSong: (SongRef) 
                 }
             }
         }
+        if (camp.recaps.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 18.dp, bottom = 2.dp)) {
+                Text(stringResource(R.string.insights_camp_recaps).uppercase(), style = CardKicker, color = colors.onSurfaceVariant)
+                PlaceChange(0, null, true)
+                if (camp.recaps.size > RECAPS_SHOWN) {
+                    Spacer(Modifier.weight(1f))
+                    ViewAll { nav.open(Page.CampRecaps) }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 6.dp)) {
+                camp.recaps.take(RECAPS_SHOWN).forEach { CampRecapRow(it, camp.names) }
+            }
+            Text(stringResource(R.string.insights_recaps_foot), style = FigureLabel, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+/** One Camp recap's row, in the Camp card and its View all: the friends' faces, its title, and its day, length (left out when none was kept) and songs. */
+@Composable
+internal fun CampRecapRow(recap: CampRecap, names: Map<String, FriendName>, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 56.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+            recap.friends.keys.mapNotNull { names[it] }.take(RECAP_FACES).forEach { FriendFace(it.name, friendColor(it.id), 32.dp, ring = if (it.past) FaceRing.IDLE else FaceRing.NONE, gap = colors.surfaceContainerLow, id = it.id) }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (recap.inMs > 0) {
+                    pluralStringResource(R.plurals.insights_recap_row, recap.songs.size, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), heardText(recap.inMs), formatCount(recap.songs.size))
+                } else {
+                    stringResource(R.string.stats_row_line, dayText(Instant.ofEpochMilli(recap.startedAt).atZone(ZoneId.systemDefault()).toLocalDate(), weekday = true), pluralStringResource(R.plurals.insights_songs, recap.songs.size, formatCount(recap.songs.size)))
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -809,6 +857,12 @@ private const val STACK_FONT_SCALE = 1.3f
 
 /** Top playlists shows this many, as the mockup. */
 private const val PLAYLISTS_SHOWN = 3
+
+/** A Camp recap's row shows this many friends' faces. */
+private const val RECAP_FACES = 3
+
+/** The Camp card lists this many recaps, the latest; View all has every one (the owner's call, KJB 4.5). */
+private const val RECAPS_SHOWN = 50
 
 // Moments
 

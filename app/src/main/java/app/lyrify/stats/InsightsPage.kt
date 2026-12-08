@@ -5,6 +5,7 @@ import app.lyrify.library.Artist
 import app.lyrify.library.Genre
 import app.lyrify.books.Book
 import app.lyrify.huddle.CampHistory
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CardSong
 import app.lyrify.library.Library
 import app.lyrify.library.Playlist
@@ -355,6 +356,8 @@ data class CampCard(
     val emojis: List<WordCount>,
     val received: Int,
     val songs: List<CampPlayed>,
+    val recaps: List<CampRecap> = emptyList(),
+    val names: Map<String, FriendName> = emptyMap(),
 )
 
 /**
