@@ -271,7 +271,7 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `a recap month reads and writes as java_time's YearMonth did, past 9999 and before year 1 too`() {
+    fun `a recap month reads as java_time's YearMonth did and writes ISO 8601 past 9999`() {
         fun seen(month: String) = SettingsJson.decode("""{"nav":{"recapSeen":"$month","recapRead":"$month"}}""")?.nav?.let { "${it.recapSeen} ${it.recapRead}" }
         mapOf(
             "2026-10" to "2026-10 2026-10", "1999-01" to "1999-01 1999-01", "0001-12" to "0001-12 0001-12", "0000-01" to "0000-01 0000-01",
