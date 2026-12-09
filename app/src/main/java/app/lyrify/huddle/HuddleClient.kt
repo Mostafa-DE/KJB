@@ -45,12 +45,16 @@ class UrlConnectionHttp(
             }
             val status = connection.responseCode
             val headers = connection.headerFields.keys.filterNotNull().mapNotNull { name -> connection.getHeaderField(name)?.let { name.lowercase() to it } }.toMap()
-            val stream = when {
-                !request.readsBodyOf(status) -> null
-                status >= HttpURLConnection.HTTP_BAD_REQUEST -> connection.errorStream
-                else -> connection.inputStream
+            try {
+                val stream = when {
+                    !request.readsBodyOf(status) -> null
+                    status >= HttpURLConnection.HTTP_BAD_REQUEST -> connection.errorStream
+                    else -> connection.inputStream
+                }
+                HttpAnswer.Answered(status, headers, if (stream == null) ByteArray(0) else stream.use { read(it, request.maxBytes) })
+            } catch (e: IOException) {
+                HttpAnswer.Failed(e.javaClass.simpleName, status, headers)
             }
-            HttpAnswer.Answered(status, headers, if (stream == null) ByteArray(0) else stream.use { read(it, request.maxBytes) })
         } catch (e: IOException) {
             HttpAnswer.Failed(e.javaClass.simpleName)
         } finally {

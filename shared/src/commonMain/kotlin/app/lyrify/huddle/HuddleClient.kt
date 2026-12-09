@@ -18,7 +18,8 @@ import kotlinx.serialization.json.doubleOrNull
 /**
  * One HTTP exchange as the shared clients ask it (design 5.4): [method] to [url] with [headers] and [body], [connectMs] to
  * connect and [readMs] for the answer, at most [maxBytes] of the answer read, and only for a status [readsBodyOf] takes;
- * never a cache, never a redirect followed.
+ * never a cache, never a redirect followed. A PUT's body (a bucket part) streams with its length; any other goes
+ * buffered, so the platform may send it again on a stale connection.
  */
 class HttpRequest(
     val method: String,
@@ -39,11 +40,14 @@ sealed interface HttpAnswer {
      */
     class Answered(val status: Int, val headers: Map<String, String>, val body: ByteArray?) : HttpAnswer
 
-    /** Nothing went: not a URL with a host, or no connection could be made. */
+    /** Nothing went: not a URL with a host, or the platform could not start the request. */
     data object Unsent : HttpAnswer
 
-    /** It went and no answer came (no network, a timeout); [cause] names the error, for the log. */
-    class Failed(val cause: String?) : HttpAnswer
+    /**
+     * It went and no answer came (no network, a timeout), or the body failed to read after the [status] and [headers]
+     * came (null and empty before them); [cause] names the error, for the log.
+     */
+    class Failed(val cause: String?, val status: Int? = null, val headers: Map<String, String> = emptyMap()) : HttpAnswer
 }
 
 /** HTTP under the shared clients (design 5.4): each phone's own, one call per exchange, never throwing but to cancel. */
@@ -309,16 +313,14 @@ class HuddleClient(
             is HttpAnswer.Answered -> sent
             HttpAnswer.Unsent -> return null
             is HttpAnswer.Failed -> {
+                // As before A7, a 429's wait counts from its status and headers, whether or not its body then reads.
+                holdBack(quiet, sent.status, sent.headers)
                 log("huddle: $endpoint got no answer (${sent.cause})")
                 return null
             }
         }
         val code = answer.status
-        if (code == TOO_MANY_REQUESTS) {
-            answer.headers[RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { seconds ->
-                quietUntil[quiet] = clock() + minOf(seconds, MAX_WAIT_MS / 1_000) * 1_000
-            }
-        }
+        holdBack(quiet, code, answer.headers)
         if (code in REDIRECTS) {
             log("huddle: $endpoint redirected, not followed")
             return null
@@ -329,6 +331,14 @@ class HuddleClient(
         }
         if (code != OK && code != CREATED) log("huddle: $endpoint answered $code")
         return Answer(code, jsonObject(text))
+    }
+
+    /** After a 429, no call of [quiet]'s until its Retry-After is over ([MAX_WAIT_MS] at most). */
+    private fun holdBack(quiet: String, status: Int?, headers: Map<String, String>) {
+        if (status != TOO_MANY_REQUESTS) return
+        headers[RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { seconds ->
+            quietUntil[quiet] = clock() + minOf(seconds, MAX_WAIT_MS / 1_000) * 1_000
+        }
     }
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
