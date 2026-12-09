@@ -12,6 +12,7 @@ import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -304,6 +305,39 @@ class CardsTest {
         val older = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
         val newer = listOf(download(rooms, DownloadState.Done("Music/KJB Downloads/Session 4 (2).mp3", 1_800_000_200_000), "d2"), download(rooms, DownloadState.Done(older.path, 1_800_000_100_000)))
         assertEquals(Match.Found(older), CardMatcher(listOf(older), newer).match(rooms))
+    }
+
+    @Test
+    fun `downloads, sent files, answers and Unicode titles match as before the move to shared (T-A6b-3)`() {
+        val mine = song("Music/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_500)
+        val kept = song("kjb/HG/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 202_000)
+        val cafe = song("Music/Ida/03.mp3", title = "Cafe Nandu", artist = "Ida Moss", album = "Elan Vital", durationMs = 232_000)
+        val video = song("Music/KJB Downloads/x.mp3", title = "Glass Rooms - Paper Lantern (Official Video)", artist = "Harbour Records", durationMs = 215_000)
+        val live = song("Music/KJB Downloads/y.mp3", title = "Ölmarsch (Live)", artist = "Zoë Quay VEVO", durationMs = 300_000)
+        val rip = song("Music/Rips/z.mp3", title = "Ölmarsch", artist = "Zoë Quay", durationMs = 255_000)
+        val sent = song("Music/Rips/sent.mp3", title = "Something Else", artist = "Auk", durationMs = 100_000)
+        val songs = listOf(mine, kept, cafe, video, live, rip, sent)
+        val ida = CardSong("Café Ñandú (Remastered 2015)", "Ida Möss", "Élan Vital", 233_000)
+        val tide = CardSong("Ölmarsch - Live at Harbour Hall", "Zoë Quay", null, 260_000)
+        val auk = CardSong("Something Else", "Auk", null, 100_000)
+        val olmarsch = CardSong("Ölmarsch", "Zoë Quay", null, 256_000)
+        val gone = VOLUME + "Music/Gone/"
+        val matcher = CardMatcher(
+            songs,
+            listOf(download(rooms, DownloadState.Done(video.path, 1)), download(tide, DownloadState.Done(gone + "deleted.mp3", 1), "d2")),
+            // A Yes on a copy since deleted never hides the download still here.
+            listOf(CardAnswer(ida, cafe.path, yes = false), CardAnswer(tide, rip.path, yes = true), CardAnswer(rooms, gone + "old.mp3", yes = true)),
+            listOf(received(auk, sent.path)),
+        )
+        val cards = listOf(lantern, ida, rooms, tide, auk, olmarsch)
+        assertEquals(
+            listOf(Match.Found(kept), Match.Missing, Match.Found(video), Match.Found(rip), Match.Found(sent), Match.Found(rip)),
+            cards.map(matcher::match),
+        )
+        assertEquals(
+            listOf(Match.Found(kept), Match.Found(cafe), Match.Maybe(video), Match.Maybe(live), Match.Found(sent), Match.Found(rip)),
+            cards.map(CardMatcher(songs)::match),
+        )
     }
 
     @Test

@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.MessageDigest
 import kotlin.random.Random
 
 /**
@@ -264,6 +265,84 @@ class PayloadHashTest {
             ),
             formats,
         )
+    }
+
+    // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.
+
+    @Test
+    fun `the fixtures build the same bytes as before the move to shared (T-A6b-2)`() {
+        fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        fun List<ByteArray>.joined() = fold(ByteArray(0)) { all, packet -> all + packet }
+        val built = mapOf(
+            "mp3Audio" to mp3Audio(), "id3v2" to id3v2("TIT2 Paper Lantern".encodeToByteArray()), "id3v1" to id3v1(),
+            "ape" to TagFixtures.ape(mapOf("Title" to "Paper Lantern"), cover = byteArrayOf(1, 2, 3), header = true), "mp3" to mp3(),
+            "flacAudio" to flacAudio(), "flac" to flac(), "box" to TagFixtures.box("free", byteArrayOf(1, 2)), "m4a" to m4a(),
+            "vorbisPackets" to vorbisPackets().joined(), "opusPackets" to opusPackets().joined(), "audioPackets" to audioPackets().joined(),
+            "ogg" to ogg(vorbisPackets(), headers = 3),
+        ).mapValues { sha(it.value) }
+        assertEquals(
+            mapOf(
+                "mp3Audio" to "860097382631e937cedcf46179d25ee662b6fd306f33d40bf9981ea3b4c1b830",
+                "id3v2" to "4300249b6788302312a437db7189df746beb7152f599a99d8bb11bcee3f46990",
+                "id3v1" to "a4409add3ab5c68e396d67f8d3e4599b25713be7119ec4b11a9f815d409bd0a9",
+                "ape" to "f28866db46010d49218468b2cf10805953c7112df134be0a8f55a1fc6b481dcb",
+                "mp3" to "5fbdae3fd69fd3fee04fb43e1f0f4cec7be90839708ea2dfd72006213ea5c86e",
+                "flacAudio" to "1d0b4f79144f91a28fdcd627625271b2185a73b36ca4210b36068d5ed4222b3d",
+                "flac" to "311a826fbee2d914ab5f79e65dbc060f2f9b11c405661955efd17c96db21bdd3",
+                "box" to "e673765383e7fb06234556eafb3ce3c1ba169db43784567acbc4db1f60b557b0",
+                "m4a" to "176424927c47875ae78da0c3179f178cdb24e1e2d53f410c737b89f55cc2ba56",
+                "vorbisPackets" to "20565a1d52629b2dd8eaa1be4e5861df5b89cbbe2b3aa9c5d7bb9f78ed51fc3e",
+                "opusPackets" to "9c268077426639203d07f4b919fbd378d86420990afef2436b3b79beccdb2b99",
+                "audioPackets" to "f669cccfb1411fde792ae10f455daead1236bd668a5c0bf0e87cf5bff9d6f518",
+                "ogg" to "e7c80548528671c99d953c82eb2a10fbaa667921c7b24356ff7c3425afc91e70",
+            ),
+            built,
+        )
+        assertEquals(12, oggPages(ogg(vorbisPackets(), headers = 3)))
+        assertEquals(
+            mapOf(
+                "id3.mp3" to "fedfca8399d1f93c0741487d4e53f88faaa7612de8d404f7d6dda97857ebc31a",
+                "unsync.mp3" to "31b023b8b6a50ded3cca0e16563c79849a7db4f827af636469d3086fd8f327dd",
+                "ape.mp3" to "60fe681f520ff3515d815764ee4529509bc1814b6a05b0b0159c6a94816d2510",
+                "two-mdat.m4a" to "f28f2ebad7f50af0d49cf4ba734d6faf3d10fd8de6ea52659cfedd93f6238d18",
+                "co64.m4a" to "4d39610654f9694a23da9fa0603c0862c30b51db08d1eefca65467e5753f23c0",
+                "fragmented.m4a" to "1eded7084029d9e154d0549e55068cb61db485364aa5dd459b5cf7996c15f99b",
+                "id3.flac" to "78710d17939fcd2657a4ac9909536e1aede2087c470367f1d24d628d6ca0055e",
+                "vorbis.ogg" to "89edbe07c8a14afdfcd9c9b52b8dc2f7cdc086c838d7d381fcbf1a5600f62e86",
+                "opus.opus" to "4c916ff5078fdc873f4aed9211c000023f2f5234cc82eec6f4742a70a0a702ee",
+                "two-streams.ogg" to "b492409ceb53866d68eb8bff25a02367e1239972c2c10e2f09dcbe84647d0476",
+                "notes.wav" to "29f5a9276c390d0b792e9e705147ad3f9db9466f64030c3ef07ac0869b10e6ac",
+            ),
+            TagFixtures.edges().mapValues { sha(it.value) },
+        )
+    }
+
+    @Test
+    fun `every payload edge hashes as before the move to shared (T-A6b-2)`() {
+        val hashed = TagFixtures.edges().mapValues { (name, bytes) ->
+            val path = file(name, bytes).toPath()
+            assertEquals(name, MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, PayloadHash.fileSha256(path))
+            PayloadHash.of(path)?.let { listOf(it.format.name, it.sha256, it.layout, PayloadHash.slice(path, 100)!!.sha256) }
+        }
+        assertEquals(
+            mapOf(
+                "id3.mp3" to listOf("MP3", "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12", null, "9c56a7dde5fee7ff8e89b9052843de16829688c87ab0dabba3070217a211446f"),
+                "unsync.mp3" to listOf("MP3", "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12", null, "9c56a7dde5fee7ff8e89b9052843de16829688c87ab0dabba3070217a211446f"),
+                "ape.mp3" to listOf("MP3", "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12", null, "9c56a7dde5fee7ff8e89b9052843de16829688c87ab0dabba3070217a211446f"),
+                "two-mdat.m4a" to listOf("M4A", "bebccb6ab29311510cd6762fbc055f3efe87dc6dd6b4ac6ba74b4d87c166b551", "aea50a8f9211a432475590122d60f6a6458b291d1b8adecf677b26d5bbcd8b65", "bac4ec1f360c659e3c25a17267c434db97d6ab83d24506fb8f35948c8208bfe3"),
+                "co64.m4a" to listOf("M4A", "c4f9a9709b8dd4b03f4811efa4949b92b4d5c97cbf53e7bd9e3baf54b027741a", "aea50a8f9211a432475590122d60f6a6458b291d1b8adecf677b26d5bbcd8b65", "bac4ec1f360c659e3c25a17267c434db97d6ab83d24506fb8f35948c8208bfe3"),
+                "fragmented.m4a" to null,
+                "id3.flac" to listOf("FLAC", "1d0b4f79144f91a28fdcd627625271b2185a73b36ca4210b36068d5ed4222b3d", null, "d3238679b84e0892045a7e08189f93e68b9e6d900cc6c4781e9639383749e53d"),
+                "vorbis.ogg" to listOf("OGG_VORBIS", "94b4e139c4b07c802c47da00e6755d96ef0afbbe059cafb9779b5da82f1f0cc5", null, "4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b"),
+                "opus.opus" to listOf("OPUS", "94b4e139c4b07c802c47da00e6755d96ef0afbbe059cafb9779b5da82f1f0cc5", null, "4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b"),
+                "two-streams.ogg" to null,
+                "notes.wav" to null,
+            ),
+            hashed,
+        )
+        // The second stream starts past the slice, so the slice still has one.
+        assertEquals("4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b", PayloadHash.slice(file("b.ogg", TagFixtures.edges().getValue("two-streams.ogg")).toPath(), 100)?.sha256)
+        assertNull(PayloadHash.slice(file("b.m4a", TagFixtures.edges().getValue("fragmented.m4a")).toPath(), 100))
     }
 
     @Test
