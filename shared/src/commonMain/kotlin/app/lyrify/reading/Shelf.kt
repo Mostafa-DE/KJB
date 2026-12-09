@@ -172,6 +172,17 @@ data class Shelf(
         records = records.unionWith(other.records) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> ShelfRecord(a.id, fields, stamps, maxOf(a.format, b.format)) } },
         places = places.unionWith(other.places) { a, b -> newer(a, b, DevicePlace::stamp) },
         devices = devices.unionWith(other.devices) { a, b -> newer(a, b, ShelfDevice::stamp) },
+        parts = parts.unionWith(other.parts) { a, b ->
+            mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) ->
+                RecordPart(a.recordId, a.key, JsonObject(fields + ("length" to JsonPrimitive(maxOf(a.length, b.length)))), stamps, maxOf(a.format, b.format))
+            }
+        },
+        annotations = annotations.unionWith(other.annotations) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> Annotation(a.id, a.recordId, fields, stamps, maxOf(a.format, b.format)) } },
+        ink = ink.unionWith(other.ink) { a, b -> newer(a, b, InkStroke::deletedStamp) },
+        sessions = sessions.unionWith(other.sessions) { a, b -> newer(a, b, ReadSession::stamp) },
+        tombstones = tombstones.unionWith(other.tombstones) { a, b -> newer(a, b, RecordTombstone::stamp) },
+        aliases = aliases.unionWith(other.aliases) { a, b -> newer(a, b, KeyAlias::stamp) },
+        textHashes = textHashes + other.textHashes,
     )
 
     /** Every stamp held, for the clock to see after a merge. */
@@ -183,14 +194,15 @@ data class Shelf(
 
     /** Removed as shown (13.3): its own `removed`, or every key of its parts tombstoned removed; a read-time filter only. */
     fun shownRemoved(recordId: ShelfId): Boolean {
-        return false
+        val keys = parts.values.filter { it.recordId == recordId }.map { it.key }
+        return records[recordId]?.removed == true || keys.isNotEmpty() && keys.all { tombstones[it]?.removed == true }
     }
 
     /** Annotations shown for [members]: the ones whose newest `deleted` says false. */
-    fun annotationsOf(members: Collection<ShelfId>): List<Annotation> = annotations.values.filter { it.recordId in members }
+    fun annotationsOf(members: Collection<ShelfId>): List<Annotation> = annotations.values.filter { it.recordId in members && !it.deleted }
 
     /** Strokes shown for [members]: the ones whose newest `deleted` says false. */
-    fun strokesOf(members: Collection<ShelfId>): List<InkStroke> = ink.values.filter { it.recordId in members }
+    fun strokesOf(members: Collection<ShelfId>): List<InkStroke> = ink.values.filter { it.recordId in members && !it.deleted }
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
 
