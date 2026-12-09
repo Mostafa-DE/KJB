@@ -19,6 +19,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /** `shelf.db` (reader-design-r12a.md 2.5, 13.1, 13.6): what a store writes reads back unchanged, a newer KJB's fields included. */
 @RunWith(RobolectricTestRunner::class)
@@ -26,6 +28,7 @@ import java.io.File
 class ShelfStoreTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val opened = mutableListOf<ShelfDb>()
+    private val clock = ShelfClock(PHONE, T0, { T0 })
 
     @After
     fun close() = opened.forEach(ShelfDb::close)
@@ -85,12 +88,14 @@ class ShelfStoreTest {
     fun `a newer KJB's file is never written, and its version stays`() {
         val first = file()
         val store = ShelfStore(first)
-        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice")))))
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice"))), clock))
         first.writableDatabase.version = 2
         first.close()
 
         val older = ShelfStore(file())
-        assertFalse(older.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Changed")))))
+        assertFalse(older.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Changed"))), clock))
+        assertNull(older.update(clock) { it })
+        assertNull(older.clock(PHONE) { T0 })
         assertNull(older.load())
         assertFalse(older.putCover("c0", "f0", T0))
 
@@ -134,13 +139,60 @@ class ShelfStoreTest {
     }
 
     @Test
-    fun `a page of ink is written up to 2 MB, and a stroke that would pass it is refused whole`() {
-        val store = ShelfStore(memory())
+    fun `a page takes a new stroke while its live ink stays within 2 MB, an erased stroke frees its room, and a merge past it still saves`() {
         val half = "x".repeat(1024 * 1024)
-        assertTrue(store.save(Shelf(ink = listOf(stroke(1, half), stroke(2, half)).associateBy { it.id })))
-        assertFalse(store.save(Shelf(ink = listOf(stroke(3, "y")).associateBy { it.id })))
-        assertTrue(store.save(Shelf(ink = listOf(stroke(4, "y", page = 2)).associateBy { it.id })))
-        assertEquals(setOf(1, 2, 4), store.load()?.ink?.keys?.map { it.hex.takeLast(1).toInt() }?.toSet())
+        val full = Shelf(ink = listOf(stroke(1, half), stroke(2, half)).associateBy { it.id })
+        assertFalse(full.inkFits(stroke(3, "y")))
+        assertTrue(full.inkFits(stroke(4, "y", page = 2)))
+        val erased = stroke(1, half).copy(deleted = true, deletedStamp = Stamp(T0 + 1_000, PHONE))
+        assertTrue(full.copy(ink = full.ink + (erased.id to erased)).inkFits(stroke(3, "y")))
+
+        val store = ShelfStore(memory())
+        assertTrue(store.save(full.mergedWith(Shelf(ink = listOf(stroke(5, "z")).associateBy { it.id })), clock))
+        assertEquals(setOf(1, 2, 5), store.load()?.ink?.keys?.map { it.hex.takeLast(1).toInt() }?.toSet())
+    }
+
+    @Test
+    fun `a saved part keeps the paths and sketch written under it, and a saved session its pages`() {
+        val db = memory()
+        val store = ShelfStore(db)
+        val part = part(BOOK, "audio:1", 0, 600_000)
+        val run = ReadSession(ShelfId("30".repeat(16)), BOOK, PHONE, T0, T0, 0, stamp = Stamp(T0, PHONE))
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to part), sessions = mapOf(run.id to run)), clock))
+        db.writableDatabase.execSQL("UPDATE parts SET paths = '[\"/b/part 1.m4a\"]', sketch = 's1'")
+        db.writableDatabase.execSQL("UPDATE sessions SET pages = '[3,4]'")
+
+        val titled = part.edited("title", JsonPrimitive("Part one"), Stamp(T0 + 1_000, PHONE))
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to titled), sessions = mapOf(run.id to run.copy(end = T0 + 60_000, stamp = Stamp(T0 + 60_000, PHONE)))), clock))
+
+        assertEquals(listOf("[\"/b/part 1.m4a\"]", "s1", "[3,4]"), db.readableDatabase.rawQuery("SELECT paths, sketch, sessions.pages FROM parts, sessions", null).use { it.moveToFirst(); (0..2).map(it::getString) })
+        assertEquals("Part one" to T0 + 60_000, store.load()!!.let { it.parts.getValue(BOOK to "audio:1").title to it.sessions.getValue(run.id).end })
+    }
+
+    @Test
+    fun `two writers interleaved on one file keep the newer place, and hlc never goes back`() {
+        val store = ShelfStore(memory())
+        val player = ShelfClock(PHONE, T0 + 5_000, { T0 })
+        val stale = DevicePlace(BOOK, PHONE, Place.Audio("audio:1", 1_000), Stamp(T0, PHONE), true, T0 - 8 * DAY_MS, Stamp(T0, PHONE))
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice"))).added(stale), clock))
+
+        val started = CountDownLatch(1)
+        var turned: Thread? = null
+        val read = store.update(clock) { shelf ->
+            turned = thread {
+                started.countDown()
+                store.update(player) { it.moved(listOf(BOOK), PHONE, BOOK, Place.Audio("audio:2", 9_000), player) }
+            }
+            started.await()
+            Thread.sleep(300)
+            shelf.reported(listOf(BOOK), PHONE, BOOK, clock)
+        }
+        turned!!.join(10_000)
+
+        assertEquals(true, read?.places?.getValue(BOOK to PHONE)?.fileHere)
+        assertEquals(Place.Audio("audio:2", 9_000), store.load()!!.places.getValue(BOOK to PHONE).place)
+        assertTrue(store.save(Shelf(), ShelfClock(PHONE, T0, { T0 })))
+        assertTrue(store.clock(PHONE) { T0 }!!.highest >= player.highest)
     }
 
     // 13.6, one per kind of row: each copy is stored and read back before and after the merge.
@@ -255,10 +307,10 @@ class ShelfStoreTest {
         val known = DevicePlace(BOOK, PHONE, Place.Audio("audio:1", 9_000), Stamp(T0, PHONE), true, T0, Stamp(T0, PHONE))
         val unknown = DevicePlace(BOOK, TABLET, Place.of(spoken), Stamp(T0 + 1_000, TABLET), true, T0, Stamp(T0 + 1_000, TABLET))
         val store = ShelfStore(memory())
-        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice"))).added(known).added(unknown)))
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice"))).added(known).added(unknown), clock))
 
         val edited = store.load()!!.edited(listOf(BOOK), "title", JsonPrimitive("Salt Lattice, read aloud"), ShelfClock(PHONE, T0 + 1_000, { T0 + 2_000 }))
-        assertTrue(store.save(edited))
+        assertTrue(store.save(edited, clock))
         val read = store.load()!!
 
         assertEquals(Place.Unknown(spoken), read.places.getValue(BOOK to TABLET).place)
@@ -292,7 +344,7 @@ class ShelfStoreTest {
     }
 
     private fun roundTrip(shelf: Shelf): Shelf = ShelfStore(memory()).let { store ->
-        assertTrue(store.save(shelf))
+        assertTrue(store.save(shelf, clock))
         store.load()!!
     }
 

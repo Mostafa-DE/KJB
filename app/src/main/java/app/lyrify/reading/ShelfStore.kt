@@ -31,9 +31,6 @@ object ShelfSchema {
     const val VERSION: Int = 1
     const val FORMAT: Int = 1
 
-    /** A page's encoded ink at most (2.4). */
-    const val INK_PAGE_BYTES: Long = 2L * 1024 * 1024
-
     val STEPS: List<List<String>> = listOf(
         listOf(
             "CREATE TABLE IF NOT EXISTS records (id TEXT NOT NULL PRIMARY KEY, kind TEXT, title TEXT, author TEXT, language TEXT, page_order TEXT, " +
@@ -155,13 +152,64 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         null
     }
 
-    /** This device's clock, from `meta.hlc`. */
-    fun clock(device: ShelfId, now: () -> Long): ShelfClock = ShelfClock(device, meta(db.readableDatabase, HLC)?.toLongOrNull() ?: 0, now)
+    /** This device's clock, from `meta.hlc`. Null when the file cannot be read. */
+    fun clock(device: ShelfId, now: () -> Long): ShelfClock? = try {
+        ShelfClock(device, meta(db.readableDatabase, HLC)?.toLongOrNull() ?: 0, now)
+    } catch (e: Exception) {
+        log("shelf: clock not read (${e.javaClass.simpleName})")
+        null
+    }
 
     /** Every synced row. Null when the file cannot be read. */
     fun load(): Shelf? = try {
-        val database = db.readableDatabase
-        Shelf(
+        read(db.readableDatabase)
+    } catch (e: Exception) {
+        log("shelf: not read (${e.javaClass.simpleName})")
+        null
+    }
+
+    /**
+     * One read-modify-write on this device (W1, W2, a session tick): [change] runs on the stored shelf inside one exclusive
+     * transaction, so writers queue and none writes back an older copy, and [clock] first sees the stored `hlc`. Only the
+     * rows [change] changed are written. The new shelf, or null when not read or written.
+     */
+    fun update(clock: ShelfClock, change: (Shelf) -> Shelf): Shelf? = try {
+        db.writableDatabase.transaction {
+            meta(this, HLC)?.toLongOrNull()?.let(clock::saw)
+            val before = read(this)
+            change(before).also { after ->
+                val changed = Shelf(
+                    records = after.records.changedFrom(before.records),
+                    places = after.places.changedFrom(before.places),
+                    devices = after.devices.changedFrom(before.devices),
+                    parts = after.parts.changedFrom(before.parts),
+                    annotations = after.annotations.changedFrom(before.annotations),
+                    ink = after.ink.changedFrom(before.ink),
+                    sessions = after.sessions.changedFrom(before.sessions),
+                    tombstones = after.tombstones.changedFrom(before.tombstones),
+                    aliases = after.aliases.changedFrom(before.aliases),
+                    textHashes = after.textHashes - before.textHashes,
+                    pairs = after.pairs.changedFrom(before.pairs),
+                    opaque = after.opaque.changedFrom(before.opaque),
+                )
+                write(this, changed, clock)
+            }
+        }
+    } catch (e: Exception) {
+        log("shelf: not updated (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** Writes every row of [shelf] over the stored ones (a merge, a restore), and `hlc` past [clock]'s, in one transaction. False when not written. */
+    fun save(shelf: Shelf, clock: ShelfClock): Boolean = try {
+        db.writableDatabase.transaction { write(this, shelf, clock) }
+        true
+    } catch (e: Exception) {
+        log("shelf: not written (${e.javaClass.simpleName})")
+        false
+    }
+
+    private fun read(database: SQLiteDatabase): Shelf = Shelf(
             records = rows(database, "SELECT * FROM records") { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id")!!), fields, stamps, format) } }.associateBy { it.id },
             places = rows(database, "SELECT * FROM places") { placeOf(it) }.associateBy { it.recordId to it.device },
             devices = rows(database, "SELECT * FROM devices") { ShelfDevice(ShelfId(it.text("device")!!), it.text("name")!!, it.text("kind")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.device },
@@ -179,31 +227,6 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             pairs = rows(database, "SELECT * FROM pairs") { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a")!!), ShelfId(it.text("b")!!), fields, stamps, format) } }.associateBy { it.a to it.b },
             opaque = rows(database, "SELECT * FROM opaque") { OpaqueRow(it.text("type")!!, it.text("id")!!, it.int("format"), it.text("json")!!) }.associateBy { it.type to it.id },
         )
-    } catch (e: Exception) {
-        log("shelf: not read (${e.javaClass.simpleName})")
-        null
-    }
-
-    /**
-     * Writes every row of [shelf] over the stored ones, and [clock]'s `hlc`, in one transaction. False when not written;
-     * a page whose ink would pass [ShelfSchema.INK_PAGE_BYTES] is refused whole.
-     */
-    fun save(shelf: Shelf, clock: ShelfClock? = null): Boolean = try {
-        val database = db.writableDatabase
-        val stored = inkBytes(database)
-        val pages = shelf.ink.values.groupBy { it.recordId to it.page }.mapValues { (page, strokes) ->
-            stored[page].orEmpty().filterKeys { id -> strokes.none { it.id.hex == id } }.values.sum() + strokes.sumOf { it.points.encodeToByteArray().size.toLong() }
-        }
-        if (pages.values.any { it > ShelfSchema.INK_PAGE_BYTES }) {
-            false
-        } else {
-            database.transaction { write(this, shelf, clock) }
-            true
-        }
-    } catch (e: Exception) {
-        log("shelf: not written (${e.javaClass.simpleName})")
-        false
-    }
 
     /** Notes the file a cover is stored in (2.5): every stored cover writes its row, [at] this device's ms. */
     fun putCover(coverSha: String, fileSha: String, at: Long): Boolean = try {
@@ -257,11 +280,11 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         false
     }
 
-    private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock?) {
-        shelf.records.values.forEach { putStamped(database, "records", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
-        shelf.parts.values.forEach { putStamped(database, "parts", listOf("record_id" to it.recordId.hex, "key" to it.key), ShelfSchema.PART_COLUMNS, it.fields, it.stamps, it.format) }
-        shelf.annotations.values.forEach { putStamped(database, "annotations", listOf("id" to it.id.hex, "record_id" to it.recordId.hex), ShelfSchema.ANNOTATION_COLUMNS, it.fields, it.stamps, it.format) }
-        shelf.pairs.values.forEach { putStamped(database, "pairs", listOf("a" to it.a.hex, "b" to it.b.hex), ShelfSchema.PAIR_COLUMNS, it.fields, it.stamps, it.format) }
+    private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock) {
+        shelf.records.values.forEach { putStamped(database, "records", "id", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
+        shelf.parts.values.forEach { putStamped(database, "parts", "record_id, key", listOf("record_id" to it.recordId.hex, "key" to it.key), ShelfSchema.PART_COLUMNS, it.fields, it.stamps, it.format) }
+        shelf.annotations.values.forEach { putStamped(database, "annotations", "id", listOf("id" to it.id.hex, "record_id" to it.recordId.hex), ShelfSchema.ANNOTATION_COLUMNS, it.fields, it.stamps, it.format) }
+        shelf.pairs.values.forEach { putStamped(database, "pairs", "a, b", listOf("a" to it.a.hex, "b" to it.b.hex), ShelfSchema.PAIR_COLUMNS, it.fields, it.stamps, it.format) }
         shelf.places.values.forEach {
             database.execSQL(
                 "INSERT OR REPLACE INTO places (record_id, device, place, saved_at, file_here, reported_at, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -277,7 +300,9 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         }
         shelf.sessions.values.forEach {
             database.execSQL(
-                "INSERT OR REPLACE INTO sessions (id, record_id, device, start, end, active_ms, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO sessions (id, record_id, device, start, end, active_ms, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                    "ON CONFLICT (id) DO UPDATE SET record_id = excluded.record_id, device = excluded.device, start = excluded.start, end = excluded.end, " +
+                    "active_ms = excluded.active_ms, from_ms = excluded.from_ms, to_ms = excluded.to_ms, stamp = excluded.stamp, format = excluded.format, extra = excluded.extra",
                 arrayOf<Any?>(it.id.hex, it.recordId.hex, it.device.hex, it.start, it.end, it.activeMs, it.fromMs, it.toMs, stampText(it.stamp), it.format, it.extra.toString()),
             )
         }
@@ -293,7 +318,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         shelf.opaque.values.forEach {
             database.execSQL("INSERT OR REPLACE INTO opaque (type, id, format, json) VALUES (?, ?, ?, ?)", arrayOf<Any?>(it.type, it.id, it.format, it.json))
         }
-        clock?.let { database.execSQL("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", arrayOf<Any?>(HLC, it.highest.toString())) }
+        database.execSQL("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", arrayOf<Any?>(HLC, maxOf(clock.highest, meta(database, HLC)?.toLongOrNull() ?: 0).toString()))
     }
 
     private fun putDevice(database: SQLiteDatabase, row: ShelfDevice) = database.execSQL(
@@ -301,13 +326,20 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         arrayOf<Any?>(row.device.hex, row.name, row.kind, stampText(row.stamp), row.format, row.extra.toString()),
     )
 
-    /** A stamped-field row: its known fields in their columns, the rest in `extra`, its stamps as JSON (13.6). */
-    private fun putStamped(database: SQLiteDatabase, table: String, keys: List<Pair<String, String>>, columns: List<Pair<String, String>>, fields: JsonObject, stamps: Map<String, Stamp>, format: Int) {
+    /**
+     * A stamped-field row: its known fields in their columns, the rest in `extra`, its stamps as JSON (13.6). A stored row
+     * keeps the columns the model does not carry (`parts.paths`, `parts.sketch`).
+     */
+    private fun putStamped(database: SQLiteDatabase, table: String, target: String, keys: List<Pair<String, String>>, columns: List<Pair<String, String>>, fields: JsonObject, stamps: Map<String, Stamp>, format: Int) {
         val known = columns.map { it.first }.toSet()
-        val names = keys.map { it.first } + columns.map { it.second } + listOf("stamps", "format", "extra")
+        val updated = columns.map { it.second } + listOf("stamps", "format", "extra")
+        val names = keys.map { it.first } + updated
         val values = keys.map { it.second } + columns.map { (field, _) -> fields[field]?.let { columnValue(it) } } +
             listOf(JsonObject(stamps.mapValues { JsonPrimitive(stampText(it.value)) }).toString(), format, JsonObject(fields.filterKeys { it !in known }).toString())
-        database.execSQL("INSERT OR REPLACE INTO $table (${names.joinToString()}) VALUES (${names.joinToString { "?" }})", values.toTypedArray())
+        database.execSQL(
+            "INSERT INTO $table (${names.joinToString()}) VALUES (${names.joinToString { "?" }}) ON CONFLICT ($target) DO UPDATE SET ${updated.joinToString { "$it = excluded.$it" }}",
+            values.toTypedArray(),
+        )
     }
 
     private fun <T> stampedOf(row: Cursor, columns: List<Pair<String, String>>, make: (JsonObject, Map<String, Stamp>, Int) -> T): T {
@@ -334,10 +366,6 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         format = row.int("format"),
         extra = extraOf(row),
     )
-
-    private fun inkBytes(database: SQLiteDatabase): Map<Pair<ShelfId, Int>, Map<String, Long>> =
-        rows(database, "SELECT id, record_id, page, length(stroke) AS bytes FROM ink") { Triple(ShelfId(it.text("record_id")!!) to it.number("page")!!.toInt(), it.text("id")!!, it.number("bytes")!!) }
-            .groupBy({ it.first }, { it.second to it.third }).mapValues { (_, rows) -> rows.toMap() }
 
     private fun <T> rows(database: SQLiteDatabase, sql: String, read: (Cursor) -> T): List<T> = database.rawQuery(sql, null).use { rows ->
         buildList { while (rows.moveToNext()) add(read(rows)) }
@@ -381,3 +409,6 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         fun Cursor.int(column: String): Int = number(column)!!.toInt()
     }
 }
+
+/** The entries [before] lacks or holds otherwise. */
+private fun <K, V> Map<K, V>.changedFrom(before: Map<K, V>): Map<K, V> = filter { (key, value) -> before[key] != value }

@@ -18,6 +18,9 @@ const val DAY_MS: Long = 24 * 60 * 60 * 1000L
 /** What R2 and R3 name a device by when its `devices` row has not arrived (13.5). */
 const val ANOTHER_DEVICE: String = "Another device"
 
+/** A page's live ink at most, for a stroke drawn here (2.4). */
+const val INK_PAGE_BYTES: Long = 2L * 1024 * 1024
+
 /** A stable id (13.1): 16 random bytes as 32 lowercase hex digits, so text order is 13.2's unsigned byte order. */
 data class ShelfId(val hex: String) : Comparable<ShelfId> {
     override fun compareTo(other: ShelfId): Int = hex.compareTo(other.hex)
@@ -247,6 +250,10 @@ data class Shelf(
 
     /** Strokes shown for [members]: the ones whose newest `deleted` says false. */
     fun strokesOf(members: Collection<ShelfId>): List<InkStroke> = ink.values.filter { it.recordId in members && !it.deleted }
+
+    /** 2.4's cap, checked by the pen before a stroke drawn here: its page's live strokes stay within [INK_PAGE_BYTES]. Merged rows are never refused. */
+    fun inkFits(stroke: InkStroke): Boolean = strokesOf(listOf(stroke.recordId)).filter { it.page == stroke.page && it.id != stroke.id }
+        .sumOf { it.points.encodeToByteArray().size.toLong() } + stroke.points.encodeToByteArray().size <= INK_PAGE_BYTES
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
 

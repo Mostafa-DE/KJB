@@ -180,7 +180,7 @@ class ShelfTest {
         val quote = "قَالَ: «اقْرَأْ بِاسْمِ رَبِّكَ»"
         val note = ShelfId("10".repeat(16))
         val highlight = Annotation(note, id, JsonObject(mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "note" to JsonPrimitive(quote))), mapOf("note" to Stamp(T0, PHONE)))
-        assertTrue(store.save(Shelf(annotations = mapOf(note to highlight))))
+        assertTrue(store.save(Shelf(annotations = mapOf(note to highlight)), clock))
 
         val read = store.load()!!.libraryRead(emptyList(), emptyMap(), SecureRandom(), clock).shelf
         assertEquals(listOf(quote), read.annotationsOf(listOf(id)).map { it.note })
@@ -201,10 +201,10 @@ class ShelfTest {
         val received = "c0".repeat(32)
         val shelf = record(id, 1..2).let { it.copy(records = mapOf(id to it.records.getValue(id).edited("coverSha", JsonPrimitive(received), Stamp(T0, TABLET)))) }
         assertEquals(received, store.storeCover(covers, ART, received, T0))
-        assertTrue(store.save(shelf))
+        assertTrue(store.save(shelf, clock))
 
         now = T0 + 2 * DAY_MS
-        assertTrue(store.save(store.load()!!.libraryRead(listOf(book("/b", 1..2)), emptyMap(), SecureRandom(), clock).shelf))
+        assertTrue(store.save(store.load()!!.libraryRead(listOf(book("/b", 1..2)), emptyMap(), SecureRandom(), clock).shelf, clock))
         assertTrue(store.cleanCovers(covers, now, pulling = false))
 
         assertEquals(File(covers, "${sha256(ART)}.jpg"), store.coverOf(covers, received))
@@ -215,7 +215,7 @@ class ShelfTest {
     fun `an opaque row's cover survives clean-up`() {
         val sha = "ab".repeat(32)
         val row = OpaqueRow("record", "1f".repeat(16), 2, """{"type":"record","format":2,"coverSha":"$sha"}""")
-        assertTrue(store.save(Shelf(opaque = mapOf((row.type to row.id) to row))))
+        assertTrue(store.save(Shelf(opaque = mapOf((row.type to row.id) to row)), clock))
         store.storeCover(covers, ART, sha, T0)
 
         assertTrue(store.cleanCovers(covers, T0 + 2 * DAY_MS, pulling = false))
