@@ -16,16 +16,51 @@ enum class CharClass { LETTER, MARK, PUNCTUATION, OTHER }
  * joining would change is dropped with them.
  */
 fun foldText(text: String): Folded {
-    return Folded(text, text.indices.toList())
+    val out = StringBuilder()
+    val sources = mutableListOf<Int>()
+    var offset = 0
+    while (offset < text.length) {
+        val next = offset + Utf16.charCount(text, offset)
+        val decomposed = normalize(text.substring(offset, next), NormalForm.NFKD)
+        var i = 0
+        while (i < decomposed.length) {
+            val cp = Utf16.codePointAt(decomposed, i)
+            i += Utf16.charCount(decomposed, i)
+            val folded = folded(cp) ?: continue
+            if (folded == SPACE && out.lastOrNull() == ' ') continue
+            Utf16.append(out, folded)
+            repeat(Utf16.size(folded)) { sources += offset }
+        }
+        offset = next
+    }
+    return Folded(out.toString(), sources)
 }
 
 /** The code points of [text] that are letters (L*) in KJB's table (3.2): surrogate pairs count once. */
 fun letters(text: String): Int {
-    return 0
+    var count = 0
+    var i = 0
+    while (i < text.length) {
+        if (classOf(Utf16.codePointAt(text, i)) == CharClass.LETTER) count++
+        i += Utf16.charCount(text, i)
+    }
+    return count
 }
 
 /** [cp]'s class in KJB's table. */
 fun classOf(cp: Int): CharClass {
+    val ranges = UNICODE.ranges
+    var low = 0
+    var high = ranges.size - 1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val range = ranges[mid]
+        when {
+            cp < range.first -> high = mid - 1
+            cp > range.last -> low = mid + 1
+            else -> return UNICODE.classes[mid]
+        }
+    }
     return CharClass.OTHER
 }
 
@@ -34,11 +69,14 @@ fun classOf(cp: Int): CharClass {
  * every shingle; null with fewer than 5 words. Local and only for the "Probably the same" ask, so the hash is KJB's own.
  */
 fun sketch(folded: String): List<Long>? {
-    return null
+    val words = folded.split(' ').filter(String::isNotEmpty)
+    if (words.size < SHINGLE) return null
+    val shingles = words.windowed(SHINGLE) { it.joinToString(" ") }.distinct()
+    return SEEDS.map { seed -> shingles.minOf { shingle -> mixed(shingle.fold(seed xor FNV_OFFSET) { hash, char -> (hash xor char.code.toLong()) * FNV_PRIME }) } }
 }
 
 /** The share of [a]'s and [b]'s 64 values that are equal: the estimated overlap of their shingles. */
-fun likeness(a: List<Long>, b: List<Long>): Double = 0.0
+fun likeness(a: List<Long>, b: List<Long>): Double = a.indices.count { a[it] == b[it] }.toDouble() / a.size
 
 /** The decoded table: sorted ranges with their classes, and the simple lowercase mapping. */
 internal class UnicodeTables(text: String) {
@@ -57,7 +95,7 @@ internal class UnicodeTables(text: String) {
 }
 
 /** Decoded once, on first use. */
-internal val UNICODE: UnicodeTables by lazy { UnicodeTables("R\nC\n") }
+internal val UNICODE: UnicodeTables by lazy { UnicodeTables(UNICODE_16_0_0.joinToString("")) }
 
 /** Steps 2 to 5 for one code point of the NFKD text: null when dropped, [SPACE] for any space. */
 private fun folded(cp: Int): Int? = when {

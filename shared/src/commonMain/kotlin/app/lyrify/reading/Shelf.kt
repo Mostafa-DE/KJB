@@ -317,11 +317,13 @@ data class Shelf(
 
     /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept. */
     fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock): Shelf {
-        return this
+        val row = sessions[id]
+        val stamp = clock.past(clock.next(), row?.stamp)
+        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA)))
     }
 
     /** `readMs` (13.7): every run's time on any member, from every device. */
-    fun readMs(members: Collection<ShelfId>): Long = 0
+    fun readMs(members: Collection<ShelfId>): Long = sessions.values.filter { it.recordId in members }.sumOf { it.activeMs }
 
     /** R1: the newest known place over every member and device; null is the start of the book. */
     fun groupPlace(members: Collection<ShelfId>): DevicePlace? = rowsOf(members).filter(::isKnownPlace).maxByOrNull { it.savedAt!! }
