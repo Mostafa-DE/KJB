@@ -12,9 +12,9 @@ import app.lyrify.backup.BackupFixtures.newWater
 import app.lyrify.backup.BackupFixtures.newLantern
 import app.lyrify.backup.BackupFixtures.water
 import app.lyrify.backup.BackupFixtures.zip
-import app.lyrify.backup.SectionJson.flag
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.audio.OutputKind
 import app.lyrify.library.PlaylistsJson
 import app.lyrify.library.PlaylistsState
@@ -301,7 +301,7 @@ class ListeningLogBackupTest {
 
     private companion object {
         /** 3.1.0's reading of the plays section (backup/BackupSections.kt), word for word. */
-        fun plays310(text: String): List<LoggedPlay>? = (SectionJson.jsonObject(text)?.get("plays") as? JsonArray)?.mapNotNull { element ->
+        fun plays310(text: String): List<LoggedPlay>? = (JsonFields.jsonObject(text)?.get("plays") as? JsonArray)?.mapNotNull { element ->
             val play = element as? JsonObject ?: return@mapNotNull null
             LoggedPlay(
                 song = SongRef(play.text("path")?.takeIf(String::isNotEmpty) ?: return@mapNotNull null),

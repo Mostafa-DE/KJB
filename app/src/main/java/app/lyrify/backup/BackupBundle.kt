@@ -2,11 +2,11 @@ package app.lyrify.backup
 
 import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqProfilesJson
-import app.lyrify.backup.SectionJson.flag
-import app.lyrify.backup.SectionJson.int
-import app.lyrify.backup.SectionJson.jsonObject
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.int
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.books.BookState
 import app.lyrify.books.BooksJson
 import app.lyrify.data.LedgerJson
@@ -273,17 +273,6 @@ sealed interface BackupRead {
         DUPLICATE,
     }
 }
-
-/** How much a backup may hold once unpacked; reading stops as soon as one is passed, so a zip bomb costs little. */
-data class ZipLimits(
-    /** One entry, unpacked; one part of a section, unpacked from its gzip too. */
-    val entryBytes: Long = 32L * 1024 * 1024,
-    /** Every entry together, unpacked, also those not read. */
-    val totalBytes: Long = 96L * 1024 * 1024,
-    val entries: Int = 64,
-    /** The parts after a section's first ([BackupBundle.PART_BYTES]), of every section in parts together, unpacked from their gzip: some 850,000 plays. */
-    val partsBytes: Long = 256L * 1024 * 1024,
-)
 
 /**
  * The backup zip (spec "Backup and restore"; user feedback 2026-11-11, point 23: everything KJB knows, so a new phone

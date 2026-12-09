@@ -1,5 +1,9 @@
 package app.lyrify.backup
 
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.library.SongRef
 import app.lyrify.player.AbPart
 import app.lyrify.player.SongState
@@ -21,16 +25,12 @@ import app.lyrify.tags.SongOutcome
 import app.lyrify.tags.SongProblem
 import app.lyrify.tones.ToneKind
 import app.lyrify.tones.TonesState
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
 
 // The sections a backup writes in its own form, as the stores' forms hold what belongs to one phone (MediaStore ids,
 // Undo's copies): what each holds, and its JSON. Each is read leniently: unknown keys are ignored, and each item is read
@@ -422,22 +422,6 @@ internal object SectionJson {
     fun searches(text: String): List<String>? = (jsonObject(text)?.get(SEARCHES_KEY) as? JsonArray)?.mapNotNull { it.text()?.takeIf(String::isNotBlank) }?.distinct()
 
     // Reading
-
-    fun jsonObject(text: String): JsonObject? = try {
-        Json.parseToJsonElement(text) as? JsonObject
-    } catch (_: SerializationException) {
-        null
-    }
-
-    fun JsonObject.text(key: String): String? = this[key]?.text()
-
-    fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-
-    fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-
-    fun JsonObject.flag(key: String): Boolean? = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-
-    private fun JsonElement.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
 

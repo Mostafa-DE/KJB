@@ -3,6 +3,8 @@ package app.lyrify.huddle
 import app.lyrify.audio.Ramp
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.ConcurrentMap
+import app.lyrify.SecureRandom
 import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,10 +30,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.withTimeoutOrNull
-import java.security.SecureRandom
-import java.util.EnumMap
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -94,30 +96,30 @@ fun Message.CampState.rebased(serverNow: Long): Message.CampState {
  * [RTT_MAX_MS] is dropped; over [WEAK_MS] the connection is weak ("Weak connection, Camp may drift"). Safe from any thread.
  */
 class CampClock {
+    private val lock = SynchronizedObject()
     private val samples = ArrayDeque<ClockSample>()
     private val doubts = ArrayDeque<ClockSample>()
 
     /** The server's clock ahead of the phone's clock the samples were taken on, in ms; null before a sample. */
     val offsetMs: Long?
-        @Synchronized get() = bounds(samples)?.let { (it.start + it.endInclusive) / 2 }?.roundToLong()
+        get() = synchronized(lock) { bounds(samples)?.let { (it.start + it.endInclusive) / 2 }?.roundToLong() }
 
     /** The round trip now: the lowest of the newest [SETTLED_SAMPLES] kept (one round), in ms. */
     val rttMs: Long?
-        @Synchronized get() = samples.takeLast(SETTLED_SAMPLES).minOfOrNull { it.backNanos - it.sentNanos }?.let { it / NANOS }
+        get() = synchronized(lock) { samples.takeLast(SETTLED_SAMPLES).minOfOrNull { it.backNanos - it.sentNanos }?.let { it / NANOS } }
 
     val weak: Boolean get() = (rttMs ?: 0) > WEAK_MS
 
-    val ready: Boolean @Synchronized get() = samples.isNotEmpty()
+    val ready: Boolean get() = synchronized(lock) { samples.isNotEmpty() }
 
     /** Good enough to follow by: [SETTLED_SAMPLES] samples (camp-sync-audit.md 10), never one alone however quick (cs1 item 8). */
-    val settled: Boolean @Synchronized get() = samples.size >= SETTLED_SAMPLES
+    val settled: Boolean get() = synchronized(lock) { samples.size >= SETTLED_SAMPLES }
 
     /** A sample far off the clock waits for the next ones to drop it or to start the clock over. */
-    val doubted: Boolean @Synchronized get() = doubts.isNotEmpty()
+    val doubted: Boolean get() = synchronized(lock) { doubts.isNotEmpty() }
 
     /** Keeps [sample], as the clock or doubted; false when its round trip is too long to use. */
-    @Synchronized
-    fun add(sample: ClockSample): Boolean {
+    fun add(sample: ClockSample): Boolean = synchronized(lock) {
         if (sample.backNanos - sample.sentNanos !in 0..RTT_MAX_MS * NANOS) return false
         when {
             bounds(samples + sample) != null -> {
@@ -140,15 +142,14 @@ class CampClock {
         // Over [WINDOW], the widest of the samples before the newest [SETTLED_SAMPLES] goes (the round trip reads those), so
         // a run of slow ones never pushes the fast ones out (council round 4, Fable P3-9, fx6 item 4).
         while (samples.size > WINDOW) samples.maxOf { it.backNanos }.let { at -> samples.remove(samples.dropLast(SETTLED_SAMPLES).maxBy { errorOf(it, at) }) }
-        return true
+        true
     }
 
     /** The server's clock at [ticks] of the phone's clock the samples were taken on (nanos), in ms; null before a sample. */
     fun serverNow(ticks: Long): Long? = offsetMs?.let { ticks / NANOS + it }
 
     /** Every sample gone: a new Camp settles on samples of its own. */
-    @Synchronized
-    fun clear() {
+    fun clear() = synchronized(lock) {
         samples.clear()
         doubts.clear()
     }
@@ -279,7 +280,7 @@ class CampFollower(private val ticks: () -> Long) {
      * or a put-on stands for one ([sounded]): a host puts no song on, and one slower to load than a seek's lead sounded late
      * at each start (council round 5, Opus F1).
      */
-    private val leads = CampSeek.entries.associateWithTo(EnumMap(CampSeek::class.java)) { if (it == CampSeek.PREPARE) SEEK_LEAD_MAX_MS else SEEK_LEAD_MS }
+    private val leads = CampSeek.entries.associateWithTo(LinkedHashMap()) { if (it == CampSeek.PREPARE) SEEK_LEAD_MAX_MS else SEEK_LEAD_MS }
 
     /** The time a move of [kind] takes to play. */
     fun leadMs(kind: CampSeek): Long = leads.getValue(kind)
@@ -931,8 +932,8 @@ class CampFollower(private val ticks: () -> Long) {
          */
         const val ROUTE_SETTLE_MS: Long = 2_000
 
-        /** A song still arriving plays from this address ([SongFiles.SCHEME]). */
-        internal const val ARRIVING = "${SongFiles.SCHEME}://"
+        /** A song still arriving plays from this address ([SONG_FILE_SCHEME]). */
+        const val ARRIVING = "$SONG_FILE_SCHEME://"
 
         /** How near a song's end the player and the timeline may be on either side of it. */
         internal const val BOUNDARY_MS: Long = 1_500
@@ -1381,7 +1382,7 @@ class Camp(
     val files: CampFiles,
     private val scope: CoroutineScope,
     /** The phone's monotonic clock in nanos: the timers, which count only the time the phone is awake. */
-    private val ticks: () -> Long = System::nanoTime,
+    private val ticks: () -> Long,
     /**
      * The phone's clock since boot in ms, deep sleep counted (SystemClock.elapsedRealtime), as the clock samples'
      * ([ClockSample]): the server's clock is read on it, so a phone that slept still knows where the Camp is; and an empty
@@ -1489,7 +1490,7 @@ class Camp(
     val lines: StateFlow<Timeline?> = _lines.asStateFlow()
 
     // Read off the lock too, by the Camp queue ([queue]).
-    private val refs = ConcurrentHashMap<Long, SongRef>()
+    private val refs = ConcurrentMap<Long, SongRef>()
     private var reading: Job? = null
     private var feeding: Job? = null
     private var picking: Job? = null
@@ -1736,18 +1737,18 @@ class Camp(
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null, val drink: Boolean = false)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
-    internal fun putView(view: CampView) {
+    fun putView(view: CampView) {
         _view.value = view
     }
 
     /** This host's Timeline set to [line], its songs' files [refs] for its hasher: for tests. */
-    internal suspend fun putLine(line: Timeline, refs: Map<Long, SongRef>) = lock.withLock {
+    suspend fun putLine(line: Timeline, refs: Map<Long, SongRef>) = lock.withLock {
         this.refs += refs
         this.line = line
     }
 
     /** [reaction] floats on a Camp screen open now, as one heard does: for tests. */
-    internal fun putReaction(reaction: CampReaction) {
+    fun putReaction(reaction: CampReaction) {
         _reactions.tryEmit(reaction)
     }
 
@@ -4379,7 +4380,7 @@ class Camp(
  * [SPEED_FROM_MS] a start or a landing is in step, and the clock within [SETTLED_MS] held steady.
  */
 private const val SEEK_OVER_MS: Long = 400
-internal const val SPEED_FROM_MS: Long = 50
+const val SPEED_FROM_MS: Long = 50
 private const val CORRECT_FROM_MS: Long = 60
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20

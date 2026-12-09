@@ -1,9 +1,9 @@
 package app.lyrify.huddle
 
-import app.lyrify.backup.SectionJson.flag
-import app.lyrify.backup.SectionJson.jsonObject
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

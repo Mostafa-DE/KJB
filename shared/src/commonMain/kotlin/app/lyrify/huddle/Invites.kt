@@ -1,11 +1,11 @@
 package app.lyrify.huddle
 
-import app.lyrify.backup.SectionJson.int
-import app.lyrify.backup.SectionJson.jsonObject
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.SecureRandom
+import app.lyrify.backup.JsonFields.int
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.text
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.security.SecureRandom
 
 /**
  * An invite as its link carries it (hd-research-check.md S4 and U2): the inviter's one-off P-256 [publicKey] and random
@@ -138,7 +138,7 @@ object Invites {
 
     /** The invite link's format, the code's first byte. */
     private const val FORMAT: Byte = 1
-    private const val HEADER_BYTES: Int = 1 + HuddleCrypto.PUBLIC_KEY_BYTES + TOKEN_BYTES
+    private val HEADER_BYTES: Int = 1 + HuddleCrypto.PUBLIC_KEY_BYTES + TOKEN_BYTES
     private const val NAME_KEY = "n"
     private const val CARD_KEY = "c"
     private const val SELF_KEY = "w"

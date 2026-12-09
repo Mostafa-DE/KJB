@@ -48,6 +48,7 @@ import app.lyrify.R
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.NowCover
+import app.lyrify.huddle.picture
 import app.lyrify.player.coverSample
 import app.lyrify.widget.CropRect
 import kotlinx.coroutines.Dispatchers

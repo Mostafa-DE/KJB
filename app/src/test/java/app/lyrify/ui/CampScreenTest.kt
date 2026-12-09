@@ -971,4 +971,11 @@ class CampScreenTest {
         assertNull("one who left", to("s-gone"))
         assertNull(to(null))
     }
+
+    @Test
+    fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
+        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
+        assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
+        assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
+    }
 }

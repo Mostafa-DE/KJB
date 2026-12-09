@@ -643,11 +643,12 @@ class CampTurns(
                 // Its time to be ready: a seek's in the song playing (Resume for everyone, a scrub), else a load's (council
                 // round 5, Opus F2).
                 val step = campHostStep(move, hostStartMs, serverNow, goes, now.ended, now.buffering && now.uid == move.uid, follower.leadMs(CampSeek.START), follower.leadMs(if (move.uid == now.uid) CampSeek.IN_SONG else CampSeek.PREPARE), follower.leadMs(CampSeek.IN_SONG), lateMs)
+                val seekTo = step.seekTo
                 when {
                     step.fadeOutMs != null -> fadeOutMs = step.fadeOutMs
                     // Made now: silent and held for its start, its time to be ready measured; or as it is, or at the live place.
-                    step.seekTo != null -> {
-                        make = move.copy(positionMs = step.seekTo)
+                    seekTo != null -> {
+                        make = move.copy(positionMs = seekTo)
                         hold = step.held
                         hostMove = move.copy(made = true).takeIf { step.held }
                     }
@@ -859,27 +860,29 @@ internal class CampHands(
         val step = moves.step
         val source = moves.source
         if (step != null && source != null) {
+            val play = step.play
+            val seekTo = step.seekTo
             when {
-                step.play != null -> {
+                play != null -> {
                     // A host's own song playing already (its Camp's start, 5.1): carried on into the Camp's queue, never put on.
                     // Only while it plays on: a paused one, or a move held for a start, is put on as asked.
-                    val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == step.play.path && it.uid == engine.loaded.getOrNull(engine.index) } == true
+                    val adopts = hosting && !step.held && engine.isPlaying && core.book.value.current?.current?.let { it.song.path == play.path && it.uid == engine.loaded.getOrNull(engine.index) } == true
                     // The Camp's song in over the music that played on for it (C), else over the short fade.
                     if (step.crossfade && !adopts) engine.fadeNextChange(crossfadeMs())
                     // With the Camp's next song after it in the same change: a change of its own after the switch would
                     // take the player's place back to the song it is leaving.
                     var adopted = false
-                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(step.play, step.seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
+                    core.campWrite(Move.PICK) { book -> ((if (adopts) book.adopt(source, core.now())?.also { adopted = true } else null) ?: book.playAlong(play, seekTo ?: 0, source, core.now())).let { it.copy(book = it.book.campNext(it.book.currentId!!, step.next) ?: it.book) } }
                     // Carried on, nothing loaded: no landing to dip, no put-on to time ([CampFollower.adopted]).
                     if (adopted) follower.adopted()
                     // Its time to its first sound (findings fx6-F1 to F3).
-                    if (!step.held && !adopted) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == step.play.path }
+                    if (!step.held && !adopted) sounding = scope.campSound(engine, follower, CampSeek.PUT_ON) { core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path == play.path }
                 }
-                step.seekTo != null && step.dip -> {
+                seekTo != null && step.dip -> {
                     val index = engine.index
-                    dip = scope.launch { campDipSeek(engine, index, step.seekTo) }
+                    dip = scope.launch { campDipSeek(engine, index, seekTo) }
                 }
-                step.seekTo != null -> engine.seek(engine.index, step.seekTo)
+                seekTo != null -> engine.seek(engine.index, seekTo)
             }
         }
         // A move held for its start: its time to be ready, on the song it goes to.

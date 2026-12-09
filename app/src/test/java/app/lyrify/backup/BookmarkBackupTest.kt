@@ -6,8 +6,8 @@ import app.lyrify.backup.BackupFixtures.entries
 import app.lyrify.backup.BackupFixtures.lantern
 import app.lyrify.backup.BackupFixtures.water
 import app.lyrify.backup.BackupFixtures.zip
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.player.Bookmark
 import app.lyrify.player.SongState
 import kotlinx.coroutines.runBlocking
@@ -95,7 +95,7 @@ class BookmarkBackupTest {
     private companion object {
         /** 3.1.1's reading of the bookmarks section (backup/BackupSections.kt), each song's spots and notes, word for word. */
         fun marks311(text: String): List<Pair<String, List<Pair<Long, String>>>>? {
-            val root = SectionJson.jsonObject(text) ?: return null
+            val root = JsonFields.jsonObject(text) ?: return null
             return (root["songs"] as? JsonArray ?: return null).mapNotNull { element ->
                 val song = element as? JsonObject ?: return@mapNotNull null
                 val bookmarks = (song["bookmarks"] as? JsonArray).orEmpty().mapNotNull { stored ->

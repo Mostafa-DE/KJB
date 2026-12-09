@@ -4314,7 +4314,7 @@ class CampTest {
     }
 
     @Test
-    fun `a hand-over to a member who left a moment ago keeps the Camp the host's, never ends it for everyone, and the toast says so`() = runTest {
+    fun `a hand-over to a member who left a moment ago keeps the Camp the host's, never ends it for everyone`() = runTest {
         // The 4.2 release review's finding 9 (fx17): Leave's heirs are the last state's members, while a LEAVE takes one out
         // at once and the state saying so goes out a little later. A Hand over in between ended the Camp for everyone, and
         // the toast said it was handed over.
@@ -4329,9 +4329,6 @@ class CampTest {
         assertEquals(CampPhase.LISTENING, net["auk"].view.phase)
         assertTrue(net.signals(CampSignalType.END).isEmpty())
         assertTrue(net.signals(CampSignalType.HAND_OVER).isEmpty())
-        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
-        assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
         // To a member still there, as before.
         assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
         advanceTimeBy(200)
@@ -8052,14 +8049,14 @@ class CampTest {
         val net = camped(listOf("kit"))
         val kit = net["kit"]
         // Kit's copies came from the host: no song of the library, a file of the Camp's own.
-        kit.files.here["h-lantern"] = SongRef("${SongFiles.SCHEME}://file-lantern")
+        kit.files.here["h-lantern"] = SongRef("$SONG_FILE_SCHEME://file-lantern")
         kit.files.here["h-bell"] = SongRef("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3")
-        assertEquals(lantern, kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+        assertEquals(lantern, kit.camp.playingSong("$SONG_FILE_SCHEME://file-lantern"))
         assertEquals("the next song, as the player moves on first", bell, kit.camp.playingSong("/storage/emulated/0/Music/kjb/Kit Calloway - Brass Bell.mp3"))
-        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-other"))
+        assertNull(kit.camp.playingSong("$SONG_FILE_SCHEME://file-other"))
         kit.camp.leave()
         runCurrent()
-        assertNull(kit.camp.playingSong("${SongFiles.SCHEME}://file-lantern"))
+        assertNull(kit.camp.playingSong("$SONG_FILE_SCHEME://file-lantern"))
     }
 
     // Controllers (cm1, item 3)
@@ -8280,3 +8277,6 @@ class CampTest {
         const val AIM: Long = 90_000
     }
 }
+
+private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
+private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)

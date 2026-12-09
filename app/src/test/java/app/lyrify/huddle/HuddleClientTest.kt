@@ -1,6 +1,6 @@
 package app.lyrify.huddle
 
-import app.lyrify.backup.SectionJson.jsonObject
+import app.lyrify.backup.JsonFields.jsonObject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope

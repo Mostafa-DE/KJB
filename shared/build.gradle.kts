@@ -23,14 +23,29 @@ kotlin {
     iosArm64()
     iosSimulatorArm64()
 
+    // From the first expect class (SecureRandom): quiets the Beta warning (KT-61573).
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+
     sourceSets {
         commonMain.dependencies {
-            // Settings' public API shows its DayOfWeek and YearMonth to :app: api.
+            // Settings' public API shows its DayOfWeek and YearMonth to :app, the JSON readers their JsonObject and Camp its
+            // StateFlow: api.
             api(libs.kotlinx.datetime)
-            implementation(libs.kotlinx.serialization.json)
+            api(libs.kotlinx.serialization.json)
+            api(libs.kotlinx.coroutines.core)
+            implementation(libs.atomicfu)
+            implementation(libs.okio)
+        }
+        iosMain.dependencies {
+            implementation(libs.cryptography.core)
+            implementation(libs.cryptography.provider.optimal)
+            implementation(libs.cryptography.random)
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }

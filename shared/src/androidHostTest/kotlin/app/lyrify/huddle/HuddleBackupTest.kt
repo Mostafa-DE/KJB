@@ -14,8 +14,8 @@ import java.util.zip.GZIPOutputStream
 
 /**
  * The backup's Huddle section as KJB writes it before its gzip moves to Okio (T-A6-4): sections today's writer made,
- * plain and sealed, each with a card line past 8 KiB, read back whole; a format 1 section; and the two limit tests of
- * HuddleStoreTest, here over a history kept in memory.
+ * plain and sealed, each with a card line past 8 KiB, read back whole; a format 1 section; the two limit tests of
+ * HuddleStoreTest, here over a history kept in memory; and bytes after the gzip end, which Okio refuses.
  */
 class HuddleBackupTest {
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
@@ -162,5 +162,17 @@ class HuddleBackupTest {
         val section = """{"format":2,"lines":"${HuddleCrypto.encode(packed.toByteArray())}"}"""
         assertEquals("a line it cannot read is left out", "Wren", HuddleBackup.open(section, CharArray(0))?.state?.name)
         assertNull(HuddleBackup.open(section, CharArray(0), ZipLimits(entryBytes = 1_024)))
+    }
+
+    @Test
+    fun `a section with bytes after its gzip end opens to nothing, a second gzip member too`() {
+        // No KJB writer adds them; the reader before Okio passed over them (design F-Z1).
+        val packed = ByteArrayOutputStream()
+        GZIPOutputStream(packed).bufferedWriter().use { it.appendLine(HuddleJson.encode(HuddleState(name = "Wren"))) }
+        val whole = packed.toByteArray()
+        fun section(bytes: ByteArray) = """{"format":2,"lines":"${HuddleCrypto.encode(bytes)}"}"""
+        assertEquals("Wren", HuddleBackup.open(section(whole), CharArray(0))?.state?.name)
+        assertNull(HuddleBackup.open(section(whole + byteArrayOf(0)), CharArray(0)))
+        assertNull(HuddleBackup.open(section(whole + whole), CharArray(0)))
     }
 }

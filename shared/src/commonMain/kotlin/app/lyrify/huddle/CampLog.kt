@@ -1,7 +1,6 @@
 package app.lyrify.huddle
 
 import app.lyrify.stats.PlayRow
-import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -14,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 
-// The Camp log (KJB 4.4, ci1): what Insights' Camp card counts, kept in plays.db beside Huddle's history ([PlaysSchema]
+// The Camp log (KJB 4.4, ci1): what Insights' Camp card counts, kept in plays.db beside Huddle's history (PlaysSchema
 // version 10) and written by watching the Camp from outside (Camp.view and Camp.reactions, as the Camp screen reads
 // them), so huddle/Camp.kt has no part in it. On the phone only: nothing of it is sent, and it is in no backup.
 
@@ -51,7 +50,7 @@ data class KeptCampSong(val campId: String, val at: Long, val hash: String, val 
 
 /**
  * A moment of the Camp [campId] (KJB 4.5), at [at]: its [kind] ([CampRecap]'s words), who it was ([friend]: a friend id,
- * [HuddlePhotos.OWN] for this phone, as your photo's key, none for a member who is no friend of yours), its [code] (a goodbye, a celebration, a closing
+ * [HuddleBackup.OWN] for this phone, as your photo's key, none for a member who is no friend of yours), its [code] (a goodbye, a celebration, a closing
  * line, or a dedication's other side, told as [friend] is), a dedication's [note] and the [hash] of its song.
  */
 data class KeptMoment(val campId: String, val at: Long, val kind: String, val friend: String?, val code: String? = null, val note: String? = null, val hash: String? = null)
@@ -69,7 +68,7 @@ data class CampHistory(
 @Serializable
 data class RecapSong(val hash: String, val song: CardSong, val at: Long, val heardMs: Long)
 
-/** A dedication [from] one to another ([to]), each a friend id or [HuddlePhotos.OWN], of the song [hash], with its [note], and whether it was [thanked]. */
+/** A dedication [from] one to another ([to]), each a friend id or [HuddleBackup.OWN], of the song [hash], with its [note], and whether it was [thanked]. */
 @Serializable
 data class RecapDedication(val from: String, val to: String, val hash: String?, val note: String?, val thanked: Boolean = false)
 
@@ -152,7 +151,7 @@ data class CampRecap(
             dedications = (dedications + dedicated.map { RecapDedication(checkNotNull(it.friend), checkNotNull(it.code), it.hash, it.note) })
                 .map { if (it.hash in thanked) it.copy(thanked = true) else it },
             otherDedications = otherDedications + strangers.size,
-            goodbyes = goodbyes + moments[LEFT].orEmpty().mapNotNull { left -> left.code?.let { bye -> left.friend?.takeIf { it != HuddlePhotos.OWN }?.let { RecapGoodbye(it, bye) } } },
+            goodbyes = goodbyes + moments[LEFT].orEmpty().mapNotNull { left -> left.code?.let { bye -> left.friend?.takeIf { it != HuddleBackup.OWN }?.let { RecapGoodbye(it, bye) } } },
             joins = joins + moments[JOINED].orEmpty().size,
             breaks = breaks + moments[BREAK].orEmpty().size,
             lost = lost + moments[LOST].orEmpty().size,
@@ -192,7 +191,7 @@ data class CampRecap(
 }
 
 /** Each Camp of [history] once, as one recap: its recap with its raw rows ([CampRecap.plus]), or its raw rows alone; moments of no Camp kept are left out. */
-internal fun campRecapsOf(history: CampHistory): List<CampRecap> {
+fun campRecapsOf(history: CampHistory): List<CampRecap> {
     val visits = history.visits.groupBy { it.campId }
     val reactions = history.reactions.groupBy { it.campId }
     val songs = history.songs.groupBy { it.campId }
@@ -204,33 +203,9 @@ internal fun campRecapsOf(history: CampHistory): List<CampRecap> {
     }.sortedBy { it.startedAt }
 }
 
-/** The Camp [campId]'s raw rows and its recap: each of PlaysSchema's reads of one Camp run by [query] with its values, each row given to the reader. */
-internal fun campRowsOf(campId: String, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
-    fun <T> rows(sql: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(campId)) { row(it)?.let(::add) } }
-    return CampHistory(
-        campVisitsOf(rows(PlaysSchema.CAMP_VISIT_OF, ::campVisitOf)),
-        rows(PlaysSchema.CAMP_REACTIONS_OF, ::keptReactionOf),
-        rows(PlaysSchema.CAMP_SONGS_OF, ::keptCampSongOf),
-        rows(PlaysSchema.CAMP_MOMENTS_OF, ::keptMomentOf),
-        rows(PlaysSchema.CAMP_RECAP_OF, ::campRecapOf),
-    )
-}
-
-/** Insights' Camps from [from] ([CampLog.campHistorySince]): each read run by [query] with its values, as [campRowsOf]'s. */
-internal fun campsSinceOf(from: Long, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
-    val at = from.toString()
-    fun <T> rows(sql: String, vararg args: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(*args)) { row(it)?.let(::add) } }
-    return CampHistory(
-        campVisitsOf(rows(PlaysSchema.CAMP_VISITS, at, row = ::campVisitOf)),
-        rows(PlaysSchema.CAMP_REACTIONS, at, row = ::keptReactionOf),
-        rows(PlaysSchema.CAMP_SONGS, at, row = ::keptCampSongOf),
-        recaps = rows(PlaysSchema.CAMP_RECAPS, at, at, row = ::campRecapOf),
-    )
-}
-
 /** The Camp log in plays.db ([SqlHuddleLog], Huddle's history's own helper). Never throws: a write that fails is false, a read that fails null. */
 interface CampLog {
-    /** Writes [visit] as it stands now, adding its times to those of the same Camp ([PlaysSchema.CAMP_VISIT]); all in one go or none. */
+    /** Writes [visit] as it stands now, adding its times to those of the same Camp (PlaysSchema.CAMP_VISIT); all in one go or none. */
     suspend fun keepCamp(visit: CampVisit): Boolean
 
     /** Keeps [reaction] once, by its id. */
@@ -264,34 +239,34 @@ interface CampLog {
     suspend fun campHistorySince(from: Long): CampHistory?
 }
 
-/** [visit]'s values in [PlaysSchema.CAMP_VISIT]'s order. */
-internal fun campVisitArgs(visit: CampVisit): Array<Any?> =
+/** [visit]'s values in PlaysSchema.CAMP_VISIT's order. */
+fun campVisitArgs(visit: CampVisit): Array<Any?> =
     arrayOf(visit.campId, visit.startedAt, if (visit.hosted) 1L else 0L, visit.endedAt, visit.lastSeen, visit.togetherMs, visit.host, visit.others.toLong(), visit.inMs)
 
-/** [reaction]'s values in [PlaysSchema.CAMP_REACTION]'s order. */
-internal fun keptReactionArgs(reaction: KeptReaction): Array<Any?> =
+/** [reaction]'s values in PlaysSchema.CAMP_REACTION's order. */
+fun keptReactionArgs(reaction: KeptReaction): Array<Any?> =
     arrayOf(reaction.id, reaction.campId, reaction.at, reaction.emoji, if (reaction.sent) 1L else 0L, reaction.friend, reaction.hash)
 
-/** [song]'s values in [PlaysSchema.CAMP_SONG]'s order. */
-internal fun keptCampSongArgs(song: KeptCampSong): Array<Any?> =
+/** [song]'s values in PlaysSchema.CAMP_SONG's order. */
+fun keptCampSongArgs(song: KeptCampSong): Array<Any?> =
     arrayOf(song.campId, song.at, song.hash, song.song.title, song.song.artist, song.song.album, song.song.durationMs)
 
-/** [recap]'s values in [PlaysSchema.CAMP_RECAP]'s order, the recap itself as JSON. */
-internal fun campRecapArgs(recap: CampRecap): Array<Any?> =
+/** [recap]'s values in PlaysSchema.CAMP_RECAP's order, the recap itself as JSON. */
+fun campRecapArgs(recap: CampRecap): Array<Any?> =
     arrayOf(recap.campId, recap.startedAt, recap.endedAt, if (recap.hosted) 1L else 0L, HuddleJson.json.encodeToString(CampRecap.serializer(), recap))
 
-/** A recap as a row of [PlaysSchema.CAMP_RECAPS] has it, read leniently: keys it does not know are passed over, one that cannot be read is dropped. */
-internal fun campRecapOf(row: PlayRow): CampRecap? = try {
+/** A recap as a row of PlaysSchema.CAMP_RECAPS has it, read leniently: keys it does not know are passed over, one that cannot be read is dropped. */
+fun campRecapOf(row: PlayRow): CampRecap? = try {
     row.text("recap")?.let { HuddleJson.json.decodeFromString(CampRecap.serializer(), it) }
 } catch (e: SerializationException) {
     null
 }
 
-/** [moment]'s values in [PlaysSchema.CAMP_MOMENT]'s order. */
-internal fun keptMomentArgs(moment: KeptMoment): Array<Any?> = arrayOf(moment.campId, moment.at, moment.kind, moment.friend, moment.code, moment.note, moment.hash)
+/** [moment]'s values in PlaysSchema.CAMP_MOMENT's order. */
+fun keptMomentArgs(moment: KeptMoment): Array<Any?> = arrayOf(moment.campId, moment.at, moment.kind, moment.friend, moment.code, moment.note, moment.hash)
 
-/** A moment as a row of [PlaysSchema.CAMP_MOMENTS_OF] has it, read leniently: one without its Camp, time or kind is dropped. */
-internal fun keptMomentOf(row: PlayRow): KeptMoment? = KeptMoment(
+/** A moment as a row of PlaysSchema.CAMP_MOMENTS_OF has it, read leniently: one without its Camp, time or kind is dropped. */
+fun keptMomentOf(row: PlayRow): KeptMoment? = KeptMoment(
     campId = row.text("camp_id")?.takeIf(String::isNotEmpty) ?: return null,
     at = row.number("at") ?: return null,
     kind = row.text("kind")?.takeIf(String::isNotEmpty) ?: return null,
@@ -302,10 +277,10 @@ internal fun keptMomentOf(row: PlayRow): KeptMoment? = KeptMoment(
 )
 
 /**
- * A Camp as a row of [PlaysSchema.CAMP_VISITS] has it, with the one friend of that row, read leniently: one without its id
+ * A Camp as a row of PlaysSchema.CAMP_VISITS has it, with the one friend of that row, read leniently: one without its id
  * or start is dropped, a time below 0 is 0, a last look missing its start. [campVisitsOf] joins a Camp's rows.
  */
-internal fun campVisitOf(row: PlayRow): CampVisit? {
+fun campVisitOf(row: PlayRow): CampVisit? {
     val campId = row.text("camp_id")?.takeIf(String::isNotEmpty) ?: return null
     val startedAt = row.number("started_at") ?: return null
     return CampVisit(
@@ -323,11 +298,11 @@ internal fun campVisitOf(row: PlayRow): CampVisit? {
 }
 
 /** [rows], a row a friend of each Camp ([campVisitOf]), as one Camp each with all its friends, in their order. */
-internal fun campVisitsOf(rows: List<CampVisit>): List<CampVisit> =
+fun campVisitsOf(rows: List<CampVisit>): List<CampVisit> =
     rows.groupBy { it.campId }.values.map { its -> its.first().copy(friends = its.fold(emptyMap()) { all, row -> all + row.friends }) }
 
-/** A reaction as a row of [PlaysSchema.CAMP_REACTIONS] has it, read leniently: one without its id, Camp, time or emoji is dropped. */
-internal fun keptReactionOf(row: PlayRow): KeptReaction? = KeptReaction(
+/** A reaction as a row of PlaysSchema.CAMP_REACTIONS has it, read leniently: one without its id, Camp, time or emoji is dropped. */
+fun keptReactionOf(row: PlayRow): KeptReaction? = KeptReaction(
     id = row.text("id")?.takeIf(String::isNotEmpty) ?: return null,
     campId = row.text("camp_id")?.takeIf(String::isNotEmpty) ?: return null,
     at = row.number("at") ?: return null,
@@ -337,8 +312,8 @@ internal fun keptReactionOf(row: PlayRow): KeptReaction? = KeptReaction(
     hash = row.text("hash")?.takeIf(String::isNotEmpty),
 )
 
-/** A Camp's song as a row of [PlaysSchema.CAMP_SONGS] has it, read leniently: one without its Camp, time, hash or title is dropped; a length below 0 is 0. */
-internal fun keptCampSongOf(row: PlayRow): KeptCampSong? = KeptCampSong(
+/** A Camp's song as a row of PlaysSchema.CAMP_SONGS has it, read leniently: one without its Camp, time, hash or title is dropped; a length below 0 is 0. */
+fun keptCampSongOf(row: PlayRow): KeptCampSong? = KeptCampSong(
     campId = row.text("camp_id")?.takeIf(String::isNotEmpty) ?: return null,
     at = row.number("at") ?: return null,
     hash = row.text("hash")?.takeIf(String::isNotEmpty) ?: return null,
@@ -353,10 +328,10 @@ internal fun keptCampSongOf(row: PlayRow): KeptCampSong? = KeptCampSong(
  * together. A member is known by who they are ([CampMember.self]) among your friends; one who is no friend of yours is
  * left out of [together] and counted in [others]. A member's [host] is the friend who hosts (KJB 4.5), while they are a friend.
  */
-internal data class CampSeen(val campId: String, val hosts: Boolean, val together: Set<String>, val hash: String?, val song: CardSong?, val host: String? = null, val others: Int = 0)
+data class CampSeen(val campId: String, val hosts: Boolean, val together: Set<String>, val hash: String?, val song: CardSong?, val host: String? = null, val others: Int = 0)
 
 /** [view] as the Camp log takes it ([CampSeen]); none out of a Camp. */
-internal fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
+fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
     val campId = view.campId?.takeIf { view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT || view.phase == CampPhase.HOSTING } ?: return null
     val here = view.phase == CampPhase.LISTENING || view.phase == CampPhase.HOSTING && view.away == null
     val friends = huddle.friends.filter { it.self != null }.associateBy({ it.self }, { it.id })
@@ -379,7 +354,7 @@ internal fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  * folded into its recap ([CampLog.foldCamps], KJB 4.5): as the watch starts, as this phone's Camp ends here and
  * [FOLD_AGAIN_MS] later, never the Camp this phone is in or joining.
  */
-fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, clock: () -> Long = System::currentTimeMillis) {
+fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, clock: () -> Long) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
     var kept: KeptCampSong? = null
@@ -446,7 +421,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
 }
 
 /** A sweep runs again this long after a Camp ends here, for a closing line that comes after the end. */
-internal const val FOLD_AGAIN_MS: Long = 10_000
+const val FOLD_AGAIN_MS: Long = 10_000
 
 /** While in a Camp the log looks at it this often: a crash or a kill loses at most this much of it. */
-internal const val LOOK_MS: Long = 60_000
+const val LOOK_MS: Long = 60_000

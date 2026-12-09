@@ -1146,7 +1146,8 @@ class SongFiles(
                     message.lyrics?.let { campLyrics[file.fileId] = it }
                 }
                 // One without its key or token is a backup's, not to be had.
-                if (file.campId != null || file.key == null || file.token == null) return
+                val token = file.token
+                if (file.campId != null || file.key == null || token == null) return
                 val auto = phone.autoDownload()
                 val stage = when {
                     file.host !in hosts -> {
@@ -1202,7 +1203,7 @@ class SongFiles(
                 if (added && next == FileStage.WAITING) if (parked) claim(file.fileId, yes = true) else phone.receiveLater(file.fileId, phone.wifiOnly(), follow = held != null)
                 // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer,
                 // or once the Camp's copy that downloads with it has landed (c5 r11).
-                if (added && next == FileStage.SAVED && (file.token == busy || !server.ackFile(file.fileId, file.token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId != file.fileId) it else if (parked) it.copy(card = it.card?.copy(file = it.card.file.copy(token = null))) else it.copy(file = it.file.copy(token = null)) }) } == null)) {
+                if (added && next == FileStage.SAVED && (file.token == busy || !server.ackFile(file.fileId, token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId != file.fileId) it else if (parked) it.copy(card = it.card?.copy(file = it.card.file.copy(token = null))) else it.copy(file = it.file.copy(token = null)) }) } == null)) {
                     phone.receiveLater(file.fileId, false)
                 }
             }
@@ -2132,7 +2133,7 @@ class SongFiles(
         } ?: File(root, "$MUSIC/$KJB")
 
         /** The scheme a song arriving plays by: `kjbfile://<fileId>` ([source]). */
-        const val SCHEME: String = "kjbfile"
+        const val SCHEME: String = SONG_FILE_SCHEME
 
         /** The waits before a part's or a range's tries again (spec 3.3). */
         private val RETRY_MS: List<Long> = listOf(2_000, 10_000, 30_000)

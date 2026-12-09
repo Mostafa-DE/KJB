@@ -1,11 +1,11 @@
 package app.lyrify.huddle
 
+import app.lyrify.SecureRandom
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
-import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
@@ -19,21 +19,18 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/** One side of a P-256 key agreement: the public key as its 65-byte point (0x04, x, y), the private key as PKCS#8. */
-class KeyPairBytes(val public: ByteArray, val private: ByteArray)
-
 /**
  * Huddle's cryptography, all from your phone's own Java crypto, no library (plan Q3, hd-research-check.md S5): P-256
  * key agreement (ECDH), HKDF-SHA256 (RFC 5869), AES-256-GCM with a random 12-byte nonce, PBKDF2-HMAC-SHA256 for the
  * backup's passphrase, and base64url without padding for what travels as text. Every key and nonce comes from the
  * [SecureRandom] the caller gives.
  */
-object HuddleCrypto {
-    const val PUBLIC_KEY_BYTES: Int = 65
-    const val KEY_BYTES: Int = 32
+actual object HuddleCrypto {
+    actual val PUBLIC_KEY_BYTES: Int = 65
+    actual val KEY_BYTES: Int = 32
 
     /** A new P-256 key pair: one per invite, and one for each friend an invite is joined from. */
-    fun keyPair(random: SecureRandom): KeyPairBytes {
+    actual fun keyPair(random: SecureRandom): KeyPairBytes {
         val generator = KeyPairGenerator.getInstance(EC)
         generator.initialize(ECGenParameterSpec(CURVE), random)
         val pair = generator.generateKeyPair()
@@ -45,7 +42,7 @@ object HuddleCrypto {
      * The 32-byte secret [private] and the other side's [public] key agree on; null when [public] is not a point of
      * P-256 ([isPublicKey]), so a made-up key never takes part.
      */
-    fun agree(private: ByteArray, public: ByteArray): ByteArray? {
+    actual fun agree(private: ByteArray, public: ByteArray): ByteArray? {
         if (!isPublicKey(public)) return null
         return try {
             val keys = KeyFactory.getInstance(EC)
@@ -59,7 +56,7 @@ object HuddleCrypto {
     }
 
     /** HKDF-SHA256 (RFC 5869): [length] bytes from [secret], with [salt] (none: 32 zero bytes) and [info]. */
-    fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
+    actual fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
         require(length in 1..MAX_HKDF_BYTES) { "HKDF of $length bytes" }
         val mac = Mac.getInstance(HMAC)
         mac.init(SecretKeySpec(salt.takeIf { it.isNotEmpty() } ?: ByteArray(HASH_BYTES), HMAC))
@@ -83,7 +80,7 @@ object HuddleCrypto {
      * [plain] sealed with the 32-byte [key]: its format byte, a fresh 12-byte nonce, then AES-256-GCM's text and tag,
      * which also cover [aad] (the mailbox it goes to, so the server cannot hand it back to its sender) and the format byte.
      */
-    fun seal(key: ByteArray, plain: ByteArray, aad: ByteArray, random: SecureRandom): ByteArray {
+    actual fun seal(key: ByteArray, plain: ByteArray, aad: ByteArray, random: SecureRandom): ByteArray {
         val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance(AES_GCM)
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, AES), GCMParameterSpec(TAG_BITS, nonce))
@@ -93,7 +90,7 @@ object HuddleCrypto {
     }
 
     /** What [seal] sealed with [key] and [aad]; null when it was sealed otherwise or changed on the way, by a single bit. */
-    fun open(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray? {
+    actual fun open(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray? {
         if (sealed.size < HEADER_BYTES + TAG_BITS / Byte.SIZE_BITS || sealed[0] != FORMAT) return null
         return try {
             val cipher = Cipher.getInstance(AES_GCM)
@@ -107,7 +104,7 @@ object HuddleCrypto {
     }
 
     /** The 32-byte key [passphrase] makes with [salt] over [rounds] of PBKDF2-HMAC-SHA256: the strongest key derivation every phone has. */
-    fun passphraseKey(passphrase: CharArray, salt: ByteArray, rounds: Int): ByteArray {
+    actual fun passphraseKey(passphrase: CharArray, salt: ByteArray, rounds: Int): ByteArray {
         val spec = PBEKeySpec(passphrase, salt, rounds, KEY_BYTES * Byte.SIZE_BITS)
         return try {
             SecretKeyFactory.getInstance(PBKDF2).generateSecret(spec).encoded
@@ -117,10 +114,10 @@ object HuddleCrypto {
     }
 
     /** [bytes] as base64url text without padding: safe in a link, a mailbox id, JSON. */
-    fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    actual fun encode(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
     /** The bytes of base64url [text]; null when it is not base64url. */
-    fun decode(text: String): ByteArray? = try {
+    actual fun decode(text: String): ByteArray? = try {
         Base64.getUrlDecoder().decode(text)
     } catch (_: IllegalArgumentException) {
         null
@@ -130,7 +127,7 @@ object HuddleCrypto {
      * Whether [point] is an uncompressed point of P-256: 0x04, then x and y below the field's prime with y² = x³ - 3x + b.
      * Checked here rather than left to the phone's provider, so an invalid-curve key is refused on every Android version.
      */
-    fun isPublicKey(point: ByteArray): Boolean {
+    actual fun isPublicKey(point: ByteArray): Boolean {
         if (point.size != PUBLIC_KEY_BYTES || point[0] != UNCOMPRESSED) return false
         val x = BigInteger(1, point.copyOfRange(1, 1 + COORDINATE_BYTES))
         val y = BigInteger(1, point.copyOfRange(1 + COORDINATE_BYTES, PUBLIC_KEY_BYTES))

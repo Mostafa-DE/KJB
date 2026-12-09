@@ -530,9 +530,10 @@ class SongFilesTest {
         assertEquals(listOf("create", "done", "grant"), server.calls.filter { it in setOf("create", "done", "grant") })
         val (to, card) = sender.friends.cards.last()
         assertEquals(juniper.id, to)
-        assertEquals(fileId, card.file!!.fileId)
-        assertEquals("c".repeat(22), card.file.campId)
-        assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
+        val file = card.file!!
+        assertEquals(fileId, file.fileId)
+        assertEquals("c".repeat(22), file.campId)
+        assertTrue(file.token != sender.friends.cards.first().second.file?.token)
     }
 
     @Test
