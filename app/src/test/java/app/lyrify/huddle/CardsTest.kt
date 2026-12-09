@@ -784,6 +784,8 @@ class CardsTest {
         // cool. A message still carries the newest 12 at most (CAMP_REACTIONS_MAX), whatever the list's length.
         assertEquals(listOf("❤️", "🔥", "😂", "😮", "👏", "🤘", "🐷", "🐖", "😡", "🎸", "💃", "😭", "😢", "🥁", "🤯", "🫶", "😴", "😎"), Messages.CAMP_REACTIONS)
         assertEquals(12, Messages.CAMP_REACTIONS_MAX)
+        // The heart row (4.5): heart eyes, smiling with hearts, purple, black, broken, holding back tears, in that order.
+        assertEquals(listOf("\uD83D\uDE0D", "\uD83E\uDD70", "\uD83D\uDC9C", "\uD83D\uDDA4", "\uD83D\uDC94", "\uD83E\uDD79"), Messages.CAMP_HEARTS)
         val state = camp.copy(reactions = reacted)
         assertEquals(8_000, Messages.encode(state).size)
         assertEquals(state, Messages.decode(Messages.encode(state)))
