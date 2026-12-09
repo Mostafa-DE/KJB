@@ -94,7 +94,16 @@ sealed interface Place {
 
     companion object {
         /** A stored or received place: a kind this KJB does not know, or a known one it cannot read, stays [Unknown] and is written back as it came. */
-        fun of(json: JsonObject): Place = Unknown(json)
+        fun of(json: JsonObject): Place {
+            fun rest(vararg known: String) = JsonObject(json.filterKeys { it != "type" && it !in known })
+            val type = json.text("type")
+            return when {
+                type == "audio" && json.text("partKey") != null && json.number("ms") != null -> Audio(json.text("partKey")!!, json.number("ms")!!, json.number("chapter"), rest("partKey", "ms", "chapter"))
+                type == "page" && json.number("page") != null && json.real("top") != null && json.real("zoom") != null -> Page(json.number("page")!!, json.real("top")!!, json.real("zoom")!!, rest("page", "top", "zoom"))
+                type == "epub" && json.text("locator") != null -> Epub(json.text("locator")!!, rest("locator"))
+                else -> Unknown(json)
+            }
+        }
     }
 }
 

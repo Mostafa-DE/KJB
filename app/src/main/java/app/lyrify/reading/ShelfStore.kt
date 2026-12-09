@@ -32,7 +32,41 @@ object ShelfSchema {
     /** A page's encoded ink at most (2.4). */
     const val INK_PAGE_BYTES: Long = 2L * 1024 * 1024
 
-    val STEPS: List<List<String>> = listOf(emptyList())
+    val STEPS: List<List<String>> = listOf(
+        listOf(
+            "CREATE TABLE IF NOT EXISTS records (id TEXT NOT NULL PRIMARY KEY, kind TEXT, title TEXT, author TEXT, language TEXT, page_order TEXT, " +
+                "cover_sha TEXT, added_at INTEGER, finished_at INTEGER, removed INTEGER, chapters TEXT, stamps TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS records_removed ON records (removed)",
+            "CREATE TABLE IF NOT EXISTS parts (record_id TEXT NOT NULL, idx INTEGER, key TEXT, slice TEXT, sketch TEXT, size INTEGER, length INTEGER, " +
+                "pages INTEGER, title TEXT, paths TEXT, stamps TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL, PRIMARY KEY (record_id, key))",
+            "CREATE INDEX IF NOT EXISTS parts_key ON parts (key)",
+            "CREATE INDEX IF NOT EXISTS parts_slice ON parts (slice)",
+            "CREATE INDEX IF NOT EXISTS parts_size ON parts (size)",
+            "CREATE TABLE IF NOT EXISTS text_hashes (part_key TEXT NOT NULL, layer TEXT NOT NULL, hash TEXT NOT NULL, letters INTEGER NOT NULL, PRIMARY KEY (part_key, layer, hash)) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS text_hashes_by_hash ON text_hashes (layer, hash)",
+            "CREATE TABLE IF NOT EXISTS places (record_id TEXT NOT NULL, device TEXT NOT NULL, place TEXT, saved_at TEXT, file_here INTEGER NOT NULL, " +
+                "reported_at INTEGER NOT NULL, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL, PRIMARY KEY (record_id, device)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS devices (device TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS key_aliases (old_key TEXT NOT NULL PRIMARY KEY, new_key TEXT NOT NULL, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS annotations (id TEXT NOT NULL PRIMARY KEY, record_id TEXT NOT NULL, kind TEXT, colour TEXT, note TEXT, anchor TEXT, " +
+                "created_at INTEGER, deleted INTEGER, stamps TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS annotations_record ON annotations (record_id)",
+            "CREATE TABLE IF NOT EXISTS ink (id TEXT NOT NULL PRIMARY KEY, record_id TEXT NOT NULL, page INTEGER NOT NULL, stroke BLOB NOT NULL, created_at INTEGER NOT NULL, " +
+                "deleted INTEGER NOT NULL, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS ink_page ON ink (record_id, page)",
+            "CREATE TABLE IF NOT EXISTS sessions (id TEXT NOT NULL PRIMARY KEY, record_id TEXT NOT NULL, device TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, " +
+                "active_ms INTEGER NOT NULL, pages TEXT, from_ms INTEGER, to_ms INTEGER, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS sessions_record ON sessions (record_id)",
+            "CREATE TABLE IF NOT EXISTS tombstones (key TEXT NOT NULL PRIMARY KEY, removed INTEGER NOT NULL, stamp TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS prints (path TEXT NOT NULL PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL, key TEXT, slice TEXT, at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS picks (path TEXT NOT NULL, record_id TEXT NOT NULL, chosen INTEGER NOT NULL, PRIMARY KEY (path, record_id)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS pairs (a TEXT NOT NULL, b TEXT NOT NULL, auto INTEGER, answer INTEGER, stamps TEXT NOT NULL, format INTEGER NOT NULL, extra TEXT NOT NULL, PRIMARY KEY (a, b)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS opaque (type TEXT NOT NULL, id TEXT NOT NULL, format INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (type, id)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS cover_files (cover_sha TEXT NOT NULL PRIMARY KEY, file_sha TEXT NOT NULL, at INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS anchors_here (annotation_id TEXT NOT NULL, layer TEXT NOT NULL, spot TEXT NOT NULL, PRIMARY KEY (annotation_id, layer)) WITHOUT ROWID",
+            "CREATE TABLE IF NOT EXISTS meta (k TEXT NOT NULL PRIMARY KEY, v TEXT NOT NULL)",
+        ),
+    )
 
     fun upgrade(from: Int, to: Int): List<String> = STEPS.subList(from.coerceIn(0, STEPS.size), to.coerceIn(0, STEPS.size)).flatten()
 
@@ -81,7 +115,20 @@ class ShelfDb(context: Context, name: String? = File(context.filesDir, "shelf/sh
 }
 
 /** As stats/PlayLog.kt's keepAside, for `shelf.db`: moved aside as `shelf-unreadable-<now>.db` with its journal files, never deleted. */
-fun keepShelfAside(file: File, now: Long, note: StartedOver): File? = null
+fun keepShelfAside(file: File, now: Long, note: StartedOver): File? {
+    if (!file.exists()) return null
+    try {
+        note.mark()
+    } catch (_: IOException) {
+        return null
+    }
+    val ends = listOf("", "-wal", "-shm", "-journal")
+    val dir = file.absoluteFile.parentFile
+    val aside = generateSequence(now) { it + 1 }.map { File(dir, "shelf-unreadable-$it.db") }.first { taken -> ends.none { File(taken.path + it).exists() } }
+    if (!file.renameTo(aside)) return null
+    ends.drop(1).forEach { end -> File(file.path + end).takeIf(File::exists)?.renameTo(File(aside.path + end)) }
+    return aside
+}
 
 /**
  * The shelf as stored on this device: [load] reads every synced row into a [Shelf], [save] writes rows. Never called from
@@ -92,25 +139,86 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
      * This install's device id, born with its `devices` row in one transaction the first time a file is opened (13.1); a
      * new file after a corrupt one gets a new one. Null when the file cannot be read or written.
      */
-    fun device(random: SecureRandom, name: String, kind: String, now: Long): ShelfId? = null
+    fun device(random: SecureRandom, name: String, kind: String, now: Long): ShelfId? = try {
+        val database = db.writableDatabase
+        meta(database, DEVICE_ID)?.let(::ShelfId) ?: ShelfDevice.born(random, name, kind, now).let { row ->
+            database.transaction {
+                execSQL("INSERT INTO meta (k, v) VALUES (?, ?)", arrayOf<Any?>(DEVICE_ID, row.device.hex))
+                putDevice(this, row)
+            }
+            row.device
+        }
+    } catch (e: Exception) {
+        log("shelf: device id not read (${e.javaClass.simpleName})")
+        null
+    }
 
     /** This device's clock, from `meta.hlc`. */
     fun clock(device: ShelfId, now: () -> Long): ShelfClock = ShelfClock(device, meta(db.readableDatabase, HLC)?.toLongOrNull() ?: 0, now)
 
     /** Every synced row. Null when the file cannot be read. */
-    fun load(): Shelf? = null
+    fun load(): Shelf? = try {
+        val database = db.readableDatabase
+        Shelf(
+            records = rows(database, "SELECT * FROM records") { stampedOf(it, ShelfSchema.RECORD_COLUMNS) { fields, stamps, format -> ShelfRecord(ShelfId(it.text("id")!!), fields, stamps, format) } }.associateBy { it.id },
+            places = rows(database, "SELECT * FROM places") { placeOf(it) }.associateBy { it.recordId to it.device },
+            devices = rows(database, "SELECT * FROM devices") { ShelfDevice(ShelfId(it.text("device")!!), it.text("name")!!, it.text("kind")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.device },
+            parts = rows(database, "SELECT * FROM parts WHERE key IS NOT NULL") { stampedOf(it, ShelfSchema.PART_COLUMNS) { fields, stamps, format -> RecordPart(ShelfId(it.text("record_id")!!), it.text("key")!!, fields, stamps, format) } }.associateBy { it.recordId to it.key },
+            annotations = rows(database, "SELECT * FROM annotations") { stampedOf(it, ShelfSchema.ANNOTATION_COLUMNS) { fields, stamps, format -> Annotation(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), fields, stamps, format) } }.associateBy { it.id },
+            ink = rows(database, "SELECT * FROM ink") {
+                InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")).decodeToString(), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+            }.associateBy { it.id },
+            sessions = rows(database, "SELECT * FROM sessions") {
+                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+            }.associateBy { it.id },
+            tombstones = rows(database, "SELECT * FROM tombstones") { RecordTombstone(it.text("key")!!, it.number("removed") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.key },
+            aliases = rows(database, "SELECT * FROM key_aliases") { KeyAlias(it.text("old_key")!!, it.text("new_key")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
+            textHashes = rows(database, "SELECT * FROM text_hashes") { TextHash(it.text("part_key")!!, it.text("layer")!!, it.text("hash")!!, it.number("letters")!!) }.toSet(),
+            pairs = rows(database, "SELECT * FROM pairs") { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a")!!), ShelfId(it.text("b")!!), fields, stamps, format) } }.associateBy { it.a to it.b },
+            opaque = rows(database, "SELECT * FROM opaque") { OpaqueRow(it.text("type")!!, it.text("id")!!, it.int("format"), it.text("json")!!) }.associateBy { it.type to it.id },
+        )
+    } catch (e: Exception) {
+        log("shelf: not read (${e.javaClass.simpleName})")
+        null
+    }
 
     /**
      * Writes every row of [shelf] over the stored ones, and [clock]'s `hlc`, in one transaction. False when not written;
      * a page whose ink would pass [ShelfSchema.INK_PAGE_BYTES] is refused whole.
      */
-    fun save(shelf: Shelf, clock: ShelfClock? = null): Boolean = false
+    fun save(shelf: Shelf, clock: ShelfClock? = null): Boolean = try {
+        val database = db.writableDatabase
+        val stored = inkBytes(database)
+        val pages = shelf.ink.values.groupBy { it.recordId to it.page }.mapValues { (page, strokes) ->
+            stored[page].orEmpty().filterKeys { id -> strokes.none { it.id.hex == id } }.values.sum() + strokes.sumOf { it.points.encodeToByteArray().size.toLong() }
+        }
+        if (pages.values.any { it > ShelfSchema.INK_PAGE_BYTES }) {
+            false
+        } else {
+            database.transaction { write(this, shelf, clock) }
+            true
+        }
+    } catch (e: Exception) {
+        log("shelf: not written (${e.javaClass.simpleName})")
+        false
+    }
 
     /** Notes the file a cover is stored in (2.5): every stored cover writes its row, [at] this device's ms. */
-    fun putCover(coverSha: String, fileSha: String, at: Long): Boolean = false
+    fun putCover(coverSha: String, fileSha: String, at: Long): Boolean = try {
+        db.writableDatabase.execSQL("INSERT OR REPLACE INTO cover_files (cover_sha, file_sha, at) VALUES (?, ?, ?)", arrayOf<Any?>(coverSha, fileSha, at))
+        true
+    } catch (e: Exception) {
+        log("shelf: cover not noted (${e.javaClass.simpleName})")
+        false
+    }
 
     /** The stored cover file and when its row was written, by the cover's sha. */
-    fun coverFile(coverSha: String): Pair<String, Long>? = null
+    fun coverFile(coverSha: String): Pair<String, Long>? = try {
+        db.readableDatabase.rawQuery("SELECT file_sha, at FROM cover_files WHERE cover_sha = ?", arrayOf(coverSha)).use { if (it.moveToFirst()) it.getString(0) to it.getLong(1) else null }
+    } catch (e: Exception) {
+        log("shelf: cover not read (${e.javaClass.simpleName})")
+        null
+    }
 
     private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock?) {
         shelf.records.values.forEach { putStamped(database, "records", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
