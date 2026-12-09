@@ -22,13 +22,37 @@ class WorkflowRulesTest {
         assertTrue("ios.yml and ios-test.yml in ${dir.canonicalPath}", files.map { it.name }.containsAll(listOf("ios.yml", "ios-test.yml")))
         val codemagic = File("../codemagic.yaml").takeIf { it.isFile }
         val found = files.flatMap { file -> broken(file.readText()).map { "${file.name}: $it" } } +
-            codemagic?.let { file -> textRules(codeOf(file.readText())).map { "${file.name}: $it" } }.orEmpty()
+            codemagic?.let { file -> codemagicRules(file.readText()).map { "${file.name}: $it" } }.orEmpty()
         assertEquals(emptyList<String>(), found)
     }
 
     @Test
     fun `a workflow that keeps the rules passes`() {
         assertEquals(emptyList<String>(), broken(GOOD))
+    }
+
+    @Test
+    fun `a workflow indented by four spaces is read the same`() {
+        assertEquals(listOf("trigger pull_request_target", "secret outside the sign job: build"), broken(FOUR))
+    }
+
+    @Test
+    fun `a workflow with no trigger or job read fails`() {
+        assertEquals(listOf("no triggers parsed", "no jobs parsed"), broken("on:\npermissions:\n  contents: read\njobs:\n"))
+    }
+
+    @Test
+    fun `a codemagic file keeps build and sign apart`() {
+        assertEquals(emptyList<String>(), codemagicRules(CODEMAGIC_GOOD))
+        assertEquals(
+            listOf(
+                "trigger pull_request: ios-build",
+                "secret in a workflow that builds: ios-build",
+                "secret in a workflow that builds: ios-sign",
+                "brew install",
+            ),
+            codemagicRules(CODEMAGIC_BAD),
+        )
     }
 
     @Test
@@ -39,6 +63,7 @@ class WorkflowRulesTest {
                 "permissions beyond contents: read",
                 "uses not pinned to a commit: actions/checkout@v4",
                 "secret outside the sign job: build",
+                "secret outside the sign job: test",
                 "cache in build",
                 "build's setup-gradle caches",
                 "artifact upload not build's one-day archive: build",
@@ -51,6 +76,7 @@ class WorkflowRulesTest {
                 "sign: entitlements check keeps get-task-allow",
                 "sign: signing tool not logged to a file: keychain initialize",
                 "sign: signing tool not logged to a file: app-store-connect publish --path \"\$ipa\"",
+                "sign: signing tool not logged to a file: /usr/bin/codesign --force --sign - KJB.app",
                 "jobs besides build and sign: test",
                 "secret in run text",
                 "brew install",
@@ -109,6 +135,9 @@ class WorkflowRulesTest {
             .filterNot { (logged && it.startsWith("step ")) || (Regex(""">>?\s*"?\$\w+"?\s+2>&1""").containsMatchIn(it)) }
             .forEach { add("signing tool not logged to a file: $it") }
     }
+
+    /** The rules for a Codemagic fallback's `codemagic.yaml`. */
+    private fun codemagicRules(text: String): List<String> = textRules(codeOf(text))
 
     /** The rules that read the whole text, for any workflow file and for `codemagic.yaml`. */
     private fun textRules(code: String): List<String> = listOfNotNull(
@@ -263,12 +292,74 @@ class WorkflowRulesTest {
             |          echo "${'$'}{{ secrets.ASC_PRIVATE_KEY }}" > key.p8
             |          keychain initialize
             |          app-store-connect publish --path "${'$'}ipa"
+            |          /usr/bin/codesign --force --sign - KJB.app
             |          codesign --display --entitlements signed.plist --xml KJB.app >> "${'$'}log" 2>&1
             |          test "${'$'}(plutil -extract get-task-allow raw signed.plist)" = false
             |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
             |  test:
+            |    env:
+            |      ALL: ${'$'}{{ toJSON(secrets) }}
             |    steps:
             |      - run: echo test
+        """.trimMargin()
+
+        /** Legal YAML that GitHub accepts, indented by four spaces. */
+        val FOUR = """
+            |on:
+            |    push:
+            |    pull_request_target:
+            |permissions:
+            |    contents: read
+            |jobs:
+            |    build:
+            |        steps:
+            |            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            |            - env:
+            |                  TOKEN: ${'$'}{{ secrets.ASC_PRIVATE_KEY }}
+            |              run: echo build
+        """.trimMargin()
+
+        val CODEMAGIC_GOOD = """
+            |workflows:
+            |    ios-build:
+            |        triggering:
+            |            events:
+            |                - push
+            |                - tag
+            |        scripts:
+            |            - name: Archive
+            |              script: xcodebuild archive CODE_SIGN_IDENTITY=-
+            |    ios-sign:
+            |        integrations:
+            |            app_store_connect: KJB key
+            |        scripts:
+            |            - name: Upload
+            |              script: app-store-connect publish --path KJB.ipa
+        """.trimMargin()
+
+        val CODEMAGIC_BAD = """
+            |workflows:
+            |  ios-build:
+            |    environment:
+            |      groups:
+            |        - app_store_credentials
+            |    triggering:
+            |      events:
+            |        - push
+            |        - pull_request
+            |    scripts:
+            |      - script: |
+            |          brew install xcodegen
+            |          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+            |  ios-sign:
+            |    environment:
+            |      ios_signing:
+            |        distribution_type: app_store
+            |    cache:
+            |      cache_paths:
+            |        - ~/.gradle
+            |    scripts:
+            |      - script: app-store-connect publish
         """.trimMargin()
     }
 }
