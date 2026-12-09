@@ -1,0 +1,70 @@
+# KJB's Xcode project, generated on CI by XcodeGen 2.49.0 (lyrify-bench handoff/ios/design.md 10.1 step 3); no
+# .xcodeproj is committed.
+name: KJB
+options:
+  deploymentTarget:
+    # Q8's default, pending the owner.
+    iOS: "17.0"
+packages:
+  # Firebase's iOS SDK through SPM (F-I4): 13.2.0, its latest release on 2026-12-07 (github.com/firebase/firebase-ios-sdk).
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    exactVersion: 13.2.0
+targets:
+  KJB:
+    type: application
+    platform: iOS
+    # A shared scheme, so xcodebuild finds one on a runner that never opened Xcode; LaunchTest is its test (T-I1-1).
+    scheme:
+      testTargets: [KJBUITests]
+    sources:
+      - Sources
+    dependencies:
+      - package: Firebase
+        product: FirebaseMessaging
+    preBuildScripts:
+      - name: Kotlin framework
+        basedOnDependencyAnalysis: false
+        script: |
+          cd "$SRCROOT/.."
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: KJB
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # The upload day, for the 90-day banner (F-18); set by the workflow (T-I1-3).
+        KJBBuildDay: $(KJB_BUILD_DAY)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Compose Multiplatform needs it (F-K16).
+        CADisableMinimumFrameDurationOnPhone: true
+    settings:
+      base:
+        # The neutral bundle ID of design.md 10.2 (draft): it names neither the friend nor their domain.
+        PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb
+        # The workflow sets both: the Android build's version name (section 8.1) and a number that always grows.
+        MARKETING_VERSION: ""
+        CURRENT_PROJECT_VERSION: "1"
+        KJB_BUILD_DAY: ""
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The committed file, set here: XcodeGen's `entitlements:` key would write its own over it.
+        CODE_SIGN_ENTITLEMENTS: KJB.entitlements
+        FRAMEWORK_SEARCH_PATHS: $(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)
+        OTHER_LDFLAGS: [$(inherited), -framework, Shared]
+  KJBUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: KJB
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"

@@ -1,0 +1,43 @@
+import FirebaseCore
+import FirebaseMessaging
+import Shared
+import SwiftUI
+import UIKit
+
+// Swift only where Kotlin cannot be (lyrify-bench handoff/ios/design.md 6.3): the app entry and the push callbacks.
+// The screen is :shared's MainViewController.
+@main
+struct KJBApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+
+    var body: some Scene {
+        WindowGroup {
+            ComposeView().ignoresSafeArea()
+        }
+    }
+}
+
+struct ComposeView: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        MainViewControllerKt.MainViewController()
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Only the signed build carries the Firebase config (the sign job adds it); the build job's archive has none.
+        guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else { return true }
+        FirebaseApp.configure()
+        application.registerForRemoteNotifications()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Messaging.messaging().apnsToken = deviceToken
+    }
+}
