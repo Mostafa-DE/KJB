@@ -1202,7 +1202,7 @@ class CardsTest {
 
     @Test
     fun `a KJB 4_2_0 reads a 4_3 profile with a photo as the profile it was, and a 4_2 profile reads with no photo (av1)`() {
-        // KJB 4.2.0 reads the whole box as any JSON object (v4.2.0 Cards.kt:312, JsonFields.jsonObject in v4.2.0
+        // KJB 4.2.0 reads the whole box as any JSON object (v4.2.0 Cards.kt:312, SectionJson.jsonObject in v4.2.0
         // BackupSections.kt:426-430), and its PROFILE branch (v4.2.0 Cards.kt:320-326) reads "n", "x", "w", "u" and "g" by
         // name: any other key is passed over. The photo is one new key beside them, "ph"; without it the profile is the one
         // a 4.2 phone sends, read the same.
