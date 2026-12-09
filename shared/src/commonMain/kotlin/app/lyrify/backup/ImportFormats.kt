@@ -4,8 +4,9 @@ package app.lyrify.backup
 
 /**
  * A song an import names: where the file said it is ([location], as written, for the "not found" list), where that
- * points ([path]: absolute, or below a root this phone does not know, [M3u.matchPath]; null for a stream's URL), and
- * whatever the file said of it. Anything may be missing: a missing clue is skipped when matching, never a mismatch.
+ * points ([path]: absolute, or below a root this phone does not know, as M3u.matchPath in :app gives it; null for a
+ * stream's URL), and whatever the file said of it. Anything may be missing: a missing clue is skipped when matching,
+ * never a mismatch.
  */
 data class ImportSong(
     val location: String,

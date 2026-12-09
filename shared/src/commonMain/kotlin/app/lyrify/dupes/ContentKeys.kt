@@ -33,11 +33,13 @@ class ContentKeys(private val sliceBytes: Int = SLICE_BYTES) {
     /** [size] and the SHA-256 of the [ranges] (start, length) read through [bytes]. */
     private suspend fun key(size: Long, bytes: SongBytes, vararg ranges: Pair<Long, Long>): String {
         val digest = HashingSink.sha256(blackholeSink())
+        val buffer = ByteArray(BUFFER_BYTES)
         for ((start, length) in ranges) {
             var at = start
             while (at < start + length) {
                 currentCoroutineContext().ensureActive()
-                val chunk = ByteArray(minOf(BUFFER_BYTES.toLong(), start + length - at).toInt())
+                val left = start + length - at
+                val chunk = if (left >= BUFFER_BYTES) buffer else ByteArray(left.toInt())
                 bytes.read(at, chunk)
                 digest.write(Buffer().write(chunk), chunk.size.toLong())
                 at += chunk.size

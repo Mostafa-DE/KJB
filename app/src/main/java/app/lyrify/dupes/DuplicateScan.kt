@@ -60,7 +60,7 @@ class ContentHasher(
         open(File(file.path).toPath()).use { channel ->
             if (channel.size() != file.size) return@use null
             key { offset, into ->
-                channel.position(offset)
+                if (channel.position() != offset) channel.position(offset)
                 val buffer = ByteBuffer.wrap(into)
                 // Ended early: the file shrank meanwhile.
                 while (buffer.hasRemaining()) if (channel.read(buffer) <= 0) throw EOFException()
