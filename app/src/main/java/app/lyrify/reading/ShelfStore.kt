@@ -223,16 +223,39 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     }
 
     /** A cover written to [dir] (`files/shelf/covers`) under its bytes' sha, with its row; [coverSha] the sha a received cover travels with, else the same (2.5). */
-    fun storeCover(dir: File, bytes: ByteArray, coverSha: String?, now: Long): String? = null
+    fun storeCover(dir: File, bytes: ByteArray, coverSha: String?, now: Long): String? = try {
+        val fileSha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        dir.mkdirs()
+        File(dir, "$fileSha.jpg").writeBytes(bytes)
+        (coverSha ?: fileSha).takeIf { putCover(it, fileSha, now) }
+    } catch (e: IOException) {
+        log("shelf: cover not stored (${e.javaClass.simpleName})")
+        null
+    }
 
     /** The file in [dir] that [coverSha] shows, always through its `cover_files` row. */
-    fun coverOf(dir: File, coverSha: String): File? = null
+    fun coverOf(dir: File, coverSha: String): File? = coverFile(coverSha)?.let { File(dir, "${it.first}.jpg") }?.takeIf(File::isFile)
 
     /**
      * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
      * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file in [dir] no row points at.
      */
-    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean = false
+    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean = !pulling && try {
+        val database = db.writableDatabase
+        val named = rows(database, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
+            rows(database, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
+        database.transaction {
+            rows(this, "SELECT cover_sha, at FROM cover_files") { it.text("cover_sha")!! to it.number("at")!! }
+                .filter { (sha, at) -> sha !in named && now - at > DAY_MS }
+                .forEach { (sha, _) -> execSQL("DELETE FROM cover_files WHERE cover_sha = ?", arrayOf<Any?>(sha)) }
+        }
+        val kept = rows(database, "SELECT file_sha FROM cover_files") { it.text("file_sha")!! }.toSet()
+        dir.listFiles().orEmpty().filter { it.isFile && it.name.removeSuffix(".jpg") !in kept }.forEach(File::delete)
+        true
+    } catch (e: Exception) {
+        log("shelf: covers not cleaned (${e.javaClass.simpleName})")
+        false
+    }
 
     private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock?) {
         shelf.records.values.forEach { putStamped(database, "records", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
