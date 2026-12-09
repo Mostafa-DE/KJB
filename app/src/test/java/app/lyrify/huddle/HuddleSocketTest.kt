@@ -332,6 +332,22 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `a socket the server never says ready on is dropped under the lock its wait holds, and comes back`() = runBlocking {
+        // T-A7-2: the ready wait calls dropped, which takes the socket's lock again on the same thread.
+        val silent = peer()
+        val later = peer()
+        val socket = socket(times.copy(readyMs = 200))
+        socket.open()
+        val read = scope.async { socket.inbox(listOf(box), emptyMap(), 3_000) }
+        silent.next()
+        assertEquals("hello", later.next().text("t"))
+        assertTrue(logged.toString(), "huddle: socket dropped (no_answer), next try in 0 s" in logged)
+        later.say(ready)
+        later.say(msgs(box, 1))
+        assertEquals(listOf(1L), read.await()?.get(box)?.map { it.seq })
+    }
+
+    @Test
     fun `a socket not open leaves every call to HTTP, and asks nothing`() = runBlocking {
         val socket = socket()
         assertNull(socket.inbox(listOf(box), emptyMap(), 100))
