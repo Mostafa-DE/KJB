@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
 // The forever record's model and the contracts sync relies on (lyrify-bench handoff/readalong/reader-design-r12a.md 2
@@ -70,16 +71,35 @@ data class ShelfDevice(val device: ShelfId, val name: String, val kind: String, 
     }
 }
 
-/** Where a person is in a book (2.2); [Unknown] keeps a newer KJB's kind as it came (13.6). */
+/** Where a person is in a book (2.2); [Unknown] keeps a newer KJB's kind as it came, and [extra] a known kind's newer keys (13.6). */
 sealed interface Place {
-    data class Audio(val partKey: String, val ms: Long, val chapter: Int? = null) : Place
+    val extra: JsonObject
 
-    data class Page(val page: Int, val top: Double, val zoom: Double) : Place
+    data class Audio(val partKey: String, val ms: Long, val chapter: Long? = null, override val extra: JsonObject = NO_EXTRA) : Place
 
-    data class Epub(val locator: String) : Place
+    data class Page(val page: Long, val top: Double, val zoom: Double, override val extra: JsonObject = NO_EXTRA) : Place
 
-    data class Unknown(val raw: JsonObject) : Place
+    data class Epub(val locator: String, override val extra: JsonObject = NO_EXTRA) : Place
+
+    data class Unknown(val raw: JsonObject) : Place {
+        override val extra: JsonObject get() = NO_EXTRA
+    }
+
+    fun toJson(): JsonObject = when (this) {
+        is Audio -> JsonObject(extra + mapOf("type" to JsonPrimitive("audio"), "partKey" to JsonPrimitive(partKey), "ms" to JsonPrimitive(ms)) + listOfNotNull(chapter?.let { "chapter" to JsonPrimitive(it) }))
+        is Page -> JsonObject(extra + mapOf("type" to JsonPrimitive("page"), "page" to JsonPrimitive(page), "top" to JsonPrimitive(top), "zoom" to JsonPrimitive(zoom)))
+        is Epub -> JsonObject(extra + mapOf("type" to JsonPrimitive("epub"), "locator" to JsonPrimitive(locator)))
+        is Unknown -> raw
+    }
+
+    companion object {
+        /** A stored or received place: a kind this KJB does not know, or a known one it cannot read, stays [Unknown] and is written back as it came. */
+        fun of(json: JsonObject): Place = Unknown(json)
+    }
 }
+
+/** A row whose `format` this KJB does not know (13.6): kept whole and written back unchanged, never decoded or merged. */
+data class OpaqueRow(val type: String, val id: String, val format: Int, val json: String)
 
 /** One device's place and presence in one record (2.2, 13.5), written only by that device, merged whole by [stamp]. */
 data class DevicePlace(
@@ -178,6 +198,7 @@ data class Shelf(
     val aliases: Map<String, KeyAlias> = emptyMap(),
     val textHashes: Set<TextHash> = emptySet(),
     val pairs: Map<Pair<ShelfId, ShelfId>, RecordPair> = emptyMap(),
+    val opaque: Map<Pair<String, String>, OpaqueRow> = emptyMap(),
 ) {
     /** Both copies as one (13.7): commutative, associative and idempotent, and nothing is written because of a tombstone. */
     fun mergedWith(other: Shelf): Shelf = Shelf(
@@ -196,6 +217,7 @@ data class Shelf(
         aliases = aliases.unionWith(other.aliases) { a, b -> newer(a, b, KeyAlias::stamp) },
         textHashes = textHashes + other.textHashes,
         pairs = pairs.unionWith(other.pairs) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> RecordPair(a.a, a.b, fields, stamps, maxOf(a.format, b.format)) } },
+        opaque = opaque.unionWith(other.opaque) { a, b -> if (a.json >= b.json) a else b },
     )
 
     /** Every stamp held, for the clock to see after a merge. */
@@ -218,6 +240,10 @@ data class Shelf(
     fun strokesOf(members: Collection<ShelfId>): List<InkStroke> = ink.values.filter { it.recordId in members && !it.deleted }
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
+
+    /** A re-key's alias (9.2): written only when no row for [oldKey] exists, so the same file on two devices gives one row. */
+    fun aliased(oldKey: String, newKey: String, clock: ShelfClock): Shelf =
+        if (oldKey in aliases) this else copy(aliases = aliases + (oldKey to KeyAlias(oldKey, newKey, Stamp(clock.next(), clock.device))))
 
     /** W4: a rename writes only that device's row, its `extra` kept. */
     fun renamed(device: ShelfId, name: String, clock: ShelfClock): Shelf {
@@ -462,6 +488,8 @@ private val NO_EXTRA = JsonObject(emptyMap())
 private fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
 
 private fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+
+private fun JsonObject.real(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
 

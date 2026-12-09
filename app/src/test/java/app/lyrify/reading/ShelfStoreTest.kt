@@ -1,0 +1,329 @@
+package app.lyrify.reading
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.test.core.app.ApplicationProvider
+import app.lyrify.SecureRandom
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** `shelf.db` (reader-design-r12a.md 2.5, 13.1, 13.6): what a store writes reads back unchanged, a newer KJB's fields included. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ShelfStoreTest {
+    private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val opened = mutableListOf<ShelfDb>()
+
+    @After
+    fun close() = opened.forEach(ShelfDb::close)
+
+    @Test
+    fun `schema 1 has every table of 2_5, nullable places, and format and extra on the synced rows only`() {
+        val db = memory()
+        val tables = db.readableDatabase.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'", null).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getString(0)) } }
+        val columns = tables.filter { it != "android_metadata" }.associateWith { table ->
+            db.readableDatabase.rawQuery("PRAGMA table_info($table)", null).use { rows -> buildMap { while (rows.moveToNext()) put(rows.getString(1), rows.getInt(3) == 1) } }
+        }
+        assertEquals(
+            setOf("records", "parts", "text_hashes", "places", "devices", "key_aliases", "annotations", "ink", "sessions", "tombstones", "prints", "picks", "pairs", "opaque", "cover_files", "anchors_here", "meta"),
+            columns.keys,
+        )
+        assertEquals(listOf("record_id", "device", "place", "saved_at", "file_here", "reported_at", "stamp"), columns.getValue("places").keys.toList().take(7))
+        assertEquals(false to false, columns.getValue("places").let { it.getValue("place") to it.getValue("saved_at") })
+        assertTrue(columns.getValue("parts").containsKey("stamps"))
+        assertTrue(columns.getValue("sessions").containsKey("stamp"))
+        assertEquals(listOf("part_key", "layer", "hash", "letters"), columns.getValue("text_hashes").keys.toList())
+        assertEquals(listOf("cover_sha", "file_sha", "at"), columns.getValue("cover_files").keys.toList())
+        val unsynced = setOf("prints", "picks", "cover_files", "anchors_here", "text_hashes", "opaque", "meta")
+        columns.forEach { (table, names) -> assertEquals(table, table !in unsynced, names.containsKey("format") && names.containsKey("extra")) }
+        assertEquals(1, db.readableDatabase.version)
+    }
+
+    @Test
+    fun `the device id is born with its devices row, once`() {
+        val store = ShelfStore(memory())
+        val id = store.device(SecureRandom(), "Wren's phone", "PHONE", T0)
+
+        assertNotNull(id)
+        assertEquals(id, store.device(SecureRandom(), "Wren's other name", "TABLET", T0 + 1))
+        assertEquals(ShelfDevice(id!!, "Wren's phone", "PHONE", Stamp(T0, id)), store.load()?.devices?.get(id))
+    }
+
+    @Test
+    fun `a corrupt shelf_db is kept aside, never deleted, and the new file has a new device id and devices row`() {
+        val first = file()
+        val old = ShelfStore(first).device(SecureRandom(), "Wren's phone", "PHONE", T0)!!
+        first.close()
+        val path = File(context.filesDir, "shelf/shelf.db")
+        listOf("-wal", "-shm", "-journal").forEach { File(path.path + it).delete() }
+        path.writeBytes(JUNK)
+
+        val store = ShelfStore(file())
+        val new = store.device(SecureRandom(), "Wren's phone", "PHONE", T0 + 1)
+
+        assertNotNull(new)
+        assertNotEquals(old, new)
+        assertEquals(setOf(new), store.load()?.devices?.keys)
+        val aside = path.parentFile!!.listFiles()!!.single { it.name.startsWith("shelf-unreadable-") && it.name.endsWith(".db") }
+        assertArrayEquals(JUNK, aside.readBytes())
+    }
+
+    @Test
+    fun `a newer KJB's file is never written, and its version stays`() {
+        val first = file()
+        val store = ShelfStore(first)
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice")))))
+        first.writableDatabase.version = 2
+        first.close()
+
+        val older = ShelfStore(file())
+        assertFalse(older.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Changed")))))
+        assertNull(older.load())
+        assertFalse(older.putCover("c0", "f0", T0))
+
+        SQLiteDatabase.openDatabase(File(context.filesDir, "shelf/shelf.db").path, null, SQLiteDatabase.OPEN_READONLY).use { raw ->
+            assertEquals(2, raw.version)
+            assertEquals("Salt Lattice", raw.rawQuery("SELECT title FROM records", null).use { it.moveToFirst(); it.getString(0) })
+        }
+    }
+
+    @Test
+    fun `1,000 audiobooks with their parts, places, highlights, sessions and hashes read back as written`() {
+        val shelf = (1..1000).fold(Shelf()) { shelf, n ->
+            val id = ShelfId("%032x".format(n))
+            shelf.copy(
+                records = shelf.records + (id to record(id, "kind" to "AUDIOBOOK", "title" to "Book $n", "addedAt" to T0 + n, "removed" to (n % 7 == 0))),
+                parts = shelf.parts + (0 until 20).associate { i -> (id to "audio:$n-$i") to part(id, "audio:$n-$i", i, 600_000L + n) },
+                places = shelf.places + listOf(PHONE, TABLET).associate { device -> (id to device) to DevicePlace(id, device, Place.Audio("audio:$n-3", 1_000L * n, 3), Stamp(T0 + n, device), device == PHONE, T0, Stamp(T0 + n, device)) },
+                annotations = shelf.annotations + (0 until 5).associate { i ->
+                    val note = ShelfId("%016x%016x".format(n, i))
+                    note to Annotation(note, id, JsonObject(mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "colour" to JsonPrimitive("yellow"), "createdAt" to JsonPrimitive(T0))), mapOf("colour" to Stamp(T0, PHONE)))
+                },
+                sessions = shelf.sessions + (0 until 10).associate { i ->
+                    val run = ShelfId("%016x%016x".format(i, n))
+                    run to ReadSession(run, id, PHONE, T0 + i, T0 + i + 60_000, 60_000, 0, 60_000, Stamp(T0 + i + 60_000, PHONE))
+                },
+                textHashes = shelf.textHashes + TextHash("audio:$n-0", "tags", "h$n", 1_200),
+            )
+        }
+
+        assertEquals(shelf, roundTrip(shelf))
+    }
+
+    @Test
+    fun `a stored cover's row keeps the local ms it was written at`() {
+        val store = ShelfStore(memory())
+        assertTrue(store.putCover("c1", "f1", T0))
+        assertEquals("f1" to T0, store.coverFile("c1"))
+        assertTrue(store.putCover("c1", "f2", T0 + DAY_MS))
+        assertEquals("f2" to T0 + DAY_MS, store.coverFile("c1"))
+        assertNull(store.coverFile("c2"))
+    }
+
+    @Test
+    fun `a page of ink is written up to 2 MB, and a stroke that would pass it is refused whole`() {
+        val store = ShelfStore(memory())
+        val half = "x".repeat(1024 * 1024)
+        assertTrue(store.save(Shelf(ink = listOf(stroke(1, half), stroke(2, half)).associateBy { it.id })))
+        assertFalse(store.save(Shelf(ink = listOf(stroke(3, "y")).associateBy { it.id })))
+        assertTrue(store.save(Shelf(ink = listOf(stroke(4, "y", page = 2)).associateBy { it.id })))
+        assertEquals(setOf(1, 2, 4), store.load()?.ink?.keys?.map { it.hex.takeLast(1).toInt() }?.toSet())
+    }
+
+    // 13.6, one per kind of row: each copy is stored and read back before and after the merge.
+
+    @Test
+    fun `annotations, Auk's tablet on a newer KJB edits a field this KJB does not know, the phone offline edits the colour, and both edits survive on both devices in either order`() {
+        val note = ShelfId("10".repeat(16))
+        val first = Annotation(note, BOOK, JsonObject(mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "colour" to JsonPrimitive("yellow"))), mapOf("colour" to Stamp(T0, PHONE)))
+        val tablet = Shelf(annotations = mapOf(note to first.edited("underline", JsonPrimitive("wavy"), Stamp(T0 + 1_000, TABLET))))
+        val phone = Shelf(annotations = mapOf(note to first.edited("colour", JsonPrimitive("green"), Stamp(T0 + 2_000, PHONE))))
+
+        eitherOrder(phone, tablet) { merged ->
+            val fields = merged.annotations.getValue(note).fields
+            assertEquals(JsonPrimitive("green") to JsonPrimitive("wavy"), fields["colour"] to fields["underline"])
+        }
+    }
+
+    @Test
+    fun `records, a key on one copy only survives a merge with a copy that lacks it`() {
+        val phone = Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice")))
+        val tablet = Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice").edited("series", JsonPrimitive("Tides"), Stamp(T0 + 1_000, TABLET))))
+
+        eitherOrder(phone, tablet) { merged -> assertEquals(JsonPrimitive("Tides"), merged.records.getValue(BOOK).fields["series"]) }
+    }
+
+    @Test
+    fun `parts, a later KJB's null-with-stamp deletes the field on an older device`() {
+        val phone = Shelf(parts = mapOf((BOOK to "audio:1") to part(BOOK, "audio:1", 0, 600_000).edited("title", JsonPrimitive("Part one"), Stamp(T0, PHONE))))
+        val tablet = Shelf(parts = mapOf((BOOK to "audio:1") to part(BOOK, "audio:1", 0, 600_000).edited("title", JsonNull, Stamp(T0 + 1_000, TABLET))))
+
+        eitherOrder(phone, tablet) { merged ->
+            val part = merged.parts.getValue(BOOK to "audio:1")
+            assertEquals(JsonNull to null, part.fields["title"] to part.title)
+        }
+    }
+
+    @Test
+    fun `pairs, a newer KJB's key on one copy survives beside this KJB's auto`() {
+        val other = ShelfId("02".repeat(16))
+        val pair = RecordPair(BOOK, other, JsonObject(mapOf("auto" to JsonPrimitive(true))), mapOf("auto" to Stamp(T0, PHONE)))
+        val tablet = Shelf(pairs = mapOf((BOOK to other) to pair.edited("reason", JsonPrimitive("cover"), Stamp(T0 + 1_000, TABLET))))
+
+        eitherOrder(Shelf(pairs = mapOf((BOOK to other) to pair)), tablet) { merged ->
+            val fields = merged.pairs.getValue(BOOK to other).fields
+            assertEquals(JsonPrimitive(true) to JsonPrimitive("cover"), fields["auto"] to fields["reason"])
+        }
+    }
+
+    @Test
+    fun `places, the tablet's newer place with a field this KJB does not know wins whole over the phone's older copy`() {
+        val older = DevicePlace(BOOK, TABLET, Place.Audio("audio:1", 1_000), Stamp(T0, TABLET), true, T0, Stamp(T0, TABLET))
+        val newer = DevicePlace(BOOK, TABLET, Place.Audio("audio:2", 5_000, 4, extra("rate" to 1.25)), Stamp(T0 + 1_000, TABLET), true, T0 + 1_000, Stamp(T0 + 1_000, TABLET), extra = extra("listening" to "car"))
+
+        eitherOrder(Shelf().added(older), Shelf().added(newer)) { merged -> assertEquals(newer, merged.places.getValue(BOOK to TABLET)) }
+    }
+
+    @Test
+    fun `sessions, a session saved at the start and extended later merges to the extended copy, its extra with it, in either order`() {
+        val run = ShelfId("30".repeat(16))
+        val start = ReadSession(run, BOOK, PHONE, T0, T0, 0, stamp = Stamp(T0, PHONE))
+        val extended = start.copy(end = T0 + 600_000, activeMs = 590_000, stamp = Stamp(T0 + 600_000, PHONE), extra = extra("speed" to 1.5))
+
+        eitherOrder(Shelf(sessions = mapOf(run to start)), Shelf(sessions = mapOf(run to extended))) { merged -> assertEquals(extended, merged.sessions.getValue(run)) }
+    }
+
+    @Test
+    fun `tombstones, Remove on the phone with a newer field, Undo on the tablet later, and the Undo wins whole`() {
+        val removed = RecordTombstone("audio:1", true, Stamp(T0, PHONE), extra = extra("reason" to "duplicate"))
+        val undo = RecordTombstone("audio:1", false, Stamp(T0 + 1_000, TABLET))
+
+        eitherOrder(Shelf(tombstones = mapOf("audio:1" to removed)), Shelf(tombstones = mapOf("audio:1" to undo))) { merged -> assertEquals(undo, merged.tombstones.getValue("audio:1")) }
+    }
+
+    @Test
+    fun `devices, the tablet's newer row with a field this KJB does not know wins whole in either order, and a rename keeps that field`() {
+        val older = ShelfDevice(TABLET, "Auk's tablet", "TABLET", Stamp(T0, TABLET))
+        val newer = older.copy(stamp = Stamp(T0 + 1_000, TABLET), extra = extra("screen" to "e-ink"))
+
+        eitherOrder(Shelf(devices = mapOf(TABLET to older)), Shelf(devices = mapOf(TABLET to newer))) { merged ->
+            assertEquals(newer, merged.devices.getValue(TABLET))
+            val renamed = roundTrip(merged.renamed(TABLET, "Auk's reader", ShelfClock(TABLET, T0 + 1_000, { T0 + 2_000 }))).devices.getValue(TABLET)
+            assertEquals("Auk's reader" to extra("screen" to "e-ink"), renamed.name to renamed.extra)
+        }
+    }
+
+    @Test
+    fun `key aliases, a newer KJB's row with a field this KJB does not know wins whole in either order, and this KJB's re-key of the same file writes none`() {
+        val older = KeyAlias("audio:old", "audio:new", Stamp(T0, PHONE))
+        val newer = KeyAlias("audio:old", "audio:new", Stamp(T0 + 1_000, TABLET), extra = extra("why" to "retag"))
+
+        eitherOrder(Shelf(aliases = mapOf("audio:old" to older)), Shelf(aliases = mapOf("audio:old" to newer))) { merged ->
+            assertEquals(newer, merged.aliases.getValue("audio:old"))
+            assertEquals(merged, merged.aliased("audio:old", "audio:new", ShelfClock(PHONE, T0, { T0 + 2_000 })))
+        }
+    }
+
+    @Test
+    fun `ink, a recolour writes a new stroke and deletes the old one, and the old stroke's extra is unchanged on both devices`() {
+        val old = stroke(1, "1,2;3,4").copy(extra = extra("colour" to "red", "tilt" to 3))
+        val new = stroke(2, "1,2;3,4", createdAt = T0 + 1_000).copy(extra = extra("colour" to "blue", "tilt" to 3))
+        val phone = Shelf(ink = mapOf(old.id to old.copy(deleted = true, deletedStamp = Stamp(T0 + 1_000, PHONE)), new.id to new))
+
+        eitherOrder(phone, Shelf(ink = mapOf(old.id to old))) { merged ->
+            assertEquals(extra("colour" to "red", "tilt" to 3), merged.ink.getValue(old.id).extra)
+            assertEquals(listOf(new), merged.strokesOf(listOf(BOOK)))
+        }
+    }
+
+    @Test
+    fun `a Place of an unknown type survives a read-modify-write of its record unchanged, and the record opens at its newest known place`() {
+        val spoken = JsonObject(mapOf("type" to JsonPrimitive("spoken"), "sentence" to JsonPrimitive(12)))
+        val known = DevicePlace(BOOK, PHONE, Place.Audio("audio:1", 9_000), Stamp(T0, PHONE), true, T0, Stamp(T0, PHONE))
+        val unknown = DevicePlace(BOOK, TABLET, Place.of(spoken), Stamp(T0 + 1_000, TABLET), true, T0, Stamp(T0 + 1_000, TABLET))
+        val store = ShelfStore(memory())
+        assertTrue(store.save(Shelf(records = mapOf(BOOK to record(BOOK, "title" to "Salt Lattice"))).added(known).added(unknown)))
+
+        val edited = store.load()!!.edited(listOf(BOOK), "title", JsonPrimitive("Salt Lattice, read aloud"), ShelfClock(PHONE, T0 + 1_000, { T0 + 2_000 }))
+        assertTrue(store.save(edited))
+        val read = store.load()!!
+
+        assertEquals(Place.Unknown(spoken), read.places.getValue(BOOK to TABLET).place)
+        assertEquals(spoken, read.places.getValue(BOOK to TABLET).place?.toJson())
+        assertEquals(Place.Audio("audio:1", 9_000), read.groupPlace(listOf(BOOK))?.place)
+    }
+
+    @Test
+    fun `a row with a newer format is kept in opaque and written back unchanged`() {
+        val row = OpaqueRow("annotation", "1f".repeat(16), 2, """{"type":"annotation","format":2,"spot":{"type":"glyph","n":4}}""")
+
+        eitherOrder(Shelf(opaque = mapOf((row.type to row.id) to row)), Shelf()) { merged -> assertEquals(row, merged.opaque.getValue(row.type to row.id)) }
+    }
+
+    @Test
+    fun `an unknown enum value is kept`() {
+        val shelf = Shelf(records = mapOf(BOOK to record(BOOK, "kind" to "TXT")), devices = mapOf(TABLET to ShelfDevice(TABLET, "Auk's watch", "WATCH", Stamp(T0, TABLET))))
+
+        val read = roundTrip(shelf)
+        assertEquals("TXT" to "WATCH", read.records.getValue(BOOK).kind to read.devices.getValue(TABLET).kind)
+    }
+
+    /** [check]s the merge of both copies in each order, each copy and each merge stored and read back first. */
+    private fun eitherOrder(a: Shelf, b: Shelf, check: (Shelf) -> Unit) {
+        val storedA = roundTrip(a)
+        val storedB = roundTrip(b)
+        assertEquals(a to b, storedA to storedB)
+        val merged = listOf(roundTrip(storedA.mergedWith(storedB)), roundTrip(storedB.mergedWith(storedA)))
+        assertEquals(merged[0], merged[1])
+        merged.forEach(check)
+    }
+
+    private fun roundTrip(shelf: Shelf): Shelf = ShelfStore(memory()).let { store ->
+        assertTrue(store.save(shelf))
+        store.load()!!
+    }
+
+    private fun memory() = ShelfDb(context, null).also(opened::add)
+
+    private fun file() = ShelfDb(context, clock = { T0 }).also(opened::add)
+
+    private fun record(id: ShelfId, vararg fields: Pair<String, Any>) =
+        ShelfRecord(id, extra(*fields), fields.associate { it.first to Stamp(T0, PHONE) })
+
+    private fun part(id: ShelfId, key: String, index: Int, length: Long) =
+        RecordPart(id, key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(length))), emptyMap())
+
+    private fun stroke(n: Int, points: String, page: Int = 1, createdAt: Long = T0) =
+        InkStroke(ShelfId("2".repeat(31) + n), BOOK, page, createdAt, points, false, Stamp(createdAt, PHONE))
+
+    private fun extra(vararg fields: Pair<String, Any>) = JsonObject(
+        fields.associate { (key, value) ->
+            key to when (value) {
+                is String -> JsonPrimitive(value)
+                is Boolean -> JsonPrimitive(value)
+                else -> JsonPrimitive(value as Number)
+            }
+        },
+    )
+
+    private companion object {
+        const val T0: Long = 1_800_000_000_000L
+        val PHONE = ShelfId("a1".repeat(16))
+        val TABLET = ShelfId("a3".repeat(16))
+        val BOOK = ShelfId("01".repeat(16))
+        val JUNK = "not a database at all, just Wren's notes".toByteArray()
+    }
+}
