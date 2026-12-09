@@ -175,7 +175,7 @@ class PlaceTableTest {
         assertEquals(merged, merged.mergedWith(remote).mergedWith(local))
         val clock = ShelfClock(PHONE, NOW - DAY_MS, { NOW })
         merged.stamps().forEach { clock.saw(it.at) }
-        val named = if (axes.renamed == Renamed.THIS) merged.renamed(PHONE, "Wren's new phone", clock) else merged
+        val named = if (axes.renamed == Renamed.THIS) merged.renamed("Wren's new phone", clock) else merged
         assertEquals(setOf(PHONE).takeIf { axes.renamed == Renamed.THIS } ?: emptySet<ShelfId>(), named.devices.filter { it.value != merged.devices[it.key] }.keys)
 
         val pathMember = if (axes.files) named.placePath(members, setOf("audio:1")) else null

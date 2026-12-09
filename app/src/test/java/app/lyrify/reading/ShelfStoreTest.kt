@@ -202,6 +202,17 @@ class ShelfStoreTest {
         assertArrayEquals(points, roundTrip(Shelf(ink = mapOf(drawn.id to drawn))).ink.getValue(drawn.id).points)
     }
 
+    @Test
+    fun `a pair stored with its ids reversed reads back turned round`() {
+        val db = memory()
+        val other = ShelfId("02".repeat(16))
+        db.writableDatabase.execSQL("INSERT INTO pairs (a, b, auto, stamps, format, extra) VALUES (?, ?, 1, ?, 1, '{}')", arrayOf<Any?>(other.hex, BOOK.hex, "{\"auto\":\"$T0:${PHONE.hex}\"}"))
+
+        val pairs = ShelfStore(db).load()!!.pairs
+        assertEquals(listOf(BOOK to other), pairs.keys.toList())
+        assertEquals(Triple(BOOK, other, true), pairs.getValue(BOOK to other).let { Triple(it.a, it.b, it.auto) })
+    }
+
     // 13.6, one per kind of row: each copy is stored and read back before and after the merge.
 
     @Test
@@ -280,7 +291,7 @@ class ShelfStoreTest {
 
         eitherOrder(Shelf(devices = mapOf(TABLET to older)), Shelf(devices = mapOf(TABLET to newer))) { merged ->
             assertEquals(newer, merged.devices.getValue(TABLET))
-            val renamed = roundTrip(merged.renamed(TABLET, "Auk's reader", ShelfClock(TABLET, T0 + 1_000, { T0 + 2_000 }))).devices.getValue(TABLET)
+            val renamed = roundTrip(merged.renamed("Auk's reader", ShelfClock(TABLET, T0 + 1_000, { T0 + 2_000 }))).devices.getValue(TABLET)
             assertEquals("Auk's reader" to extra("screen" to "e-ink"), renamed.name to renamed.extra)
         }
     }

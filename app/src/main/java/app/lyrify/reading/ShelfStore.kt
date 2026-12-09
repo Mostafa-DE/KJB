@@ -199,7 +199,10 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         null
     }
 
-    /** Writes every row of [shelf] over the stored ones (a merge, a restore), and `hlc` past [clock]'s, in one transaction. False when not written. */
+    /**
+     * Writes every row of [shelf], a shelf built whole, over the stored ones, and `hlc` past [clock]'s, in one transaction.
+     * A merge or a restore goes through `update(clock) { it.mergedWith(other) }` instead. False when not written.
+     */
     fun save(shelf: Shelf, clock: ShelfClock): Boolean = try {
         db.writableDatabase.transaction { write(this, shelf, clock) }
         true
@@ -223,7 +226,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             tombstones = rows(database, "SELECT * FROM tombstones") { RecordTombstone(it.text("key")!!, it.number("removed") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.key },
             aliases = rows(database, "SELECT * FROM key_aliases") { KeyAlias(it.text("old_key")!!, it.text("new_key")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
             textHashes = rows(database, "SELECT * FROM text_hashes") { TextHash(it.text("part_key")!!, it.text("layer")!!, it.text("hash")!!, it.number("letters")!!) }.toSet(),
-            pairs = rows(database, "SELECT * FROM pairs") { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a")!!), ShelfId(it.text("b")!!), fields, stamps, format) } }.associateBy { it.a to it.b },
+            pairs = rows(database, "SELECT * FROM pairs") { stampedOf(it, ShelfSchema.PAIR_COLUMNS) { fields, stamps, format -> RecordPair(ShelfId(it.text("a")!!), ShelfId(it.text("b")!!), fields, stamps, format) } }.associateBy { it.a to it.b }.ordered(),
             opaque = rows(database, "SELECT * FROM opaque") { OpaqueRow(it.text("type")!!, it.text("id")!!, it.int("format"), it.text("json")!!) }.associateBy { it.type to it.id },
         )
 

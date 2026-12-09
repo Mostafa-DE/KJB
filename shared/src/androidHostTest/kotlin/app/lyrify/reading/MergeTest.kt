@@ -226,6 +226,15 @@ class MergeTest {
     }
 
     @Test
+    fun `a removal under a re-keyed part's old key and a later Undo under its new key show the book in either order, and the reverse stamps stay removed`() {
+        val held = book(A, "audio:old").copy(aliases = mapOf("audio:old" to KeyAlias("audio:old", "audio:new", Stamp(T0, PHONE))))
+        fun tombstone(key: String, removed: Boolean, at: Long) = held.copy(tombstones = mapOf(key to RecordTombstone(key, removed, Stamp(at, PHONE))))
+
+        assertFalse(merged(tombstone("audio:old", true, T0), tombstone("audio:new", false, T0 + 1)).shownRemoved(A))
+        assertTrue(merged(tombstone("audio:new", false, T0), tombstone("audio:old", true, T0 + 1)).shownRemoved(A))
+    }
+
+    @Test
     fun `a pair that arrives with its ids reversed merges with the stored one`() {
         val stored = Shelf(pairs = mapOf((A to B) to RecordPair(A, B, JsonObject(mapOf("answer" to JsonPrimitive(true))), mapOf("answer" to Stamp(T0, PHONE)))))
         val reversed = Shelf(pairs = mapOf((B to A) to RecordPair(B, A, JsonObject(mapOf("auto" to JsonPrimitive(true))), mapOf("auto" to Stamp(T0 + 1, TABLET)))))

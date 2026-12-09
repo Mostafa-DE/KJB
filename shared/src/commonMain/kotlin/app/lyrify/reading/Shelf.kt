@@ -254,8 +254,8 @@ data class Shelf(
         return records[recordId]?.removed == true || keys.isNotEmpty() && keys.all(::keyRemoved)
     }
 
-    /** A content key removed on purpose (13.3): a tombstone on it, or on a key either side of its re-key, says removed. */
-    fun keyRemoved(key: String): Boolean = tombstones.values.any { it.removed && resolved(it.key) == resolved(key) }
+    /** A content key removed on purpose (13.3, 9.2 step 2): of the tombstones on it and on keys either side of its re-key, the newest says removed. */
+    fun keyRemoved(key: String): Boolean = tombstones.values.filter { resolved(it.key) == resolved(key) }.maxByOrNull { it.stamp }?.removed == true
 
     /** Annotations shown for [members]: the ones whose newest `deleted` says false. */
     fun annotationsOf(members: Collection<ShelfId>): List<Annotation> = annotations.values.filter { it.recordId in members && !it.deleted }
@@ -273,8 +273,9 @@ data class Shelf(
     fun aliased(oldKey: String, newKey: String, clock: ShelfClock): Shelf =
         if (oldKey in aliases) this else copy(aliases = aliases + (oldKey to KeyAlias(oldKey, newKey, Stamp(clock.next(), clock.device))))
 
-    /** W4: a rename writes only that device's row, its `extra` kept. */
-    fun renamed(device: ShelfId, name: String, clock: ShelfClock): Shelf {
+    /** W4: a rename writes only [clock]'s device's row, its `extra` kept. */
+    fun renamed(name: String, clock: ShelfClock): Shelf {
+        val device = clock.device
         val row = devices[device] ?: return this
         return copy(devices = devices + (device to row.copy(name = name, stamp = clock.past(clock.next(), row.stamp))))
     }
@@ -566,7 +567,7 @@ private fun mergedPair(a: RecordPair, b: RecordPair): RecordPair =
     mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> RecordPair(a.a, a.b, fields, stamps, maxOf(a.format, b.format)) }
 
 /** Pairs by their ids in unsigned order (13.4): one that came with its ids reversed is turned round and merged with its twin. */
-private fun Map<Pair<ShelfId, ShelfId>, RecordPair>.ordered(): Map<Pair<ShelfId, ShelfId>, RecordPair> =
+fun Map<Pair<ShelfId, ShelfId>, RecordPair>.ordered(): Map<Pair<ShelfId, ShelfId>, RecordPair> =
     values.map { if (it.a < it.b) it else it.copy(a = it.b, b = it.a) }.groupBy { it.a to it.b }.mapValues { (_, same) -> same.reduce(::mergedPair) }
 
 private fun Shelf.pairEdited(x: ShelfId, y: ShelfId, key: String, value: JsonElement, clock: ShelfClock): Shelf {
