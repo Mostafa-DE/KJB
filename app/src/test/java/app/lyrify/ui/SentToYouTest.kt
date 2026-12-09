@@ -14,6 +14,7 @@ import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueSource
@@ -107,7 +108,7 @@ class SentToYouTest {
         val unanswered = readCard(card, CardMatcher(listOf(here, elsewhere)))
         assertEquals(listOf(here), unanswered.songs)
         assertEquals("only a song not here is missing", listOf(ember), unanswered.missing)
-        val yes = readCard(card, CardMatcher(listOf(here, elsewhere), answers = listOf(CardAnswer(loose, elsewhere.path, yes = true))))
+        val yes = readCard(card, cardMatcher(listOf(here, elsewhere), answers = listOf(CardAnswer(loose, elsewhere.path, yes = true))))
         assertEquals(listOf(here, elsewhere), yes.songs)
         assertEquals(listOf(ember), yes.missing)
     }

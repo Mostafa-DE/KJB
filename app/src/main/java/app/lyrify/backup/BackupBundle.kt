@@ -117,21 +117,6 @@ enum class Section(val key: String, val version: Int) {
     fun partFile(part: Int): String = "$key-$part.json.gz"
 }
 
-/**
- * A song a backup names, as the library had it when the backup was made, so another phone can find it ([SongMatcher]):
- * its path below the storage root ([relativePath], "Music/Rips/01 Song.mp3"), then its tags, length and size. Backups
- * from before 3.0's complete backup have neither [relativePath] nor [sizeBytes].
- */
-data class BackupSong(
-    val path: String,
-    val title: String,
-    val artist: String?,
-    val album: String?,
-    val durationMs: Long,
-    val relativePath: String? = null,
-    val sizeBytes: Long? = null,
-)
-
 /** What the stores held when the backup was made; a store that could not be read is null, and its section is left out. */
 data class BackupSnapshot(
     val playlists: PlaylistsState? = null,

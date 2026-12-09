@@ -30,13 +30,13 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            // Settings' public API shows its DayOfWeek and YearMonth to :app, the JSON readers their JsonObject and Camp its
-            // StateFlow: api.
+            // Settings' public API shows its DayOfWeek and YearMonth to :app, the JSON readers their JsonObject, Camp its
+            // StateFlow and PayloadHash its okio.Path: api.
             api(libs.kotlinx.datetime)
             api(libs.kotlinx.serialization.json)
             api(libs.kotlinx.coroutines.core)
             implementation(libs.atomicfu)
-            implementation(libs.okio)
+            api(libs.okio)
         }
         iosMain.dependencies {
             implementation(libs.cryptography.core)

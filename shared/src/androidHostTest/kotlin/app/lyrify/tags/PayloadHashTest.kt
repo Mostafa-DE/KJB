@@ -247,26 +247,6 @@ class PayloadHashTest {
         assertNull(PayloadHash.of(File(folder.root, "missing.mp3").toPath()))
     }
 
-    @Test
-    fun `the device fixtures, real encoded files, each have a payload of their format`() {
-        val fixtures = File("src/androidTest/assets/tags")
-        assertTrue("run from the app module: ${File("").absolutePath}", fixtures.isDirectory)
-        val formats = fixtures.listFiles()!!.sortedBy { it.name }.associate { it.name to PayloadHash.of(it.toPath())?.format }
-        assertEquals(
-            mapOf(
-                "harbour-lights-ape.mp3" to AudioFormat.MP3,
-                "kelp-lighthouse-v24-ape.mp3" to AudioFormat.MP3,
-                "lanterns-over-kelp-v24.mp3" to AudioFormat.MP3,
-                "northbound-tide.m4a" to AudioFormat.M4A,
-                "paper-comet-messy.ogg" to AudioFormat.OGG_VORBIS,
-                "paper-comet-v23.mp3" to AudioFormat.MP3,
-                "quiet-breakwater.opus" to AudioFormat.OPUS,
-                "salt-clock.flac" to AudioFormat.FLAC,
-            ),
-            formats,
-        )
-    }
-
     // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.
 
     @Test

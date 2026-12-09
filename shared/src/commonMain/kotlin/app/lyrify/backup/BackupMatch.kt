@@ -1,9 +1,9 @@
 package app.lyrify.backup
 
+import app.lyrify.NormalForm
 import app.lyrify.library.Song
+import app.lyrify.normalize
 import app.lyrify.lyrics.TrackNames
-import java.text.Normalizer
-import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -248,12 +248,12 @@ class SongMatcher(phone: List<Song>, private val preferred: (Song) -> Boolean = 
         private const val PRIMARY: String = "primary"
 
         /** A path below the root as compared: in one Unicode form (NFC), case aside. */
-        private fun relativeKey(path: String): String = nfc(path).trim('/').lowercase(Locale.ROOT)
+        private fun relativeKey(path: String): String = nfc(path).trim('/').lowercase()
 
         /** An import's path as [relativeKey] compares it, `\` as `/`: two spellings of one path are one key. */
-        internal fun pathKey(path: String): String = relativeKey(path.replace('\\', '/'))
+        fun pathKey(path: String): String = relativeKey(path.replace('\\', '/'))
 
         /** [path] in Unicode's composed form: a path copied from another system may come decomposed (NFD). */
-        private fun nfc(path: String): String = Normalizer.normalize(path, Normalizer.Form.NFC)
+        private fun nfc(path: String): String = normalize(path, NormalForm.NFC)
     }
 }

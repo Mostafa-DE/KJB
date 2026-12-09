@@ -2,22 +2,26 @@
 
 package app.lyrify.huddle
 
+import app.lyrify.backup.ImportSong
 import app.lyrify.backup.JsonFields.flag
 import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
+import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.TrackNames
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlin.math.abs
 
 /** Who controls a Camp's player (spec 2.2): only its host, or every member. */
 enum class CampControl { HOST, EVERYONE }
@@ -1185,4 +1189,132 @@ fun clip(text: String?, max: Int): String? {
     if (trimmed.length <= max) return trimmed
     val cut = if (trimmed[max - 1].isHighSurrogate()) max - 1 else max
     return trimmed.substring(0, cut).trimEnd()
+}
+
+/** How a friend's song was found in this phone's library. */
+sealed interface Match {
+    /** By its title, artist, album (when the card has one) and length: it plays. */
+    data class Found(val song: Song) : Match
+
+    /**
+     * Only a loose match: by its title and length on another album or by another artist, by its title and artist at
+     * another length or as one of two copies, or as a video saved from YouTube names it. KJB asks "Is this the song?"
+     * first.
+     */
+    data class Maybe(val song: Song) : Match
+
+    /** Not in this library, or several songs fit: never a guess. */
+    data object Missing : Match
+}
+
+/**
+ * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per change
+ * to what KJB keeps beside it: the file saved for each friend's song ([saved], its path) and the copies a No to "Is
+ * this the song?" said each one is not ([notIt]); `cardMatcher` in `:app` builds both. Several composables each hold one.
+ */
+class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), private val notIt: Map<CardSong, Set<String>> = emptyMap()) {
+    private val matcher = SongMatcher(songs)
+
+    /**
+     * The owner's own music (item 139): the songs in the kjb folder ([songInKjbFolder], where received songs are saved
+     * too), asked first, so of several they win (item 105).
+     */
+    private val kjb = SongMatcher(songs.filter { songInKjbFolder(it.path) })
+
+    /** Each friend's song saved here, with that file when the library has it (items 138, 142, fx8). */
+    private val saved: Map<CardSong, Song> = songs.associateBy { it.path }.let { files -> saved.mapNotNull { (song, path) -> files[path]?.let { song to it } }.toMap() }
+
+    /** Each song under the titles a video's title and tags may give it ([names]), with the artist that goes with each. */
+    private val byName: Map<String, List<Pair<String?, Song>>> =
+        songs.flatMap { song -> names(song.title, song.artist).map { (artist, title) -> title to (artist to song) } }.groupBy({ it.first }, { it.second })
+
+    /**
+     * [song] in this phone's library. A song saved for it from YouTube plays at once, whatever its tags (item 138). Else
+     * through the import matcher ([SongMatcher.find]: title, artist, album as far as known, a length within 2 s, never a
+     * guess when several fit), each pass asking the songs in kjb first ([kjb]): found with all its tags, or with them all
+     * but a remaster or an edition, or what a video adds ([videos], [same]); else a maybe without the album, then by its title and
+     * artist at any length, the nearest of several ([SongMatcher.nearest]: your copy of it, user 2026-11-25), then as a
+     * video saved from YouTube names it, then without the artist (hd-research-check.md U7), else missing (Search on
+     * YouTube). A copy the user said No to ([notIt]) is never it, in any pass: the next one is asked about.
+     */
+    fun match(song: CardSong): Match {
+        saved[song]?.let { return Match.Found(it) }
+        val no = notIt[song].orEmpty()
+        fun find(artist: String?, album: String?): Song? =
+            listOf(kjb, matcher).firstNotNullOfOrNull { it.find(ImportSong(location = song.title, path = null, title = song.title, artist = artist, album = album, durationMs = song.durationMs))?.takeUnless { found -> found.path in no } }
+        find(song.artist, song.album)?.let { return Match.Found(it) }
+        val videos = videos(song).filterNot { it.path in no }
+        videos.filter { same(song, it) }.let { fits -> fits.singleOrNull() ?: fits.singleOrNull { songInKjbFolder(it.path) } }?.let { return Match.Found(it) }
+        return (
+            find(song.artist, null) ?: song.artist?.let { artist -> listOf(kjb, matcher).firstNotNullOfOrNull { it.nearest(song.title, artist, song.durationMs, no) } }
+                ?: videos.firstOrNull() ?: find(null, null)
+            )?.let { Match.Maybe(it) } ?: Match.Missing
+    }
+
+    /**
+     * [song] as YouTube names it (item 138), by any of its [names] with an artist: the songs by that artist, or by none,
+     * at a length within [VIDEO_LENGTH_MS] (a video's intro and outro); those by the artist first, then those in kjb, then
+     * the nearest length. One look-up in [byName] for each name. None for a title alone: it could be anyone's song.
+     */
+    private fun videos(song: CardSong): List<Song> = names(song.title, song.artist).filter { it.first != null }
+        .flatMap { (artist, title) -> byName[title].orEmpty().filter { (by, found) -> (by == null || by == artist) && abs(found.durationMs - song.durationMs) <= VIDEO_LENGTH_MS } }
+        .sortedWith(compareBy({ it.first == null }, { !songInKjbFolder(it.second.path) }, { abs(it.second.durationMs - song.durationMs) }))
+        .map { it.second }
+        .distinct()
+
+    private companion object {
+        /** How much longer or shorter a video may be than the song: its intro and outro, at most a minute and a half. */
+        const val VIDEO_LENGTH_MS: Long = 90_000
+
+        /** A remaster said at the end of a title with no brackets or dash: "Remaster", "2015 Remastered", "Remastered 2015". */
+        val BARE_REMASTER = Regex("""\s+(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
+
+        /** A remaster or an edition, in brackets or after a dash: "(2015 Remaster)", "- Deluxe Edition", "[Expanded Edition]". */
+        val EDITION = Regex("""\s*[(\[][^()\[\]]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^()\[\]]*[)\]]|\s+[-–—]\s+[^-–—]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^-–—]*$""", RegexOption.IGNORE_CASE)
+
+        /** A live recording, said in brackets or after a dash ("(Live)", "- Live at Harbour Hall"): only another live one is it. */
+        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|\s[-–—]\s.*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Whether [found] is [song] but for a remaster or an edition, or what a video adds ([edition]): the same title,
+         * artist and album that way, and a length within [SongMatcher.LENGTH_TOLERANCE_MS]. Any other bracket ("(Reprise)",
+         * "(Disc 2)") is another song, so it asks.
+         */
+        fun same(song: CardSong, found: Song): Boolean {
+            val artist = TrackNames.cleanArtist(song.artist)?.let(::key) ?: return false
+            val title = edition(song.title) ?: return false
+            val album = song.album?.let(::edition) ?: return false
+            return abs(found.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS && artist == TrackNames.cleanArtist(found.artist)?.let(::key) &&
+                title == edition(found.title) && album == found.album?.let(::edition)
+        }
+
+        /**
+         * The (artist, title) pairs a song's [title] and [artist] may mean as YouTube writes them, as comparison keys: the
+         * title without what videos add ([TrackNames.cleanTitle]) by the artist without its channel's " - Topic" or VEVO
+         * (null when there is none), and an "Artist - Title" title read both ways round, split before its versions go, so
+         * "Artist - Live Forever" keeps its title. Each title without any version in brackets, after a dash or bare at its
+         * end; a live one says so, so it is only another live one. feat. aside on both.
+         */
+        fun names(title: String, artist: String?): List<Pair<String?, String>> {
+            val clean = TrackNames.cleanTitle(title)
+            val split = TrackNames.splitArtistTitle(clean)
+            return listOfNotNull(artist to clean, split, split?.let { (first, second) -> second to first }).mapNotNull { (by, name) ->
+                key(TrackNames.withoutVersionTags(name).replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)
+                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(name)) LIVE_KEY else "" }
+            }
+        }
+
+        /**
+         * A title or an album as [same] compares it: without what videos add ([TrackNames.cleanTitle]), a remaster or an
+         * edition ([EDITION], [BARE_REMASTER]) and feat.; a live one says so, so it is only another live one. Null when
+         * nothing is left of it.
+         */
+        fun edition(title: String): String? =
+            key(TrackNames.cleanTitle(title).replace(EDITION, "").replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(title)) LIVE_KEY else "")
+
+        fun key(text: String): String = TrackNames.normalize(TrackNames.withoutFeat(text))
+
+        /** Kept on a live title's key: no title's key holds a "|". */
+        const val LIVE_KEY: String = "|live"
+    }
 }

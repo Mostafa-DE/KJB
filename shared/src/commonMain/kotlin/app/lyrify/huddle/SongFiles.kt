@@ -2,8 +2,87 @@
 
 package app.lyrify.huddle
 
+import okio.Buffer
+import okio.HashingSink
+import okio.blackholeSink
+
 /** The scheme a song arriving plays by: `kjbfile://<fileId>` (SongFiles.source). */
 const val SONG_FILE_SCHEME: String = "kjbfile"
+
+/**
+ * A song file's sealed form (spec 3.1): the song in records of [RECORD_BYTES], each sealed with AES-256-GCM under the
+ * file's own key, its nonce the record's index (12 bytes, big-endian) and its AAD `"kjb-file-1" || index (8 bytes) ||
+ * last (1 byte)`. A record opens only with that key, at its own place, as the last record or not: a part tampered with,
+ * records swapped, or the file cut short never opens. [PART_RECORDS] records make a part, one object in the bucket.
+ */
+object FileSeal {
+    const val RECORD_BYTES: Int = 65_536
+    /** A record sealed: its text and GCM's 16-byte tag. */
+    const val SEALED_RECORD_BYTES: Int = RECORD_BYTES + 16
+    const val PART_RECORDS: Int = 16
+
+    /** The records a song of [size] bytes takes. */
+    fun records(size: Long): Int = ((size + RECORD_BYTES - 1) / RECORD_BYTES).toInt()
+
+    /** [plain], record [index] of the song, sealed with [key]; [last] for the song's last record. */
+    fun seal(key: ByteArray, index: Int, last: Boolean, plain: ByteArray): ByteArray = RecordCipher.seal(key, nonce(index), aad(index, last), plain)
+
+    /** Record [index] opened from [sealed]; null when it is not that record of the file sealed with [key]. */
+    fun open(key: ByteArray, index: Int, last: Boolean, sealed: ByteArray): ByteArray? = RecordCipher.open(key, nonce(index), aad(index, last), sealed)
+
+    /** Record [index]'s length before sealing, in a song of [size] bytes. */
+    fun length(size: Long, index: Int): Int = minOf(RECORD_BYTES.toLong(), size - index.toLong() * RECORD_BYTES).toInt()
+
+    /** Where record [index] starts in its part, sealed. */
+    fun offset(index: Int): Long = (index % PART_RECORDS).toLong() * SEALED_RECORD_BYTES
+
+    private fun nonce(index: Int): ByteArray = ByteArray(NONCE_BYTES - Long.SIZE_BYTES) + bigEndian(index.toLong())
+
+    private fun aad(index: Int, last: Boolean): ByteArray = AAD + bigEndian(index.toLong()) + byteArrayOf(if (last) 1 else 0)
+
+    private fun bigEndian(value: Long): ByteArray = ByteArray(Long.SIZE_BYTES) { (value shr (Long.SIZE_BITS - Byte.SIZE_BITS * (it + 1))).toByte() }
+
+    private const val NONCE_BYTES = 12
+    private val AAD = "kjb-file-1".encodeToByteArray()
+}
+
+/** AES-256-GCM with a 128-bit tag, one [FileSeal] record at a time: JCA on Android, cryptography-kotlin on the iPhone. */
+expect object RecordCipher {
+    fun seal(key: ByteArray, nonce: ByteArray, aad: ByteArray, plain: ByteArray): ByteArray
+
+    /** Null when [sealed] does not open with [key], [nonce] and [aad]. */
+    fun open(key: ByteArray, nonce: ByteArray, aad: ByteArray, sealed: ByteArray): ByteArray?
+}
+
+/** A song's bytes from [offset], filling [into] whole; throws IOException when they cannot be read. */
+fun interface SongBytes {
+    fun read(offset: Long, into: ByteArray)
+}
+
+/** Part [part] of a song of [size] bytes read through [song]: the SHA-256 of its plain bytes, and each record sealed with [key]. */
+fun sealPart(song: SongBytes, key: ByteArray, size: Long, part: Int): Pair<String, ByteArray> {
+    val records = FileSeal.records(size)
+    val first = part * FileSeal.PART_RECORDS
+    val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
+    val sealed = Buffer()
+    val digest = HashingSink.sha256(blackholeSink())
+    for (record in first..last) {
+        val plain = ByteArray(FileSeal.length(size, record))
+        song.read(record.toLong() * FileSeal.RECORD_BYTES, plain)
+        digest.write(Buffer().write(plain), plain.size.toLong())
+        sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
+    }
+    return HuddleCrypto.encode(digest.hash.toByteArray()) to sealed.readByteArray()
+}
+
+/** The name of the kjb folder, the user's own music folder (item 139), in any case. */
+const val KJB_FOLDER: String = "kjb"
+
+/**
+ * Whether the song at [path] is in the kjb folder, at any depth (item 139). Of two copies of a song, its copy wins
+ * (item 105).
+ */
+fun songInKjbFolder(path: String): Boolean = path.split('/').dropLast(1).any { it.equals(KJB_FOLDER, ignoreCase = true) }
 
 /** A friend a file goes to: the mailbox you send them messages in, and their own [token] for it. */
 data class FileRecipient(val mailbox: String, val token: String)

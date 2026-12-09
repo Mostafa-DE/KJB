@@ -1,12 +1,15 @@
 package app.lyrify.tags
 
 import kotlinx.serialization.Serializable
-import java.io.FileInputStream
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.Path
-import java.security.MessageDigest
+import okio.Buffer
+import okio.FileHandle
+import okio.FileSystem
+import okio.HashingSink
+import okio.IOException
+import okio.Path
+import okio.SYSTEM
+import okio.blackholeSink
+import okio.use
 
 /** The formats KJB changes: the allowlist. Any other file is "Couldn't change", even one TagLib could open. */
 enum class AudioFormat {
@@ -70,11 +73,11 @@ object PayloadHash {
     private class Read(val payload: Payload, val whole: Boolean)
 
     private fun read(path: Path, limit: Long, strict: Boolean = false, active: () -> Unit = {}): Read? {
-        val extension = path.fileName?.toString()?.substringAfterLast('.', "")?.lowercase() ?: return null
+        val extension = path.name.substringAfterLast('.', "").lowercase()
         if (extension !in AudioFormat.EXTENSIONS) return null
         return try {
-            FileInputStream(path.toFile()).use { input ->
-                val file = Reader(input.channel, active)
+            FileSystem.SYSTEM.openReadOnly(path).use { handle ->
+                val file = Reader(handle, active)
                 when (extension) {
                     "mp3" -> mp3(file, limit)
                     "flac" -> flac(file, limit)
@@ -103,8 +106,8 @@ object PayloadHash {
      * The length of the file at [path] and the SHA-256 (hex) of all its bytes, both from one descriptor (its `fstat`, and
      * reads through it). Throws when it can't be read, or ends before that length.
      */
-    fun fileHash(path: Path): Pair<Long, String> = FileInputStream(path.toFile()).use { input ->
-        val file = Reader(input.channel)
+    fun fileHash(path: Path): Pair<Long, String> = FileSystem.SYSTEM.openReadOnly(path).use { handle ->
+        val file = Reader(handle)
         val digest = sha256()
         try {
             file.digest(digest, 0, file.size)
@@ -151,12 +154,12 @@ object PayloadHash {
         var at = from
         while (at < to) {
             if (to - at < 8) throw Malformed()
-            val header = ByteBuffer.wrap(file.read(at, 8))
-            val size32 = header.int.toLong() and 0xFFFFFFFFL
-            val type = String(file.read(at + 4, 4), Charsets.ISO_8859_1)
+            val size32 = Buffer().write(file.read(at, 4)).readInt().toLong() and 0xFFFFFFFFL
+            // ISO 8859-1: each byte the character of its value.
+            val type = file.read(at + 4, 4).let { bytes -> CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString() }
             val (bodyStart, size) = when (size32) {
                 0L -> at + 8 to to - at
-                1L -> at + 16 to ByteBuffer.wrap(file.read(at + 8, 8)).long
+                1L -> at + 16 to Buffer().write(file.read(at + 8, 8)).readLong()
                 else -> at + 8 to size32
             }
             if (size < bodyStart - at || at + size > to) throw Malformed()
@@ -195,18 +198,18 @@ object PayloadHash {
         if (tables.isEmpty()) throw Malformed()
         tables.forEach { table ->
             val wide = table.type == "co64"
-            val count = ByteBuffer.wrap(file.read(table.bodyStart + 4, 4)).int.toLong() and 0xFFFFFFFFL
+            val count = Buffer().write(file.read(table.bodyStart + 4, 4)).readInt().toLong() and 0xFFFFFFFFL
             val width = if (wide) 8 else 4
             if (table.bodyStart + 8 + count * width > table.end) throw Malformed()
-            val entries = ByteBuffer.wrap(file.read(table.bodyStart + 8, (count * width).toInt()))
-            layout.update(ByteBuffer.allocate(8).putLong(count).array())
+            val entries = Buffer().write(file.read(table.bodyStart + 8, (count * width).toInt()))
+            layout.update(count)
             repeat(count.toInt()) {
-                val offset = if (wide) entries.long else entries.int.toLong() and 0xFFFFFFFFL
+                val offset = if (wide) entries.readLong() else entries.readInt().toLong() and 0xFFFFFFFFL
                 var before = 0L
                 val place = mdats.firstNotNullOfOrNull { mdat ->
                     (if (offset >= mdat.bodyStart && offset < mdat.end) before + offset - mdat.bodyStart else null).also { before += mdat.end - mdat.bodyStart }
                 } ?: throw Malformed()
-                layout.update(ByteBuffer.allocate(8).putLong(place).array())
+                layout.update(place)
             }
         }
         return Read(Payload(AudioFormat.M4A, audio.hex(), layout.hex()), whole = true)
@@ -222,14 +225,12 @@ object PayloadHash {
         var packetLength = 0L
         var at = 0L
         while (at < file.size) {
-            val header = ByteBuffer.wrap(file.read(at, 27)).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            val magic = ByteArray(4).also(header::get)
-            if (!magic.contentEquals(OGG_MAGIC) || header.get().toInt() != 0) throw Malformed()
-            header.position(14)
-            val pageSerial = header.int
+            val header = file.read(at, 27)
+            if (!header.copyOf(4).contentEquals(OGG_MAGIC) || header[4].toInt() != 0) throw Malformed()
+            val pageSerial = intLe(header, 14)
             if (serial != null && pageSerial != serial) throw Malformed()
             serial = pageSerial
-            val lacing = file.read(at + 27, header.get(26).toInt() and 0xFF)
+            val lacing = file.read(at + 27, header[26].toInt() and 0xFF)
             val body = file.read(at + 27 + lacing.size, lacing.sumOf { it.toInt() and 0xFF })
             var offset = 0
             for (value in lacing) {
@@ -255,7 +256,7 @@ object PayloadHash {
                 packetLength += length
                 offset += length
                 if (length < 255) {
-                    if (packet >= headers) digest.update(ByteBuffer.allocate(8).putLong(packetLength).array())
+                    if (packet >= headers) digest.update(packetLength)
                     packet++
                     packetLength = 0
                 }
@@ -294,12 +295,12 @@ object PayloadHash {
      */
     private fun apeStart(file: Reader, after: Long, end: Long): Long {
         if (end - after < APE_FOOTER_BYTES) return end
-        val footer = ByteBuffer.wrap(file.read(end - APE_FOOTER_BYTES, APE_FOOTER_BYTES.toInt())).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-        if (!ByteArray(8).also { footer.get(it) }.contentEquals(APE_MAGIC)) return end
-        val version = footer.getInt(8)
-        val size = footer.getInt(12).toLong() and 0xFFFFFFFFL
-        val count = footer.getInt(16).toLong() and 0xFFFFFFFFL
-        val flags = footer.getInt(20)
+        val footer = file.read(end - APE_FOOTER_BYTES, APE_FOOTER_BYTES.toInt())
+        if (!footer.copyOf(8).contentEquals(APE_MAGIC)) return end
+        val version = intLe(footer, 8)
+        val size = intLe(footer, 12).toLong() and 0xFFFFFFFFL
+        val count = intLe(footer, 16).toLong() and 0xFFFFFFFFL
+        val flags = intLe(footer, 20)
         if (version != 1000 && version != 2000) return end
         // The footer's own flags never say "this is the header".
         if (flags and APE_IS_HEADER != 0) return end
@@ -309,10 +310,10 @@ object PayloadHash {
         val start = items - if (header) APE_FOOTER_BYTES else 0
         if (start < after) return end
         if (header) {
-            val head = ByteBuffer.wrap(file.read(start, APE_FOOTER_BYTES.toInt())).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            val same = ByteArray(8).also { head.get(it) }.contentEquals(APE_MAGIC) && head.getInt(8) == version &&
-                (head.getInt(12).toLong() and 0xFFFFFFFFL) == size && (head.getInt(16).toLong() and 0xFFFFFFFFL) == count &&
-                head.getInt(20) and APE_IS_HEADER != 0
+            val head = file.read(start, APE_FOOTER_BYTES.toInt())
+            val same = head.copyOf(8).contentEquals(APE_MAGIC) && intLe(head, 8) == version &&
+                (intLe(head, 12).toLong() and 0xFFFFFFFFL) == size && (intLe(head, 16).toLong() and 0xFFFFFFFFL) == count &&
+                intLe(head, 20) and APE_IS_HEADER != 0
             if (!same) return end
         }
         // Each item: value size and flags (8 bytes), a key of 2 to 255 printable ASCII characters, a 0, the value.
@@ -320,7 +321,7 @@ object PayloadHash {
         var at = items
         repeat(count.toInt()) {
             if (at + APE_MIN_ITEM_BYTES > itemsEnd) return end
-            val valueSize = ByteBuffer.wrap(file.read(at, 4)).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+            val valueSize = intLe(file.read(at, 4), 0).toLong() and 0xFFFFFFFFL
             val key = file.read(at + 8, minOf(APE_MAX_KEY + 1L, itemsEnd - at - 8).toInt())
             val keyLength = key.indexOf(0.toByte())
             if (keyLength < 2 || key.take(keyLength).any { it < 0x20 || it > 0x7E }) return end
@@ -339,29 +340,30 @@ object PayloadHash {
     }
 
     /** Positional reads of one file; reading past its end makes it malformed. */
-    private class Reader(private val channel: FileChannel, private val active: () -> Unit = {}) {
-        val size: Long = channel.size()
+    private class Reader(private val handle: FileHandle, private val active: () -> Unit = {}) {
+        val size: Long = handle.size()
 
         fun read(at: Long, length: Int): ByteArray {
             if (length < 0 || at < 0 || at + length > size) throw Malformed()
             active()
-            val buffer = ByteBuffer.allocate(length)
-            while (buffer.hasRemaining()) {
-                if (channel.read(buffer, at + buffer.position()) < 0) throw Malformed()
+            val bytes = ByteArray(length)
+            var done = 0
+            while (done < length) {
+                val read = handle.read(at + done, bytes, done, length - done)
+                if (read < 0) throw Malformed()
+                done += read
             }
-            return buffer.array()
+            return bytes
         }
 
-        fun digest(digest: MessageDigest, from: Long, to: Long) {
-            val buffer = ByteBuffer.allocate(BUFFER_BYTES)
+        fun digest(digest: HashingSink, from: Long, to: Long) {
+            val buffer = Buffer()
             var at = from
             while (at < to) {
                 active()
-                buffer.clear().limit(minOf(BUFFER_BYTES.toLong(), to - at).toInt())
-                val read = channel.read(buffer, at)
+                val read = handle.read(at, buffer, minOf(BUFFER_BYTES.toLong(), to - at))
                 if (read < 0) throw Malformed()
-                buffer.flip()
-                digest.update(buffer)
+                digest.write(buffer, read)
                 at += read
             }
         }
@@ -375,9 +377,17 @@ object PayloadHash {
     /** The file is not a well-formed file of its format. */
     private class Malformed : Exception()
 
-    private fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
+    private fun sha256(): HashingSink = HashingSink.sha256(blackholeSink())
 
-    private fun MessageDigest.hex(): String = digest().joinToString("") { "%02x".format(it) }
+    private fun HashingSink.hex(): String = hash.hex()
+
+    private fun HashingSink.update(bytes: ByteArray, offset: Int, length: Int) = write(Buffer().write(bytes, offset, length), length.toLong())
+
+    /** [value]'s 8 bytes, big-endian. */
+    private fun HashingSink.update(value: Long) = write(Buffer().writeLong(value), Long.SIZE_BYTES.toLong())
+
+    /** The little-endian 32-bit integer at [at] in [bytes]. */
+    private fun intLe(bytes: ByteArray, at: Int): Int = Buffer().write(bytes, at, Int.SIZE_BYTES).readIntLe()
 
     private val ID3_MAGIC = "ID3".encodeToByteArray()
     private val ID3V1_MAGIC = "TAG".encodeToByteArray()

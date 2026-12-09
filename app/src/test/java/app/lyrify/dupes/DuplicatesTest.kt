@@ -27,6 +27,7 @@ import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.SongEdit
 import app.lyrify.tags.TagFixtures
 import app.lyrify.tags.UndoMemory
+import app.lyrify.tags.fileHash
 import java.io.File
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files

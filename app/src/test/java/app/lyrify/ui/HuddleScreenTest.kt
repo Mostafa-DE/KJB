@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.luminance
 import app.lyrify.R
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
-import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
@@ -21,6 +20,7 @@ import app.lyrify.huddle.PendingInvite
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.Want
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.settings.LibraryTab
 import org.junit.Assert.assertEquals
@@ -763,7 +763,7 @@ class HuddleScreenTest {
         val saved = song("Music/kjb/Kit Calloway - Paper Lantern.mp3", title = "Track 01", artist = null)
         val file = SongFile("audio:mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000)
         val received = IncomingFile(file.fileId, "f1", lantern, file, FileStage.SAVED, saved = saved.path)
-        assertEquals(Have.ALL, haveOf(CardMatcher(listOf(saved), received = listOf(received)).match(lantern), null, FileStage.SAVED))
+        assertEquals(Have.ALL, haveOf(cardMatcher(listOf(saved), received = listOf(received)).match(lantern), null, FileStage.SAVED))
         // Found, or a loose match still to be answered: as before, whatever its file.
         assertEquals(Have.ALL, haveOf(Match.Found(mine), null, FileStage.SAVED))
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))

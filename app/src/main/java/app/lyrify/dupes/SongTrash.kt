@@ -14,6 +14,7 @@ import app.lyrify.library.Song
 import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.SongEdit
 import app.lyrify.tags.UndoMemory
+import app.lyrify.tags.fileSha256
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable

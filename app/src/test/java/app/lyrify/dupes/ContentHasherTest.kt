@@ -17,6 +17,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
+import app.lyrify.tags.of
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
