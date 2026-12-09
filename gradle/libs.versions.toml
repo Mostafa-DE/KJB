@@ -66,6 +66,10 @@ okhttp = "5.5.1"
 # latest stable on Google Maven (2026-11-11), which pins firebase-messaging 26.0.2 (minSdk 24). No google-services plugin:
 # FirebaseOptions come from local.properties (app/build.gradle.kts).
 firebaseBom = "35.2.0"
+# The iPhone app's placeholder screen in :shared's iosMain (lyrify-bench handoff/ios/design.md, row I1): Compose
+# Multiplatform 1.13.0, which the i0 spike built and ran on CI with Kotlin 2.4.21 (the latest on Maven Central when the
+# spike checked, 2026-12-07). iOS only: Android keeps its own Compose until U0.
+composeMultiplatform = "1.13.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -117,6 +121,8 @@ youtubedl-android-library = { group = "io.github.junkfood02.youtubedl-android", 
 youtubedl-android-ffmpeg = { group = "io.github.junkfood02.youtubedl-android", name = "ffmpeg", version.ref = "youtubedlAndroid" }
 # The library's own preferences helper, already in the APK: the add-on records a checked yt-dlp update's version there.
 youtubedl-android-common = { group = "io.github.junkfood02.youtubedl-android", name = "common", version.ref = "youtubedlAndroid" }
+jetbrains-compose-foundation = { group = "org.jetbrains.compose.foundation", name = "foundation", version.ref = "composeMultiplatform" }
+jetbrains-compose-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "composeMultiplatform" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
