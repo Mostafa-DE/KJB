@@ -545,7 +545,7 @@ interface HuddlePhotos {
     suspend fun keep(ids: Set<String>)
 
     companion object {
-        /** Your own photo's key, never a friend's id (base64url of Huddle's friend id bytes). */
+        /** Your own photo's key, never a friend's id (base64url of [Huddle]'s friend id bytes). */
         const val OWN: String = HuddleBackup.OWN
     }
 }

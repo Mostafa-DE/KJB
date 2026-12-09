@@ -30,14 +30,14 @@ import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
-import kotlin.random.Random
 
 /**
  * How long [HuddleSocket] waits for each thing (KJB 4.2 spec 1.4), shorter in tests: the socket's ping ([pingMs], 0 for
- * none, its port's to send), a reconnect's first step and its most ([stepMs], [maxStepMs]), how long a socket stays open before its steps
- * start over ([steadyMs]), the window in which 3 failed opens fall back to the held read ([failWindowMs]) and how long
- * that lasts ([fallbackMs]), how long the socket stays after KJB leaves ([lingerMs]), and how long a frame's answer and
- * the server's `ready` are waited for ([answerMs], [readyMs]).
+ * none; only the port reads it, as the port sends the pings: OkHttpSockets(pingMs) on Android), a reconnect's first step
+ * and its most ([stepMs], [maxStepMs]), how long a socket stays open before its steps start over ([steadyMs]), the window
+ * in which 3 failed opens fall back to the held read ([failWindowMs]) and how long that lasts ([fallbackMs]), how long
+ * the socket stays after KJB leaves ([lingerMs]), and how long a frame's answer and the server's `ready` are waited for
+ * ([answerMs], [readyMs]).
  */
 data class SocketTimes(
     val pingMs: Long = 20_000,
@@ -112,7 +112,8 @@ class HuddleSocket(
     /** The phone's clock in nanos (KJB's: since boot, deep sleep counted): around a reading of the server's clock, and for the failed opens' window. */
     private val ticks: () -> Long,
     private val log: (String) -> Unit = {},
-    private val jitter: () -> Double = { Random.nextDouble() },
+    /** A reconnect step's random part, from 0 to 1. */
+    private val jitter: () -> Double,
     private val times: SocketTimes = SocketTimes(),
 ) {
     /** Everything below, from the coroutines and from the port's threads. */

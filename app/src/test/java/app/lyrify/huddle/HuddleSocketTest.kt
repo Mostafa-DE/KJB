@@ -848,6 +848,16 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `the socket port refuses a send that would put its queue past 16 MiB`() {
+        peer()
+        val events = Events()
+        val link = OkHttpSockets(0).open(server.url("/ws").toString().replaceFirst("http", "ws"), emptyMap(), "kjb.huddle.v1", events)
+        assertEquals("opened", events.next(link))
+        // One frame past the bound: the queue cannot drain in between, as a burst of smaller frames might.
+        assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
+    }
+
+    @Test
     fun `a network change drops the socket it leaves at once, with no close`() = runBlocking {
         // Pinned before A7 moved the socket (lead): cancelled, so nothing waits on the network it left.
         val left = peer()
