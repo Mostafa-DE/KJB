@@ -167,8 +167,8 @@ internal val CampSheetSaver: Saver<CampSheet?, String> = Saver(
 
 /**
  * The [sheet] asked for, acting on the Camp; [onSheet] moves to another or closes (null). A start that sends songs shows
- * "Send only songs you're allowed to share." first, once (item 113; Huddle's `sendNoteSeen`, shared with a sent song
- * file). What a start, a leave or an end says outlives the sheet (the activity's scope).
+ * "Send only songs you're allowed to share." first, once (item 113; Huddle's `sendNoteSeen`). What a start, a leave or
+ * an end says outlives the sheet (the activity's scope).
  */
 @Composable
 internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {

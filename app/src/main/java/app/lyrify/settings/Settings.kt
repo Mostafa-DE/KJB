@@ -452,7 +452,7 @@ data class CampSettings(
 data class HuddleSettings(
     /** "Download received songs on Wi-Fi only" (item 111): off, so they come on any network. */
     val wifiOnly: Boolean = false,
-    /** "Send only songs you are allowed to share." was shown, at the first song file sent (item 113). */
+    /** "Send only songs you're allowed to share." was shown, before the first Camp that sends songs (item 113). */
     val sendNoteSeen: Boolean = false,
     /**
      * Send to a friend's "Send the song file too", as last chosen: on at first, so a song sent is one the friend can play

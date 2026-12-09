@@ -80,6 +80,15 @@
     <string name="huddle_note">Add a note</string>
     <string name="huddle_sent">Sent to %1$s</string>
     <string name="huddle_sent_no_file">Sent to %1$s, no file</string>
+    <!-- Send to a friend with several friends ticked: its button, then the toast. -->
+    <plurals name="huddle_send_friends">
+        <item quantity="one">Send to %d friend</item>
+        <item quantity="other">Send to %d friends</item>
+    </plurals>
+    <plurals name="huddle_sent_friends">
+        <item quantity="one">Sent to %d friend</item>
+        <item quantity="other">Sent to %d friends</item>
+    </plurals>
     <string name="huddle_invite_gets_it">They get it when they open your link</string>
     <!-- "Paper Lantern by Kit Calloway". -->
     <string name="huddle_song_by">%1$s by %2$s</string>
@@ -309,7 +318,6 @@
     <!-- "Send the song file too (8.4 MB)". -->
     <string name="huddle_file_send">Send the song file too (%1$s)</string>
     <string name="huddle_file_too_big">Too big to send (over 150 MB)</string>
-    <string name="huddle_file_note">Send only songs you are allowed to share.</string>
     <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
     <string name="huddle_file_waiting">Waiting for the song file</string>
     <string name="huddle_file_wifi">Waiting for Wi-Fi to get the song file</string>

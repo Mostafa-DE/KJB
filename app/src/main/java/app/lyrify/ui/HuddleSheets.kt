@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -114,11 +115,12 @@ import kotlinx.serialization.json.Json
 /**
  * Send to a friend (plan Q3.5), from a song's sheet, the player, an album's and a playlist's "⋯", or to one friend [to]
  * (Send back, a friend's "⋯"): [songs] as one card of [kind] with the album's or playlist's [name], and a note. Your name
- * first when it is not set yet (typed once, Q3.4). A friend's row sends at once, with "Sent to <name>" and Undo for as long
- * as the message shows (the card waits that long); the one you sent to last comes first. Invite a friend hands over the
- * invite ticket with the card on it ([InviteTicketSheet]). The toast runs on the activity's scope, so it outlives the sheet.
- * A song can go with its own file (spec 3.6, "Send the song file too", as last chosen) to friends on KJB 4.2 or later,
- * once the toast is gone; "Send only songs you are allowed to share." shows until the first song file is sent.
+ * first when it is not set yet (typed once, Q3.4). Friends' rows tick them, up to [SEND_MAX], and Send sends to every one
+ * ticked; to one friend [to], their row sends at once. "Sent to <name>" ("Sent to 3 friends") with one Undo for all, for as
+ * long as the message shows (the cards wait that long); the one you sent to last comes first. Invite a friend hands over
+ * the invite ticket with the card on it ([InviteTicketSheet]). The toast runs on the activity's scope, so it outlives the
+ * sheet. A song can go with its own file (spec 3.6, "Send the song file too", as last chosen) to friends on KJB 4.2 or
+ * later, one upload for all of them, once the toast is gone.
  */
 @Composable
 internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: String? = null, onDismiss: () -> Unit) {
@@ -155,7 +157,55 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
     }
     val first = songs.first()
     val friends = sendOrder(state.friends).filter { to == null || it.id == to }
-    LyrifySheet(onDismiss = onDismiss, spacing = 12.dp) {
+    // The friends ticked, while the sheet is for any friend (to one friend [to], their row sends at once).
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val chosen = friends.filter { it.id in picked }
+    // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
+    // (fx8), the switch shown or not.
+    val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.FILE_LEVEL }
+    val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
+    val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
+    val withFile = fileable && sendsFile
+    // The card to [sendTo], once: one toast and one Undo for all of them.
+    fun send(sendTo: List<Friend>) {
+        if (busy || sendTo.isEmpty() || !ready()) return
+        busy = true
+        val card = card()
+        onDismiss()
+        lifecycle.launch {
+            if (!named()) return@launch
+            val friend = sendTo.singleOrNull()
+            val sent = if (friend != null) resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName) else resources.getQuantityString(R.plurals.huddle_sent_friends, sendTo.size, sendTo.size)
+            val toast = Toast(sent, R.drawable.ic_send, action = resources.getString(R.string.player_undo))
+            if (withFile && sendTo.any { it.level >= Messages.FILE_LEVEL }) {
+                // Nothing goes until the toast is gone: Undo sends nothing. One upload for every friend whose KJB takes it; a
+                // friend before 4.2 gets the card alone once it went, so trying again sends them no second card.
+                if (toasts.show(toast)) return@launch
+                val (takers, others) = sendTo.partition { it.level >= Messages.FILE_LEVEL }
+                if (files.send(first, takers.map { it.id }, card.note) != SendAnswer.SENT) {
+                    toasts.say(resources, R.string.huddle_file_not_sent)
+                    return@launch
+                }
+                others.forEach { huddle.send(it.id, card) }
+                return@launch
+            }
+            val ids = sendTo.mapNotNull { huddle.send(it.id, card, holdMs = toastMillis(toast, a11y)) }
+            if (ids.isEmpty()) toasts.say(resources, R.string.lib_not_saved) else if (toasts.show(toast)) ids.forEach { huddle.unsend(it) }
+        }
+    }
+    // No friends yet: only Invite a friend, with nothing to tick and no Send.
+    val footer: (@Composable ColumnScope.() -> Unit)? = if (to != null || friends.isEmpty()) null else {
+        {
+            LyrifyButton(
+                chosen.singleOrNull()?.let { stringResource(R.string.huddle_send_to, it.shownName) } ?: if (chosen.isEmpty()) stringResource(R.string.huddle_send) else pluralStringResource(R.plurals.huddle_send_friends, chosen.size, chosen.size),
+                onClick = { send(chosen) },
+                modifier = Modifier.fillMaxWidth(),
+                icon = R.drawable.ic_send,
+                enabled = chosen.isNotEmpty(),
+            )
+        }
+    }
+    LyrifySheet(onDismiss = onDismiss, footer = footer, spacing = 12.dp) {
         Text(friends.singleOrNull()?.takeIf { to != null }?.let { stringResource(R.string.huddle_send_to, it.shownName) } ?: stringResource(R.string.huddle_send), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         Column {
             Text(
@@ -176,66 +226,42 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
             Text(stringResource(R.string.huddle_name_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(R.string.huddle_note))
-        // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
-        // (fx8), the switch shown or not.
-        val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.FILE_LEVEL }
-        val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
-        val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
-        val withFile = fileable && sendsFile
         if (fileable) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .toggleable(value = withFile, enabled = !tooBig, role = Role.Switch) { on -> change { it.copy(huddle = it.huddle.copy(sendFile = on)) } }
-                        .heightIn(min = 56.dp)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        if (tooBig) stringResource(R.string.huddle_file_too_big) else stringResource(R.string.huddle_file_send, Formatter.formatShortFileSize(context, first.sizeBytes)),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (tooBig) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    LyrifySwitch(withFile, enabled = !tooBig)
-                }
-                if (withFile && !settings.huddle.sendNoteSeen) {
-                    Text(stringResource(R.string.huddle_file_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .toggleable(value = withFile, enabled = !tooBig, role = Role.Switch) { on -> change { it.copy(huddle = it.huddle.copy(sendFile = on)) } }
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    if (tooBig) stringResource(R.string.huddle_file_too_big) else stringResource(R.string.huddle_file_send, Formatter.formatShortFileSize(context, first.sizeBytes)),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (tooBig) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                LyrifySwitch(withFile, enabled = !tooBig)
             }
         }
         Column {
             friends.forEach { friend ->
+                val sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null
+                if (to == null) {
+                    // A tenth stays unticked: a song's file goes to 9 friends at most.
+                    PickFriendRow(friend, sub, friend.id in picked) { on -> if (!on) picked = picked - friend.id else if (picked.size < SEND_MAX) picked = picked + friend.id }
+                    return@forEach
+                }
                 NavRow(
                     title = friend.shownName,
-                    sub = if (withoutFile(friend, sendsFile)) stringResource(R.string.camp_invite_old) else null,
-                    description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), stringResource(R.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(", "),
+                    sub = sub,
+                    description = listOfNotNull(stringResource(R.string.huddle_send_to, friend.shownName), sub).joinToString(", "),
                     lead = { FriendFace(friend.shownName, friendColor(friend.id), 44.dp, id = friend.id) },
                     trailing = { Icon(painterResource(R.drawable.ic_send), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-                ) {
-                    if (!busy && ready()) {
-                        busy = true
-                        val card = card()
-                        onDismiss()
-                        lifecycle.launch {
-                            if (!named()) return@launch
-                            val toast = Toast(resources.getString(if (withoutFile(friend, sendsFile)) R.string.huddle_sent_no_file else R.string.huddle_sent, friend.shownName), R.drawable.ic_send, action = resources.getString(R.string.player_undo))
-                            if (withFile && friend.level >= Messages.FILE_LEVEL) {
-                                // Nothing goes until the toast is gone: Undo sends nothing.
-                                if (toasts.show(toast)) return@launch
-                                Lyrify.settings(context).update { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }
-                                if (files.send(first, listOf(friend.id), card.note) != SendAnswer.SENT) toasts.say(resources, R.string.huddle_file_not_sent)
-                                return@launch
-                            }
-                            val id = huddle.send(friend.id, card, holdMs = toastMillis(toast, a11y))
-                            if (id == null) toasts.say(resources, R.string.lib_not_saved) else if (toasts.show(toast)) huddle.unsend(id)
-                        }
-                    }
-                }
+                ) { send(listOf(friend)) }
             }
             if (to == null) {
                 NavRow(
@@ -255,6 +281,32 @@ internal fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?,
                 }
             }
         }
+    }
+}
+
+/** The most friends Send to a friend sends to at once: a song's file goes to 9 at most (the server's `files/create`). */
+internal const val SEND_MAX = 9
+
+/** A friend to tick on Send to a friend: their face, name and [sub] ("Needs KJB 4.2"), and a check box; one TalkBack stop. */
+@Composable
+private fun PickFriendRow(friend: Friend, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = onChange)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+        FriendFace(friend.shownName, friendColor(friend.id), 44.dp, id = friend.id)
+        Column(Modifier.weight(1f)) {
+            Text(friend.shownName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        LyrifyCheckbox(on)
     }
 }
 
