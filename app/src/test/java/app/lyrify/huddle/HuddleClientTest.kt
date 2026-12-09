@@ -595,4 +595,16 @@ class HuddleClientTest {
         assertEquals("huddle: messages/send not asked (retry_after, 119 s left)", logged.last())
         assertEquals(1, opened.size)
     }
+
+    @Test
+    fun `a 429 whose body fails to read still waits its Retry-After`() = runTest {
+        // Pinned before A7 (council r1): the wait is set from the status and headers, before the body is read.
+        val huddle = client(Answer(429, """{"error":"rate_limited"}""", retryAfter = "120", bodyFails = true), Answer(201, """{"id":"1"}"""))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals("huddle: messages/send got no answer (IOException)", logged.last())
+        now += 1_000
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals("huddle: messages/send not asked (retry_after, 119 s left)", logged.last())
+        assertEquals(1, opened.size)
+    }
 }
