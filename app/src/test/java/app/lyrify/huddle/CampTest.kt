@@ -6136,6 +6136,29 @@ class CampTest {
         assertEquals(SERVER + currentTime + 120_000, net["wren"].camp.serverNow())
     }
 
+    @Test
+    fun `ten minutes asleep move the server's clock on but no lead and no quiet timer, which count the time awake only`() = runTest {
+        // T-A6-3: the timers and leads read the awake-only clock, the clock samples the clock since boot (section 5, Time).
+        // A song four hours long: the Camp plays on in it through the sleep, on the server's clock.
+        val net = camped(v43 = setOf("wren", "kit", "auk"), now = playing.copy(song = lantern.copy(durationMs = 4 * 3_600_000)))
+        val host = net["wren"]
+        net["auk"].camp.prepares(400 + 120, 120 + 120)
+        wait(31_000)
+        val lead = listOf("kit", "auk").maxOf { net.heres(it).last().seekLeadMs!! } + Camp.COALESCE_MS
+        val awake = host.camp.serverNow()!!
+        net.asleepMs = 600_000
+        val at = host.camp.serverNow()!!
+        assertEquals(awake + 600_000, at)
+        assertEquals(awake + 600_000, net["kit"].camp.serverNow())
+        host.camp.control(CampAction.SEEK, 10_000)
+        runCurrent()
+        val seek = net.states("kit").last()
+        assertEquals(at, seek.serverMs)
+        assertEquals("the members' seek leads, heard just now", lead, seek.startMs!! - at)
+        assertEquals(listOf(CampMemberState.LISTENING, CampMemberState.LISTENING), seek.members.map { it.state })
+        assertFalse(seek.members.any { it.lost })
+    }
+
     /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */
     private suspend fun TestScope.joined(): Net {
         val net = Net(this, listOf("wren", "kit"))
