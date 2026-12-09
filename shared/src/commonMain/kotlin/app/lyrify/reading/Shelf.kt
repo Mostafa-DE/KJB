@@ -435,60 +435,62 @@ data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val
 fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, Boolean>, random: SecureRandom, clock: ShelfClock): LibraryRead {
     val identity = identity()
     val groups = records.keys.map(identity::groupOf).distinct().associateBy { it.first() }
-    val groupKeys = groups.mapValues { (_, members) -> members.flatMap(::keysOf).toSet() }
+    val ownKeys = parts.values.groupBy({ it.recordId }, { resolved(it.key) }).mapValues { it.value.toSet() }
+    val holders = parts.values.groupBy({ resolved(it.key) }, { it.recordId })
+    val groupKeys = groups.mapValues { (_, members) -> members.flatMap { ownKeys[it].orEmpty() }.toSet() }
     val live = books.associateWith { book -> book.parts.mapNotNull { it.key?.let(::resolved) }.toSet() }
     val pick = { path: String, group: ShelfId ->
         val answers = groups.getValue(group).mapNotNull { picks[path to it] }
         if (true in answers) true else if (false in answers) false else null
     }
-    val candidates = live.mapValues { (book, keys) -> groupKeys.filterValues { audioMatch(keys, it) }.keys.filter { pick(book.path, it) != false }.sorted() }
-    val rejected = live.filterKeys { book -> groupKeys.keys.any { pick(book.path, it) == false } }.keys
-    return books.filter { live.getValue(it).isNotEmpty() }.fold(LibraryRead(this, emptyMap(), emptyMap(), emptyMap(), emptyList())) { read, book ->
+    val sharing = live.mapValues { (_, keys) -> keys.flatMap { holders[it].orEmpty() }.map { identity.groupOf(it).first() }.filter { it in groups }.toSet() }
+    val candidates = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) && pick(book.path, it) != false }.sorted() }
+    val claims = candidates.values.flatten().groupingBy { it }.eachCount()
+    val rejected = picks.filterValues { !it }.keys.filter { (path, id) -> identity.groupOf(id).first().let { it in groups && pick(path, it) == false } }.mapTo(mutableSetOf()) { it.first }
+    val made = mutableMapOf<ShelfId, ShelfRecord>()
+    val added = mutableMapOf<Pair<ShelfId, String>, RecordPart>()
+    val attached = mutableMapOf<String, ShelfId>()
+    val paths = mutableMapOf<String, Pair<ShelfId, String>>()
+    val missing = mutableMapOf<ShelfId, Set<String>>()
+    val asks = mutableListOf<Ask>()
+    for (book in books.filter { live.getValue(it).isNotEmpty() }) {
         val keys = live.getValue(book)
         val mine = candidates.getValue(book)
-        val group = mine.firstOrNull { pick(book.path, it) == true }
-            ?: mine.singleOrNull()?.takeIf { only -> candidates.count { only in it.value } == 1 }
-        val shelf = read.shelf
+        val group = mine.firstOrNull { pick(book.path, it) == true } ?: mine.singleOrNull()?.takeIf { claims[it] == 1 }
+        val others = sharing.getValue(book).filter { pick(book.path, it) != false }
         when {
             group != null -> {
                 val members = groups.getValue(group)
-                val target = members.maxWith(compareBy<ShelfId> { member -> keysOf(member).count { it in keys } }.thenByDescending { it })
-                val parts = book.parts.withIndex().filter { it.value.key != null && resolved(it.value.key!!) !in groupKeys.getValue(group) }.associate { (index, part) ->
-                    (target to part.key!!) to RecordPart(target, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
+                val target = members.maxWith(compareBy<ShelfId> { member -> ownKeys[member].orEmpty().count { it in keys } }.thenByDescending { it })
+                book.parts.withIndex().filter { it.value.key != null && resolved(it.value.key!!) !in groupKeys.getValue(group) }.forEach { (index, part) ->
+                    added[target to part.key!!] = RecordPart(target, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
                 }
-                val paths = book.parts.filter { it.key != null }.associate { it.path to ((shelf.pathMember(members, resolved(it.key!!)) ?: target) to it.key) }
-                val missing = groupKeys.getValue(group) - keys
-                read.copy(
-                    shelf = shelf.copy(parts = shelf.parts + parts),
-                    attached = read.attached + (book.path to group),
-                    paths = read.paths + paths,
-                    missing = if (missing.isEmpty()) read.missing else read.missing + (group to missing),
-                    asks = read.asks + shelf.mixed(group, keys, groupKeys.filterKeys { pick(book.path, it) != false }, identity),
-                )
+                book.parts.filter { it.key != null }.forEach { part -> paths[part.path] = (holders[resolved(part.key!!)].orEmpty().filter { it in members }.minOrNull() ?: target) to part.key }
+                (groupKeys.getValue(group) - keys).takeIf { it.isNotEmpty() }?.let { missing[group] = it }
+                attached[book.path] = group
+                asks += mixed(group, others, identity)
             }
-            mine.isNotEmpty() -> read.copy(asks = read.asks + Ask.Conflict(book.path, mine))
-            book in rejected || keys.all { tombstones[it]?.removed == true } -> read
+            mine.isNotEmpty() -> asks += Ask.Conflict(book.path, mine)
+            book.path in rejected || keys.all { tombstones[it]?.removed == true } -> Unit
             else -> {
                 val id = ShelfId.random(random)
                 val stamp = Stamp(clock.next(), clock.device)
-                val record = ShelfRecord(id, JsonObject(mapOf("kind" to JsonPrimitive("AUDIOBOOK"), "title" to JsonPrimitive(book.title), "addedAt" to JsonPrimitive(clock.now()))), mapOf("title" to stamp))
-                val parts = book.parts.withIndex().filter { it.value.key != null }.associate { (index, part) ->
-                    (id to part.key!!) to RecordPart(id, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
+                made[id] = ShelfRecord(id, JsonObject(mapOf("kind" to JsonPrimitive("AUDIOBOOK"), "title" to JsonPrimitive(book.title), "addedAt" to JsonPrimitive(clock.now()))), mapOf("title" to stamp))
+                book.parts.withIndex().filter { it.value.key != null }.forEach { (index, part) ->
+                    added[id to part.key!!] = RecordPart(id, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
+                    paths[part.path] = id to part.key
                 }
-                read.copy(
-                    shelf = shelf.copy(records = shelf.records + (id to record), parts = shelf.parts + parts),
-                    attached = read.attached + (book.path to id),
-                    paths = read.paths + book.parts.filter { it.key != null }.associate { it.path to (id to it.key!!) },
-                    asks = read.asks + shelf.mixed(id, keys, groupKeys.filterKeys { pick(book.path, it) != false }, identity),
-                )
+                attached[book.path] = id
+                asks += mixed(id, others, identity)
             }
         }
     }
+    return LibraryRead(copy(records = records + made, parts = parts + added), attached, paths, missing, asks)
 }
 
-/** Mixed questions for [group]: each other group sharing a key of [keys] with no person answer between their members. */
-private fun Shelf.mixed(group: ShelfId, keys: Set<String>, groupKeys: Map<ShelfId, Set<String>>, identity: Identity): List<Ask.Mixed> =
-    groupKeys.filter { (other, otherKeys) -> other != group && otherKeys.any { it in keys } }.keys.sorted().filter { other ->
+/** Mixed questions for [group]: each of [others], the groups sharing a key with its live book, with no person answer between their members. */
+private fun Shelf.mixed(group: ShelfId, others: Collection<ShelfId>, identity: Identity): List<Ask.Mixed> =
+    others.filter { it != group }.sorted().filter { other ->
         val ours = identity.groupOf(group)
         val theirs = identity.groupOf(other)
         pairs.values.none { pair -> pair.answer != null && (pair.a in ours && pair.b in theirs || pair.a in theirs && pair.b in ours) }

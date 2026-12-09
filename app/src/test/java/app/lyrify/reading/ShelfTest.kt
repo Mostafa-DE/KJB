@@ -169,6 +169,23 @@ class ShelfTest {
     }
 
     @Test
+    fun `a library read of 1,000 audiobooks of 20 parts, every file on disk, attaches each in under two seconds`() {
+        val ids = (1..1000).associateWith { ShelfId("%032x".format(it)) }
+        val stored = Shelf(
+            records = ids.values.associateWith { ShelfRecord(it, JsonObject(mapOf("kind" to JsonPrimitive("AUDIOBOOK"))), emptyMap()) },
+            parts = ids.flatMap { (n, id) -> (0 until 20).map { i -> (id to "audio:$n-$i") to RecordPart(id, "audio:$n-$i", JsonObject(mapOf("index" to JsonPrimitive(i), "length" to JsonPrimitive(600_000))), emptyMap()) } }.toMap(),
+        )
+        val books = ids.keys.map { n -> LiveBook("/Audiobooks/$n", "Book $n", (0 until 20).map { i -> LivePart("/Audiobooks/$n/$i.m4a", "audio:$n-$i", 600_000) }) }
+
+        val started = System.nanoTime()
+        val read = stored.libraryRead(books, emptyMap(), SecureRandom(), clock)
+        val ms = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals(Triple(1000, 20_000, emptyList<Ask>()), Triple(read.attached.size, read.paths.size, read.asks))
+        assertTrue("$ms ms", ms < 2_000)
+    }
+
+    @Test
     fun `a tombstoned book is not made again`() {
         val shelf = Shelf(tombstones = (1..3).associate { "audio:$it" to RecordTombstone("audio:$it", true, Stamp(T0, PHONE)) })
 

@@ -12,28 +12,41 @@ enum class CharClass { LETTER, MARK, PUNCTUATION, OTHER }
 /**
  * 3.2's `foldText`, one function for hashes, sketches, search and anchor comparison: NFKD by the platform, then marks,
  * format characters, the Arabic maps, lowercase and punctuation by KJB's tables, and runs of space as one space. Each
- * source code point is normalized on its own so every folded char keeps its source offset; the order of the marks that
- * joining would change is dropped with them.
+ * source code point is normalized on its own so every folded char keeps its source offset; joining could only reorder
+ * marks, which are dropped, except the few spacing marks with a combining class (Mc, such as viramas), which keep their
+ * source order.
  */
 fun foldText(text: String): Folded {
     val out = StringBuilder()
-    val sources = mutableListOf<Int>()
+    var sources = IntArray(text.length)
+    var size = 0
+    fun add(cp: Int, source: Int) {
+        val folded = folded(cp) ?: return
+        if (folded == SPACE && out.lastOrNull() == ' ') return
+        Utf16.append(out, folded)
+        repeat(Utf16.size(folded)) {
+            if (size == sources.size) sources = sources.copyOf(size * 2 + 2)
+            sources[size++] = source
+        }
+    }
     var offset = 0
     while (offset < text.length) {
+        val cp = Utf16.codePointAt(text, offset)
         val next = offset + Utf16.charCount(text, offset)
-        val decomposed = normalize(text.substring(offset, next), NormalForm.NFKD)
-        var i = 0
-        while (i < decomposed.length) {
-            val cp = Utf16.codePointAt(decomposed, i)
-            i += Utf16.charCount(decomposed, i)
-            val folded = folded(cp) ?: continue
-            if (folded == SPACE && out.lastOrNull() == ' ') continue
-            Utf16.append(out, folded)
-            repeat(Utf16.size(folded)) { sources += offset }
+        // NFKD leaves everything below U+00A0 as it is, so most text never crosses to the platform.
+        if (cp < 0xA0) {
+            add(cp, offset)
+        } else {
+            val decomposed = normalize(text.substring(offset, next), NormalForm.NFKD)
+            var i = 0
+            while (i < decomposed.length) {
+                add(Utf16.codePointAt(decomposed, i), offset)
+                i += Utf16.charCount(decomposed, i)
+            }
         }
         offset = next
     }
-    return Folded(out.toString(), sources)
+    return Folded(out.toString(), sources.copyOf(size).asList())
 }
 
 /** The code points of [text] that are letters (L*) in KJB's table (3.2): surrogate pairs count once. */
