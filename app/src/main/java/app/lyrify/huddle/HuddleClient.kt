@@ -11,8 +11,9 @@ import java.net.URI
 import java.net.URISyntaxException
 
 /**
- * [HttpPort] over Android's [HttpURLConnection], each exchange blocking on [io]: no cache, no redirect followed, the body
- * of a status of 400 or more read from the error stream.
+ * [HttpPort] over Android's [HttpURLConnection], each exchange blocking on [io]: no cache, no redirect followed, a body
+ * read only for a status the request reads it for, from the error stream for 400 or more, and each header's value as
+ * [HttpURLConnection.getHeaderField] reads it (the last one of its name).
  */
 class UrlConnectionHttp(
     private val io: CoroutineDispatcher = Dispatchers.IO,
@@ -38,13 +39,14 @@ class UrlConnectionHttp(
             request.headers.forEach(connection::setRequestProperty)
             request.body?.let { body ->
                 connection.doOutput = true
-                connection.setFixedLengthStreamingMode(body.size)
+                // A bucket part streams with its length; other bodies go buffered, so the connection may send them again.
+                if (request.method == "PUT") connection.setFixedLengthStreamingMode(body.size)
                 connection.outputStream.use { it.write(body) }
             }
             val status = connection.responseCode
-            val headers = connection.headerFields.entries.mapNotNull { (name, values) -> name?.let { it.lowercase() to values.firstOrNull().orEmpty() } }.toMap()
+            val headers = connection.headerFields.keys.filterNotNull().mapNotNull { name -> connection.getHeaderField(name)?.let { name.lowercase() to it } }.toMap()
             val stream = when {
-                status in REDIRECTS -> null
+                !request.readsBodyOf(status) -> null
                 status >= HttpURLConnection.HTTP_BAD_REQUEST -> connection.errorStream
                 else -> connection.inputStream
             }
@@ -70,7 +72,6 @@ class UrlConnectionHttp(
     }
 
     private companion object {
-        val REDIRECTS = 300..399
         const val BUFFER_BYTES = 16 * 1024
     }
 }

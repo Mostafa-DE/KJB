@@ -501,7 +501,7 @@ class HuddleClientTest {
             server.enqueue(MockResponse.Builder().code(302).addHeader("Location", server.url("/elsewhere").toString()).body("moved").build())
             val headers = mapOf("Content-Type" to "application/json", "User-Agent" to "KJB/test")
             val body = """{"invite":"i"}""".encodeToByteArray()
-            val made = UrlConnectionHttp().exchange(HttpRequest("POST", server.url("/api/v1/invites/create").toString(), headers, body, 1_000, 1_000, 1_024))
+            val made = UrlConnectionHttp().exchange(HttpRequest("POST", server.url("/api/v1/invites/create").toString(), headers, body, 1_000, 1_000, 1_024) { true })
             val request = server.takeRequest(5, TimeUnit.SECONDS)!!
             assertEquals("POST", request.method)
             assertEquals("/api/v1/invites/create", request.url.encodedPath)
@@ -514,10 +514,10 @@ class HuddleClientTest {
             assertEquals("7", made.headers["retry-after"])
             assertEquals("""{"ok":true}""", made.body?.decodeToString())
 
-            val moved = UrlConnectionHttp().exchange(HttpRequest("GET", server.url("/f").toString(), emptyMap(), null, 1_000, 1_000, 1_024))
+            val moved = UrlConnectionHttp().exchange(HttpRequest("GET", server.url("/f").toString(), emptyMap(), null, 1_000, 1_000, 1_024) { it != 302 })
             moved as HttpAnswer.Answered
             assertEquals(302, moved.status)
-            assertEquals("a redirect's body is not read", 0, moved.body?.size)
+            assertEquals("a body the request does not read", 0, moved.body?.size)
             assertEquals("not followed", 2, server.requestCount)
         }
     }
@@ -529,7 +529,7 @@ class HuddleClientTest {
             server.enqueue(MockResponse.Builder().code(404).body("""{"error":"not_found"}""").build())
             server.enqueue(MockResponse.Builder().code(200).body("a".repeat(2_048)).build())
             server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).build())
-            fun ask(url: String = server.url("/x").toString(), readMs: Int = 1_000) = HttpRequest("GET", url, emptyMap(), null, 1_000, readMs, 1_024)
+            fun ask(url: String = server.url("/x").toString(), readMs: Int = 1_000) = HttpRequest("GET", url, emptyMap(), null, 1_000, readMs, 1_024) { true }
             val error = UrlConnectionHttp().exchange(ask()) as HttpAnswer.Answered
             assertEquals(404, error.status)
             assertEquals("""{"error":"not_found"}""", error.body?.decodeToString())
@@ -540,7 +540,7 @@ class HuddleClientTest {
             assertEquals(HttpAnswer.Unsent, UrlConnectionHttp().exchange(ask("not a url")))
         }
         val closed = ServerSocket(0).use { it.localPort }
-        val refused = UrlConnectionHttp().exchange(HttpRequest("GET", "http://127.0.0.1:$closed/x", emptyMap(), null, 1_000, 1_000, 1_024))
+        val refused = UrlConnectionHttp().exchange(HttpRequest("GET", "http://127.0.0.1:$closed/x", emptyMap(), null, 1_000, 1_000, 1_024) { true })
         assertEquals("ConnectException", (refused as HttpAnswer.Failed).cause)
     }
 

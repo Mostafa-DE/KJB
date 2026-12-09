@@ -17,7 +17,8 @@ import kotlinx.serialization.json.doubleOrNull
 
 /**
  * One HTTP exchange as the shared clients ask it (design 5.4): [method] to [url] with [headers] and [body], [connectMs] to
- * connect and [readMs] for the answer, at most [maxBytes] of the answer read; never a cache, never a redirect followed.
+ * connect and [readMs] for the answer, at most [maxBytes] of the answer read, and only for a status [readsBodyOf] takes;
+ * never a cache, never a redirect followed.
  */
 class HttpRequest(
     val method: String,
@@ -27,13 +28,14 @@ class HttpRequest(
     val connectMs: Int,
     val readMs: Int,
     val maxBytes: Int,
+    val readsBodyOf: (status: Int) -> Boolean,
 )
 
 /** What an [HttpPort] exchange came to. */
 sealed interface HttpAnswer {
     /**
-     * The server's [status] and [headers] (by lower-case name, the first of each), and its [body]: empty for none and for a
-     * redirect, null when it was longer than the request's maxBytes.
+     * The server's [status] and [headers] (by lower-case name, the last value of each), and its [body]: empty for none and
+     * for one not read, null when it was longer than the request's maxBytes.
      */
     class Answered(val status: Int, val headers: Map<String, String>, val body: ByteArray?) : HttpAnswer
 
@@ -250,20 +252,20 @@ class HuddleClient(
     /** [json]'s `urls`, each text; null when one is not. */
     private fun links(json: JsonObject): List<String>? = (json[URLS] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null }
 
-    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", emptyMap(), body)?.status
+    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", emptyMap(), body) { false }?.status
 
     // A range is a part at most (1 MiB): within what an answer may be.
     override suspend fun get(url: String, from: Long, to: Long): Got? =
-        bucket(url, "GET", mapOf("Range" to "bytes=$from-$to"), null)?.let { answer -> answer.body?.let { Got(answer.status, it) } }
+        bucket(url, "GET", mapOf("Range" to "bytes=$from-$to"), null) { true }?.let { answer -> answer.body?.let { Got(answer.status, it) } }
 
     /**
      * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it); null for a link that is not
      * HTTPS, or no answer. A redirect is not followed: its status is the answer. The log gets the method and why only,
      * never the link.
      */
-    private suspend fun bucket(url: String, method: String, headers: Map<String, String>, body: ByteArray?): HttpAnswer.Answered? {
+    private suspend fun bucket(url: String, method: String, headers: Map<String, String>, body: ByteArray?, readsBodyOf: (Int) -> Boolean): HttpAnswer.Answered? {
         if (!url.startsWith("https://")) return null
-        return when (val answer = http.exchange(HttpRequest(method, url, headers, body, TIMEOUT_MS, BUCKET_TIMEOUT_MS, MAX_ANSWER_BYTES))) {
+        return when (val answer = http.exchange(HttpRequest(method, url, headers, body, TIMEOUT_MS, BUCKET_TIMEOUT_MS, MAX_ANSWER_BYTES, readsBodyOf))) {
             is HttpAnswer.Answered -> answer
             HttpAnswer.Unsent -> null
             is HttpAnswer.Failed -> {
@@ -302,7 +304,7 @@ class HuddleClient(
     /** One POST; null when nothing usable came back (no network, a redirect, an answer too long). */
     private suspend fun exchange(endpoint: String, body: String, quiet: String, waitMs: Long): Answer? {
         val headers = mapOf("Content-Type" to JSON_TYPE, "Accept" to JSON_TYPE, "User-Agent" to userAgent)
-        val request = HttpRequest(POST, "https://$host$API/$endpoint", headers, body.encodeToByteArray(), TIMEOUT_MS, TIMEOUT_MS + waitMs.toInt(), MAX_ANSWER_BYTES)
+        val request = HttpRequest(POST, "https://$host$API/$endpoint", headers, body.encodeToByteArray(), TIMEOUT_MS, TIMEOUT_MS + waitMs.toInt(), MAX_ANSWER_BYTES) { it !in REDIRECTS }
         val answer = when (val sent = http.exchange(request)) {
             is HttpAnswer.Answered -> sent
             HttpAnswer.Unsent -> return null
