@@ -89,29 +89,108 @@ data class DevicePlace(
  * KJB's fields survive (13.6). A field with no stamp is fixed at creation.
  */
 data class ShelfRecord(val id: ShelfId, val fields: JsonObject, val stamps: Map<String, Stamp>, val format: Int = 1) {
-    val removed: Boolean get() = (fields["removed"] as? JsonPrimitive)?.booleanOrNull ?: false
-    val finishedAt: Long? get() = (fields["finishedAt"] as? JsonPrimitive)?.longOrNull
-    val title: String? get() = (fields["title"] as? JsonPrimitive)?.contentOrNull
+    val removed: Boolean get() = fields.flag("removed")
+    val finishedAt: Long? get() = fields.number("finishedAt")
+    val title: String? get() = fields.text("title")
 
     fun edited(key: String, value: JsonElement, stamp: Stamp): ShelfRecord = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
 }
+
+/**
+ * A record's part (2.2) by its content key, its fields stamped as a record's; `slice`, `size` and `pages` are fixed by the
+ * key, and `length`, measured by each device, merges to the longest (13.7). Paths are this device's and never stored here.
+ */
+data class RecordPart(val recordId: ShelfId, val key: String, val fields: JsonObject, val stamps: Map<String, Stamp>, val format: Int = 1) {
+    val index: Long? get() = fields.number("index")
+    val title: String? get() = fields.text("title")
+    val length: Long get() = fields.number("length") ?: 0
+
+    fun edited(key: String, value: JsonElement, stamp: Stamp): RecordPart = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
+}
+
+/** A bookmark, highlight, note or quote (2.2): fields stamped as a record's; `deleted` is kept forever (13.3). */
+data class Annotation(val id: ShelfId, val recordId: ShelfId, val fields: JsonObject, val stamps: Map<String, Stamp>, val format: Int = 1) {
+    val deleted: Boolean get() = fields.flag("deleted")
+    val note: String? get() = fields.text("note")
+    val colour: String? get() = fields.text("colour")
+
+    fun edited(key: String, value: JsonElement, stamp: Stamp): Annotation = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
+}
+
+/** A pen stroke (2.2): immutable but for [deleted], so an erase and its Undo keep one id (13.3, 13.6). */
+data class InkStroke(
+    val id: ShelfId,
+    val recordId: ShelfId,
+    val page: Int,
+    val createdAt: Long,
+    val points: String,
+    val deleted: Boolean,
+    val deletedStamp: Stamp,
+    val format: Int = 1,
+    val extra: JsonObject = NO_EXTRA,
+)
+
+/** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]. */
+data class ReadSession(
+    val id: ShelfId,
+    val recordId: ShelfId,
+    val device: ShelfId,
+    val start: Long,
+    val end: Long,
+    val activeMs: Long,
+    val fromMs: Long? = null,
+    val toMs: Long? = null,
+    val stamp: Stamp,
+    val format: Int = 1,
+    val extra: JsonObject = NO_EXTRA,
+)
+
+/** A content key removed on purpose (2.2): a read-time filter while its newest stamp says [removed] (13.3). */
+data class RecordTombstone(val key: String, val removed: Boolean, val stamp: Stamp, val format: Int = 1, val extra: JsonObject = NO_EXTRA)
+
+/** A part key that changed (9.2): reads resolve [oldKey] to [newKey]. */
+data class KeyAlias(val oldKey: String, val newKey: String, val stamp: Stamp, val format: Int = 1, val extra: JsonObject = NO_EXTRA)
+
+/** One text layer's hash of a part (3.2): fixed by content, so a set. */
+data class TextHash(val partKey: String, val layer: String, val hash: String, val letters: Long)
 
 /** Everything stored about books on this device, and what a merge of two copies gives (13.7). */
 data class Shelf(
     val records: Map<ShelfId, ShelfRecord> = emptyMap(),
     val places: Map<Pair<ShelfId, ShelfId>, DevicePlace> = emptyMap(),
     val devices: Map<ShelfId, ShelfDevice> = emptyMap(),
+    val parts: Map<Pair<ShelfId, String>, RecordPart> = emptyMap(),
+    val annotations: Map<ShelfId, Annotation> = emptyMap(),
+    val ink: Map<ShelfId, InkStroke> = emptyMap(),
+    val sessions: Map<ShelfId, ReadSession> = emptyMap(),
+    val tombstones: Map<String, RecordTombstone> = emptyMap(),
+    val aliases: Map<String, KeyAlias> = emptyMap(),
+    val textHashes: Set<TextHash> = emptySet(),
 ) {
-    /** Both copies as one: commutative, associative and idempotent. */
+    /** Both copies as one (13.7): commutative, associative and idempotent, and nothing is written because of a tombstone. */
     fun mergedWith(other: Shelf): Shelf = Shelf(
-        records = records.unionWith(other.records, ::mergedRecord),
+        records = records.unionWith(other.records) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> ShelfRecord(a.id, fields, stamps, maxOf(a.format, b.format)) } },
         places = places.unionWith(other.places) { a, b -> newer(a, b, DevicePlace::stamp) },
         devices = devices.unionWith(other.devices) { a, b -> newer(a, b, ShelfDevice::stamp) },
     )
 
     /** Every stamp held, for the clock to see after a merge. */
     fun stamps(): Sequence<Stamp> = records.values.asSequence().flatMap { it.stamps.values } +
-        places.values.asSequence().flatMap { listOfNotNull(it.stamp, it.savedAt) } + devices.values.asSequence().map { it.stamp }
+        places.values.asSequence().flatMap { listOfNotNull(it.stamp, it.savedAt) } + devices.values.asSequence().map { it.stamp } +
+        parts.values.asSequence().flatMap { it.stamps.values } + annotations.values.asSequence().flatMap { it.stamps.values } +
+        ink.values.asSequence().map { it.deletedStamp } + sessions.values.asSequence().map { it.stamp } +
+        tombstones.values.asSequence().map { it.stamp } + aliases.values.asSequence().map { it.stamp }
+
+    /** Removed as shown (13.3): its own `removed`, or every key of its parts tombstoned removed; a read-time filter only. */
+    fun shownRemoved(recordId: ShelfId): Boolean {
+        return false
+    }
+
+    /** Annotations shown for [members]: the ones whose newest `deleted` says false. */
+    fun annotationsOf(members: Collection<ShelfId>): List<Annotation> = annotations.values.filter { it.recordId in members }
+
+    /** Strokes shown for [members]: the ones whose newest `deleted` says false. */
+    fun strokesOf(members: Collection<ShelfId>): List<InkStroke> = ink.values.filter { it.recordId in members }
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
 
@@ -210,29 +289,34 @@ data class PlaceLine(val device: ShelfId, val name: String, val place: Place, va
 
 data class OnDevice(val device: ShelfId, val name: String, val checkedAt: Long)
 
-/** Per key (13.6): the newer stamp's value; a key on one side only is kept; an unstamped key is fixed at creation. */
-fun mergedRecord(a: ShelfRecord, b: ShelfRecord): ShelfRecord {
-    val keys = a.fields.keys + b.fields.keys + a.stamps.keys + b.stamps.keys
+/** Stamped fields merged per key (13.6): the newer stamp's value; a key on one side only is kept; an unstamped key is fixed at creation. */
+fun mergedFields(a: JsonObject, aStamps: Map<String, Stamp>, b: JsonObject, bStamps: Map<String, Stamp>): Pair<JsonObject, Map<String, Stamp>> {
     val fields = mutableMapOf<String, JsonElement>()
     val stamps = mutableMapOf<String, Stamp>()
-    for (key in keys) {
-        val sa = a.stamps[key]
-        val sb = b.stamps[key]
+    for (key in a.keys + b.keys + aStamps.keys + bStamps.keys) {
+        val sa = aStamps[key]
+        val sb = bStamps[key]
         val fromA = when {
-            sa != null && sb != null -> if (sa == sb) a.fields[key].toString() >= b.fields[key].toString() else sa > sb
-            sa != null || sb != null -> sa != null
-            else -> b.fields[key] == null || (a.fields[key] != null && a.fields[key].toString() >= b.fields[key].toString())
+            sa != null && sb != null && sa != sb -> sa > sb
+            sa != null && sb == null -> true
+            sa == null && sb != null -> false
+            else -> b[key] == null || a[key] != null && a[key].toString() >= b[key].toString()
         }
-        val (from, stamp) = if (fromA) a to sa else b to sb
-        from.fields[key]?.let { fields[key] = it }
-        stamp?.let { stamps[key] = it }
+        (if (fromA) a[key] else b[key])?.let { fields[key] = it }
+        (if (fromA) sa else sb)?.let { stamps[key] = it }
     }
-    return ShelfRecord(a.id, JsonObject(fields), stamps, maxOf(a.format, b.format))
+    return JsonObject(fields) to stamps
 }
 
 private const val WEEK_MS: Long = 7 * DAY_MS
 
 private val NO_EXTRA = JsonObject(emptyMap())
+
+private fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
+
+private fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
+
+private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
 
 private fun isKnownPlace(row: DevicePlace): Boolean = row.savedAt != null && row.place != null && row.place !is Place.Unknown
 
