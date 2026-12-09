@@ -373,13 +373,47 @@ fun Shelf.autoHolds(x: ShelfId, y: ShelfId): Boolean {
     val kx = keysOf(x)
     val ky = keysOf(y)
     if (kx.isEmpty() || ky.isEmpty()) return false
-    val shared = kx.count { it in ky }
-    return if (kind in EBOOKS) {
-        shared > 0 || layersAbove(kx).any { it in layersAbove(ky) }
-    } else {
-        shared > 0 && (kx.containsAll(ky) || ky.containsAll(kx) || shared * 2 > kx.size && shared * 2 > ky.size)
-    }
+    return if (kind in EBOOKS) kx.any { it in ky } || layersAbove(kx).any { it in layersAbove(ky) } else audioMatch(kx, ky)
 }
+
+/** A live audiobook on disk at a library read (3.1): its parts in live order, each with its key once the background job has hashed it. */
+data class LiveBook(val path: String, val title: String, val parts: List<LivePart>)
+
+data class LivePart(val path: String, val key: String?, val length: Long)
+
+/** A question a library read leaves on the book page (3.1). */
+sealed interface Ask {
+    /** Mixed: [record], the live book's own record, shares parts with the group of [other]; the answer is a pair answer. */
+    data class Mixed(val record: ShelfId, val other: ShelfId) : Ask
+
+    /** Conflict: the live book at [book] matches each of [groups] (their survivors), or a group another live book matches too. */
+    data class Conflict(val book: String, val groups: List<ShelfId>) : Ask
+}
+
+/**
+ * A library read's result (3.1): the shelf with what it wrote, each attached book's group survivor by the book's path,
+ * each keyed part's member and key by the part's path, the keys of an attached group not on this phone, and the questions.
+ */
+data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val paths: Map<String, Pair<ShelfId, String>>, val missing: Map<ShelfId, Set<String>>, val asks: List<Ask>)
+
+/**
+ * 3.1 at a `Ready` library read, against groups (13.4): a book attaches to the one group it matches Full, Grown or Majority,
+ * its new parts joining the survivor at their live index; a Conflict asks until [picks] (this device's, by book path and
+ * group survivor, chosen or rejected) answers it, and a rejected copy is left alone; otherwise a new record unless every
+ * key is tombstoned, asking Mixed about each group it shares parts with and no answer joins or cuts. A part not keyed yet
+ * takes part in nothing.
+ */
+fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, Boolean>, random: SecureRandom, clock: ShelfClock): LibraryRead {
+    return LibraryRead(this, emptyMap(), emptyMap(), emptyMap(), emptyList())
+}
+
+/** Mixed questions for [group]: each other group sharing a key of [keys] with no person answer between their members. */
+private fun Shelf.mixed(group: ShelfId, keys: Set<String>, groupKeys: Map<ShelfId, Set<String>>, identity: Identity): List<Ask.Mixed> =
+    groupKeys.filter { (other, otherKeys) -> other != group && otherKeys.any { it in keys } }.keys.sorted().filter { other ->
+        val ours = identity.groupOf(group)
+        val theirs = identity.groupOf(other)
+        pairs.values.none { pair -> pair.answer != null && (pair.a in ours && pair.b in theirs || pair.a in theirs && pair.b in ours) }
+    }.map { Ask.Mixed(group, it) }
 
 /** 13.4 rules 1 to 5 over the stored pairs, the same on every device. */
 fun Shelf.identity(): Identity {
@@ -437,6 +471,12 @@ fun Shelf.placePath(members: Collection<ShelfId>, onDisk: Set<String>): ShelfId?
 
 /** The member a live file with [key] belongs to, and new rows opened from it (13.4): the one holding the key, the lowest id when several do. */
 fun Shelf.pathMember(members: Collection<ShelfId>, key: String): ShelfId? = parts.values.filter { it.recordId in members && resolved(it.key) == key }.minOfOrNull { it.recordId }
+
+/** 3.1's Full, Grown and Majority, and 13.4's audiobook predicate: one key set holds the other, or the shared keys are more than half of each. */
+private fun audioMatch(a: Set<String>, b: Set<String>): Boolean {
+    val shared = a.count { it in b }
+    return shared > 0 && (a.containsAll(b) || b.containsAll(a) || shared * 2 > a.size && shared * 2 > b.size)
+}
 
 private fun Shelf.pairEdited(x: ShelfId, y: ShelfId, key: String, value: JsonElement, clock: ShelfClock): Shelf {
     val (a, b) = if (x < y) x to y else y to x

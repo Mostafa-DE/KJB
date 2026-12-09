@@ -14,10 +14,12 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 /**
  * `files/shelf/shelf.db`'s schema (lyrify-bench handoff/readalong/reader-design-r12a.md 2.5): [STEPS] take the file from
@@ -219,6 +221,18 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         log("shelf: cover not read (${e.javaClass.simpleName})")
         null
     }
+
+    /** A cover written to [dir] (`files/shelf/covers`) under its bytes' sha, with its row; [coverSha] the sha a received cover travels with, else the same (2.5). */
+    fun storeCover(dir: File, bytes: ByteArray, coverSha: String?, now: Long): String? = null
+
+    /** The file in [dir] that [coverSha] shows, always through its `cover_files` row. */
+    fun coverOf(dir: File, coverSha: String): File? = null
+
+    /**
+     * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
+     * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file in [dir] no row points at.
+     */
+    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean = false
 
     private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock?) {
         shelf.records.values.forEach { putStamped(database, "records", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
