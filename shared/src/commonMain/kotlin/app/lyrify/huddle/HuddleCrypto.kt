@@ -8,40 +8,28 @@ class KeyPairBytes(val public: ByteArray, val private: ByteArray)
 /**
  * Huddle's cryptography: P-256 key agreement (ECDH), HKDF-SHA256 (RFC 5869), AES-256-GCM with a random 12-byte nonce,
  * PBKDF2-HMAC-SHA256 for the backup's passphrase, and base64url without padding for what travels as text. Each phone's
- * own crypto underneath, the same bytes on both.
+ * own crypto underneath, the same bytes on both. Nonces come from the caller's [SecureRandom], and so do key pairs on
+ * Android; the iPhone's provider makes key pairs from its own random source.
  */
 expect object HuddleCrypto {
     val PUBLIC_KEY_BYTES: Int
     val KEY_BYTES: Int
 
-    /** A new P-256 key pair: one per invite, and one for each friend an invite is joined from. */
     fun keyPair(random: SecureRandom): KeyPairBytes
 
-    /**
-     * The 32-byte secret [private] and the other side's [public] key agree on; null when [public] is not a point of
-     * P-256 ([isPublicKey]), so a made-up key never takes part.
-     */
     fun agree(private: ByteArray, public: ByteArray): ByteArray?
 
-    /** HKDF-SHA256 (RFC 5869): [length] bytes from [secret], with [salt] (none: 32 zero bytes) and [info]. */
     fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray
 
-    /**
-     * [plain] sealed with the 32-byte [key]: its format byte, a fresh 12-byte nonce, then AES-256-GCM's text and tag,
-     * which also cover [aad] (the mailbox it goes to, so the server cannot hand it back to its sender) and the format byte.
-     */
     fun seal(key: ByteArray, plain: ByteArray, aad: ByteArray, random: SecureRandom): ByteArray
 
-    /** What [seal] sealed with [key] and [aad]; null when it was sealed otherwise or changed on the way, by a single bit. */
     fun open(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray?
 
     /** The 32-byte key [passphrase] makes with [salt] over [rounds] of PBKDF2-HMAC-SHA256. */
     fun passphraseKey(passphrase: CharArray, salt: ByteArray, rounds: Int): ByteArray
 
-    /** [bytes] as base64url text without padding: safe in a link, a mailbox id, JSON. */
     fun encode(bytes: ByteArray): String
 
-    /** The bytes of base64url [text]; null when it is not base64url. */
     fun decode(text: String): ByteArray?
 
     /** Whether [point] is an uncompressed point of P-256: 0x04, then x and y below the field's prime with y² = x³ - 3x + b. */

@@ -51,6 +51,35 @@ class WireCorpusTest {
         Message.CampSignal("w16", 1_765_000_000_015, campId, CampSignalType.LEAVE, bye = "peace"),
         Message.CampSignal("w17", 1_765_000_000_016, campId, CampSignalType.END, closing = "encore"),
         Message.CampSignal("w18", 1_765_000_000_017, null, CampSignalType.WANT, song = saltRoad),
+        Message.CampState(
+            "w19", 1_765_000_000_018, campId, seq = 13, serverMs = 1_765_000_000_300, positionMs = 0, playing = false, song = null,
+            hash = null, favourite = true, autoSend = false, membersKeep = false, ended = true,
+        ),
+        Message.CampSignal("w20", 1_765_000_000_019, campId, CampSignalType.JOIN),
+        Message.CampSignal("w21", 1_765_000_000_020, campId, CampSignalType.STEP_OUT),
+        Message.CampSignal("w22", 1_765_000_000_021, campId, CampSignalType.REJOIN),
+        Message.CampSignal("w23", 1_765_000_000_022, campId, CampSignalType.ASK_SKIP, seq = 12),
+        Message.CampSignal("w24", 1_765_000_000_023, campId, CampSignalType.NEED, hash = hash),
+        Message.CampSignal("w25", 1_765_000_000_024, null, CampSignalType.RESEND, song = saltRoad, hash = hash, fileId = "d3Jlbi1maWxlLTEyMzQ1Ng"),
+        Message.CampSignal("w26", 1_765_000_000_025, campId, CampSignalType.HAND_OVER, bye = "night"),
+        Message.CampSignal("w27", 1_765_000_000_026, null, CampSignalType.NOT_HERE, song = saltRoad),
+        Message.CampSignal("w28", 1_765_000_000_027, null, CampSignalType.NOT_NOW, song = saltRoad),
+        Message.CampSignal("w29", 1_765_000_000_028, campId, CampSignalType.NOT_IN),
+        Message.CampSignal("w30", 1_765_000_000_029, null, CampSignalType.HAVE, fileId = "d3Jlbi1maWxlLTEyMzQ1Ng"),
+        Message.CampSignal("w31", 1_765_000_000_030, campId, CampSignalType.REMOVE, entry = 9, t = 6, a = 5, face = Timeline.Start(7, 2)),
+        Message.CampSignal(
+            "w32", 1_765_000_000_031, campId, CampSignalType.ADD, song = harbour, hash = hash, favourite = true,
+            dedication = CampDedication(auk, "for the drive"),
+        ),
+    )
+
+    /** Messages with a photo or a cover: [NowCover] is equal by identity, so these read back as the same bytes. */
+    private val covered: List<Message> = listOf(
+        Message.Profile(
+            "w33", 1_765_000_000_032, "Wren", taken = true, self = wren, push = "fcm:" + "Aa0_-".repeat(24), level = Messages.LEVEL,
+            photo = NowCover(ByteArray(48) { (it * 7).toByte() }),
+        ),
+        Message.Now("w34", 1_765_000_000_033, saltRoad, NowState.PAUSED, 12_000, cover = NowCover(ByteArray(64) { (it * 5 + 1).toByte() })),
     )
 
     private fun friend(id: String, name: String) = Friend(
@@ -92,6 +121,22 @@ class WireCorpusTest {
         "w16" to (1_024 to """{"v":1,"i":"w16","t":1765000000015,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"leave","by":"peace"}}"""),
         "w17" to (1_024 to """{"v":1,"i":"w17","t":1765000000016,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"end","cl":"encore"}}"""),
         "w18" to (1_024 to """{"v":1,"i":"w18","t":1765000000017,"k":"signal","q":{"y":"want","s":{"t":"Salt Road","a":"Auk","d":187500}}}"""),
+        "w19" to (8_000 to """{"v":1,"i":"w19","t":1765000000018,"k":"camp","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","o":13,"r":1765000000300,"p":0,"b":false,"f":true,"y":"host","u":false,"k":false,"z":true}}"""),
+        "w20" to (1_024 to """{"v":1,"i":"w20","t":1765000000019,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"join"}}"""),
+        "w21" to (1_024 to """{"v":1,"i":"w21","t":1765000000020,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"step_out"}}"""),
+        "w22" to (1_024 to """{"v":1,"i":"w22","t":1765000000021,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"rejoin"}}"""),
+        "w23" to (1_024 to """{"v":1,"i":"w23","t":1765000000022,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"ask_skip","o":12}}"""),
+        "w24" to (1_024 to """{"v":1,"i":"w24","t":1765000000023,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"need","h":"audio-mp3:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}}"""),
+        "w25" to (1_024 to """{"v":1,"i":"w25","t":1765000000024,"k":"signal","q":{"y":"resend","s":{"t":"Salt Road","a":"Auk","d":187500},"h":"audio-mp3:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3","g":"d3Jlbi1maWxlLTEyMzQ1Ng"}}"""),
+        "w26" to (1_024 to """{"v":1,"i":"w26","t":1765000000025,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"hand_over","by":"night"}}"""),
+        "w27" to (1_024 to """{"v":1,"i":"w27","t":1765000000026,"k":"signal","q":{"y":"not_here","s":{"t":"Salt Road","a":"Auk","d":187500}}}"""),
+        "w28" to (1_024 to """{"v":1,"i":"w28","t":1765000000027,"k":"signal","q":{"y":"not_now","s":{"t":"Salt Road","a":"Auk","d":187500}}}"""),
+        "w29" to (1_024 to """{"v":1,"i":"w29","t":1765000000028,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"not_in"}}"""),
+        "w30" to (1_024 to """{"v":1,"i":"w30","t":1765000000029,"k":"signal","q":{"y":"have","g":"d3Jlbi1maWxlLTEyMzQ1Ng"}}"""),
+        "w31" to (1_024 to """{"v":1,"i":"w31","t":1765000000030,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"remove","t":6,"tb":5,"fi":7,"cn":2,"i":9}}"""),
+        "w32" to (1_024 to """{"v":1,"i":"w32","t":1765000000031,"k":"signal","q":{"c":"Y2FtcC13cmVuLTEyMzQ1Ng","y":"add","s":{"t":"Harbour Lights","a":"Wren","l":"Low Tide","d":214000},"h":"audio-mp3:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3","f":true,"dd":{"t":"EBESExQVFhcYGRobHB0eHw","m":"for the drive"}}}"""),
+        "w33" to (4_000 to """{"v":1,"i":"w33","t":1765000000032,"k":"profile","n":"Wren","x":true,"w":"AAECAwQFBgcICQoLDA0ODw","u":"fcm:Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-Aa0_-","g":5,"ph":"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tng5-71_AMKERgfJi00O0JJ"}"""),
+        "w34" to (10_240 to """{"v":1,"i":"w34","t":1765000000033,"k":"now","s":{"t":"Salt Road","a":"Auk","d":187500},"e":"paused","p":12000,"j":"AQYLEBUaHyQpLjM4PUJHTFFWW2Blam90eX6DiI2Sl5yhpquwtbq_xMnO09jd4ufs8fb7AAUKDxQZHiMoLTI3PA"}"""),
     )
 
     /** Boxes a friend's KJB sealed today, under [key] to the mailbox [mailbox]. */
@@ -105,13 +150,17 @@ class WireCorpusTest {
 
     @Test
     fun `every kind of message writes as KJB writes it today, padded with zeros, and reads back as it was sent`() {
-        assertEquals(corpus.map { it.id }, written.keys.toList())
-        for (message in corpus) {
+        assertEquals((corpus + covered).map { it.id }, written.keys.toList())
+        for (message in corpus + covered) {
             val (size, text) = written.getValue(message.id)
             val plain = text.encodeToByteArray()
             val bytes = Messages.encode(message)
             assertArrayEquals(message.id, plain + byteArrayOf(0x80.toByte()) + ByteArray(size - plain.size - 1), bytes)
-            assertEquals(message.id, message, Messages.decode(bytes))
+            if (message in covered) {
+                assertArrayEquals(message.id, bytes, Messages.decode(bytes)?.let(Messages::encode))
+            } else {
+                assertEquals(message.id, message, Messages.decode(bytes))
+            }
         }
     }
 
