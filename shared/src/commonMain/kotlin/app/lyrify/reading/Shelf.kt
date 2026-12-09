@@ -160,18 +160,26 @@ data class Annotation(val id: ShelfId, val recordId: ShelfId, val fields: JsonOb
     fun edited(key: String, value: JsonElement, stamp: Stamp): Annotation = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
 }
 
-/** A pen stroke (2.2): immutable but for [deleted], so an erase and its Undo keep one id (13.3, 13.6). */
+/** A pen stroke (2.2): immutable but for [deleted], so an erase and its Undo keep one id (13.3, 13.6); [points] is 2.4's binary encoding, compared by content. */
 data class InkStroke(
     val id: ShelfId,
     val recordId: ShelfId,
     val page: Int,
     val createdAt: Long,
-    val points: String,
+    val points: ByteArray,
     val deleted: Boolean,
     val deletedStamp: Stamp,
     val format: Int = 1,
     val extra: JsonObject = NO_EXTRA,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is InkStroke && id == other.id && recordId == other.recordId && page == other.page && createdAt == other.createdAt &&
+        points.contentEquals(other.points) && deleted == other.deleted && deletedStamp == other.deletedStamp && format == other.format && extra == other.extra
+
+    override fun hashCode(): Int = listOf(id, recordId, page, createdAt, points.contentHashCode(), deleted, deletedStamp, format, extra).hashCode()
+
+    override fun toString(): String =
+        "InkStroke(id=$id, recordId=$recordId, page=$page, createdAt=$createdAt, points=${points.contentToString()}, deleted=$deleted, deletedStamp=$deletedStamp, format=$format, extra=$extra)"
+}
 
 /** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]. */
 data class ReadSession(
@@ -254,7 +262,7 @@ data class Shelf(
 
     /** 2.4's cap, checked by the pen before a stroke drawn here: its page's live strokes stay within [INK_PAGE_BYTES]. Merged rows are never refused. */
     fun inkFits(stroke: InkStroke): Boolean = strokesOf(listOf(stroke.recordId)).filter { it.page == stroke.page && it.id != stroke.id }
-        .sumOf { it.points.encodeToByteArray().size.toLong() } + stroke.points.encodeToByteArray().size <= INK_PAGE_BYTES
+        .sumOf { it.points.size.toLong() } + stroke.points.size <= INK_PAGE_BYTES
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
 

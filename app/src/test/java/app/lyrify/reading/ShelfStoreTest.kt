@@ -195,6 +195,13 @@ class ShelfStoreTest {
         assertTrue(store.clock(PHONE) { T0 }!!.highest >= player.highest)
     }
 
+    @Test
+    fun `a stroke's points read back byte for byte, bytes that are not UTF-8 text included`() {
+        val points = byteArrayOf(-1, 0, -128, 0x7f, -62)
+        val drawn = stroke(1, "").copy(points = points)
+        assertArrayEquals(points, roundTrip(Shelf(ink = mapOf(drawn.id to drawn))).ink.getValue(drawn.id).points)
+    }
+
     // 13.6, one per kind of row: each copy is stored and read back before and after the merge.
 
     @Test
@@ -359,7 +366,7 @@ class ShelfStoreTest {
         RecordPart(id, key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(length))), emptyMap())
 
     private fun stroke(n: Int, points: String, page: Int = 1, createdAt: Long = T0) =
-        InkStroke(ShelfId("2".repeat(31) + n), BOOK, page, createdAt, points, false, Stamp(createdAt, PHONE))
+        InkStroke(ShelfId("2".repeat(31) + n), BOOK, page, createdAt, points.encodeToByteArray(), false, Stamp(createdAt, PHONE))
 
     private fun extra(vararg fields: Pair<String, Any>) = JsonObject(
         fields.associate { (key, value) ->

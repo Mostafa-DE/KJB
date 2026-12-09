@@ -215,7 +215,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
             parts = rows(database, "SELECT * FROM parts WHERE key IS NOT NULL") { stampedOf(it, ShelfSchema.PART_COLUMNS) { fields, stamps, format -> RecordPart(ShelfId(it.text("record_id")!!), it.text("key")!!, fields, stamps, format) } }.associateBy { it.recordId to it.key },
             annotations = rows(database, "SELECT * FROM annotations") { stampedOf(it, ShelfSchema.ANNOTATION_COLUMNS) { fields, stamps, format -> Annotation(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), fields, stamps, format) } }.associateBy { it.id },
             ink = rows(database, "SELECT * FROM ink") {
-                InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")).decodeToString(), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+                InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
             }.associateBy { it.id },
             sessions = rows(database, "SELECT * FROM sessions") {
                 ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
@@ -294,7 +294,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         shelf.ink.values.forEach {
             database.execSQL(
                 "INSERT OR REPLACE INTO ink (id, record_id, page, stroke, created_at, deleted, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.page, it.points.toByteArray(), it.createdAt, if (it.deleted) 1 else 0, stampText(it.deletedStamp), it.format, it.extra.toString()),
+                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.page, it.points, it.createdAt, if (it.deleted) 1 else 0, stampText(it.deletedStamp), it.format, it.extra.toString()),
             )
         }
         shelf.sessions.values.forEach {

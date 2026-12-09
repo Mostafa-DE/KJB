@@ -52,7 +52,7 @@ class MergeTest {
 
     @Test
     fun `one erase undone on both devices shows one stroke`() {
-        val stroke = InkStroke(STROKE, BOOK, 3, T0, "AQID", deleted = false, deletedStamp = Stamp(T0, PHONE))
+        val stroke = InkStroke(STROKE, BOOK, 3, T0, byteArrayOf(1, 2, 3), deleted = false, deletedStamp = Stamp(T0, PHONE))
         val drawn = shelfOf(BOOK).copy(ink = mapOf(STROKE to stroke))
         now += 1_000
         val erased = drawn.copy(ink = mapOf(STROKE to stroke.copy(deleted = true, deletedStamp = phoneClock.past(phoneClock.next(), stroke.deletedStamp))))
@@ -93,7 +93,7 @@ class MergeTest {
     fun `Wren's phone and tablet edit offline, then merge the same way in either order, for every row`() {
         val start = shelfOf(BOOK, "audio:1").copy(
             annotations = mapOf(NOTE to Annotation(NOTE, BOOK, JsonObject(mapOf("kind" to JsonPrimitive("NOTE"), "note" to JsonPrimitive("first"), "colour" to JsonPrimitive("amber"), "deleted" to JsonPrimitive(false))), mapOf("note" to Stamp(T0, PHONE), "colour" to Stamp(T0, PHONE), "deleted" to Stamp(T0, PHONE)))),
-            ink = mapOf(STROKE to InkStroke(STROKE, BOOK, 1, T0, "AQID", false, Stamp(T0, PHONE))),
+            ink = mapOf(STROKE to InkStroke(STROKE, BOOK, 1, T0, byteArrayOf(1, 2, 3), false, Stamp(T0, PHONE))),
             sessions = mapOf(SESSION to ReadSession(SESSION, BOOK, PHONE, T0, T0 + 60_000, 60_000, fromMs = 0, toMs = 60_000, stamp = Stamp(T0, PHONE))),
             tombstones = mapOf("audio:9" to RecordTombstone("audio:9", true, Stamp(T0, PHONE))),
             aliases = mapOf("bytes:1" to KeyAlias("bytes:1", "audio:1", Stamp(T0, PHONE))),
