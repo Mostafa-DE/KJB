@@ -180,7 +180,8 @@ class WorkflowRulesTest {
         val SECRET = Regex("""\bsecrets\.""")
         val ENVIRONMENT = Regex("""(?m)^\s+environment:""")
         val CACHE = Regex("""actions/cache@|(?m)^\s+(- )?cache:""")
-        val TOOL = Regex("""\b(app-store-connect|keychain|codesign)\b|xcodebuild\s+-exportArchive""")
+        /** A signing tool run as a command: at a line's start, or after a shell operator or keyword, not inside a plist's text. */
+        val TOOL = Regex("""(?:^|[;&|(]|\b(?:if|then|do|else|time|exec|sudo)\s)\s*(app-store-connect|keychain|codesign|xcodebuild\s+-exportArchive)\b""")
 
         /** The sign job's wrapper: runs a command with both streams to a runner file and prints only pass or fail. */
         val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>?\s*"\$\w+"\s*2>&1""")
@@ -224,6 +225,7 @@ class WorkflowRulesTest {
             |            if "${'$'}@" >> "${'$'}log" 2>&1; then echo "${'$'}name: pass"; else echo "${'$'}name: fail"; exit 1; fi
             |          }
             |          step keychain keychain initialize
+            |          echo '<key>method</key><string>app-store-connect</string>' > export.plist
             |          step export xcodebuild -exportArchive -archivePath KJB.xcarchive
             |          codesign --display --entitlements signed.plist --xml KJB.app >> "${'$'}log" 2>&1
             |          step get-task-allow test "${'$'}(plutil -extract get-task-allow raw signed.plist || echo absent)" != true
