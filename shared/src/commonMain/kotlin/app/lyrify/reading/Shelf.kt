@@ -24,13 +24,13 @@ data class ShelfId(val hex: String) : Comparable<ShelfId> {
     override fun toString(): String = hex
 
     companion object {
-        fun random(random: SecureRandom): ShelfId = ShelfId("")
+        fun random(random: SecureRandom): ShelfId = ShelfId(ByteArray(16).also(random::nextBytes).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') })
     }
 }
 
 /** A field's or a row's stamp (13.2). Greater wins: the newer [at], and on a tie the lower [device]. */
 data class Stamp(val at: Long, val device: ShelfId) : Comparable<Stamp> {
-    override fun compareTo(other: Stamp): Int = 0
+    override fun compareTo(other: Stamp): Int = if (at != other.at) at.compareTo(other.at) else other.device.compareTo(device)
 }
 
 /**
@@ -42,13 +42,14 @@ class ShelfClock(val device: ShelfId, highest: Long, val now: () -> Long) {
         private set
 
     fun saw(at: Long) {
+        highest = maxOf(highest, minOf(at, now() + DAY_MS))
     }
 
     /** 13.2's next `at`: never before now, past everything seen. */
-    fun next(): Long = now()
+    fun next(): Long = maxOf(now(), highest + 1).also(::saw)
 
     /** A stamp at [at], or just past [after] when that is later (13.2's past-the-field rule). */
-    fun past(at: Long, after: Stamp?): Stamp = Stamp(at, device)
+    fun past(at: Long, after: Stamp?): Stamp = Stamp(if (after == null) at else maxOf(at, after.at + 1), device).also { saw(it.at) }
 }
 
 /** A device's row (2.2), written only by that device: born with its id, rewritten on a rename (W4). */
@@ -102,44 +103,105 @@ data class Shelf(
     val devices: Map<ShelfId, ShelfDevice> = emptyMap(),
 ) {
     /** Both copies as one: commutative, associative and idempotent. */
-    fun mergedWith(other: Shelf): Shelf = this
+    fun mergedWith(other: Shelf): Shelf = Shelf(
+        records = records.unionWith(other.records, ::mergedRecord),
+        places = places.unionWith(other.places) { a, b -> newer(a, b, DevicePlace::stamp) },
+        devices = devices.unionWith(other.devices) { a, b -> newer(a, b, ShelfDevice::stamp) },
+    )
 
     /** Every stamp held, for the clock to see after a merge. */
-    fun stamps(): Sequence<Stamp> = emptySequence()
+    fun stamps(): Sequence<Stamp> = records.values.asSequence().flatMap { it.stamps.values } +
+        places.values.asSequence().flatMap { listOfNotNull(it.stamp, it.savedAt) } + devices.values.asSequence().map { it.stamp }
 
     fun added(row: DevicePlace): Shelf = copy(places = places + ((row.recordId to row.device) to row))
 
     /** W4: a rename writes only that device's row, its `extra` kept. */
-    fun renamed(device: ShelfId, name: String, clock: ShelfClock): Shelf = this
+    fun renamed(device: ShelfId, name: String, clock: ShelfClock): Shelf {
+        val row = devices[device] ?: return this
+        return copy(devices = devices + (device to row.copy(name = name, stamp = clock.past(clock.next(), row.stamp))))
+    }
 
     /** A field edit made on a group (13.4): every member, one stamp past that field's newest on any member. */
-    fun edited(members: Collection<ShelfId>, key: String, value: JsonElement, clock: ShelfClock): Shelf = this
+    fun edited(members: Collection<ShelfId>, key: String, value: JsonElement, clock: ShelfClock): Shelf {
+        val rows = members.mapNotNull(records::get)
+        val stamp = clock.past(clock.next(), rows.mapNotNull { it.stamps[key] }.maxOrNull())
+        return copy(records = records + rows.associate { it.id to it.edited(key, value, stamp) })
+    }
 
     fun rowsOf(members: Collection<ShelfId>): List<DevicePlace> = places.values.filter { it.recordId in members }
 
     /** 13.5's place member: the member holding the first on-disk part's path ([pathMember]); with none, the prior place's member, else the survivor. */
-    fun placeMember(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?): ShelfId = members.min()
+    fun placeMember(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?): ShelfId = pathMember ?: priorRow(members, device)?.recordId ?: members.min()
 
     /** W1, a move to [place] (a turn, a seek, an Undo's prior place, Start over's start); [pathMember] null when no part is on disk. */
-    fun moved(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, place: Place, clock: ShelfClock): Shelf = this
+    fun moved(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, place: Place, clock: ShelfClock): Shelf {
+        val member = placeMember(members, device, pathMember)
+        val row = places[member to device]
+        val at = clock.next()
+        val savedAt = clock.past(at, rowsOf(members).mapNotNull { it.savedAt }.maxOrNull())
+        val now = clock.now()
+        val here = pathMember != null
+        return added(
+            DevicePlace(
+                recordId = member,
+                device = device,
+                place = place,
+                savedAt = savedAt,
+                fileHere = if (here) true else row?.fileHere ?: false,
+                reportedAt = if (here || row == null) now else row.reportedAt,
+                stamp = clock.past(at, row?.stamp),
+                format = row?.format ?: 1,
+                extra = row?.extra ?: NO_EXTRA,
+            ),
+        )
+    }
 
     /** Start over: one W1 to [start] on the place member, and `finishedAt` null on every member (13.4, 13.5). */
-    fun startedOver(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf = this
+    fun startedOver(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf =
+        moved(members, device, pathMember, start, clock).edited(members, "finishedAt", JsonNull, clock)
 
     /** W2, presence at a `Ready` library read; [pathMember] null when no path of the group is on disk. */
-    fun reported(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, clock: ShelfClock): Shelf = this
+    fun reported(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, clock: ShelfClock): Shelf {
+        val now = clock.now()
+        val written = if (pathMember != null) {
+            val row = places[pathMember to device]
+            when {
+                row == null -> listOf(DevicePlace(pathMember, device, null, null, true, now, Stamp(clock.next(), device)))
+                !row.fileHere || now - row.reportedAt > WEEK_MS -> listOf(row.copy(fileHere = true, reportedAt = now, stamp = clock.past(clock.next(), row.stamp)))
+                else -> emptyList()
+            }
+        } else {
+            rowsOf(members).filter { it.device == device && it.fileHere }.map { it.copy(fileHere = false, reportedAt = now, stamp = clock.past(clock.next(), it.stamp)) }
+        }
+        return written.fold(this, Shelf::added)
+    }
 
     /** R1: the newest known place over every member and device; null is the start of the book. */
-    fun groupPlace(members: Collection<ShelfId>): DevicePlace? = null
+    fun groupPlace(members: Collection<ShelfId>): DevicePlace? = rowsOf(members).filter(::isKnownPlace).maxByOrNull { it.savedAt!! }
 
     /** R2: where the book opens, the device the continue toast names (files here only), and Undo's prior place. */
-    fun opened(members: Collection<ShelfId>, device: ShelfId, filesHere: Boolean): Opened = Opened(null, null, null)
+    fun opened(members: Collection<ShelfId>, device: ShelfId, filesHere: Boolean): Opened {
+        val r1 = groupPlace(members)
+        val from = r1?.device?.takeIf { filesHere && it != device }?.let(::nameOf)
+        return Opened(r1?.place, from, priorRow(members, device)?.place?.takeIf { from != null })
+    }
 
     /** R3: one line per device with a known place, at its newest, newest first. */
-    fun placesList(members: Collection<ShelfId>): List<PlaceLine> = emptyList()
+    fun placesList(members: Collection<ShelfId>): List<PlaceLine> = rowsOf(members).filter(::isKnownPlace).groupBy { it.device }
+        .map { (device, rows) -> rows.maxBy { it.savedAt!! }.let { PlaceLine(device, nameOf(device), it.place!!, it.savedAt!!) } }
+        .sortedByDescending { it.savedAt }
 
     /** R4: with no file here, each listed other device whose row on any member says its file is there, newest report first. */
-    fun onYour(members: Collection<ShelfId>, device: ShelfId, listed: Set<ShelfId>, filesHere: Boolean): List<OnDevice> = emptyList()
+    fun onYour(members: Collection<ShelfId>, device: ShelfId, listed: Set<ShelfId>, filesHere: Boolean): List<OnDevice> {
+        if (filesHere) return emptyList()
+        return rowsOf(members).filter { it.fileHere && it.device != device && it.device in listed }.groupBy { it.device }
+            .map { (other, rows) -> OnDevice(other, nameOf(other), rows.maxOf { it.reportedAt }) }
+            .sortedByDescending { it.checkedAt }
+    }
+
+    private fun priorRow(members: Collection<ShelfId>, device: ShelfId): DevicePlace? = rowsOf(members).filter { it.device == device && isKnownPlace(it) }.maxByOrNull { it.savedAt!! }
+
+    private fun nameOf(device: ShelfId): String = devices[device]?.name ?: ANOTHER_DEVICE
 }
 
 data class Opened(val place: Place?, val from: String?, val undo: Place?)
@@ -149,6 +211,41 @@ data class PlaceLine(val device: ShelfId, val name: String, val place: Place, va
 data class OnDevice(val device: ShelfId, val name: String, val checkedAt: Long)
 
 /** Per key (13.6): the newer stamp's value; a key on one side only is kept; an unstamped key is fixed at creation. */
-fun mergedRecord(a: ShelfRecord, b: ShelfRecord): ShelfRecord = a
+fun mergedRecord(a: ShelfRecord, b: ShelfRecord): ShelfRecord {
+    val keys = a.fields.keys + b.fields.keys + a.stamps.keys + b.stamps.keys
+    val fields = mutableMapOf<String, JsonElement>()
+    val stamps = mutableMapOf<String, Stamp>()
+    for (key in keys) {
+        val sa = a.stamps[key]
+        val sb = b.stamps[key]
+        val fromA = when {
+            sa != null && sb != null -> if (sa == sb) a.fields[key].toString() >= b.fields[key].toString() else sa > sb
+            sa != null || sb != null -> sa != null
+            else -> b.fields[key] == null || (a.fields[key] != null && a.fields[key].toString() >= b.fields[key].toString())
+        }
+        val (from, stamp) = if (fromA) a to sa else b to sb
+        from.fields[key]?.let { fields[key] = it }
+        stamp?.let { stamps[key] = it }
+    }
+    return ShelfRecord(a.id, JsonObject(fields), stamps, maxOf(a.format, b.format))
+}
+
+private const val WEEK_MS: Long = 7 * DAY_MS
 
 private val NO_EXTRA = JsonObject(emptyMap())
+
+private fun isKnownPlace(row: DevicePlace): Boolean = row.savedAt != null && row.place != null && row.place !is Place.Unknown
+
+/** The copy with the newer stamp; equal stamps (one write) give equal rows, and their text breaks any other tie alike everywhere. */
+private fun <T> newer(a: T, b: T, stamp: (T) -> Stamp): T = when {
+    stamp(a) > stamp(b) -> a
+    stamp(b) > stamp(a) -> b
+    a.toString() >= b.toString() -> a
+    else -> b
+}
+
+private fun <K, V> Map<K, V>.unionWith(other: Map<K, V>, pick: (V, V) -> V): Map<K, V> = (keys + other.keys).associateWith { key ->
+    val a = this[key]
+    val b = other[key]
+    if (a == null) b!! else if (b == null) a else pick(a, b)
+}
