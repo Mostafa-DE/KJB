@@ -107,6 +107,39 @@ class StampTest {
         assertNotEquals(row.device, ShelfDevice.born(random, "Auk's tablet", "TABLET", T0).device)
     }
 
+    @Test
+    fun `Wren's phone and tablet each made a record for the same audiobook before sync, the tablet's place is stamped a day ahead, the phone's next turn, an Undo of the continue jump and a later turn each win on both devices, and the clock is not raised`() {
+        listOf(ShelfId("01".repeat(16)) to ShelfId("02".repeat(16)), ShelfId("02".repeat(16)) to ShelfId("01".repeat(16))).forEach { (onPhone, onTablet) ->
+            val clock = ShelfClock(phone, T0, { phoneNow })
+            val keys = listOf("audio:1", "audio:2")
+            val phoneShelf = audiobook(onPhone, keys).added(DevicePlace(onPhone, phone, Place.Audio("audio:1", 60_000), Stamp(T0 - 1_000, phone), true, T0 - 1_000, Stamp(T0 - 1_000, phone)))
+            val far = T0 + DAY_MS + 60 * 60 * 1000L
+            val tabletShelf = audiobook(onTablet, keys).added(DevicePlace(onTablet, tablet, Place.Audio("audio:2", 30_000), Stamp(far, tablet), true, far, Stamp(far, tablet)))
+                .copy(devices = mapOf(tablet to ShelfDevice(tablet, "Wren's tablet", "TABLET", Stamp(T0, tablet))))
+            val merged = phoneShelf.mergedWith(tabletShelf).autoWritten(emptySet(), clock).also { shelf -> shelf.stamps().forEach { clock.saw(it.at) } }
+            val members = merged.identity().groupOf(onPhone)
+            assertEquals(listOf(onPhone, onTablet).sorted(), members)
+            val path = merged.placePath(members, setOf("audio:1"))
+            val opened = merged.opened(members, phone, true)
+            assertEquals("Wren's tablet", opened.from)
+            assertEquals(Place.Audio("audio:1", 60_000), opened.undo)
+
+            val turn = merged.moved(members, phone, path, Place.Audio("audio:2", 31_000), clock)
+            val undo = merged.moved(members, phone, path, opened.undo!!, clock)
+            val later = turn.moved(members, phone, path, Place.Audio("audio:2", 90_000), clock)
+            listOf(turn to Place.Audio("audio:2", 31_000), undo to Place.Audio("audio:1", 60_000), later to Place.Audio("audio:2", 90_000)).forEach { (shelf, place) ->
+                assertEquals(place, shelf.mergedWith(tabletShelf).groupPlace(members)?.place)
+                assertEquals(place, tabletShelf.mergedWith(shelf).groupPlace(members)?.place)
+            }
+            assertEquals(T0 + DAY_MS, clock.highest)
+        }
+    }
+
+    private fun audiobook(id: ShelfId, keys: List<String>) = Shelf(
+        records = mapOf(id to ShelfRecord(id, JsonObject(mapOf("kind" to JsonPrimitive("AUDIOBOOK"))), emptyMap())),
+        parts = keys.withIndex().associate { (index, key) -> (id to key) to RecordPart(id, key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(600_000))), emptyMap()) },
+    )
+
     private companion object {
         const val T0 = 1_800_000_000_000L
         const val YEAR_MS = 365 * DAY_MS

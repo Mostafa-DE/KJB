@@ -61,6 +61,58 @@ class PlaceTableTest {
     }
 
     @Test
+    fun `two-member groups with the place member the lower id, every combination`() {
+        assertTrue(walk(Shape.GROUP_LOW) > 100_000)
+    }
+
+    @Test
+    fun `two-member groups with the place member the higher id, every combination`() {
+        assertTrue(walk(Shape.GROUP_HIGH) > 100_000)
+    }
+
+    @Test
+    fun `the tablet's file goes and comes back, and the phone with its own file gone shows On your tablet only while it is there`() {
+        Shape.entries.forEach { shape ->
+            val axes = Axes(false, Mine(true, Report.FALSE), null, Remote(null, null), Remote(Row(true, true), null), listOf(Who.MINE, Who.SECOND), Renamed.NONE, shape, true, Action.OPEN)
+            val members = axes.members
+            val phone = Shelf(records = records(members), parts = parts(members, axes.placeMember), places = mineRows(axes).associateBy { it.recordId to it.device }, devices = mapOf(PHONE to device(PHONE, "Wren's phone")))
+            val tablet = remoteShelf(axes)
+            val tabletClock = ShelfClock(TABLET, NOW, { NOW })
+            val savedAts = phone.mergedWith(tablet).places.values.associate { (it.recordId to it.device) to it.savedAt }
+
+            val gone = tablet.reported(members, TABLET, null, tabletClock)
+            val phoneAfterGone = phone.mergedWith(gone)
+            assertEquals(emptyList<OnDevice>(), phoneAfterGone.onYour(members, PHONE, setOf(PHONE, TABLET), false))
+
+            val back = gone.reported(members, TABLET, gone.placePath(members, setOf("audio:1")), tabletClock)
+            assertEquals(true, back.places.getValue(axes.placeMember to TABLET).fileHere)
+            val phoneAfterBack = phoneAfterGone.mergedWith(back)
+            assertEquals(listOf("Wren's tablet" to NOW), phoneAfterBack.onYour(members, PHONE, setOf(PHONE, TABLET), false).map { it.name to it.checkedAt })
+
+            listOf(phoneAfterGone, phoneAfterBack).forEach { shelf ->
+                assertEquals(savedAts, shelf.places.values.associate { (it.recordId to it.device) to it.savedAt })
+                assertEquals(placeOf(Who.SECOND), shelf.groupPlace(members)?.place)
+            }
+        }
+    }
+
+    @Test
+    fun `the phone's row 8 days old and true is refreshed by a read, and a read the next day writes nothing`() {
+        Shape.entries.forEach { shape ->
+            val axes = Axes(true, Mine(true, Report.STALE), null, Remote(null, null), Remote(null, null), listOf(Who.MINE), Renamed.NONE, shape, false, Action.OPEN)
+            val members = axes.members
+            var now = NOW
+            val clock = ShelfClock(PHONE, NOW, { now })
+            val phone = Shelf(records = records(members), parts = parts(members, axes.placeMember), places = mineRows(axes).associateBy { it.recordId to it.device })
+
+            val read = phone.reported(members, PHONE, phone.placePath(members, setOf("audio:1")), clock)
+            assertEquals(true to NOW, read.places.getValue(axes.placeMember to PHONE).let { it.fileHere to it.reportedAt })
+            now += DAY_MS
+            assertEquals(read, read.reported(members, PHONE, read.placePath(members, setOf("audio:1")), clock))
+        }
+    }
+
+    @Test
     fun `R1 with an equal at, the lower unsigned id is R1 in both merge orders`() {
         // As signed longs 0x80... is below 0x7f...; as unsigned bytes it is above.
         val low = ShelfId("7f" + "ff".repeat(15))
@@ -116,7 +168,7 @@ class PlaceTableTest {
 
     private fun check(axes: Axes) {
         val members = axes.members
-        val local = Shelf(records = records(members), places = mineRows(axes).associateBy { it.recordId to it.device }, devices = mapOf(PHONE to device(PHONE, "Wren's phone")))
+        val local = Shelf(records = records(members), parts = parts(members, axes.placeMember), places = mineRows(axes).associateBy { it.recordId to it.device }, devices = mapOf(PHONE to device(PHONE, "Wren's phone")))
         val remote = remoteShelf(axes)
         val merged = local.mergedWith(remote)
         assertEquals(merged, remote.mergedWith(local))
@@ -126,7 +178,8 @@ class PlaceTableTest {
         val named = if (axes.renamed == Renamed.THIS) merged.renamed(PHONE, "Wren's new phone", clock) else merged
         assertEquals(setOf(PHONE).takeIf { axes.renamed == Renamed.THIS } ?: emptySet<ShelfId>(), named.devices.filter { it.value != merged.devices[it.key] }.keys)
 
-        val pathMember = axes.placeMember.takeIf { axes.files }
+        val pathMember = if (axes.files) named.placePath(members, setOf("audio:1")) else null
+        assertEquals(axes.placeMember.takeIf { axes.files }, pathMember)
         val read = named.reported(members, PHONE, pathMember, clock)
         val listed = if (axes.sync) setOf(PHONE, TABLET) else setOf(PHONE)
 
@@ -242,7 +295,7 @@ class PlaceTableTest {
         val devices = listOf(OLD_PHONE, TABLET).associateWith { device(it, NAMES.getValue(it)) }.mapValues { (id, row) ->
             if (id == renamedRemote) row.copy(name = "${row.name}, renamed", stamp = Stamp(NOW - 1_000, id)) else row
         }
-        return Shelf(records = records(axes.members), places = rows.associateBy { it.recordId to it.device }, devices = devices)
+        return Shelf(records = records(axes.members), parts = parts(axes.members, axes.placeMember), places = rows.associateBy { it.recordId to it.device }, devices = devices)
     }
 
     private fun row(member: ShelfId, device: ShelfId, savedAt: Stamp?, who: Who, fileHere: Boolean, reportedAt: Long) =
@@ -252,6 +305,12 @@ class PlaceTableTest {
 
     private fun records(members: List<ShelfId>) = members.associateWith {
         ShelfRecord(it, JsonObject(mapOf("kind" to JsonPrimitive("AUDIOBOOK"), "finishedAt" to JsonPrimitive(NOW - 30 * DAY_MS))), mapOf("finishedAt" to Stamp(NOW - 30 * DAY_MS, TABLET)))
+    }
+
+    /** The group's first part (`audio:1`) on the place member, the second on the other. */
+    private fun parts(members: List<ShelfId>, placeMember: ShelfId) = members.associate { member ->
+        val key = if (member == placeMember) "audio:1" else "audio:2"
+        (member to key) to RecordPart(member, key, JsonObject(mapOf("index" to JsonPrimitive(if (member == placeMember) 0 else 1), "length" to JsonPrimitive(600_000))), emptyMap())
     }
 
     private fun device(id: ShelfId, name: String) = ShelfDevice(id, name, "PHONE", Stamp(NOW - 100 * DAY_MS, id))

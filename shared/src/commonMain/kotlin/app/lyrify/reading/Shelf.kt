@@ -397,6 +397,9 @@ fun Shelf.partEdited(members: Collection<ShelfId>, key: String, field: String, v
     return copy(parts = parts + rows.associate { (it.recordId to it.key) to it.edited(field, value, stamp) })
 }
 
+/** 13.5's place member when a part is on disk: the member holding the path of the group's first part, in group order, whose key is in [onDisk]. */
+fun Shelf.placePath(members: Collection<ShelfId>, onDisk: Set<String>): ShelfId? = null
+
 /** The member a live file with [key] belongs to, and new rows opened from it (13.4): the one holding the key, the lowest id when several do. */
 fun Shelf.pathMember(members: Collection<ShelfId>, key: String): ShelfId? = parts.values.filter { it.recordId in members && resolved(it.key) == key }.minOfOrNull { it.recordId }
 
