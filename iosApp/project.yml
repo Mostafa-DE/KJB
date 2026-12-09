@@ -19,6 +19,7 @@ targets:
       testTargets: [KJBUITests]
     sources:
       - Sources
+      - Assets.xcassets
     dependencies:
       - package: Firebase
         product: FirebaseMessaging
@@ -34,7 +35,7 @@ targets:
         CFBundleDisplayName: KJB
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        # The upload day, for the 90-day banner (F-18); set by the workflow (T-I1-3).
+        # The build day, for the 90-day banner (F-18), never later than the upload; set by the workflow (T-I1-3).
         KJBBuildDay: $(KJB_BUILD_DAY)
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -50,6 +51,8 @@ targets:
         KJB_BUILD_DAY: ""
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
+        # App Store Connect refuses an upload without an icon; the Android launcher icon (iosApp/README.md).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         # The committed file, set here: XcodeGen's `entitlements:` key would write its own over it.
         CODE_SIGN_ENTITLEMENTS: KJB.entitlements

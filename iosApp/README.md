@@ -5,6 +5,18 @@ the entitlements. The screen is Kotlin: `:shared`'s `MainViewController`, linked
 Nothing here builds without a Mac: GitHub Actions builds it (`.github/workflows/ios-test.yml` and `ios.yml`), and
 lyrify-bench handoff/ios/design.md 10.1 has the pipeline.
 
+## The icon
+
+`Assets.xcassets/AppIcon.appiconset/AppIcon.png` is the Android app's launcher icon as it ships
+(`app/src/main/res/drawable/ic_launcher_background.xml` and `ic_launcher_foreground.xml`): both layers, cropped to the
+72 dp a launcher shows, at 1024 by 1024 with no alpha; iOS rounds the corners. It follows the Android icon: when the
+owner picks a new one, this file is rendered again from the new drawables.
+
+## The first macOS run
+
+Check in its logs: the test job's post steps saved both caches (setup-gradle's and `~/.konan`; a denied save is only a
+warning, so a green run does not prove it), and the build job printed its lowest free memory (A-45).
+
 ## Before the owner turns signing on
 
 The sign job runs only when the repository variable `IOS_SIGNING` is `on`, so the steps below come first; without
