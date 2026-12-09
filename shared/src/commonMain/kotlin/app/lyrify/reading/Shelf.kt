@@ -332,34 +332,73 @@ fun Shelf.keysOf(id: ShelfId): Set<String> = parts.values.filter { it.recordId =
  * 13.4 rule 2, from each record's own keyed parts: audiobooks when one's keys hold the other's (Full, Grown) or the shared
  * keys are more than half of each (Majority); e-books of one format on a shared key or a shared text layer above 3.2's floor.
  */
-fun Shelf.autoHolds(x: ShelfId, y: ShelfId): Boolean = false
+fun Shelf.autoHolds(x: ShelfId, y: ShelfId): Boolean {
+    val kind = records[x]?.kind ?: return false
+    if (kind != records[y]?.kind) return false
+    val kx = keysOf(x)
+    val ky = keysOf(y)
+    if (kx.isEmpty() || ky.isEmpty()) return false
+    val shared = kx.count { it in ky }
+    return if (kind in EBOOKS) {
+        shared > 0 || layersAbove(kx).any { it in layersAbove(ky) }
+    } else {
+        shared > 0 && (kx.containsAll(ky) || ky.containsAll(kx) || shared * 2 > kx.size && shared * 2 > ky.size)
+    }
+}
 
 /** 13.4 rules 1 to 5 over the stored pairs, the same on every device. */
-fun Shelf.identity(): Identity = Identity(emptyMap(), emptySet())
+fun Shelf.identity(): Identity {
+    val person = pairs.values.filter { it.answer == true }
+    val cuts = pairs.values.filter { it.answer == false }
+    val autos = pairs.values.filter { it.answer == null && it.auto }
+    val autoGroups = components(autos)
+    val failing = autoGroups.values.toSet().filter { group -> group.any { x -> group.any { y -> x < y && !autoHolds(x, y) } } }.flatten().toSet()
+    val joined = components(person + autos.filter { it.a !in failing })
+    val cut = joined.values.toSet().filter { group -> cuts.any { it.a in group && it.b in group } }.flatten().toSet()
+    return Identity(joined.filterKeys { it !in cut }, failing + cut)
+}
 
 /** The person's answer on the pair of [x] and [y] (13.4): a manual link writes `true`, "These are different books" `false`. */
-fun Shelf.answered(x: ShelfId, y: ShelfId, same: Boolean, clock: ShelfClock): Shelf = this
+fun Shelf.answered(x: ShelfId, y: ShelfId, same: Boolean, clock: ShelfClock): Shelf = pairEdited(x, y, "answer", JsonPrimitive(same), clock)
 
 /**
  * 13.4's "when `auto` is written": once per pair of records this device holds whose predicate holds, neither removed and
  * neither with a part this device has not keyed yet ([keyless]).
  */
-fun Shelf.autoWritten(keyless: Set<ShelfId>, clock: ShelfClock): Shelf = this
+fun Shelf.autoWritten(keyless: Set<ShelfId>, clock: ShelfClock): Shelf {
+    val byKey = parts.values.groupBy({ resolved(it.key) }, { it.recordId }) + textHashes.groupBy({ "${it.layer} ${it.hash}" }, { it.partKey }).mapValues { (_, keys) ->
+        parts.values.filter { resolved(it.key) in keys }.map { it.recordId }
+    }
+    val candidates = byKey.values.flatMap { ids -> ids.distinct().sorted().let { sorted -> sorted.flatMap { x -> sorted.filter { it > x }.map { x to it } } } }.toSet()
+    return candidates.filter { (x, y) ->
+        pairs[x to y]?.auto != true && x !in keyless && y !in keyless && !shownRemoved(x) && !shownRemoved(y) && autoHolds(x, y)
+    }.fold(this) { shelf, (x, y) -> shelf.pairEdited(x, y, "auto", JsonPrimitive(true), clock) }
+}
 
 /** The group's parts once per content key, ordered by `index`, ties by key (13.4). */
-fun Shelf.groupParts(members: Collection<ShelfId>): List<GroupPart> = emptyList()
+fun Shelf.groupParts(members: Collection<ShelfId>): List<GroupPart> = parts.values.filter { it.recordId in members }.groupBy { resolved(it.key) }
+    .map { (key, rows) ->
+        val fields = rows.map { it.fields to it.stamps }.reduce { (fa, sa), (fb, sb) -> mergedFields(fa, sa, fb, sb) }.first
+        GroupPart(key, fields.number("index"), fields.text("title"), rows.maxOf { it.length }, rows.map { it.recordId }.sorted())
+    }
+    .sortedWith(compareBy<GroupPart, Long?>(nullsLast()) { it.index }.thenBy { it.key })
 
 /** The group's duration: each part's longest length, summed (13.4). */
 fun Shelf.groupLength(members: Collection<ShelfId>): Long = groupParts(members).sumOf { it.length }
 
 /** A field read over a group (13.4): the value with the newest stamp on any member. */
-fun Shelf.groupField(members: Collection<ShelfId>, key: String): JsonElement? = null
+fun Shelf.groupField(members: Collection<ShelfId>, key: String): JsonElement? =
+    members.mapNotNull(records::get).filter { key in it.fields }.maxWithOrNull(compareBy<ShelfRecord, Stamp?>(nullsFirst()) { it.stamps[key] })?.fields?.get(key)
 
 /** A part field edited on a group (13.4): every member row holding [key], one stamp past that field's newest on those rows. */
-fun Shelf.partEdited(members: Collection<ShelfId>, key: String, field: String, value: JsonElement, clock: ShelfClock): Shelf = this
+fun Shelf.partEdited(members: Collection<ShelfId>, key: String, field: String, value: JsonElement, clock: ShelfClock): Shelf {
+    val rows = parts.values.filter { it.recordId in members && resolved(it.key) == key }
+    val stamp = clock.past(clock.next(), rows.mapNotNull { it.stamps[field] }.maxOrNull())
+    return copy(parts = parts + rows.associate { (it.recordId to it.key) to it.edited(field, value, stamp) })
+}
 
 /** The member a live file with [key] belongs to, and new rows opened from it (13.4): the one holding the key, the lowest id when several do. */
-fun Shelf.pathMember(members: Collection<ShelfId>, key: String): ShelfId? = null
+fun Shelf.pathMember(members: Collection<ShelfId>, key: String): ShelfId? = parts.values.filter { it.recordId in members && resolved(it.key) == key }.minOfOrNull { it.recordId }
 
 private fun Shelf.pairEdited(x: ShelfId, y: ShelfId, key: String, value: JsonElement, clock: ShelfClock): Shelf {
     val (a, b) = if (x < y) x to y else y to x
