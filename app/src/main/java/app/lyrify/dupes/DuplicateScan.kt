@@ -6,9 +6,10 @@ import android.provider.MediaStore
 import app.lyrify.data.SharedWrites
 import app.lyrify.huddle.SongBytes
 import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.of
+import app.lyrify.tags.slice
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import okio.Path.Companion.toPath
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -43,14 +44,14 @@ class ContentHasher(
 
     /** The start of [file]'s audio, or else its first and last slices (all of it, when that is no more); null when it cannot be read. */
     suspend fun partial(file: AudioFile): Slice? {
-        PayloadHash.slice(file.path.toPath(), sliceBytes.toLong())?.let { return Slice(keys.audio(it.format, it.sha256), it.whole) }
+        PayloadHash.slice(File(file.path).toPath(), sliceBytes.toLong())?.let { return Slice(keys.audio(it.format, it.sha256), it.whole) }
         return hash(file) { keys.partial(file.size, it) }?.let { Slice(it, !needsFull(file.size)) }
     }
 
     /** All of [file]'s audio, or else every byte of it; null when it cannot be read or is not [AudioFile.size] long. */
     suspend fun full(file: AudioFile): String? {
         val context = currentCoroutineContext()
-        PayloadHash.of(file.path.toPath()) { context.ensureActive() }?.let { return keys.audio(it.format, it.sha256) }
+        PayloadHash.of(File(file.path).toPath()) { context.ensureActive() }?.let { return keys.audio(it.format, it.sha256) }
         return hash(file) { keys.full(file.size, it) }
     }
 

@@ -2,7 +2,7 @@ package app.lyrify.tags
 
 import kotlinx.serialization.Serializable
 import okio.Buffer
-import okio.FileHandle
+import okio.Closeable
 import okio.FileSystem
 import okio.HashingSink
 import okio.IOException
@@ -60,23 +60,31 @@ object PayloadHash {
      * too, or, when [strict], throws (for the tag writer, where an error decides nothing). [active] runs before each read
      * of the file, so a cancelled caller can stop it there.
      */
-    fun of(path: Path, strict: Boolean = false, active: () -> Unit = {}): Payload? = read(path, Long.MAX_VALUE, strict, active)?.payload
+    fun of(path: Path, strict: Boolean = false, active: () -> Unit = {}): Payload? = of(path.name, { handle(path) }, strict, active)
+
+    /** [of] for the file named [name] that [open] opens. */
+    internal fun of(name: String, open: () -> PayloadFile, strict: Boolean = false, active: () -> Unit = {}): Payload? =
+        read(name, open, Long.MAX_VALUE, strict, active)?.payload
 
     /**
      * The first [bytes] of [path]'s audio payload (all of it when shorter), hashed as [of] hashes it, without M4A's
      * chunk layout: equal for two copies of one song whatever their tags, and cheap, since it reads only the start of
      * the audio. Duplicates' prefilter. Null as for [of].
      */
-    fun slice(path: Path, bytes: Long): PayloadSlice? = read(path, bytes)?.let { PayloadSlice(it.payload.format, it.payload.sha256, it.whole) }
+    fun slice(path: Path, bytes: Long): PayloadSlice? = slice(path.name, { handle(path) }, bytes)
+
+    /** [slice] for the file named [name] that [open] opens. */
+    internal fun slice(name: String, open: () -> PayloadFile, bytes: Long): PayloadSlice? =
+        read(name, open, bytes)?.let { PayloadSlice(it.payload.format, it.payload.sha256, it.whole) }
 
     /** A payload hashed up to a limit: [whole] when the limit left nothing out. */
     private class Read(val payload: Payload, val whole: Boolean)
 
-    private fun read(path: Path, limit: Long, strict: Boolean = false, active: () -> Unit = {}): Read? {
-        val extension = path.name.substringAfterLast('.', "").lowercase()
+    private fun read(name: String, open: () -> PayloadFile, limit: Long, strict: Boolean = false, active: () -> Unit = {}): Read? {
+        val extension = name.substringAfterLast('.', "").lowercase()
         if (extension !in AudioFormat.EXTENSIONS) return null
         return try {
-            FileSystem.SYSTEM.openReadOnly(path).use { handle ->
+            open().use { handle ->
                 val file = Reader(handle, active)
                 when (extension) {
                     "mp3" -> mp3(file, limit)
@@ -102,11 +110,25 @@ object PayloadHash {
     /** SHA-256 (hex) of every byte of the file at [path]. */
     fun fileSha256(path: Path): String = fileHash(path).second
 
+    /** The file at [path] as the iPhone reads it, through Okio. */
+    private fun handle(path: Path): PayloadFile = FileSystem.SYSTEM.openReadOnly(path).let { handle ->
+        object : PayloadFile {
+            override fun size(): Long = handle.size()
+
+            override fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int = handle.read(at, into, offset, length)
+
+            override fun close() = handle.close()
+        }
+    }
+
     /**
      * The length of the file at [path] and the SHA-256 (hex) of all its bytes, both from one descriptor (its `fstat`, and
      * reads through it). Throws when it can't be read, or ends before that length.
      */
-    fun fileHash(path: Path): Pair<Long, String> = FileSystem.SYSTEM.openReadOnly(path).use { handle ->
+    fun fileHash(path: Path): Pair<Long, String> = fileHash(handle(path))
+
+    /** [fileHash] of the open [handle], which it closes. */
+    internal fun fileHash(handle: PayloadFile): Pair<Long, String> = handle.use {
         val file = Reader(handle)
         val digest = sha256()
         try {
@@ -340,7 +362,7 @@ object PayloadHash {
     }
 
     /** Positional reads of one file; reading past its end makes it malformed. */
-    private class Reader(private val handle: FileHandle, private val active: () -> Unit = {}) {
+    private class Reader(private val handle: PayloadFile, private val active: () -> Unit = {}) {
         val size: Long = handle.size()
 
         fun read(at: Long, length: Int): ByteArray {
@@ -357,13 +379,13 @@ object PayloadHash {
         }
 
         fun digest(digest: HashingSink, from: Long, to: Long) {
-            val buffer = Buffer()
+            val bytes = ByteArray(BUFFER_BYTES)
             var at = from
             while (at < to) {
                 active()
-                val read = handle.read(at, buffer, minOf(BUFFER_BYTES.toLong(), to - at))
+                val read = handle.read(at, bytes, 0, minOf(BUFFER_BYTES.toLong(), to - at).toInt())
                 if (read < 0) throw Malformed()
-                digest.write(buffer, read)
+                digest.update(bytes, 0, read)
                 at += read
             }
         }
@@ -409,4 +431,15 @@ object PayloadHash {
     /** How far after the tag the first MPEG frame may start (some encoders leave a little junk). */
     private const val SYNC_WINDOW: Long = 64 * 1024
     private const val BUFFER_BYTES: Int = 64 * 1024
+}
+
+/**
+ * One open song file, read by position for [PayloadHash]: Okio's FileHandle on the iPhone, a FileChannel on Android, whose
+ * file names may hold a `\` that an okio.Path reads as a separator (A6b council r1).
+ */
+internal interface PayloadFile : Closeable {
+    fun size(): Long
+
+    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. */
+    fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int
 }

@@ -122,6 +122,13 @@ class ContentHasherTest {
     }
 
     @Test
+    fun `a song whose file name holds a backslash keys by its audio (A6b council r1, Opus P2-1)`() = runTest {
+        val file = audio("AC\\DC - Thunder.mp3", TagFixtures.edges().getValue("id3.mp3"))
+        assertEquals("audio:MP3:f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12", ContentHasher().full(file))
+        assertEquals(ContentHasher.Slice("audio:MP3:12004e5102a20abe26fbc8667b8fcfda945383a232baf7668585e97c4d758f8d", false), ContentHasher(sliceBytes = 1_000).partial(file))
+    }
+
+    @Test
     fun `a missing file is not hashed`() = runTest {
         val file = audio("a.mp3", bytes("HEAD-middle-TAIL"))
         File(file.path).delete()
