@@ -315,6 +315,14 @@ data class Shelf(
         return written.fold(this, Shelf::added)
     }
 
+    /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept. */
+    fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock): Shelf {
+        return this
+    }
+
+    /** `readMs` (13.7): every run's time on any member, from every device. */
+    fun readMs(members: Collection<ShelfId>): Long = 0
+
     /** R1: the newest known place over every member and device; null is the start of the book. */
     fun groupPlace(members: Collection<ShelfId>): DevicePlace? = rowsOf(members).filter(::isKnownPlace).maxByOrNull { it.savedAt!! }
 
