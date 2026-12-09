@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 120
     env:
-      # As ios.yml's build job.
+      # As ios.yml's build job; bump both together.
       XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
       XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
     steps:
@@ -36,6 +36,14 @@ jobs:
         with:
           # The open-source cache on GitHub's cache service (the default provider is a commercial one).
           cache-provider: basic
+          # By default only the default branch writes; this job runs on ios/* pushes only (setup-gradle's docs).
+          cache-read-only: false
+      - name: Gradle heap (design.md 10.3)
+        # The value the i0 spike's jobs ran green with on this runner, set here so the repo's gradle.properties never
+        # changes CI; the build job's memory log (A-45) decides whether it can go lower.
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
@@ -57,6 +65,15 @@ jobs:
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
           "$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)" generate --spec iosApp/project.yml
-          xcodebuild test -project iosApp/KJB.xcodeproj -scheme KJB -destination "id=$SIMULATOR" \
+          project=iosApp/KJB.xcodeproj
+          pinned=()
+          if [ -f iosApp/Package.resolved ]; then
+            # As ios.yml's build job (A-48): the package versions the archive uses.
+            resolved=$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            mkdir -p "$(dirname "$resolved")"
+            cp iosApp/Package.resolved "$resolved"
+            pinned=(-onlyUsePackageVersionsFromResolvedFile)
+          fi
+          xcodebuild test -project "$project" -scheme KJB -destination "id=$SIMULATOR" "${pinned[@]}" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -skipPackagePluginValidation -skipMacroValidation \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= MARKETING_VERSION=0.0.0

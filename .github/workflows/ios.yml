@@ -28,7 +28,8 @@ jobs:
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     env:
-      # XcodeGen's release archive and its SHA-256, from the 2.49.0 release (2026-11-25), checked 2026-12-07.
+      # XcodeGen's release archive and its SHA-256, from the 2.49.0 release (2026-11-25), checked 2026-12-07. The test
+      # job (ios-test.yml) holds the same two; bump both together.
       XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
       XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
       # CFBundleVersion is the run number plus this, so it always grows.
@@ -45,6 +46,12 @@ jobs:
         with:
           # No cache in build: a clean runner and a cold build (design.md 10.3).
           cache-disabled: true
+      - name: Gradle heap (design.md 10.3)
+        # The value the i0 spike's archive ran green with on this runner, set here so the repo's gradle.properties never
+        # changes CI; the archive step's memory log (A-45) decides whether it can go lower.
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
@@ -129,7 +136,9 @@ jobs:
           # T-I1-3: the built app carries the build day (F-18's banner reads it) and the Android build's version name.
           test "$(plutil -extract KJBBuildDay raw "$app/Info.plist")" = "$KJB_BUILD_DAY"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$KJB_VERSION"
-          echo "archive Info.plist: pass ($KJB_VERSION, $KJB_BUILD_DAY)"
+          # The asset catalog's icon, which App Store Connect requires (ITMS-90713 family).
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon
+          echo "archive Info.plist: pass ($KJB_VERSION, $KJB_BUILD_DAY, AppIcon)"
       - name: Pack the archive
         id: pack
         run: |
