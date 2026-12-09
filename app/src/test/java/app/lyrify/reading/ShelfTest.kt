@@ -65,23 +65,29 @@ class ShelfTest {
     }
 
     @Test
-    fun `Full, Grown and Majority attach against a group, new parts joining the survivor in live order`() {
+    fun `Full, Grown and Majority attach against a group, new parts joining the member holding most of the live book's keys in either id order`() {
         val low = ShelfId("01".repeat(16))
         val high = ShelfId("02".repeat(16))
-        val group = record(low, 1..6).mergedWith(record(high, 4..12)).answered(low, high, true, clock)
+        listOf(low to high, high to low).forEach { (few, most) ->
+            val group = record(few, 1..6).mergedWith(record(most, 4..12)).answered(low, high, true, clock)
 
-        val full = group.libraryRead(listOf(book("/b", 1..12)), emptyMap(), SecureRandom(), clock)
-        assertEquals(Triple(mapOf("/b" to low), emptyList<Ask>(), group), Triple(full.attached, full.asks, full.shelf))
+            val full = group.libraryRead(listOf(book("/b", 1..12)), emptyMap(), SecureRandom(), clock)
+            assertEquals(Triple(mapOf("/b" to low), emptyList<Ask>(), group), Triple(full.attached, full.asks, full.shelf))
 
-        val grown = group.libraryRead(listOf(book("/b", 1..14)), emptyMap(), SecureRandom(), clock)
-        assertEquals(mapOf("/b" to low), grown.attached)
-        assertEquals(listOf(12L, 13L), listOf("audio:13", "audio:14").map { grown.shelf.parts.getValue(low to it).index })
-        assertEquals((1..14).map { "audio:$it" }, grown.shelf.groupParts(listOf(low, high)).map { it.key })
+            val grown = group.libraryRead(listOf(book("/b", 1..14)), emptyMap(), SecureRandom(), clock)
+            assertEquals(mapOf("/b" to low), grown.attached)
+            assertEquals(listOf(12L, 13L), listOf("audio:13", "audio:14").map { grown.shelf.parts.getValue(most to it).index })
+            assertEquals(listOf(most to "audio:13", most to "audio:14"), listOf(13, 14).map { grown.paths.getValue("/b/part $it.m4a") })
+            assertEquals((1..14).map { "audio:$it" }, grown.shelf.groupParts(listOf(low, high)).map { it.key })
 
-        val majority = group.libraryRead(listOf(book("/b", (1..8) + (20..21))), emptyMap(), SecureRandom(), clock)
-        assertEquals(mapOf("/b" to low), majority.attached)
-        assertEquals(mapOf(low to (9..12).map { "audio:$it" }.toSet()), majority.missing)
-        assertEquals(group.records, majority.shelf.records)
+            val majority = group.libraryRead(listOf(book("/b", (1..8) + (20..21))), emptyMap(), SecureRandom(), clock)
+            assertEquals(mapOf("/b" to low), majority.attached)
+            assertEquals(mapOf(low to (9..12).map { "audio:$it" }.toSet()), majority.missing)
+            assertEquals(group.records, majority.shelf.records)
+        }
+
+        val tied = record(high, 1..6).mergedWith(record(low, 7..12)).answered(low, high, true, clock).libraryRead(listOf(book("/b", 1..14)), emptyMap(), SecureRandom(), clock)
+        assertEquals(setOf(low), listOf("audio:13", "audio:14").map { key -> tied.shelf.parts.keys.single { it.second == key }.first }.toSet())
     }
 
     @Test
@@ -129,6 +135,21 @@ class ShelfTest {
         val second = first.shelf.libraryRead(copies, picks, SecureRandom(), clock)
         assertEquals(mapOf("/Music/Salt Lattice" to id) to emptyList<Ask>(), second.attached to second.asks)
         assertEquals(shelf, second.shelf)
+    }
+
+    @Test
+    fun `Wren's picks still answer after a manual link makes another record the group's survivor`() {
+        val older = ShelfId("01".repeat(16))
+        val id = ShelfId("02".repeat(16))
+        val shelf = record(id, 1..4).mergedWith(record(older, 20..21))
+        val copies = listOf(book("/Music/Salt Lattice", 1..4), book("/Download/Salt Lattice", 1..4))
+        val picks = mapOf(("/Music/Salt Lattice" to id) to true, ("/Download/Salt Lattice" to id) to false)
+
+        val before = shelf.libraryRead(copies, picks, SecureRandom(), clock)
+        assertEquals(mapOf("/Music/Salt Lattice" to id) to emptyList<Ask>(), before.attached to before.asks)
+
+        val after = shelf.answered(older, id, true, clock).libraryRead(copies, picks, SecureRandom(), clock)
+        assertEquals(mapOf("/Music/Salt Lattice" to older) to emptyList<Ask>(), after.attached to after.asks)
     }
 
     @Test

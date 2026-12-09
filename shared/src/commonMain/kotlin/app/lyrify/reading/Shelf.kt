@@ -408,8 +408,9 @@ data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val
 
 /**
  * 3.1 at a `Ready` library read, against groups (13.4): a book attaches to the one group it matches Full, Grown or Majority,
- * its new parts joining the survivor at their live index; a Conflict asks until [picks] (this device's, by book path and
- * group survivor, chosen or rejected) answers it, and a rejected copy is left alone; otherwise a new record unless every
+ * its new parts joining the member holding most of its keys (ties to the lowest id) at their live index; a Conflict asks
+ * until [picks] (this device's, by book path and a member's id, chosen or rejected) answers it for any member of the
+ * group, and a rejected copy is left alone; otherwise a new record unless every
  * key is tombstoned, asking Mixed about each group it shares parts with and no answer joins or cuts. A part not keyed yet
  * takes part in nothing.
  */
@@ -418,28 +419,33 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
     val groups = records.keys.map(identity::groupOf).distinct().associateBy { it.first() }
     val groupKeys = groups.mapValues { (_, members) -> members.flatMap(::keysOf).toSet() }
     val live = books.associateWith { book -> book.parts.mapNotNull { it.key?.let(::resolved) }.toSet() }
-    val candidates = live.mapValues { (book, keys) -> groupKeys.filterValues { audioMatch(keys, it) }.keys.filter { picks[book.path to it] != false }.sorted() }
-    val rejected = live.filterKeys { book -> groupKeys.keys.any { picks[book.path to it] == false } }.keys
+    val pick = { path: String, group: ShelfId ->
+        val answers = groups.getValue(group).mapNotNull { picks[path to it] }
+        if (true in answers) true else if (false in answers) false else null
+    }
+    val candidates = live.mapValues { (book, keys) -> groupKeys.filterValues { audioMatch(keys, it) }.keys.filter { pick(book.path, it) != false }.sorted() }
+    val rejected = live.filterKeys { book -> groupKeys.keys.any { pick(book.path, it) == false } }.keys
     return books.filter { live.getValue(it).isNotEmpty() }.fold(LibraryRead(this, emptyMap(), emptyMap(), emptyMap(), emptyList())) { read, book ->
         val keys = live.getValue(book)
         val mine = candidates.getValue(book)
-        val group = mine.firstOrNull { picks[book.path to it] == true }
+        val group = mine.firstOrNull { pick(book.path, it) == true }
             ?: mine.singleOrNull()?.takeIf { only -> candidates.count { only in it.value } == 1 }
         val shelf = read.shelf
         when {
             group != null -> {
                 val members = groups.getValue(group)
+                val target = members.maxWith(compareBy<ShelfId> { member -> keysOf(member).count { it in keys } }.thenByDescending { it })
                 val parts = book.parts.withIndex().filter { it.value.key != null && resolved(it.value.key!!) !in groupKeys.getValue(group) }.associate { (index, part) ->
-                    (group to part.key!!) to RecordPart(group, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
+                    (target to part.key!!) to RecordPart(target, part.key, JsonObject(mapOf("index" to JsonPrimitive(index), "length" to JsonPrimitive(part.length))), emptyMap())
                 }
-                val paths = book.parts.filter { it.key != null }.associate { it.path to ((shelf.pathMember(members, resolved(it.key!!)) ?: group) to it.key) }
+                val paths = book.parts.filter { it.key != null }.associate { it.path to ((shelf.pathMember(members, resolved(it.key!!)) ?: target) to it.key) }
                 val missing = groupKeys.getValue(group) - keys
                 read.copy(
                     shelf = shelf.copy(parts = shelf.parts + parts),
                     attached = read.attached + (book.path to group),
                     paths = read.paths + paths,
                     missing = if (missing.isEmpty()) read.missing else read.missing + (group to missing),
-                    asks = read.asks + shelf.mixed(group, keys, groupKeys.filterKeys { picks[book.path to it] != false }, identity),
+                    asks = read.asks + shelf.mixed(group, keys, groupKeys.filterKeys { pick(book.path, it) != false }, identity),
                 )
             }
             mine.isNotEmpty() -> read.copy(asks = read.asks + Ask.Conflict(book.path, mine))
@@ -455,7 +461,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
                     shelf = shelf.copy(records = shelf.records + (id to record), parts = shelf.parts + parts),
                     attached = read.attached + (book.path to id),
                     paths = read.paths + book.parts.filter { it.key != null }.associate { it.path to (id to it.key!!) },
-                    asks = read.asks + shelf.mixed(id, keys, groupKeys.filterKeys { picks[book.path to it] != false }, identity),
+                    asks = read.asks + shelf.mixed(id, keys, groupKeys.filterKeys { pick(book.path, it) != false }, identity),
                 )
             }
         }
