@@ -53,7 +53,10 @@ data class SocketTimes(
 
 /** One socket a [SocketPort] opened. */
 interface SocketLink {
-    /** [text] queued as a frame, never suspending (HuddleSocket sends under its lock); false only when closed or past 16 MiB queued. */
+    /**
+     * [text] queued as a frame, never suspending (HuddleSocket sends under its lock); false only when closed or past 16 MiB
+     * queued, and past 16 MiB it also closes the socket (1001, as OkHttp does), so HuddleSocket reconnects.
+     */
     fun send(text: String): Boolean
 
     /** Closes it with [code] once what is queued went. */
