@@ -1,9 +1,15 @@
+@file:kotlin.jvm.JvmName("HuddleSocketShared")
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package app.lyrify.huddle
 
+import app.lyrify.ConcurrentMap
 import app.lyrify.backup.JsonFields.flag
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -20,18 +26,15 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndIncrement
+import kotlin.random.Random
 
 /**
- * How long [HuddleSocket] waits for each thing (KJB 4.2 spec 1.4), shorter in tests: OkHttp's ping ([pingMs], 0 for
- * none), a reconnect's first step and its most ([stepMs], [maxStepMs]), how long a socket stays open before its steps
+ * How long [HuddleSocket] waits for each thing (KJB 4.2 spec 1.4), shorter in tests: the socket's ping ([pingMs], 0 for
+ * none, its port's to send), a reconnect's first step and its most ([stepMs], [maxStepMs]), how long a socket stays open before its steps
  * start over ([steadyMs]), the window in which 3 failed opens fall back to the held read ([failWindowMs]) and how long
  * that lasts ([fallbackMs]), how long the socket stays after KJB leaves ([lingerMs]), and how long a frame's answer and
  * the server's `ready` are waited for ([answerMs], [readyMs]).
@@ -47,6 +50,37 @@ data class SocketTimes(
     val answerMs: Long = 15_000,
     val readyMs: Long = 10_000,
 )
+
+/** One socket a [SocketPort] opened. */
+interface SocketLink {
+    /** [text] queued as a frame, never suspending (HuddleSocket sends under its lock); false only when closed or past 16 MiB queued. */
+    fun send(text: String): Boolean
+
+    /** Closes it with [code] once what is queued went. */
+    fun close(code: Int)
+
+    /** Drops it at once, what is queued with it. */
+    fun cancel()
+}
+
+/** A socket's events, each with the [SocketLink] it is of, on the port's own threads. */
+interface SocketEvents {
+    fun opened(link: SocketLink)
+
+    fun text(link: SocketLink, text: String)
+
+    /** The server closes with [code] and [reason]. */
+    fun closing(link: SocketLink, code: Int, reason: String)
+
+    /** The socket failed, or its upgrade was answered [status] (with its Retry-After header, [retryAfter]); null without an answer. */
+    fun failed(link: SocketLink, status: Int?, retryAfter: String?)
+}
+
+/** WebSockets under [HuddleSocket] (design 5.4): each phone's own. */
+fun interface SocketPort {
+    /** A socket to [url] with [headers] and [subprotocol], opening by itself, its events to [events]. */
+    fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink
+}
 
 /**
  * Huddle's live link to its server (KJB 4.2 spec 1, huddle-server/API.md "Sockets"): one WebSocket at [url], subprotocol
@@ -73,16 +107,16 @@ class HuddleSocket(
     private val url: String,
     private val userAgent: String,
     private val scope: CoroutineScope,
-    private val log: (String) -> Unit = {},
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val sockets: SocketPort,
+    private val clock: () -> Long,
     /** The phone's clock in nanos (KJB's: since boot, deep sleep counted): around a reading of the server's clock, and for the failed opens' window. */
-    private val ticks: () -> Long = System::nanoTime,
-    private val jitter: () -> Double = Math::random,
+    private val ticks: () -> Long,
+    private val log: (String) -> Unit = {},
+    private val jitter: () -> Double = { Random.nextDouble() },
     private val times: SocketTimes = SocketTimes(),
-    private val client: OkHttpClient = OkHttpClient.Builder().pingInterval(times.pingMs, TimeUnit.MILLISECONDS).build(),
 ) {
-    /** Everything below, from the coroutines and from OkHttp's threads. */
-    private val lock = Any()
+    /** Everything below, from the coroutines and from the port's threads. */
+    private val lock = SynchronizedObject()
 
     /** Counted at each change a waiting [inbox] looks at: news, the socket gone or closed, a fallback. */
     private val changes = MutableStateFlow(0L)
@@ -104,7 +138,7 @@ class HuddleSocket(
         private set
 
     /** The socket open or opening; null between sockets. */
-    private var socket: WebSocket? = null
+    private var socket: SocketLink? = null
 
     /** This socket's `hello` went; the server said `ready` to it, and `synced` once its replay was through. */
     private var greeted = false
@@ -147,8 +181,8 @@ class HuddleSocket(
     private val quietUntil = HashMap<String, Long>()
 
     /** The frames waiting for their answer, by request number. */
-    private val answers = ConcurrentHashMap<Long, CompletableDeferred<JsonObject>>()
-    private val requests = AtomicLong()
+    private val answers = ConcurrentMap<Long, CompletableDeferred<JsonObject>>()
+    private val requests = AtomicLong(0)
 
     /** KJB is in front, or a Camp is live: the socket opens (once it knows its boxes) and stays. */
     fun open() {
@@ -172,7 +206,7 @@ class HuddleSocket(
                     val closing = socket ?: return@launch
                     log("huddle: socket closed")
                     gone()
-                    closing.close(NORMAL, null)
+                    closing.close(NORMAL)
                 }
             }
         }
@@ -278,7 +312,7 @@ class HuddleSocket(
      * ([quietUntil]); null when the socket is not ready (the caller goes by HTTP).
      */
     private suspend fun ask(quiet: String, fields: Map<String, JsonElement>): JsonObject? {
-        val r = requests.getAndIncrement()
+        val r = requests.fetchAndIncrement()
         val answer = CompletableDeferred<JsonObject>()
         synchronized(lock) {
             val open = socket?.takeIf { ready } ?: return null
@@ -346,8 +380,7 @@ class HuddleSocket(
     /** Under [lock]: opens a socket when one is wanted, knows its boxes, and is not waiting to come back or fallen back. */
     private fun connect() {
         if (!wanted || socket != null || fellBack || boxes.isEmpty() || reconnect?.isActive == true) return
-        val request = Request.Builder().url(url).header(USER_AGENT, userAgent).header(PROTOCOL_HEADER, PROTOCOL).build()
-        socket = client.newWebSocket(request, Listener())
+        socket = sockets.open(url, mapOf(USER_AGENT to userAgent), PROTOCOL, Listener())
     }
 
     /** Under [lock]: the socket is gone (closed or dropped): what waited for it is answered and told. */
@@ -367,7 +400,7 @@ class HuddleSocket(
      * [dropped] went (a close with [code], or a failure with the upgrade's [status]): reconnects after its step, or after
      * [retryAfterMs] when the server asked for that; falls back when the server has no sockets, or after 3 failed opens.
      */
-    private fun dropped(dropped: WebSocket, code: Int?, status: Int?, retryAfterMs: Long) {
+    private fun dropped(dropped: SocketLink, code: Int?, status: Int?, retryAfterMs: Long) {
         synchronized(lock) {
             if (dropped !== socket) return
             val opened = ready
@@ -411,30 +444,30 @@ class HuddleSocket(
     }
 
     /** One socket's events, read only while it is the socket ([socket]). */
-    private inner class Listener : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
+    private inner class Listener : SocketEvents {
+        override fun opened(link: SocketLink) {
             synchronized(lock) {
-                if (webSocket !== socket) return
+                if (link !== socket) return
                 greeted = true
-                webSocket.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
+                link.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
                 // A server that opens but never says ready is a failed open.
                 readyWait = scope.launch {
                     delay(times.readyMs)
                     // Under the lock: a ready that came meanwhile keeps the socket.
                     synchronized(lock) {
-                        if (webSocket !== socket || ready) return@launch
-                        webSocket.cancel()
-                        dropped(webSocket, null, null, 0)
+                        if (link !== socket || ready) return@launch
+                        link.cancel()
+                        dropped(link, null, null, 0)
                     }
                 }
             }
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) {
+        override fun text(link: SocketLink, text: String) {
             // Not JSON: passed over, as a frame of a type this KJB does not know.
             val frame = jsonObject(text) ?: return
             synchronized(lock) {
-                if (webSocket !== socket) return
+                if (link !== socket) return
                 when (frame.text(TYPE)) {
                     READY -> {
                         ready = true
@@ -477,16 +510,16 @@ class HuddleSocket(
             }
         }
 
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            webSocket.close(NORMAL, null)
+        override fun closing(link: SocketLink, code: Int, reason: String) {
+            link.close(NORMAL)
             // A 4429's reason says how long to wait, in seconds.
             val retryAfter = if (code == RATE_LIMITED) jsonObject(reason)?.long(RETRY_AFTER_KEY)?.coerceAtLeast(0) ?: 0 else 0
-            dropped(webSocket, code, null, retryAfter * 1_000)
+            dropped(link, code, null, retryAfter * 1_000)
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            val retryAfter = response?.header(RETRY_AFTER)?.trim()?.toLongOrNull()?.coerceAtLeast(0) ?: 0
-            dropped(webSocket, null, response?.code, retryAfter * 1_000)
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+            val seconds = retryAfter?.trim()?.toLongOrNull()?.coerceAtLeast(0) ?: 0
+            dropped(link, null, status, seconds * 1_000)
         }
     }
 
@@ -530,9 +563,7 @@ class HuddleSocket(
         /** The answer of a frame none came for. */
         private val UNANSWERED = JsonObject(emptyMap())
         private const val PROTOCOL = "kjb.huddle.v1"
-        private const val PROTOCOL_HEADER = "Sec-WebSocket-Protocol"
         private const val USER_AGENT = "User-Agent"
-        private const val RETRY_AFTER = "Retry-After"
         private const val RETRY_AFTER_KEY = "retryAfter"
         private const val TYPE = "t"
         private const val REQUEST = "r"

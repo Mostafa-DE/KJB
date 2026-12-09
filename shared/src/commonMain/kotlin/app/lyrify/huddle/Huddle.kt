@@ -1,8 +1,15 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package app.lyrify.huddle
 
+import app.lyrify.ConcurrentMap
+import app.lyrify.SecureRandom
+import app.lyrify.SnapshotList
 import app.lyrify.player.CoverFound
 import app.lyrify.suggestions.FriendsSource
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,11 +35,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.fetchAndIncrement
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /**
  * Huddle (plan part 3, 3b): friends by invite, cards and plays through the server's mailboxes, all sealed on the phone.
@@ -85,6 +93,8 @@ class Huddle(
     private val openCamp: () -> String? = { null },
     /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
     private val photos: HuddlePhotos,
+    /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
+    private val opens: (NowCover) -> Boolean,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -139,7 +149,7 @@ class Huddle(
      * By friend id: one now at a time to each friend, so their server keeps the newest, and one friend's slow send holds
      * back only that friend's next now (council c2 round 2).
      */
-    private val nowSends = ConcurrentHashMap<String, Mutex>()
+    private val nowSends = ConcurrentMap<String, Mutex>()
 
     /** The newest now told ([listening]): a stop takes it back when there is none of yours to share. Under [nowLock]. */
     private var shown: Message.Now? = null
@@ -156,7 +166,7 @@ class Huddle(
      * Each friend's mailbox as far as this run of KJB read it, by box: its last seq. A read asks only what came after, so
      * a friend's now (on the server until a newer one) answers a held read once; KJB started again reads all that waits.
      */
-    private val readTo = ConcurrentHashMap<String, Long>()
+    private val readTo = ConcurrentMap<String, Long>()
 
     /**
      * One [fetch] at a time, from its read to its keep: the linger keep, a held read that outlived the front and a wake
@@ -173,24 +183,24 @@ class Huddle(
     private var invitesAsked = 0L
 
     /** The parts of 4.2 plugged in ([plug]): each gets friends' Camp states and signals and song files' cards. */
-    private val plugged = CopyOnWriteArrayList<HuddleFeatures>()
+    private val plugged = SnapshotList<HuddleFeatures>()
 
     /**
      * How many hold reads open ([syncWhileInFront]: KJB in front, a live Camp), and the one loop they share, under
      * [fronts]' own lock.
      */
-    private val fronts = Any()
+    private val fronts = SynchronizedObject()
     private var holders = 0
     private var frontLoop: Job? = null
 
     /** The links of the invite tickets shown in this run ([ticketLink]), by the ticket's id. */
-    private val tickets = ConcurrentHashMap<String, String>()
+    private val tickets = ConcurrentMap<String, String>()
 
     /**
      * Cards and plays without an answer whose tries ([tryAgain]) are under way: the first one's job tries for them all; 0
      * for none.
      */
-    private val waiting = AtomicInteger(0)
+    private val waiting = AtomicInt(0)
 
     init {
         // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
@@ -413,13 +423,13 @@ class Huddle(
      * Called in the player's order.
      */
     fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?) =
-        tell(nows.incrementAndGet(), state, positionMs, at, coverOf, songOf)
+        tell(nows.incrementAndFetch(), state, positionMs, at, coverOf, songOf)
 
     /** Tells friends the now numbered [told] ([listening]): the player's, or its song's cover's own. */
     private fun tell(told: Long, state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>?, songOf: suspend () -> Pair<CardSong, Boolean>?) {
         scope.launch {
             delay(NOW_GAP_MS)
-            if (nows.get() != told) return@launch
+            if (nows.load() != told) return@launch
             val now = clock()
             // Read outside the lock: a song read late (the library still being read) never holds up a newer now.
             val yours = if (now().privateUntil?.let { now < it } == true) null else songOf()
@@ -427,7 +437,7 @@ class Huddle(
             val read = yours?.takeIf { state == NowState.PLAYING }?.let { (song) -> nowLock.withLock { songCover?.takeIf { it.first == song } }?.second }
             val found = read?.let { withTimeoutOrNull(COVER_WAIT_MS) { it.await() } }
             val message = nowLock.withLock {
-                if (nows.get() != told) return@launch
+                if (nows.load() != told) return@launch
                 // When this playing began, kept through new songs, seeks and heartbeats; when playing last stopped or paused.
                 // Neither while you listen privately or play what is not shared: that stop tells nothing of when.
                 val next = yours?.let { (song, favourite) ->
@@ -454,13 +464,13 @@ class Huddle(
                 scope.launch {
                     delay(COVER_AFTER_MS - NOW_GAP_MS)
                     val cover = nowLock.withLock {
-                        if (nows.get() != told || songCover?.first == message.song) return@launch
+                        if (nows.load() != told || songCover?.first == message.song) return@launch
                         scope.async {
                             // Whatever a read throws fails that read only, never the song's nows: as one not read now.
                             try {
                                 coverOf()
                             } catch (e: Throwable) {
-                                log("huddle: cover not read (${e.javaClass.simpleName})")
+                                log("huddle: cover not read (${e::class.simpleName})")
                                 null
                             }
                         }.also { songCover = message.song to it }
@@ -475,15 +485,15 @@ class Huddle(
             for (wait in listOf(0L) + NOW_RETRY_MS) {
                 delay(wait)
                 // A newer one replaces it.
-                if (nows.get() != told) return@launch
+                if (nows.load() != told) return@launch
                 val unreached = now().friends.filter { it.sharePlays && it.id !in reached }
                 val answers = coroutineScope {
                     unreached.map { friend ->
                         async {
                             // Checked again once this friend's last send is through: they never get an older now after a newer one.
-                            nowSends.computeIfAbsent(friend.id) { Mutex() }.withLock {
+                            nowSends.getOrPutAtomic(friend.id) { Mutex() }.withLock {
                                 // The open Camp only to a friend whose KJB can join it (ss1): a KJB before 4.4 shows no Join it cannot use.
-                                if (nows.get() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
+                                if (nows.load() == told) outgoing(friend, if (friend.level >= Messages.CAMP_LEVEL) message else message.copy(openCamp = null), Kind.NOW, notBefore = clock())?.let { sendTo(it.box, Kind.NOW, it.data, wake = null) } else null
                             }
                         }
                     }.awaitAll()
@@ -492,7 +502,7 @@ class Huddle(
                 val missed = answers.count { it == PostAnswer.NO_ANSWER }
                 if (missed == 0) {
                     // A cover every friend got: the song's next nows carry none. Until then they carry it.
-                    if (message.cover != null) nowLock.withLock { if (nows.get() == told) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt) }
+                    if (message.cover != null) nowLock.withLock { if (nows.load() == told) songCover = message.song to CompletableDeferred<CoverFound<ByteArray>?>(CoverFound.NoArt) }
                     return@launch
                 }
                 log("huddle: now not sent to $missed (no_answer)")
@@ -506,10 +516,10 @@ class Huddle(
      * over for it once they are through.
      */
     private suspend fun tryAgain() {
-        if (waiting.getAndIncrement() > 0) return
+        if (waiting.fetchAndIncrement() > 0) return
         try {
             do {
-                val joined = waiting.get()
+                val joined = waiting.load()
                 for (wait in RETRY_MS) {
                     // Sent by a try or a sync, taken back, or let go (a play past its day, or not to share): nothing left to try.
                     val left = now().outbox
@@ -521,7 +531,7 @@ class Huddle(
             } while (!waiting.compareAndSet(joined, 0))
         } catch (e: Throwable) {
             // Stopped by an error, or with the process: the next one without an answer starts the tries again.
-            waiting.set(0)
+            waiting.store(0)
             throw e
         }
     }
@@ -655,7 +665,7 @@ class Huddle(
         // Photos this phone has none of (yours kept when set, as your name), of friends it has now; one that does not open is none.
         val held = photos.load()
         val friends = now().friends.mapTo(HashSet()) { it.id }
-        backup.photos.filter { (id, photo) -> id !in held && (id == HuddlePhotos.OWN || id in friends) && photo.picture != null }.forEach { (id, photo) -> photos.put(id, photo) }
+        backup.photos.filter { (id, photo) -> id !in held && (id == HuddlePhotos.OWN || id in friends) && opens(photo) }.forEach { (id, photo) -> photos.put(id, photo) }
         return backup.state.friends.size
     }
 
@@ -1118,7 +1128,7 @@ class Huddle(
                     // theirs away, so their face shows its letter. One this phone could not write is read again with its profile,
                     // as one that does not open (cf2), until it is let go: then the profile reads without it.
                     profile?.let { (seq, told) ->
-                        if (!photos.put(friend.id, told.photo?.takeIf { it.picture != null }) && friend.notOpenedReads < NOT_OPENED_RETRIES) {
+                        if (!photos.put(friend.id, told.photo?.takeIf(opens)) && friend.notOpenedReads < NOT_OPENED_RETRIES) {
                             closed += seq
                             closed.sort()
                             read.remove(friend.id to told)
@@ -1207,7 +1217,7 @@ class Huddle(
                 val acknowledged = upTo.isEmpty() || (socket?.ack(upTo) ?: server.ack(upTo))
                 if (!acknowledged) log("huddle: inbox not acknowledged (no_answer)")
                 // Read on past what was kept, and acknowledged where it had to be: one whose acknowledgement got no answer is read again.
-                through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.merge(box, seq) { old, new -> maxOf(old, new) } }
+                through.filterKeys { acknowledged || it !in upTo }.forEach { (box, seq) -> readTo.mergeAtomic(box, seq) { old, new -> maxOf(old, new) } }
                 // What was let go is gone: the next one that does not open gets its reads again.
                 if (acknowledged && dropped > 0) storage.change { state -> state.copy(friends = state.friends.map { if (it.notOpenedReads > NOT_OPENED_RETRIES) it.copy(notOpenedReads = 0) else it }) }
                 twins.forEach { twin -> if (!forgetHistory(twin.id)) log("huddle: a second friend's history not let go (not_written)") }
@@ -1223,7 +1233,7 @@ class Huddle(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log("huddle: a part failed on a message (${e.javaClass.simpleName})")
+                    log("huddle: a part failed on a message (${e::class.simpleName})")
                 }
             }
         }

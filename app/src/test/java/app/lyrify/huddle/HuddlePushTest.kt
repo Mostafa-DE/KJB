@@ -93,7 +93,7 @@ class HuddlePushTest {
     private fun TestScope.phone(name: String, openCamps: Boolean = false, asks: () -> List<ResendAsk> = { emptyList() }): Phone {
         server.clock = { now + testScheduler.currentTime }
         val state = MemoryHuddle(HuddleState(name = name))
-        val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add), photos = tempPhotos())
+        val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add), photos = tempPhotos(), opens = { it.picture != null })
         val tokens = FakeTokens()
         val shown = Shown()
         val push = HuddlePush(huddle, tokens, shown, backgroundScope, asks = asks, openCamps = { openCamps })

@@ -2,12 +2,15 @@ package app.lyrify.huddle
 
 import app.lyrify.backup.JsonFields.jsonObject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +23,9 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.ServerSocket
 import java.net.URI
+import java.util.concurrent.TimeUnit
 
 /** Huddle's HTTP calls as huddle-server/API.md has them: what each sends, how each answer reads, retries and limits. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -53,7 +58,7 @@ class HuddleClientTest {
 
         override fun getContentLengthLong(): Long = answer.body.length.toLong()
 
-        override fun getHeaderField(name: String): String? = answer.retryAfter.takeIf { name.equals("Retry-After", ignoreCase = true) }
+        override fun getHeaderFields(): Map<String?, List<String>> = answer.retryAfter?.let { mapOf<String?, List<String>>("Retry-After" to listOf(it)) }.orEmpty()
 
         override fun disconnect() = Unit
 
@@ -77,7 +82,8 @@ class HuddleClientTest {
 
     private fun TestScope.client(vararg answers: Answer): HuddleClient {
         val queue = answers.toMutableList()
-        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }, ticks = { ticks += 1; testScheduler.currentTime * 1_000_000 + ticks }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        return HuddleClient(host, "KJB/test", http, clock = { now }, ticks = { ticks += 1; testScheduler.currentTime * 1_000_000 + ticks }, log = { logged += it })
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.content
@@ -247,10 +253,11 @@ class HuddleClientTest {
         // Council c2 (Claude): a wall clock set back during the read made KJB wait that much longer, and one set on waited none.
         val empty = """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[],"more":false}]}"""
         for (jump in listOf(-3_600_000L, 3_600_000L)) {
-            val huddle = HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 }) { uri ->
+            val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri ->
                 now += jump
                 FakeConnection(uri, Answer(200, empty))
             }
+            val huddle = HuddleClient(host, "KJB/test", http, clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 })
             val began = testScheduler.currentTime
             assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(listOf(box), waitMs = 25_000))
             assertEquals("$jump", 25_000L, testScheduler.currentTime - began)
@@ -460,5 +467,57 @@ class HuddleClientTest {
         assertNull(huddle.get("file:///data/x", 0, 1))
         assertEquals("no connection for a link that is not HTTPS", 4, opened.size)
         assertTrue("no link in the log", logged.none { "songs-1a2b" in it || "X-Amz" in it })
+    }
+
+    @Test
+    fun `the HTTP port sends what it is asked and reads the status, headers and body, following no redirect`() = runBlocking {
+        // T-A7-1: UrlConnectionHttp against a stand-in server.
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(201).addHeader("Retry-After", "7").body("""{"ok":true}""").build())
+            server.enqueue(MockResponse.Builder().code(302).addHeader("Location", server.url("/elsewhere").toString()).body("moved").build())
+            val headers = mapOf("Content-Type" to "application/json", "User-Agent" to "KJB/test")
+            val body = """{"invite":"i"}""".encodeToByteArray()
+            val made = UrlConnectionHttp().exchange(HttpRequest("POST", server.url("/api/v1/invites/create").toString(), headers, body, 1_000, 1_000, 1_024))
+            val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("POST", request.method)
+            assertEquals("/api/v1/invites/create", request.url.encodedPath)
+            assertEquals("application/json", request.headers["Content-Type"])
+            assertEquals("KJB/test", request.headers["User-Agent"])
+            assertEquals("${body.size}", request.headers["Content-Length"])
+            assertArrayEquals(body, request.body?.toByteArray())
+            made as HttpAnswer.Answered
+            assertEquals(201, made.status)
+            assertEquals("7", made.headers["retry-after"])
+            assertEquals("""{"ok":true}""", made.body?.decodeToString())
+
+            val moved = UrlConnectionHttp().exchange(HttpRequest("GET", server.url("/f").toString(), emptyMap(), null, 1_000, 1_000, 1_024))
+            moved as HttpAnswer.Answered
+            assertEquals(302, moved.status)
+            assertEquals("a redirect's body is not read", 0, moved.body?.size)
+            assertEquals("not followed", 2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `the HTTP port reads an error's body, reads none past its limit, and tells no answer from nothing sent`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(404).body("""{"error":"not_found"}""").build())
+            server.enqueue(MockResponse.Builder().code(200).body("a".repeat(2_048)).build())
+            server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).build())
+            fun ask(url: String = server.url("/x").toString(), readMs: Int = 1_000) = HttpRequest("GET", url, emptyMap(), null, 1_000, readMs, 1_024)
+            val error = UrlConnectionHttp().exchange(ask()) as HttpAnswer.Answered
+            assertEquals(404, error.status)
+            assertEquals("""{"error":"not_found"}""", error.body?.decodeToString())
+            assertNull("longer than its limit", (UrlConnectionHttp().exchange(ask()) as HttpAnswer.Answered).body)
+            val late = UrlConnectionHttp().exchange(ask(readMs = 300))
+            assertEquals("SocketTimeoutException", (late as HttpAnswer.Failed).cause)
+            assertEquals(HttpAnswer.Unsent, UrlConnectionHttp().exchange(ask("https:///no-host")))
+            assertEquals(HttpAnswer.Unsent, UrlConnectionHttp().exchange(ask("not a url")))
+        }
+        val closed = ServerSocket(0).use { it.localPort }
+        val refused = UrlConnectionHttp().exchange(HttpRequest("GET", "http://127.0.0.1:$closed/x", emptyMap(), null, 1_000, 1_000, 1_024))
+        assertEquals("ConnectException", (refused as HttpAnswer.Failed).cause)
     }
 }

@@ -1,26 +1,53 @@
+@file:kotlin.jvm.JvmName("HuddleClientShared")
+
 package app.lyrify.huddle
 
+import app.lyrify.ConcurrentMap
 import app.lyrify.backup.JsonFields.flag
 import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URI
-import java.net.URISyntaxException
-import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * One HTTP exchange as the shared clients ask it (design 5.4): [method] to [url] with [headers] and [body], [connectMs] to
+ * connect and [readMs] for the answer, at most [maxBytes] of the answer read; never a cache, never a redirect followed.
+ */
+class HttpRequest(
+    val method: String,
+    val url: String,
+    val headers: Map<String, String>,
+    val body: ByteArray?,
+    val connectMs: Int,
+    val readMs: Int,
+    val maxBytes: Int,
+)
+
+/** What an [HttpPort] exchange came to. */
+sealed interface HttpAnswer {
+    /**
+     * The server's [status] and [headers] (by lower-case name, the first of each), and its [body]: empty for none and for a
+     * redirect, null when it was longer than the request's maxBytes.
+     */
+    class Answered(val status: Int, val headers: Map<String, String>, val body: ByteArray?) : HttpAnswer
+
+    /** Nothing went: not a URL with a host, or no connection could be made. */
+    data object Unsent : HttpAnswer
+
+    /** It went and no answer came (no network, a timeout); [cause] names the error, for the log. */
+    class Failed(val cause: String?) : HttpAnswer
+}
+
+/** HTTP under the shared clients (design 5.4): each phone's own, one call per exchange, never throwing but to cancel. */
+fun interface HttpPort {
+    suspend fun exchange(request: HttpRequest): HttpAnswer
+}
 
 /**
  * [HuddleServer] over HTTPS on [host], as huddle-server/API.md has it: every call a POST of JSON to `/api/v1/...`, ids
@@ -36,12 +63,11 @@ import java.util.concurrent.ConcurrentHashMap
 class HuddleClient(
     private val host: String,
     private val userAgent: String,
-    private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val log: (String) -> Unit = {},
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val http: HttpPort,
+    private val clock: () -> Long,
     /** The phone's clock in nanos (KJB's: since boot, deep sleep counted), around a reading of the server's ([clock]). */
-    private val ticks: () -> Long = System::nanoTime,
-    private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
+    private val ticks: () -> Long,
+    private val log: (String) -> Unit = {},
 ) : HuddleServer, FileServer, Bucket {
     override suspend fun createInvite(invite: String, owner: String): Boolean =
         call("invites/create", body(INVITE to JsonPrimitive(invite), OWNER to JsonPrimitive(owner)))?.code == CREATED
@@ -224,59 +250,31 @@ class HuddleClient(
     /** [json]'s `urls`, each text; null when one is not. */
     private fun links(json: JsonObject): List<String>? = (json[URLS] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null }
 
-    override suspend fun put(url: String, body: ByteArray): Int? = withContext(io) {
-        bucket(url, "PUT") { connection ->
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(body.size)
-            connection.outputStream.use { it.write(body) }
-            connection.responseCode
-        }
-    }
+    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", emptyMap(), body)?.status
 
-    override suspend fun get(url: String, from: Long, to: Long): Got? = withContext(io) {
-        bucket(url, "GET") { connection ->
-            connection.setRequestProperty("Range", "bytes=$from-$to")
-            val code = connection.responseCode
-            val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
-            // A range is a part at most (1 MiB): within what an answer may be.
-            Got(code, stream?.use { read(it) ?: return@bucket null } ?: ByteArray(0))
-        }
-    }
+    // A range is a part at most (1 MiB): within what an answer may be.
+    override suspend fun get(url: String, from: Long, to: Long): Got? =
+        bucket(url, "GET", mapOf("Range" to "bytes=$from-$to"), null)?.let { answer -> answer.body?.let { Got(answer.status, it) } }
 
     /**
-     * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it), [exchange] on the
-     * connection; null for a link that is not HTTPS, a redirect, or no answer. The log gets the method and status only,
+     * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it); null for a link that is not
+     * HTTPS, or no answer. A redirect is not followed: its status is the answer. The log gets the method and why only,
      * never the link.
      */
-    private fun <T> bucket(url: String, method: String, exchange: (HttpURLConnection) -> T?): T? {
-        val uri = try {
-            URI(url).takeIf { it.scheme == "https" && it.host != null }
-        } catch (_: URISyntaxException) {
-            null
-        } ?: return null
-        val connection = try {
-            open(uri)
-        } catch (_: IOException) {
-            return null
-        }
-        return try {
-            connection.requestMethod = method
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = BUCKET_TIMEOUT_MS
-            connection.useCaches = false
-            connection.instanceFollowRedirects = false
-            // A redirect is not followed: its status is the answer.
-            exchange(connection)
-        } catch (e: IOException) {
-            log("huddle: bucket $method got no answer (${e.javaClass.simpleName})")
-            null
-        } finally {
-            connection.disconnect()
+    private suspend fun bucket(url: String, method: String, headers: Map<String, String>, body: ByteArray?): HttpAnswer.Answered? {
+        if (!url.startsWith("https://")) return null
+        return when (val answer = http.exchange(HttpRequest(method, url, headers, body, TIMEOUT_MS, BUCKET_TIMEOUT_MS, MAX_ANSWER_BYTES))) {
+            is HttpAnswer.Answered -> answer
+            HttpAnswer.Unsent -> null
+            is HttpAnswer.Failed -> {
+                log("huddle: bucket $method got no answer (${answer.cause})")
+                null
+            }
         }
     }
 
     /** By endpoint, no call to it before this time (wall-clock millis): the server asked it to wait (429, Retry-After). */
-    private val quietUntil = ConcurrentHashMap<String, Long>()
+    private val quietUntil = ConcurrentMap<String, Long>()
 
     /** What one call answered: its status and its JSON, if any. */
     private class Answer(val code: Int, val json: JsonObject?)
@@ -293,75 +291,42 @@ class HuddleClient(
             log("huddle: $quiet not asked (retry_after, ${(left + 999) / 1_000} s left)")
             return null
         }
-        val first = withContext(io) { exchange(endpoint, body, quiet, waitMs) }
+        val first = exchange(endpoint, body, quiet, waitMs)
         if (first == null || !restarting(first)) return first
         delay(RETRY_MS)
-        return withContext(io) { exchange(endpoint, body, quiet, waitMs) }
+        return exchange(endpoint, body, quiet, waitMs)
     }
 
     private fun restarting(answer: Answer): Boolean = answer.code == BAD_GATEWAY || (answer.code == SERVICE_UNAVAILABLE && answer.json?.text(ERROR) == null)
 
-    /** One POST, blocking; null when nothing usable came back (no network, a redirect, an answer too long). */
-    private fun exchange(endpoint: String, body: String, quiet: String, waitMs: Long): Answer? {
-        val uri = try {
-            URI("https", host, "$API/$endpoint", null)
-        } catch (_: URISyntaxException) {
-            return null
-        }
-        val connection = try {
-            open(uri)
-        } catch (_: IOException) {
-            return null
-        }
-        return try {
-            connection.requestMethod = POST
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS + waitMs.toInt()
-            connection.useCaches = false
-            connection.instanceFollowRedirects = false
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", JSON_TYPE)
-            connection.setRequestProperty("Accept", JSON_TYPE)
-            connection.setRequestProperty("User-Agent", userAgent)
-            connection.outputStream.use { it.write(body.encodeToByteArray()) }
-            val code = connection.responseCode
-            if (code == TOO_MANY_REQUESTS) {
-                connection.getHeaderField(RETRY_AFTER)?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { seconds ->
-                    quietUntil[quiet] = clock() + minOf(seconds, MAX_WAIT_MS / 1_000) * 1_000
-                }
-            }
-            if (code in REDIRECTS) {
-                log("huddle: $endpoint redirected, not followed")
+    /** One POST; null when nothing usable came back (no network, a redirect, an answer too long). */
+    private suspend fun exchange(endpoint: String, body: String, quiet: String, waitMs: Long): Answer? {
+        val headers = mapOf("Content-Type" to JSON_TYPE, "Accept" to JSON_TYPE, "User-Agent" to userAgent)
+        val request = HttpRequest(POST, "https://$host$API/$endpoint", headers, body.encodeToByteArray(), TIMEOUT_MS, TIMEOUT_MS + waitMs.toInt(), MAX_ANSWER_BYTES)
+        val answer = when (val sent = http.exchange(request)) {
+            is HttpAnswer.Answered -> sent
+            HttpAnswer.Unsent -> return null
+            is HttpAnswer.Failed -> {
+                log("huddle: $endpoint got no answer (${sent.cause})")
                 return null
             }
-            val stream = if (code >= HttpURLConnection.HTTP_BAD_REQUEST) connection.errorStream else connection.inputStream
-            val text = stream?.use {
-                read(it)?.decodeToString() ?: run {
-                    log("huddle: $endpoint answer too long")
-                    return null
-                }
+        }
+        val code = answer.status
+        if (code == TOO_MANY_REQUESTS) {
+            answer.headers[RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { seconds ->
+                quietUntil[quiet] = clock() + minOf(seconds, MAX_WAIT_MS / 1_000) * 1_000
             }
-            if (code != OK && code != CREATED) log("huddle: $endpoint answered $code")
-            Answer(code, text?.let(::jsonObject))
-        } catch (e: IOException) {
-            log("huddle: $endpoint got no answer (${e.javaClass.simpleName})")
-            null
-        } finally {
-            connection.disconnect()
         }
-    }
-
-    /** [input]'s bytes; null when they are more than [MAX_ANSWER_BYTES]. */
-    private fun read(input: InputStream): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(BUFFER_BYTES)
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            if (out.size() + count > MAX_ANSWER_BYTES) return null
-            out.write(buffer, 0, count)
+        if (code in REDIRECTS) {
+            log("huddle: $endpoint redirected, not followed")
+            return null
         }
-        return out.toByteArray()
+        val text = answer.body?.decodeToString() ?: run {
+            log("huddle: $endpoint answer too long")
+            return null
+        }
+        if (code != OK && code != CREATED) log("huddle: $endpoint answered $code")
+        return Answer(code, jsonObject(text))
     }
 
     private fun JsonArray?.orEmpty(): List<JsonElement> = this ?: emptyList()
@@ -376,7 +341,7 @@ class HuddleClient(
         /** The longest wait a 429's Retry-After can ask: a day. */
         const val MAX_WAIT_MS: Long = 24 * 60 * 60_000L
         private const val TOO_MANY_REQUESTS = 429
-        private const val RETRY_AFTER = "Retry-After"
+        private const val RETRY_AFTER = "retry-after"
         private const val API = "/api/v1"
         private const val POST = "POST"
         private const val JSON_TYPE = "application/json"
@@ -384,29 +349,34 @@ class HuddleClient(
 
         /** A part's PUT or GET: 1 MiB on a slow network. */
         private const val BUCKET_TIMEOUT_MS = 60_000
-        private const val BUFFER_BYTES = 16 * 1024
 
         /** Ids one call takes at most (inbox, ack, mailboxes/delete). */
         private const val MAX_IDS = 64
 
         /** Pages of one inbox read: 100 messages a box each, far more than friends send between two syncs. */
         private const val MAX_PAGES = 10
-        private const val OK = HttpURLConnection.HTTP_OK
-        private const val CREATED = HttpURLConnection.HTTP_CREATED
-        private const val NOT_FOUND = HttpURLConnection.HTTP_NOT_FOUND
-        private const val CONFLICT = HttpURLConnection.HTTP_CONFLICT
-        private const val BAD_GATEWAY = HttpURLConnection.HTTP_BAD_GATEWAY
-        private const val SERVICE_UNAVAILABLE = HttpURLConnection.HTTP_UNAVAILABLE
+        private const val OK = 200
+        private const val CREATED = 201
+        private const val BAD_REQUEST = 400
+        private const val UNAUTHORIZED = 401
+        private const val FORBIDDEN = 403
+        private const val NOT_FOUND = 404
+        private const val CONFLICT = 409
+        private const val GONE_STATUS = 410
+        private const val TOO_LARGE = 413
+        private const val UNSUPPORTED_TYPE = 415
+        private const val BAD_GATEWAY = 502
+        private const val SERVICE_UNAVAILABLE = 503
         private val REDIRECTS = 300..399
 
         /** Bad request, mailbox full, too large, wrong type: the server's no to this very send. */
-        private val REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, HttpURLConnection.HTTP_UNSUPPORTED_TYPE)
+        private val REFUSALS = setOf(BAD_REQUEST, CONFLICT, TOO_LARGE, UNSUPPORTED_TYPE)
 
         /**
          * A drop not allowed or gone (council c2 round 3), as the server's own 404 ([dropBoxes]): a drop is best effort, the
          * server lets the boxes go anyway, so asking again at every sync gains nothing.
          */
-        private val DROP_REFUSALS = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_GONE)
+        private val DROP_REFUSALS = setOf(UNAUTHORIZED, FORBIDDEN, GONE_STATUS)
         private const val INVITE = "invite"
         private const val OWNER = "owner"
         private const val DATA = "data"
@@ -441,7 +411,7 @@ class HuddleClient(
         private const val COMPLETE = "complete"
 
         /** `files/create`'s no: bad, too large, a daily amount used up, the bucket full or not there. */
-        private val FILE_REFUSALS = setOf(HttpURLConnection.HTTP_BAD_REQUEST, CONFLICT, HttpURLConnection.HTTP_ENTITY_TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE)
+        private val FILE_REFUSALS = setOf(BAD_REQUEST, CONFLICT, TOO_LARGE, TOO_MANY_REQUESTS, SERVICE_UNAVAILABLE)
 
         /**
          * The kinds whose 429 holds back only their own sends. Nows, Camp states and signals have a window per mailbox of their

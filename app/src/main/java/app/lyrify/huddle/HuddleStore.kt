@@ -136,29 +136,26 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
 }
 
 /**
- * Huddle's photos (4.3, av1): yours ([OWN]) and each friend's by their [Friend.id], as their profile brought it
- * ([Message.Profile.photo]), a small JPEG file each in [dir], app-private (never in huddle.json, which is written often,
- * nor Android's backups; KJB's own backup carries them, [HuddleBackup]). Read once off the main thread ([load]); [shown]
- * holds them, empty until then.
+ * [HuddlePhotos] as files: a small JPEG each in [dir], app-private (never in huddle.json, which is written often, nor
+ * Android's backups; KJB's own backup carries them, [HuddleBackup]).
  */
-class HuddlePhotos(private val dir: File, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) {
+class HuddlePhotoFiles(private val dir: File, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddlePhotos {
     private val held = MutableStateFlow<Map<String, NowCover>>(emptyMap())
 
-    /** Every photo held, yours under [OWN]: what the faces draw. */
-    val shown: StateFlow<Map<String, NowCover>> = held.asStateFlow()
+    override val shown: StateFlow<Map<String, NowCover>> = held.asStateFlow()
 
     /** One read or write at a time; [read] once [dir] was read. */
     private val lock = Mutex()
     private var read = false
 
     /** Every photo, read from [dir] at the first call: each `<id>.jpg` within [Messages.PHOTO_MAX_BYTES]. */
-    suspend fun load(): Map<String, NowCover> = lock.withLock { loaded() }
+    override suspend fun load(): Map<String, NowCover> = lock.withLock { loaded() }
 
     /**
      * [id]'s photo kept (written aside, then moved over the one before), or let go for none; false when it could not be
      * written, or [id] is not a key KJB makes, and the one before stays.
      */
-    suspend fun put(id: String, photo: NowCover?): Boolean = lock.withLock {
+    override suspend fun put(id: String, photo: NowCover?): Boolean = lock.withLock {
         loaded()
         if (!KEY.matches(id)) return@withLock false
         val file = File(dir, id + SUFFIX)
@@ -186,9 +183,8 @@ class HuddlePhotos(private val dir: File, private val io: CoroutineDispatcher = 
         written
     }
 
-    /** The photos of friends not among [ids] let go: friends who left or were removed. Yours stays. */
-    suspend fun keep(ids: Set<String>) {
-        load().keys.filter { it != OWN && it !in ids }.forEach { put(it, null) }
+    override suspend fun keep(ids: Set<String>) {
+        load().keys.filter { it != HuddlePhotos.OWN && it !in ids }.forEach { put(it, null) }
     }
 
     /** What [dir] holds, read at the first call; under [lock]. */
@@ -210,10 +206,7 @@ class HuddlePhotos(private val dir: File, private val io: CoroutineDispatcher = 
     }
 
     companion object {
-        /** Your own photo's key, never a friend's id (base64url of [Huddle]'s friend id bytes). */
-        const val OWN: String = HuddleBackup.OWN
-
-        /** A key KJB makes: [OWN] or a friend's id, base64url, so always a plain file name. */
+        /** A key KJB makes: [HuddlePhotos.OWN] or a friend's id, base64url, so always a plain file name. */
         private val KEY = Regex("[A-Za-z0-9_-]{1,64}")
         private const val SUFFIX = ".jpg"
         private const val PART = ".part"

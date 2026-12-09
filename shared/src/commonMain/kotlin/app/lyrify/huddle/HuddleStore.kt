@@ -8,6 +8,7 @@ import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Transient
@@ -236,7 +237,7 @@ data class HuddleState(
 fun playsAt(live: Message.Now, now: Long): Boolean = live.state == NowState.PLAYING && now - live.at <= LIVE_MS &&
     (live.song.durationMs <= 0 || now <= live.at + live.song.durationMs - live.positionMs + END_GRACE_MS)
 
-/** A friend's "playing" is let go this long after it was told: two heartbeats missed ([SharedPlays.HEARTBEAT_MS]) and a little. */
+/** A friend's "playing" is let go this long after it was told: two heartbeats missed (SharedPlays.HEARTBEAT_MS) and a little. */
 private const val LIVE_MS: Long = 150_000
 
 /** How long past their song's end a friend still shows as playing: the next song's now on its way, a clock a little off. */
@@ -517,12 +518,36 @@ fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
     )
 }
 
-/** Where Huddle's state is kept: `huddle.json` ([HuddleFiles]), memory in tests. */
+/** Where Huddle's state is kept: `huddle.json` (HuddleFiles), memory in tests. */
 interface HuddleStorage {
     val state: Flow<HuddleState>
 
     /** [change] applied and written; false when it could not be written, never throws for that. [change] may run more than once. */
     suspend fun change(change: (HuddleState) -> HuddleState): Boolean
+}
+
+/**
+ * Huddle's photos (4.3, av1): yours ([OWN]) and each friend's by their [Friend.id], as their profile brought it
+ * ([Message.Profile.photo]), kept on the phone apart from huddle.json. Read once off the main thread ([load]); [shown]
+ * holds them, empty until then.
+ */
+interface HuddlePhotos {
+    /** Every photo held, yours under [OWN]: what the faces draw. */
+    val shown: StateFlow<Map<String, NowCover>>
+
+    /** Every photo, read at the first call. */
+    suspend fun load(): Map<String, NowCover>
+
+    /** [id]'s photo kept, or let go for none; false when it could not be written, or [id] is not a key KJB makes, and the one before stays. */
+    suspend fun put(id: String, photo: NowCover?): Boolean
+
+    /** The photos of friends not among [ids] let go: friends who left or were removed. Yours stays. */
+    suspend fun keep(ids: Set<String>)
+
+    companion object {
+        /** Your own photo's key, never a friend's id (base64url of Huddle's friend id bytes). */
+        const val OWN: String = HuddleBackup.OWN
+    }
 }
 
 /**

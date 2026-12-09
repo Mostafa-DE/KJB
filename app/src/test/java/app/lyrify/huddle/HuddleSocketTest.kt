@@ -71,7 +71,7 @@ class HuddleSocketTest {
     }
 
     private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws"), clock: () -> Long = { now }): HuddleSocket =
-        HuddleSocket(url, "KJB/test", scope, log = { logged += it }, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
+        HuddleSocket(url, "KJB/test", scope, OkHttpSockets(times.pingMs), clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
 
     /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
     private class Peer : WebSocketListener() {
@@ -539,7 +539,7 @@ class HuddleSocketTest {
         history: JdbcHuddleLog = JdbcHuddleLog().also(histories::add),
     ): Pair<Huddle, MemoryHuddle> {
         val host = "kjb-huddle.up.railway.app"
-        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, history, socket = socket, photos = tempPhotos()) to storage
+        return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, history, socket = socket, photos = tempPhotos(), opens = { it.picture != null }) to storage
     }
 
     @Test
@@ -776,5 +776,69 @@ class HuddleSocketTest {
         val accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()))
         socket.getOutputStream().write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n".toByteArray())
         return socket
+    }
+
+    /** What sockets the port opened told, in order, each with the link it came with. */
+    private class Events : SocketEvents {
+        val told = LinkedBlockingQueue<Pair<String, SocketLink>>()
+
+        override fun opened(link: SocketLink) {
+            told += "opened" to link
+        }
+
+        override fun text(link: SocketLink, text: String) {
+            told += "text $text" to link
+        }
+
+        override fun closing(link: SocketLink, code: Int, reason: String) {
+            told += "closing $code $reason" to link
+        }
+
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+            told += "failed $status $retryAfter" to link
+        }
+
+        /** The next event, checked to come with [link]. */
+        fun next(link: SocketLink): String {
+            val (event, from) = checkNotNull(told.poll(5, TimeUnit.SECONDS)) { "no event" }
+            assertTrue(event, from === link)
+            return event
+        }
+    }
+
+    @Test
+    fun `the socket port opens with the headers and subprotocol asked, and tells each event with its link`() {
+        // T-A7-1: OkHttpSockets against the stand-in server.
+        val peer = peer()
+        val events = Events()
+        val url = server.url("/ws").toString().replaceFirst("http", "ws")
+        val link = OkHttpSockets(0).open(url, mapOf("User-Agent" to "KJB/test"), "kjb.huddle.v1", events)
+        val request = nextRequest()
+        assertEquals("kjb.huddle.v1", request.headers["Sec-WebSocket-Protocol"])
+        assertEquals("KJB/test", request.headers["User-Agent"])
+        assertEquals("opened", events.next(link))
+        peer.say(ready)
+        assertEquals("text $ready", events.next(link))
+        peer.socket.close(4429, """{"retryAfter":1}""")
+        assertEquals("""closing 4429 {"retryAfter":1}""", events.next(link))
+
+        refuse(503)
+        server.enqueue(MockResponse.Builder().code(429).addHeader("Retry-After", "30").build())
+        assertEquals("failed 503 null", events.next(OkHttpSockets(0).open(url, emptyMap(), "kjb.huddle.v1", events)))
+        assertEquals("failed 429 30", events.next(OkHttpSockets(0).open(url, emptyMap(), "kjb.huddle.v1", events)))
+    }
+
+    @Test
+    fun `the socket port takes a burst of sends under 16 MiB at once, and none once closed`() {
+        val peer = peer()
+        val events = Events()
+        val link = OkHttpSockets(0).open(server.url("/ws").toString().replaceFirst("http", "ws"), emptyMap(), "kjb.huddle.v1", events)
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        // 64 frames of 128 KiB: 8 MiB, sent without waiting for one to go.
+        assertTrue((1..64).all { link.send(frame) })
+        repeat(64) { assertEquals("send", peer.next().text("t")) }
+        link.close(1000)
+        assertFalse(link.send(frame))
     }
 }

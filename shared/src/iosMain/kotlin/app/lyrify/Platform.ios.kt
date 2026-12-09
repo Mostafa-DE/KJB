@@ -54,3 +54,12 @@ actual class ConcurrentMap<K : Any, V : Any> actual constructor() : MutableMap<K
     actual fun mergeAtomic(key: K, value: V, merge: (V, V) -> V): V =
         synchronized(lock) { (map[key]?.let { merge(it, value) } ?: value).also { map[key] = it } }
 }
+
+actual class SnapshotList<T> actual constructor() : Iterable<T> {
+    private val lock = SynchronizedObject()
+    private var list = emptyList<T>()
+    actual override fun iterator(): Iterator<T> = synchronized(lock) { list }.iterator()
+    actual operator fun plusAssign(element: T) {
+        synchronized(lock) { list = list + element }
+    }
+}

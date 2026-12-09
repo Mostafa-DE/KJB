@@ -156,8 +156,8 @@ object HuddleGraph {
     fun huddle(context: Context): Huddle = huddle ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         // The server's clock is sampled on the clock since boot, which runs on in deep sleep (a Camp reads it there, camp-sync-audit.md 2).
-        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, log = log, ticks = SystemClock::elapsedRealtimeNanos)
-        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, log, ticks = SystemClock::elapsedRealtimeNanos)
+        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log)
+        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log)
         context.applicationContext.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -175,7 +175,7 @@ object HuddleGraph {
             },
         )
         val history = SqlHuddleLog(StatsGraph.db(context), log = log).also { campLog = it }
-        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context)).also { made ->
+        Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context), opens = { it.picture != null }).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {
                 override suspend fun friends(): List<Friend> = made.state.first().friends
@@ -235,7 +235,7 @@ object HuddleGraph {
      * faces draw them without making Huddle.
      */
     @Synchronized
-    fun photos(context: Context): HuddlePhotos = photos ?: HuddlePhotos(File(context.applicationContext.filesDir, "huddle-photos"), log = { Log.w(LOG_TAG, it) }).also { made ->
+    fun photos(context: Context): HuddlePhotos = photos ?: HuddlePhotoFiles(File(context.applicationContext.filesDir, "huddle-photos"), log = { Log.w(LOG_TAG, it) }).also { made ->
         scope.launch { made.load() }
     }.also { photos = it }
 

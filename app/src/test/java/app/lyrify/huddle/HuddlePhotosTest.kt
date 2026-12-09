@@ -52,7 +52,7 @@ class HuddlePhotosTest {
         server.clock = { now + testScheduler.currentTime }
         val state = MemoryHuddle(HuddleState(name = name))
         val photos = tempPhotos(dir)
-        val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add), photos = photos)
+        val huddle = Huddle(state, server, host, listOf(host), { now + testScheduler.currentTime }, random, backgroundScope, JdbcHuddleLog().also(histories::add), photos = photos, opens = { it.picture != null })
         return Phone(huddle, state, photos, dir)
     }
 

@@ -35,3 +35,9 @@ expect class ConcurrentMap<K : Any, V : Any>() : MutableMap<K, V> {
     /** [value] at [key], or [merge] of the value there and [value], in one step; returns the value kept. */
     fun mergeAtomic(key: K, value: V, merge: (V, V) -> V): V
 }
+
+/** A list one thread adds to while others go through it: each pass sees the list as it was when the pass began. */
+expect class SnapshotList<T>() : Iterable<T> {
+    override fun iterator(): Iterator<T>
+    operator fun plusAssign(element: T)
+}
