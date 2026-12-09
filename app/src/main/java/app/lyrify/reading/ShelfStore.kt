@@ -261,8 +261,9 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     /**
      * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
      * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file in [dir] no row points at.
+     * Null when skipped, false when it failed.
      */
-    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean = !pulling && try {
+    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
         val database = db.writableDatabase
         val named = rows(database, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
             rows(database, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()

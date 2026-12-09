@@ -9,7 +9,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -194,6 +193,16 @@ class ShelfTest {
     }
 
     @Test
+    fun `a book tombstoned on either side of a re-key is not made again`() {
+        val alias = mapOf("audio:1" to KeyAlias("audio:1", "m4b:1", Stamp(T0, PHONE)))
+        listOf("audio:1" to "m4b:1", "m4b:1" to "audio:1").forEach { (live, removed) ->
+            val shelf = Shelf(aliases = alias, tombstones = mapOf(removed to RecordTombstone(removed, true, Stamp(T0, PHONE))))
+            val read = shelf.libraryRead(listOf(LiveBook("/Audiobooks/Removed", "Removed", listOf(LivePart("/Audiobooks/Removed/1.m4b", live, 600_000)))), emptyMap(), SecureRandom(), clock)
+            assertEquals(live, shelf to emptyMap<String, ShelfId>(), read.shelf to read.attached)
+        }
+    }
+
+    @Test
     fun `a diacritized Arabic highlight reads back unchanged with no file`() {
         val id = ShelfId("01".repeat(16))
         val quote = "قَالَ: «اقْرَأْ بِاسْمِ رَبِّكَ»"
@@ -225,7 +234,7 @@ class ShelfTest {
 
         now = T0 + 2 * DAY_MS
         assertTrue(store.save(store.load()!!.libraryRead(listOf(book("/b", 1..2)), emptyMap(), SecureRandom(), clock).shelf, clock))
-        assertTrue(store.cleanCovers(covers, now, pulling = false))
+        assertEquals(true, store.cleanCovers(covers, now, pulling = false))
 
         assertEquals(File(covers, "${sha256(ART)}.jpg"), store.coverOf(covers, received))
         assertArrayEquals(ART, store.coverOf(covers, received)?.readBytes())
@@ -238,7 +247,7 @@ class ShelfTest {
         assertTrue(store.save(Shelf(opaque = mapOf((row.type to row.id) to row)), clock))
         store.storeCover(covers, ART, sha, T0)
 
-        assertTrue(store.cleanCovers(covers, T0 + 2 * DAY_MS, pulling = false))
+        assertEquals(true, store.cleanCovers(covers, T0 + 2 * DAY_MS, pulling = false))
         assertNotNull(store.coverOf(covers, sha))
     }
 
@@ -248,10 +257,10 @@ class ShelfTest {
         val old = store.storeCover(covers, OTHER_ART, "02".repeat(32), T0)!!
         val later = T0 + DAY_MS + 1
 
-        assertFalse(store.cleanCovers(covers, later, pulling = true))
+        assertNull(store.cleanCovers(covers, later, pulling = true))
         assertNotNull(store.coverOf(covers, old))
 
-        assertTrue(store.cleanCovers(covers, later, pulling = false))
+        assertEquals(true, store.cleanCovers(covers, later, pulling = false))
         assertNotNull(store.coverOf(covers, young))
         assertNull(store.coverFile(old))
         assertEquals(listOf("${sha256(ART)}.jpg"), covers.list()?.toList())

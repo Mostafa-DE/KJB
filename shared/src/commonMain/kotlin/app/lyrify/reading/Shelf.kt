@@ -237,7 +237,7 @@ data class Shelf(
         tombstones = tombstones.unionWith(other.tombstones) { a, b -> newer(a, b, RecordTombstone::stamp) },
         aliases = aliases.unionWith(other.aliases) { a, b -> newer(a, b, KeyAlias::stamp) },
         textHashes = textHashes + other.textHashes,
-        pairs = pairs.unionWith(other.pairs) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> RecordPair(a.a, a.b, fields, stamps, maxOf(a.format, b.format)) } },
+        pairs = pairs.ordered().unionWith(other.pairs.ordered(), ::mergedPair),
         opaque = opaque.unionWith(other.opaque) { a, b -> if (a.json >= b.json) a else b },
     )
 
@@ -250,9 +250,12 @@ data class Shelf(
 
     /** Removed as shown (13.3): its own `removed`, or every key of its parts tombstoned removed; a read-time filter only. */
     fun shownRemoved(recordId: ShelfId): Boolean {
-        val keys = parts.values.filter { it.recordId == recordId }.map { resolved(it.key) }
-        return records[recordId]?.removed == true || keys.isNotEmpty() && keys.all { tombstones[it]?.removed == true }
+        val keys = parts.values.filter { it.recordId == recordId }.map { it.key }
+        return records[recordId]?.removed == true || keys.isNotEmpty() && keys.all(::keyRemoved)
     }
+
+    /** A content key removed on purpose (13.3): a tombstone on it, or on a key either side of its re-key, says removed. */
+    fun keyRemoved(key: String): Boolean = tombstones.values.any { it.removed && resolved(it.key) == resolved(key) }
 
     /** Annotations shown for [members]: the ones whose newest `deleted` says false. */
     fun annotationsOf(members: Collection<ShelfId>): List<Annotation> = annotations.values.filter { it.recordId in members && !it.deleted }
@@ -471,7 +474,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
                 asks += mixed(group, others, identity)
             }
             mine.isNotEmpty() -> asks += Ask.Conflict(book.path, mine)
-            book.path in rejected || keys.all { tombstones[it]?.removed == true } -> Unit
+            book.path in rejected || keys.all(::keyRemoved) -> Unit
             else -> {
                 val id = ShelfId.random(random)
                 val stamp = Stamp(clock.next(), clock.device)
@@ -558,6 +561,13 @@ private fun audioMatch(a: Set<String>, b: Set<String>): Boolean {
     val shared = a.count { it in b }
     return shared > 0 && (a.containsAll(b) || b.containsAll(a) || shared * 2 > a.size && shared * 2 > b.size)
 }
+
+private fun mergedPair(a: RecordPair, b: RecordPair): RecordPair =
+    mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> RecordPair(a.a, a.b, fields, stamps, maxOf(a.format, b.format)) }
+
+/** Pairs by their ids in unsigned order (13.4): one that came with its ids reversed is turned round and merged with its twin. */
+private fun Map<Pair<ShelfId, ShelfId>, RecordPair>.ordered(): Map<Pair<ShelfId, ShelfId>, RecordPair> =
+    values.map { if (it.a < it.b) it else it.copy(a = it.b, b = it.a) }.groupBy { it.a to it.b }.mapValues { (_, same) -> same.reduce(::mergedPair) }
 
 private fun Shelf.pairEdited(x: ShelfId, y: ShelfId, key: String, value: JsonElement, clock: ShelfClock): Shelf {
     val (a, b) = if (x < y) x to y else y to x

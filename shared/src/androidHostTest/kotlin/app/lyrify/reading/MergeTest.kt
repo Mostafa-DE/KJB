@@ -81,12 +81,12 @@ class MergeTest {
     }
 
     @Test
-    fun `a tombstone under a re-keyed part's new key hides the record whose part row has the old key`() {
-        val shelf = book(A, "audio:old").copy(
-            aliases = mapOf("audio:old" to KeyAlias("audio:old", "audio:new", Stamp(T0, PHONE))),
-            tombstones = mapOf("audio:new" to RecordTombstone("audio:new", true, Stamp(T0, PHONE))),
-        )
-        assertTrue(shelf.shownRemoved(A))
+    fun `a tombstone on either side of a re-key hides the record whose part row has the other key`() {
+        val alias = mapOf("audio:old" to KeyAlias("audio:old", "audio:new", Stamp(T0, PHONE)))
+        listOf("audio:old" to "audio:new", "audio:new" to "audio:old").forEach { (held, removed) ->
+            val shelf = book(A, held).copy(aliases = alias, tombstones = mapOf(removed to RecordTombstone(removed, true, Stamp(T0, PHONE))))
+            assertTrue(held, shelf.shownRemoved(A))
+        }
     }
 
     @Test
@@ -223,6 +223,17 @@ class MergeTest {
         now += 1_000
         val sameAgain = merged(same, different).answered(A, B, true, phoneClock)
         assertEquals(listOf(A, B), merged(sameAgain, different).identity().groupOf(B))
+    }
+
+    @Test
+    fun `a pair that arrives with its ids reversed merges with the stored one`() {
+        val stored = Shelf(pairs = mapOf((A to B) to RecordPair(A, B, JsonObject(mapOf("answer" to JsonPrimitive(true))), mapOf("answer" to Stamp(T0, PHONE)))))
+        val reversed = Shelf(pairs = mapOf((B to A) to RecordPair(B, A, JsonObject(mapOf("auto" to JsonPrimitive(true))), mapOf("auto" to Stamp(T0 + 1, TABLET)))))
+
+        val both = merged(stored, reversed)
+        assertEquals(listOf(A to B), both.pairs.keys.toList())
+        assertEquals(A to B, both.pairs.getValue(A to B).let { it.a to it.b })
+        assertEquals(true to true, both.pairs.getValue(A to B).let { it.answer to it.auto })
     }
 
     @Test
