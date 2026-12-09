@@ -15,8 +15,7 @@ class UnicodeTablesTest {
     }
 
     @Test
-    fun `it decodes once on the JVM host, with every range pair expanded`() {
-        assertTrue(UNICODE === UNICODE)
+    fun `on the JVM host every range pair is expanded`() {
         assertEquals(1380 to 1460, UNICODE.ranges.size to UNICODE.lower.size)
         assertEquals(
             listOf(CharClass.LETTER, CharClass.LETTER, CharClass.LETTER, CharClass.LETTER, CharClass.MARK, CharClass.PUNCTUATION, CharClass.PUNCTUATION, CharClass.OTHER, CharClass.OTHER),

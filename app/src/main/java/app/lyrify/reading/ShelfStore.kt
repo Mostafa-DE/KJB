@@ -29,7 +29,6 @@ import java.security.MessageDigest
  */
 object ShelfSchema {
     const val VERSION: Int = 1
-    const val FORMAT: Int = 1
 
     val STEPS: List<List<String>> = listOf(
         listOf(

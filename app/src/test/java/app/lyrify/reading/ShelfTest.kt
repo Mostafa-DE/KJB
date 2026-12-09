@@ -4,6 +4,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.lyrify.SecureRandom
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -56,7 +58,7 @@ class ShelfTest {
     fun `a place by part key holds through renamed files`() {
         val first = Shelf().libraryRead(listOf(book("/Audiobooks/Salt Lattice", 1..5)), emptyMap(), SecureRandom(), clock)
         val id = first.attached.values.single()
-        val placed = first.shelf.moved(listOf(id), PHONE, id, Place.Audio("audio:3", 42_000), clock)
+        val placed = first.shelf.moved(listOf(id), id, Place.Audio("audio:3", 42_000), clock)
 
         val read = placed.libraryRead(listOf(book("/Audiobooks/Tides", 1..5, "renamed")), emptyMap(), SecureRandom(), clock)
         val place = read.shelf.groupPlace(listOf(id))?.place as Place.Audio
@@ -179,11 +181,12 @@ class ShelfTest {
         val id = ShelfId("01".repeat(16))
         val quote = "قَالَ: «اقْرَأْ بِاسْمِ رَبِّكَ»"
         val note = ShelfId("10".repeat(16))
-        val highlight = Annotation(note, id, JsonObject(mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "note" to JsonPrimitive(quote))), mapOf("note" to Stamp(T0, PHONE)))
+        val anchor = JsonObject(mapOf("quote" to JsonObject(mapOf("exact" to JsonPrimitive(quote)))))
+        val highlight = Annotation(note, id, JsonObject(mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "anchor" to anchor)), mapOf("anchor" to Stamp(T0, PHONE)))
         assertTrue(store.save(Shelf(annotations = mapOf(note to highlight)), clock))
 
         val read = store.load()!!.libraryRead(emptyList(), emptyMap(), SecureRandom(), clock).shelf
-        assertEquals(listOf(quote), read.annotationsOf(listOf(id)).map { it.note })
+        assertEquals(listOf(quote), read.annotationsOf(listOf(id)).map { it.fields.getValue("anchor").jsonObject.getValue("quote").jsonObject.getValue("exact").jsonPrimitive.content })
     }
 
     @Test

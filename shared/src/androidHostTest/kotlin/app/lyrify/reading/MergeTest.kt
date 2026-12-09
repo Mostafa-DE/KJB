@@ -81,6 +81,15 @@ class MergeTest {
     }
 
     @Test
+    fun `a tombstone under a re-keyed part's new key hides the record whose part row has the old key`() {
+        val shelf = book(A, "audio:old").copy(
+            aliases = mapOf("audio:old" to KeyAlias("audio:old", "audio:new", Stamp(T0, PHONE))),
+            tombstones = mapOf("audio:new" to RecordTombstone("audio:new", true, Stamp(T0, PHONE))),
+        )
+        assertTrue(shelf.shownRemoved(A))
+    }
+
+    @Test
     fun `Wren's phone and tablet edit offline, then merge the same way in either order, for every row`() {
         val start = shelfOf(BOOK, "audio:1").copy(
             annotations = mapOf(NOTE to Annotation(NOTE, BOOK, JsonObject(mapOf("kind" to JsonPrimitive("NOTE"), "note" to JsonPrimitive("first"), "colour" to JsonPrimitive("amber"), "deleted" to JsonPrimitive(false))), mapOf("note" to Stamp(T0, PHONE), "colour" to Stamp(T0, PHONE), "deleted" to Stamp(T0, PHONE)))),
@@ -96,7 +105,7 @@ class MergeTest {
             annotations = start.annotations.mapValues { it.value.edited("colour", JsonPrimitive("rose"), Stamp(T0 + 1_000, PHONE)) },
             sessions = start.sessions.mapValues { it.value.copy(end = T0 + 120_000, activeMs = 120_000, toMs = 120_000, stamp = Stamp(T0 + 1_000, PHONE)) },
             devices = start.devices + (PHONE to start.devices.getValue(PHONE).copy(name = "Wren's red phone", stamp = Stamp(T0 + 1_000, PHONE))),
-        ).moved(listOf(BOOK), PHONE, BOOK, Place.Audio("audio:1", 20), phoneClock)
+        ).moved(listOf(BOOK), BOOK, Place.Audio("audio:1", 20), phoneClock)
         now += 1_000
         val tablet = start.edited(listOf(BOOK), "author", JsonPrimitive("Kit Calloway"), tabletClock).copy(
             annotations = start.annotations.mapValues { it.value.edited("note", JsonPrimitive("second"), Stamp(T0 + 2_000, TABLET)) },
@@ -120,6 +129,12 @@ class MergeTest {
         assertEquals("Wren's red phone", both.devices.getValue(PHONE).name)
         assertEquals("Chapter One", both.parts.getValue(BOOK to "audio:1").title)
         assertEquals(Place.Audio("audio:1", 20), both.groupPlace(listOf(BOOK))?.place)
+    }
+
+    @Test
+    fun `a part with no length on either copy stays without one, and merging it with itself changes nothing`() {
+        val lengthless = Shelf(parts = mapOf((A to "pdf:1") to RecordPart(A, "pdf:1", JsonObject(mapOf("index" to JsonPrimitive(0))), mapOf("index" to Stamp(T0, PHONE)))))
+        assertEquals(lengthless, merged(lengthless, lengthless))
     }
 
     @Test

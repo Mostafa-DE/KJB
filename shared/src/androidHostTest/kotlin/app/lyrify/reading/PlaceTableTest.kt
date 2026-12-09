@@ -80,11 +80,11 @@ class PlaceTableTest {
             val tabletClock = ShelfClock(TABLET, NOW, { NOW })
             val savedAts = phone.mergedWith(tablet).places.values.associate { (it.recordId to it.device) to it.savedAt }
 
-            val gone = tablet.reported(members, TABLET, null, tabletClock)
+            val gone = tablet.reported(members, null, tabletClock)
             val phoneAfterGone = phone.mergedWith(gone)
             assertEquals(emptyList<OnDevice>(), phoneAfterGone.onYour(members, PHONE, setOf(PHONE, TABLET), false))
 
-            val back = gone.reported(members, TABLET, gone.placePath(members, setOf("audio:1")), tabletClock)
+            val back = gone.reported(members, gone.placePath(members, setOf("audio:1")), tabletClock)
             assertEquals(true, back.places.getValue(axes.placeMember to TABLET).fileHere)
             val phoneAfterBack = phoneAfterGone.mergedWith(back)
             assertEquals(listOf("Wren's tablet" to NOW), phoneAfterBack.onYour(members, PHONE, setOf(PHONE, TABLET), false).map { it.name to it.checkedAt })
@@ -105,10 +105,10 @@ class PlaceTableTest {
             val clock = ShelfClock(PHONE, NOW, { now })
             val phone = Shelf(records = records(members), parts = parts(members, axes.placeMember), places = mineRows(axes).associateBy { it.recordId to it.device })
 
-            val read = phone.reported(members, PHONE, phone.placePath(members, setOf("audio:1")), clock)
+            val read = phone.reported(members, phone.placePath(members, setOf("audio:1")), clock)
             assertEquals(true to NOW, read.places.getValue(axes.placeMember to PHONE).let { it.fileHere to it.reportedAt })
             now += DAY_MS
-            assertEquals(read, read.reported(members, PHONE, read.placePath(members, setOf("audio:1")), clock))
+            assertEquals(read, read.reported(members, read.placePath(members, setOf("audio:1")), clock))
         }
     }
 
@@ -180,7 +180,7 @@ class PlaceTableTest {
 
         val pathMember = if (axes.files) named.placePath(members, setOf("audio:1")) else null
         assertEquals(axes.placeMember.takeIf { axes.files }, pathMember)
-        val read = named.reported(members, PHONE, pathMember, clock)
+        val read = named.reported(members, pathMember, clock)
         val listed = if (axes.sync) setOf(PHONE, TABLET) else setOf(PHONE)
 
         // Presence: W2 against the B table, and no presence write moves a place.
@@ -203,13 +203,13 @@ class PlaceTableTest {
         when (axes.action) {
             Action.OPEN -> Unit
             Action.UNDO -> {
-                val after = read.moved(members, PHONE, pathMember, place.undo!!, clock)
+                val after = read.moved(members, pathMember, place.undo!!, clock)
                 val row = movedRow(axes, read, after, place.undo)
                 assertTrue(newest == null || row.savedAt!! > newest)
                 listOf(after.mergedWith(remote), remote.mergedWith(after)).forEach { assertEquals(row, it.groupPlace(members)) }
             }
             Action.START_OVER -> {
-                val after = read.startedOver(members, PHONE, pathMember, START, clock)
+                val after = read.startedOver(members, pathMember, START, clock)
                 val row = movedRow(axes, read, after, START)
                 assertTrue(newest == null || row.savedAt!! > newest)
                 members.forEach { assertNull(after.records.getValue(it).finishedAt) }

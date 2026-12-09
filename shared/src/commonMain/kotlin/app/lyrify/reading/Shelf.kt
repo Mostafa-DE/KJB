@@ -219,7 +219,8 @@ data class Shelf(
         devices = devices.unionWith(other.devices) { a, b -> newer(a, b, ShelfDevice::stamp) },
         parts = parts.unionWith(other.parts) { a, b ->
             mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) ->
-                RecordPart(a.recordId, a.key, JsonObject(fields + ("length" to JsonPrimitive(maxOf(a.length, b.length)))), stamps, maxOf(a.format, b.format))
+                val length = listOfNotNull(a.fields.number("length"), b.fields.number("length")).maxOrNull()
+                RecordPart(a.recordId, a.key, if (length == null) fields else JsonObject(fields + ("length" to JsonPrimitive(length))), stamps, maxOf(a.format, b.format))
             }
         },
         annotations = annotations.unionWith(other.annotations) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> Annotation(a.id, a.recordId, fields, stamps, maxOf(a.format, b.format)) } },
@@ -241,7 +242,7 @@ data class Shelf(
 
     /** Removed as shown (13.3): its own `removed`, or every key of its parts tombstoned removed; a read-time filter only. */
     fun shownRemoved(recordId: ShelfId): Boolean {
-        val keys = parts.values.filter { it.recordId == recordId }.map { it.key }
+        val keys = parts.values.filter { it.recordId == recordId }.map { resolved(it.key) }
         return records[recordId]?.removed == true || keys.isNotEmpty() && keys.all { tombstones[it]?.removed == true }
     }
 
@@ -279,8 +280,9 @@ data class Shelf(
     /** 13.5's place member: the member holding the first on-disk part's path ([pathMember]); with none, the prior place's member, else the survivor. */
     fun placeMember(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?): ShelfId = pathMember ?: priorRow(members, device)?.recordId ?: members.min()
 
-    /** W1, a move to [place] (a turn, a seek, an Undo's prior place, Start over's start); [pathMember] null when no part is on disk. */
-    fun moved(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, place: Place, clock: ShelfClock): Shelf {
+    /** W1, a move by [clock]'s device to [place] (a turn, a seek, an Undo's prior place, Start over's start); [pathMember] null when no part is on disk. */
+    fun moved(members: Collection<ShelfId>, pathMember: ShelfId?, place: Place, clock: ShelfClock): Shelf {
+        val device = clock.device
         val member = placeMember(members, device, pathMember)
         val row = places[member to device]
         val at = clock.next()
@@ -303,11 +305,12 @@ data class Shelf(
     }
 
     /** Start over: one W1 to [start] on the place member, and `finishedAt` null on every member (13.4, 13.5). */
-    fun startedOver(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf =
-        moved(members, device, pathMember, start, clock).edited(members, "finishedAt", JsonNull, clock)
+    fun startedOver(members: Collection<ShelfId>, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf =
+        moved(members, pathMember, start, clock).edited(members, "finishedAt", JsonNull, clock)
 
-    /** W2, presence at a `Ready` library read; [pathMember] null when no path of the group is on disk. */
-    fun reported(members: Collection<ShelfId>, device: ShelfId, pathMember: ShelfId?, clock: ShelfClock): Shelf {
+    /** W2, [clock]'s device's presence at a `Ready` library read; [pathMember] null when no path of the group is on disk. */
+    fun reported(members: Collection<ShelfId>, pathMember: ShelfId?, clock: ShelfClock): Shelf {
+        val device = clock.device
         val now = clock.now()
         val written = if (pathMember != null) {
             val row = places[pathMember to device]

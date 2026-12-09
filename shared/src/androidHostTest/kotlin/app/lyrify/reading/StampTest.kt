@@ -38,9 +38,9 @@ class StampTest {
     fun `a clock set back by hand loses nothing`() {
         val clock = ShelfClock(phone, T0, { phoneNow })
         val first = shelfOf(record(phone, T0)).edited(listOf(book), "title", JsonPrimitive("First"), clock)
-            .moved(listOf(book), phone, book, Place.Audio("audio:1", 60_000), clock)
+            .moved(listOf(book), book, Place.Audio("audio:1", 60_000), clock)
         phoneNow = T0 - 2 * DAY_MS
-        val second = first.edited(listOf(book), "title", JsonPrimitive("Second"), clock).moved(listOf(book), phone, book, Place.Audio("audio:1", 90_000), clock)
+        val second = first.edited(listOf(book), "title", JsonPrimitive("Second"), clock).moved(listOf(book), book, Place.Audio("audio:1", 90_000), clock)
 
         assertTrue(second.records.getValue(book).stamps.getValue("title") > first.records.getValue(book).stamps.getValue("title"))
         val place = second.places.getValue(book to phone)
@@ -50,6 +50,20 @@ class StampTest {
             assertEquals("Second", merged.records.getValue(book).title)
             assertEquals(Place.Audio("audio:1", 90_000), merged.groupPlace(listOf(book))?.place)
         }
+    }
+
+    @Test
+    fun `a place of a kind this KJB does not know still counts for the next move's savedAt, never for the group's place`() {
+        val clock = ShelfClock(phone, T0, { phoneNow })
+        val far = Stamp(T0 + 60_000, tablet)
+        val shelf = shelfOf(record(phone, T0))
+            .added(DevicePlace(book, phone, Place.Audio("audio:1", 1_000), Stamp(T0 - 1_000, phone), true, T0, Stamp(T0 - 1_000, phone)))
+            .added(DevicePlace(book, tablet, Place.Unknown(JsonObject(mapOf("type" to JsonPrimitive("spoken")))), far, true, far.at, far))
+        assertEquals(Place.Audio("audio:1", 1_000), shelf.groupPlace(listOf(book))?.place)
+
+        val turned = shelf.moved(listOf(book), book, Place.Audio("audio:1", 2_000), clock)
+        assertTrue(turned.places.getValue(book to phone).savedAt!! > far)
+        assertEquals(Place.Audio("audio:1", 2_000), turned.groupPlace(listOf(book))?.place)
     }
 
     @Test
@@ -124,9 +138,9 @@ class StampTest {
             assertEquals("Wren's tablet", opened.from)
             assertEquals(Place.Audio("audio:1", 60_000), opened.undo)
 
-            val turn = merged.moved(members, phone, path, Place.Audio("audio:2", 31_000), clock)
-            val undo = merged.moved(members, phone, path, opened.undo!!, clock)
-            val later = turn.moved(members, phone, path, Place.Audio("audio:2", 90_000), clock)
+            val turn = merged.moved(members, path, Place.Audio("audio:2", 31_000), clock)
+            val undo = merged.moved(members, path, opened.undo!!, clock)
+            val later = turn.moved(members, path, Place.Audio("audio:2", 90_000), clock)
             listOf(turn to Place.Audio("audio:2", 31_000), undo to Place.Audio("audio:1", 60_000), later to Place.Audio("audio:2", 90_000)).forEach { (shelf, place) ->
                 assertEquals(place, shelf.mergedWith(tabletShelf).groupPlace(members)?.place)
                 assertEquals(place, tabletShelf.mergedWith(shelf).groupPlace(members)?.place)

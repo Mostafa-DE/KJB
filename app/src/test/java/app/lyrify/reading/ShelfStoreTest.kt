@@ -181,11 +181,11 @@ class ShelfStoreTest {
         val read = store.update(clock) { shelf ->
             turned = thread {
                 started.countDown()
-                store.update(player) { it.moved(listOf(BOOK), PHONE, BOOK, Place.Audio("audio:2", 9_000), player) }
+                store.update(player) { it.moved(listOf(BOOK), BOOK, Place.Audio("audio:2", 9_000), player) }
             }
             started.await()
             Thread.sleep(300)
-            shelf.reported(listOf(BOOK), PHONE, BOOK, clock)
+            shelf.reported(listOf(BOOK), BOOK, clock)
         }
         turned!!.join(10_000)
 
@@ -319,7 +319,7 @@ class ShelfStoreTest {
     }
 
     @Test
-    fun `a row with a newer format is kept in opaque and written back unchanged`() {
+    fun `a row already kept in opaque merges and is stored unchanged, the routing of a newer format to opaque coming with the first decoder`() {
         val row = OpaqueRow("annotation", "1f".repeat(16), 2, """{"type":"annotation","format":2,"spot":{"type":"glyph","n":4}}""")
 
         eitherOrder(Shelf(opaque = mapOf((row.type to row.id) to row)), Shelf()) { merged -> assertEquals(row, merged.opaque.getValue(row.type to row.id)) }
