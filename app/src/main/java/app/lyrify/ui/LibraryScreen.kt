@@ -106,6 +106,8 @@ import kotlinx.coroutines.withContext
 import java.text.Collator
 import java.time.ZoneId
 import java.time.YearMonth
+import kotlinx.datetime.toJavaYearMonth
+import kotlinx.datetime.toKotlinYearMonth
 
 // Library's pages: its root with the tabs, the Playlists tab's root, Library > Songs with a lyrics filter, and Settings >
 // Folders to skip.
@@ -194,7 +196,7 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     val today = rememberToday()
     val zone = ZoneId.systemDefault()
     val month = remember(today) { recapMonthOf(System.currentTimeMillis(), zone) }
-    val seen = settings.nav.recapSeen
+    val seen = settings.nav.recapSeen?.toJavaYearMonth()
     // Opened or closed already this month: no need to read the plays.
     val open = seen?.let { it >= month } != true
     // Read again when a song is left out of Insights or let back in: a month whose plays all left has no recap.
@@ -206,12 +208,12 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
         // Kept only from this read: on the 1st the months read last month are still shown until it is done.
         if (open) {
             val due = recapDue(month, value?.second.orEmpty(), seen)
-            Lyrify.settings(context).update { if (it.nav.recapRead == month && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month, recapDue = due)) }
+            Lyrify.settings(context).update { if (it.nav.recapRead == month.toKotlinYearMonth() && it.nav.recapDue == due) it else it.copy(nav = it.nav.copy(recapRead = month.toKotlinYearMonth(), recapDue = due)) }
         }
     }
     // What the month's first read found, kept in settings: a later cold start that month waits for no read of the play
     // log (council round 2). The read still runs, and what it finds is shown and kept.
-    val kept = settings.nav.recapDue.takeIf { settings.nav.recapRead == month }
+    val kept = settings.nav.recapDue.takeIf { settings.nav.recapRead == month.toKotlinYearMonth() }
     val waited by produceState(false) {
         delay(HEAD_WAIT_MS)
         value = true

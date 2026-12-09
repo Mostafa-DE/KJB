@@ -25,6 +25,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            // Settings' public API shows its DayOfWeek and YearMonth to :app: api.
+            api(libs.kotlinx.datetime)
             implementation(libs.kotlinx.serialization.json)
         }
         getByName("androidHostTest").dependencies {

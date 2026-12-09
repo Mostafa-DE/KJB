@@ -18,10 +18,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.time.DayOfWeek
-import java.time.YearMonth
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.YearMonth
 
 /** The 3.0 settings: their defaults, and what a stored file of any age or shape reads as. Made-up names only. */
 class SettingsStoreTest {
@@ -97,7 +97,7 @@ class SettingsStoreTest {
         nav = NavSettings(
             favouritesTab = FavouritesTab.ARTISTS,
             settingsSections = mapOf(SettingsSection.LYRICS to true, SettingsSection.PLAYBACK to false),
-            recapSeen = YearMonth.of(2026, 10),
+            recapSeen = YearMonth(2026, 10),
         ),
         display = DisplaySettings(
             theme = ThemeChoice.DARK,
@@ -275,13 +275,14 @@ class SettingsStoreTest {
         fun seen(month: String) = SettingsJson.decode("""{"nav":{"recapSeen":"$month","recapRead":"$month"}}""")?.nav?.let { "${it.recapSeen} ${it.recapRead}" }
         mapOf(
             "2026-10" to "2026-10 2026-10", "1999-01" to "1999-01 1999-01", "0001-12" to "0001-12 0001-12", "0000-01" to "0000-01 0000-01",
-            "9999-12" to "9999-12 9999-12", "+10000-01" to "10000-01 10000-01", "-0001-06" to "-0001-06 -0001-06",
+            // Past 9999 a year writes with ISO 8601's "+" (java.time wrote "10000-01", which its own parse refused).
+            "9999-12" to "9999-12 9999-12", "+10000-01" to "+10000-01 +10000-01", "-0001-06" to "-0001-06 -0001-06",
             "10000-01" to "null null", "+2026-10" to "null null", "2026-13" to "null null", "2026-00" to "null null", "2026-1" to "null null",
             "26-10" to "null null", "2026-10-01" to "null null", "2026/10" to "null null", " 2026-10" to "null null", "2026-10 " to "null null",
             "\uFF12\uFF10\uFF12\uFF16-10" to "null null",
         ).forEach { (stored, read) -> assertEquals(stored, read, seen(stored)) }
         mapOf(
-            YearMonth.of(2026, 1) to "2026-01", YearMonth.of(999, 3) to "0999-03", YearMonth.of(12345, 7) to "12345-07", YearMonth.of(-5, 2) to "-0005-02",
+            YearMonth(2026, 1) to "2026-01", YearMonth(999, 3) to "0999-03", YearMonth(12345, 7) to "+12345-07", YearMonth(-5, 2) to "-0005-02",
         ).forEach { (month, stored) ->
             val text = SettingsJson.encode(Settings(nav = NavSettings(recapSeen = month, recapRead = month)))
             assertTrue(text, """"recapSeen":"$stored","recapRead":"$stored"""" in text)
@@ -485,15 +486,15 @@ class SettingsStoreTest {
     fun `the month whose recap card was opened or closed reads back, none from a file before Insights or a damaged one`() {
         fun nav(json: String) = SettingsJson.decode("""{"nav":$json}""")?.nav
 
-        assertEquals(YearMonth.of(2026, 10), nav("""{"recapSeen":"2026-10"}""")?.recapSeen)
+        assertEquals(YearMonth(2026, 10), nav("""{"recapSeen":"2026-10"}""")?.recapSeen)
         assertNull(nav("""{"lastTab":"TOOLS"}""")?.recapSeen)
         assertNull(nav("""{"recapSeen":"October"}""")?.recapSeen)
         assertNull(nav("""{"recapSeen":202610}""")?.recapSeen)
         assertNull(Settings().nav.recapSeen)
         assertTrue(""""recapSeen":"2026-10"""" in SettingsJson.encode(changed))
         // A backup from before Insights, restored over the phone's settings, keeps the month the phone closed (Grok b-ui).
-        val phone = Settings(nav = NavSettings(recapSeen = YearMonth.of(2026, 10)))
-        assertEquals(YearMonth.of(2026, 10), SettingsJson.decode("""{"nav":{"lastTab":"TOOLS"}}""", phone)?.nav?.recapSeen)
+        val phone = Settings(nav = NavSettings(recapSeen = YearMonth(2026, 10)))
+        assertEquals(YearMonth(2026, 10), SettingsJson.decode("""{"nav":{"lastTab":"TOOLS"}}""", phone)?.nav?.recapSeen)
     }
 
     @Test

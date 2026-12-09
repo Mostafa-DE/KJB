@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
+import kotlinx.datetime.toJavaDayOfWeek
 
 /**
  * "Your weekly mix is ready" (KJB 4.2), off unless the user turns it on in Settings > Suggestions: looked at every
@@ -40,7 +41,7 @@ class WeeklyMixWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val settings = Lyrify.settings(app).settings.first().suggestions
         val now = ZonedDateTime.now()
         // A morning note: never before its hour on the mix day.
-        if (!settings.weeklyMix || !settings.weeklyNotify || (now.dayOfWeek == settings.weeklyDay && now.hour < FROM_HOUR) || !notificationsAllowed(app)) return Result.success()
+        if (!settings.weeklyMix || !settings.weeklyNotify || (now.dayOfWeek == settings.weeklyDay.toJavaDayOfWeek() && now.hour < FROM_HOUR) || !notificationsAllowed(app)) return Result.success()
         // The plays are joined with the library: while it can't be read, tried again later.
         if (LibraryGraph.repository(app).state.first { it !is LibraryState.Loading } !is LibraryState.Ready) return Result.retry()
         val manager = app.getSystemService(NotificationManager::class.java)

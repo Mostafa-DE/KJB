@@ -1,10 +1,13 @@
 package app.lyrify.settings
 
 import app.lyrify.audio.OutputKey
+import app.lyrify.huddle.CAMP_HEART_EMOJIS
+import app.lyrify.huddle.CAMP_REACTION_EMOJIS
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
-import app.lyrify.huddle.Messages
 import app.lyrify.library.SongRef
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.YearMonth
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -15,8 +18,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
-import java.time.DayOfWeek
-import java.time.YearMonth
 
 /**
  * Everything the user sets in the app from 3.0 on, one section per feature, every field with its default (from
@@ -426,8 +427,8 @@ data class SuggestionSettings(
  * they get temporary copies). [lateMs]: "My speaker is late" per output (spec 2.4, by [app.lyrify.audio.OutputKey.id]), in
  * [LATE_MS]'s steps; an output not listed is 0. [keep]: this phone's last answer as a guest to "Keep this Camp's songs on
  * your phone?", the next join's default (fx14). [join]: who can join (cm1): Invite only, Ask to join or Free to join.
- * [reactionsSent]: how many times this phone sent each of [app.lyrify.huddle.Messages.CAMP_REACTIONS] (4.4, rx2), for the
- * picker's first row, and of [app.lyrify.huddle.Messages.CAMP_HEARTS] (4.5, social); never sent to anyone, kept in KJB's
+ * [reactionsSent]: how many times this phone sent each of [CAMP_REACTION_EMOJIS] (4.4, rx2), for the
+ * picker's first row, and of [CAMP_HEART_EMOJIS] (4.5, social); never sent to anyone, kept in KJB's
  * backup like the other settings. [cleanWords]: "Clean words" (4.5, design 2.2), this phone's own: its picker offers the
  * clean lines, and a friend's swear line reads as its clean twin.
  */
@@ -837,7 +838,7 @@ object SettingsJson {
 
     /** How often each reaction or heart was sent as stored: an emoji this version does not have, or a count that is not one, is left out. */
     private fun reactionsSent(stored: JsonObject): Map<String, Int> = stored.entries.mapNotNull { (emoji, sent) ->
-        if (emoji !in Messages.CAMP_REACTIONS && emoji !in Messages.CAMP_HEARTS) return@mapNotNull null
+        if (emoji !in CAMP_REACTION_EMOJIS && emoji !in CAMP_HEART_EMOJIS) return@mapNotNull null
         emoji to ((sent as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 } ?: return@mapNotNull null)
     }.toMap()
 

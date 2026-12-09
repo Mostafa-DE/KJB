@@ -105,6 +105,7 @@ import org.robolectric.annotation.Config
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.datetime.toKotlinYearMonth
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -365,7 +366,7 @@ class LibrarySmoothnessTest {
         // Grok's review of u4fix: a month whose card was closed skips reading the recaps; when the next month's card
         // becomes due with the app still running, Library waited for that read with no rows at all, and lost its place.
         val activity = compose.activity
-        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault())
+        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault()).toKotlinYearMonth()
         val before = runBlocking { Lyrify.settings(activity).settings.first() }.nav.recapSeen
         runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = month)) }) }
         useLibrary(songs)
@@ -501,7 +502,7 @@ class LibrarySmoothnessTest {
         // and the read, still made, sets it right (an empty log here: no recap, so the card goes and the answer is kept).
         val activity = compose.activity
         val held = PlayStats::class.java.getDeclaredField("held").apply { isAccessible = true }.get(StatsGraph.stats(activity)) as Mutex
-        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault())
+        val month = recapMonthOf(System.currentTimeMillis(), ZoneId.systemDefault()).toKotlinYearMonth()
         val before = runBlocking { Lyrify.settings(activity).settings.first() }.nav
         runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(recapSeen = null, recapRead = month, recapDue = true)) }) }
         useLibrary(songs)

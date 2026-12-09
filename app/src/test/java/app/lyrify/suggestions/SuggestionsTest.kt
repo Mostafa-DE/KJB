@@ -35,11 +35,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.random.Random
+import kotlinx.datetime.DayOfWeek
 
 /** The suggestions service: held songs, the daily For you mix, the cache that reads only new plays, and the queue's feed. Made-up names only. */
 class SuggestionsTest {
