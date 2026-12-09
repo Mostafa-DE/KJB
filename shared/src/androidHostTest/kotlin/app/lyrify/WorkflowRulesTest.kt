@@ -1,0 +1,272 @@
+package app.lyrify
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * The rules for the repo's workflows (lyrify-bench handoff/ios/design.md 10.1, T-I1-4), because the repo is public and
+ * the sign job holds the friend's App Store Connect key: only `push` and `workflow_dispatch` triggers, every action pinned
+ * to a commit, secrets only in a sign job that waits in the `testflight` environment, needs build, runs no repository
+ * code, checks build's archive hash, logs every signing tool to a runner file and checks the entitlements before the
+ * upload; no cache in build; one artifact, build's archive, kept a day. Read as text, `#` comment lines left out, as
+ * ProfileKeysTest reads the profile journeys; a Codemagic fallback's `codemagic.yaml` gets the rules that read the
+ * whole text.
+ */
+class WorkflowRulesTest {
+    @Test
+    fun `the workflows keep the public repo's rules`() {
+        val dir = File("../.github/workflows")
+        val files = dir.listFiles { file -> file.extension == "yml" || file.extension == "yaml" }.orEmpty().toList()
+        assertTrue("ios.yml and ios-test.yml in ${dir.canonicalPath}", files.map { it.name }.containsAll(listOf("ios.yml", "ios-test.yml")))
+        val codemagic = File("../codemagic.yaml").takeIf { it.isFile }
+        val found = files.flatMap { file -> broken(file.readText()).map { "${file.name}: $it" } } +
+            codemagic?.let { file -> textRules(codeOf(file.readText())).map { "${file.name}: $it" } }.orEmpty()
+        assertEquals(emptyList<String>(), found)
+    }
+
+    @Test
+    fun `a workflow that keeps the rules passes`() {
+        assertEquals(emptyList<String>(), broken(GOOD))
+    }
+
+    @Test
+    fun `the scan finds what it bans`() {
+        assertEquals(
+            listOf(
+                "trigger pull_request_target",
+                "permissions beyond contents: read",
+                "uses not pinned to a commit: actions/checkout@v4",
+                "secret outside the sign job: build",
+                "cache in build",
+                "build's setup-gradle caches",
+                "artifact upload not build's one-day archive: build",
+                "artifact upload not build's one-day archive: sign",
+                "sign: no environment testflight",
+                "sign: no needs build",
+                "sign: checkout, Gradle, archive or cache",
+                "sign: no SHA-256 check of build's archive",
+                "sign: no entitlements check before the upload",
+                "sign: entitlements check keeps get-task-allow",
+                "sign: signing tool not logged to a file: keychain initialize",
+                "sign: signing tool not logged to a file: app-store-connect publish --path \"\$ipa\"",
+                "jobs besides build and sign: test",
+                "secret in run text",
+                "brew install",
+                "pip install without --require-hashes",
+                "set -x",
+                "CODE_SIGNING_ALLOWED=NO",
+            ),
+            broken(BAD),
+        )
+    }
+
+    /** Every rule [text] breaks; a sign job is one named `sign` or one that names an environment. */
+    private fun broken(text: String): List<String> {
+        val code = codeOf(text)
+        val lines = code.lines()
+        val jobs = jobsOf(lines)
+        val signing = jobs.filter { (name, job) -> name == "sign" || ENVIRONMENT.containsMatchIn(job) }
+        return buildList {
+            triggersOf(lines).filter { it !in setOf("push", "workflow_dispatch") }.forEach { add("trigger $it") }
+            if (permissionBlocks(lines).any { block -> block.any { it !in setOf("contents: read", "{}") } } || lines.none { it == "permissions:" }) {
+                add("permissions beyond contents: read")
+            }
+            USES.findAll(code).map { it.groupValues[1] }.filterNot { PINNED.matches(it) }.forEach { add("uses not pinned to a commit: $it") }
+            jobs.filterKeys { it !in signing }.filterValues { SECRET.containsMatchIn(it) }.keys.forEach { add("secret outside the sign job: $it") }
+            if (SECRET.containsMatchIn(lines.takeWhile { it.trim() != "jobs:" }.joinToString("\n"))) add("secret outside the sign job: top level")
+            jobs["build"]?.let { build ->
+                if (CACHE.containsMatchIn(build)) add("cache in build")
+                if (stepsOf(build).any { "setup-gradle@" in it && !Regex("""cache-disabled:\s*true""").containsMatchIn(it) }) add("build's setup-gradle caches")
+            }
+            jobs.forEach { (name, job) ->
+                stepsOf(job).filter { "actions/upload-artifact@" in it }.forEachIndexed { index, step ->
+                    val archive = name == "build" && index == 0 && ".xcarchive.tar" in step && Regex("""retention-days:\s*1\s*$""", RegexOption.MULTILINE).containsMatchIn(step)
+                    if (!archive) add("artifact upload not build's one-day archive: $name")
+                }
+            }
+            signing.forEach { (name, job) -> addAll(signRules(job).map { "$name: $it" }) }
+            if (signing.isNotEmpty()) (jobs.keys - setOf("build", "sign")).takeIf { it.isNotEmpty() }?.let { add("jobs besides build and sign: ${it.joinToString()}") }
+            if (jobs.values.flatMap { stepsOf(it) }.any { SECRET.containsMatchIn(runOf(it)) }) add("secret in run text")
+            addAll(textRules(code))
+        }
+    }
+
+    /** The sign job's own rules. */
+    private fun signRules(job: String): List<String> = buildList {
+        val run = stepsOf(job).joinToString("\n") { runOf(it) }
+        if (!Regex("""(?m)^\s+environment:\s*testflight\s*$""").containsMatchIn(job)) add("no environment testflight")
+        if (!Regex("""(?m)^\s+needs:\s*\[?\s*build\s*]?\s*$""").containsMatchIn(job)) add("no needs build")
+        if (Regex("""actions/checkout@|gradlew|gradle/actions|xcodebuild\s+archive""").containsMatchIn(job) || CACHE.containsMatchIn(job)) add("checkout, Gradle, archive or cache")
+        if ("needs.build.outputs.sha256" !in job || !Regex("""shasum -a 256 -c""").containsMatchIn(run)) add("no SHA-256 check of build's archive")
+        val entitlements = run.indexOf("codesign --display --entitlements")
+        val upload = run.indexOf("app-store-connect publish")
+        if (entitlements < 0 || upload < 0 || entitlements > upload) add("no entitlements check before the upload")
+        if (run.lines().none { "get-task-allow" in it && "!= true" in it }) add("entitlements check keeps get-task-allow")
+        val logged = LOGGED_STEP.containsMatchIn(run)
+        run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
+            .filterNot { (logged && it.startsWith("step ")) || (Regex(""">>?\s*"?\$\w+"?\s+2>&1""").containsMatchIn(it)) }
+            .forEach { add("signing tool not logged to a file: $it") }
+    }
+
+    /** The rules that read the whole text, for any workflow file and for `codemagic.yaml`. */
+    private fun textRules(code: String): List<String> = listOfNotNull(
+        "brew install".takeIf { Regex("""\bbrew\s+install\b""").containsMatchIn(code) },
+        "pip install without --require-hashes".takeIf { code.lines().any { Regex("""\bpip3?"?\s+install\b""").containsMatchIn(it) && "--require-hashes" !in it } },
+        "set -x".takeIf { Regex("""\bset\s+-[A-Za-z]*x|\bxtrace\b|\bbash\s+-[A-Za-z]*x""").containsMatchIn(code) },
+        "CODE_SIGNING_ALLOWED=NO".takeIf { "CODE_SIGNING_ALLOWED=NO" in code },
+    )
+
+    /** `on:`'s keys, or its inline value. */
+    private fun triggersOf(lines: List<String>): List<String> {
+        val at = lines.indexOfFirst { Regex("""^['"]?on['"]?:""").containsMatchIn(it) }
+        if (at < 0) return listOf("none")
+        val inline = lines[at].substringAfter(":").trim()
+        if (inline.isNotEmpty()) return inline.trim('[', ']').split(",").map { it.trim() }
+        return lines.drop(at + 1).takeWhile { it.isBlank() || it.startsWith(" ") }.mapNotNull { Regex("""^ {2}([a-z_]+):""").find(it)?.groupValues?.get(1) }
+    }
+
+    /** Each `permissions:` block's entries, at the top and in each job. */
+    private fun permissionBlocks(lines: List<String>): List<List<String>> = lines.mapIndexedNotNull { index, line ->
+        val key = Regex("""^(\s*)permissions:\s*(.*)$""").find(line) ?: return@mapIndexedNotNull null
+        val indent = key.groupValues[1].length
+        key.groupValues[2].takeIf { it.isNotEmpty() }?.let { return@mapIndexedNotNull listOf(it) }
+        lines.drop(index + 1).takeWhile { it.isBlank() || it.indentOf() > indent }.filter { it.isNotBlank() }.map { it.trim() }
+    }
+
+    /** Each job's text by name: the keys two spaces in under `jobs:`. */
+    private fun jobsOf(lines: List<String>): Map<String, String> {
+        val body = lines.dropWhile { it.trim() != "jobs:" }.drop(1)
+        val jobs = linkedMapOf<String, MutableList<String>>()
+        body.forEach { line ->
+            val name = Regex("""^ {2}([A-Za-z0-9_-]+):\s*$""").find(line)?.groupValues?.get(1)
+            if (name != null) jobs[name] = mutableListOf() else jobs.values.lastOrNull()?.add(line)
+        }
+        return jobs.mapValues { it.value.joinToString("\n") }
+    }
+
+    /** A job's steps, each from its `- ` to the next at the same indent. */
+    private fun stepsOf(job: String): List<String> {
+        val lines = job.lines().dropWhile { !Regex("""^\s+steps:\s*$""").matches(it) }.drop(1)
+        val indent = lines.firstOrNull { it.trim().startsWith("- ") }?.indentOf() ?: return emptyList()
+        val steps = mutableListOf<MutableList<String>>()
+        lines.forEach { line ->
+            if (line.isNotBlank() && line.indentOf() < indent) return@forEach
+            if (line.indentOf() == indent && line.trim().startsWith("- ")) steps += mutableListOf(line) else steps.lastOrNull()?.add(line)
+        }
+        return steps.map { it.joinToString("\n") }
+    }
+
+    /** A step's `run:` text: its inline value, or the block under it. */
+    private fun runOf(step: String): String {
+        val lines = step.lines()
+        val at = lines.indexOfFirst { Regex("""^\s*(- )?run:""").containsMatchIn(it) }
+        if (at < 0) return ""
+        val value = lines[at].substringAfter("run:").trim()
+        if (!Regex("""^[|>][-+]?$""").matches(value)) return value
+        val indent = lines[at].indexOf("run:")
+        return lines.drop(at + 1).takeWhile { it.isBlank() || it.indentOf() > indent }.joinToString("\n")
+    }
+
+    private fun String.indentOf(): Int = length - trimStart().length
+
+    /** [text] without its `#` comment lines. */
+    private fun codeOf(text: String): String = text.lines().filterNot { it.trim().startsWith("#") }.joinToString("\n")
+
+    private companion object {
+        val USES = Regex("""(?m)^\s*(?:- )?uses:\s*['"]?([^\s'"#]+)""")
+        val PINNED = Regex("""[^@\s]+@[0-9a-f]{40}""")
+        val SECRET = Regex("""\bsecrets\.""")
+        val ENVIRONMENT = Regex("""(?m)^\s+environment:""")
+        val CACHE = Regex("""actions/cache@|(?m)^\s+(- )?cache:""")
+        val TOOL = Regex("""\b(app-store-connect|keychain|codesign)\b|xcodebuild\s+-exportArchive""")
+
+        /** The sign job's wrapper: runs a command with both streams to a runner file and prints only pass or fail. */
+        val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>?\s*"\$\w+"\s*2>&1""")
+
+        val GOOD = """
+            |on:
+            |  push:
+            |    branches: ['ios/spike']
+            |  workflow_dispatch:
+            |permissions:
+            |  contents: read
+            |jobs:
+            |  build:
+            |    outputs:
+            |      sha256: ${'$'}{{ steps.pack.outputs.sha256 }}
+            |    steps:
+            |      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            |      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+            |        with:
+            |          cache-disabled: true
+            |      - run: xcodebuild archive CODE_SIGN_IDENTITY=-
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+            |        with:
+            |          path: KJB.xcarchive.tar
+            |          retention-days: 1
+            |  sign:
+            |    needs: build
+            |    environment: testflight
+            |    permissions: {}
+            |    steps:
+            |      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+            |      - env:
+            |          EXPECTED: ${'$'}{{ needs.build.outputs.sha256 }}
+            |        run: echo "${'$'}EXPECTED  KJB.xcarchive.tar" | shasum -a 256 -c -
+            |      - env:
+            |          KEY: ${'$'}{{ secrets.ASC_PRIVATE_KEY }}
+            |        run: |
+            |          step() {
+            |            name=${'$'}1
+            |            shift
+            |            if "${'$'}@" >> "${'$'}log" 2>&1; then echo "${'$'}name: pass"; else echo "${'$'}name: fail"; exit 1; fi
+            |          }
+            |          step keychain keychain initialize
+            |          step export xcodebuild -exportArchive -archivePath KJB.xcarchive
+            |          codesign --display --entitlements signed.plist --xml KJB.app >> "${'$'}log" 2>&1
+            |          step get-task-allow test "${'$'}(plutil -extract get-task-allow raw signed.plist || echo absent)" != true
+            |          step upload app-store-connect publish --path KJB.ipa
+        """.trimMargin()
+
+        val BAD = """
+            |on:
+            |  push:
+            |  pull_request_target:
+            |permissions:
+            |  contents: write
+            |jobs:
+            |  build:
+            |    env:
+            |      TOKEN: ${'$'}{{ secrets.GITHUB_TOKEN }}
+            |    steps:
+            |      - uses: actions/checkout@v4
+            |      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+            |      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+            |      - run: |
+            |          brew install xcodegen
+            |          pip install codemagic-cli-tools
+            |          set -ex
+            |          xcodebuild archive CODE_SIGNING_ALLOWED=NO
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |        with:
+            |          path: KJB.xcarchive.tar
+            |          retention-days: 7
+            |  sign:
+            |    permissions: {}
+            |    steps:
+            |      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+            |      - run: |
+            |          echo "${'$'}{{ secrets.ASC_PRIVATE_KEY }}" > key.p8
+            |          keychain initialize
+            |          app-store-connect publish --path "${'$'}ipa"
+            |          codesign --display --entitlements signed.plist --xml KJB.app >> "${'$'}log" 2>&1
+            |          test "${'$'}(plutil -extract get-task-allow raw signed.plist)" = false
+            |      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+            |  test:
+            |    steps:
+            |      - run: echo test
+        """.trimMargin()
+    }
+}

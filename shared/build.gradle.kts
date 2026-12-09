@@ -38,4 +38,6 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
     // SharedSourceRulesTest reads commonMain's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
+    // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
+    inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
 }
