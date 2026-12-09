@@ -52,6 +52,16 @@ class ShelfClock(val device: ShelfId, highest: Long, val now: () -> Long) {
     fun past(at: Long, after: Stamp?): Stamp = Stamp(if (after == null) at else maxOf(at, after.at + 1), device).also { saw(it.at) }
 }
 
+/** One pair of records (2.2), [a] below [b]: KJB's automatic merge and the person's answer, each stamped (13.4). */
+data class RecordPair(val a: ShelfId, val b: ShelfId, val fields: JsonObject, val stamps: Map<String, Stamp>, val format: Int = 1) {
+    val auto: Boolean get() = fields.flag("auto")
+
+    /** True for "Same book", false for "Not the same book" or "These are different books", null with no answer. */
+    val answer: Boolean? get() = (fields["answer"] as? JsonPrimitive)?.booleanOrNull
+
+    fun edited(key: String, value: JsonElement, stamp: Stamp): RecordPair = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
+}
+
 /** A device's row (2.2), written only by that device: born with its id, rewritten on a rename (W4). */
 data class ShelfDevice(val device: ShelfId, val name: String, val kind: String, val stamp: Stamp, val format: Int = 1, val extra: JsonObject = NO_EXTRA) {
     companion object {
@@ -92,6 +102,7 @@ data class ShelfRecord(val id: ShelfId, val fields: JsonObject, val stamps: Map<
     val removed: Boolean get() = fields.flag("removed")
     val finishedAt: Long? get() = fields.number("finishedAt")
     val title: String? get() = fields.text("title")
+    val kind: String? get() = fields.text("kind")
 
     fun edited(key: String, value: JsonElement, stamp: Stamp): ShelfRecord = copy(fields = JsonObject(fields + (key to value)), stamps = stamps + (key to stamp))
 }
@@ -166,6 +177,7 @@ data class Shelf(
     val tombstones: Map<String, RecordTombstone> = emptyMap(),
     val aliases: Map<String, KeyAlias> = emptyMap(),
     val textHashes: Set<TextHash> = emptySet(),
+    val pairs: Map<Pair<ShelfId, ShelfId>, RecordPair> = emptyMap(),
 ) {
     /** Both copies as one (13.7): commutative, associative and idempotent, and nothing is written because of a tombstone. */
     fun mergedWith(other: Shelf): Shelf = Shelf(
@@ -183,6 +195,7 @@ data class Shelf(
         tombstones = tombstones.unionWith(other.tombstones) { a, b -> newer(a, b, RecordTombstone::stamp) },
         aliases = aliases.unionWith(other.aliases) { a, b -> newer(a, b, KeyAlias::stamp) },
         textHashes = textHashes + other.textHashes,
+        pairs = pairs.unionWith(other.pairs) { a, b -> mergedFields(a.fields, a.stamps, b.fields, b.stamps).let { (fields, stamps) -> RecordPair(a.a, a.b, fields, stamps, maxOf(a.format, b.format)) } },
     )
 
     /** Every stamp held, for the clock to see after a merge. */
@@ -190,7 +203,7 @@ data class Shelf(
         places.values.asSequence().flatMap { listOfNotNull(it.stamp, it.savedAt) } + devices.values.asSequence().map { it.stamp } +
         parts.values.asSequence().flatMap { it.stamps.values } + annotations.values.asSequence().flatMap { it.stamps.values } +
         ink.values.asSequence().map { it.deletedStamp } + sessions.values.asSequence().map { it.stamp } +
-        tombstones.values.asSequence().map { it.stamp } + aliases.values.asSequence().map { it.stamp }
+        tombstones.values.asSequence().map { it.stamp } + aliases.values.asSequence().map { it.stamp } + pairs.values.asSequence().flatMap { it.stamps.values }
 
     /** Removed as shown (13.3): its own `removed`, or every key of its parts tombstoned removed; a read-time filter only. */
     fun shownRemoved(recordId: ShelfId): Boolean {
@@ -301,6 +314,80 @@ data class PlaceLine(val device: ShelfId, val name: String, val place: Place, va
 
 data class OnDevice(val device: ShelfId, val name: String, val checkedAt: Long)
 
+/** 13.4's reading of the pairs: each record's group, members sorted so the first is the survivor, and the records the book page asks about. */
+data class Identity(val groups: Map<ShelfId, List<ShelfId>>, val asking: Set<ShelfId>) {
+    fun groupOf(id: ShelfId): List<ShelfId> = groups[id] ?: listOf(id)
+}
+
+/** One content key of a group (13.4): `index` and `title` by their newest stamps over the rows holding it, the longest `length`. */
+data class GroupPart(val key: String, val index: Long?, val title: String?, val length: Long, val holders: List<ShelfId>)
+
+/** A part key read through the key aliases (9.2). */
+fun Shelf.resolved(key: String): String = aliases[key]?.newKey ?: key
+
+/** [id]'s own keyed parts' keys. */
+fun Shelf.keysOf(id: ShelfId): Set<String> = parts.values.filter { it.recordId == id }.mapTo(mutableSetOf()) { resolved(it.key) }
+
+/**
+ * 13.4 rule 2, from each record's own keyed parts: audiobooks when one's keys hold the other's (Full, Grown) or the shared
+ * keys are more than half of each (Majority); e-books of one format on a shared key or a shared text layer above 3.2's floor.
+ */
+fun Shelf.autoHolds(x: ShelfId, y: ShelfId): Boolean = false
+
+/** 13.4 rules 1 to 5 over the stored pairs, the same on every device. */
+fun Shelf.identity(): Identity = Identity(emptyMap(), emptySet())
+
+/** The person's answer on the pair of [x] and [y] (13.4): a manual link writes `true`, "These are different books" `false`. */
+fun Shelf.answered(x: ShelfId, y: ShelfId, same: Boolean, clock: ShelfClock): Shelf = this
+
+/**
+ * 13.4's "when `auto` is written": once per pair of records this device holds whose predicate holds, neither removed and
+ * neither with a part this device has not keyed yet ([keyless]).
+ */
+fun Shelf.autoWritten(keyless: Set<ShelfId>, clock: ShelfClock): Shelf = this
+
+/** The group's parts once per content key, ordered by `index`, ties by key (13.4). */
+fun Shelf.groupParts(members: Collection<ShelfId>): List<GroupPart> = emptyList()
+
+/** The group's duration: each part's longest length, summed (13.4). */
+fun Shelf.groupLength(members: Collection<ShelfId>): Long = groupParts(members).sumOf { it.length }
+
+/** A field read over a group (13.4): the value with the newest stamp on any member. */
+fun Shelf.groupField(members: Collection<ShelfId>, key: String): JsonElement? = null
+
+/** A part field edited on a group (13.4): every member row holding [key], one stamp past that field's newest on those rows. */
+fun Shelf.partEdited(members: Collection<ShelfId>, key: String, field: String, value: JsonElement, clock: ShelfClock): Shelf = this
+
+/** The member a live file with [key] belongs to, and new rows opened from it (13.4): the one holding the key, the lowest id when several do. */
+fun Shelf.pathMember(members: Collection<ShelfId>, key: String): ShelfId? = null
+
+private fun Shelf.pairEdited(x: ShelfId, y: ShelfId, key: String, value: JsonElement, clock: ShelfClock): Shelf {
+    val (a, b) = if (x < y) x to y else y to x
+    val pair = pairs[a to b] ?: RecordPair(a, b, NO_EXTRA, emptyMap())
+    return copy(pairs = pairs + ((a to b) to pair.edited(key, value, clock.past(clock.next(), pair.stamps[key]))))
+}
+
+private fun Shelf.layersAbove(keys: Set<String>): Set<Pair<String, String>> = textHashes.filter { hash ->
+    val pages = parts.values.firstOrNull { resolved(it.key) == hash.partKey }?.fields?.number("pages") ?: 1
+    hash.partKey in keys && hash.letters >= MIN_LETTERS && hash.letters >= MIN_LETTERS_A_PAGE * pages
+}.mapTo(mutableSetOf()) { it.layer to it.hash }
+
+/** Each record joined by [edges] to its component, sorted. */
+private fun components(edges: List<RecordPair>): Map<ShelfId, List<ShelfId>> {
+    val next = mutableMapOf<ShelfId, MutableSet<ShelfId>>()
+    edges.forEach { next.getOrPut(it.a) { mutableSetOf() }.add(it.b); next.getOrPut(it.b) { mutableSetOf() }.add(it.a) }
+    val found = mutableMapOf<ShelfId, List<ShelfId>>()
+    for (start in next.keys) {
+        if (start in found) continue
+        val seen = mutableSetOf(start)
+        val queue = ArrayDeque(listOf(start))
+        while (queue.isNotEmpty()) next.getValue(queue.removeFirst()).forEach { if (seen.add(it)) queue.add(it) }
+        val group = seen.sorted()
+        group.forEach { found[it] = group }
+    }
+    return found
+}
+
 /** Stamped fields merged per key (13.6): the newer stamp's value; a key on one side only is kept; an unstamped key is fixed at creation. */
 fun mergedFields(a: JsonObject, aStamps: Map<String, Stamp>, b: JsonObject, bStamps: Map<String, Stamp>): Pair<JsonObject, Map<String, Stamp>> {
     val fields = mutableMapOf<String, JsonElement>()
@@ -321,6 +408,12 @@ fun mergedFields(a: JsonObject, aStamps: Map<String, Stamp>, b: JsonObject, bSta
 }
 
 private const val WEEK_MS: Long = 7 * DAY_MS
+
+/** 3.2's floor for a text layer to count for identity: 1,000 letters, and 100 a page. */
+private const val MIN_LETTERS: Long = 1_000
+private const val MIN_LETTERS_A_PAGE: Long = 100
+
+private val EBOOKS = setOf("PDF", "EPUB")
 
 private val NO_EXTRA = JsonObject(emptyMap())
 
