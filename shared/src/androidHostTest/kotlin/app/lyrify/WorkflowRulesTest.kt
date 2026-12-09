@@ -11,8 +11,8 @@ import java.io.File
  * to a commit, secrets only in a sign job that waits in the `testflight` environment, needs build, runs no repository
  * code, checks build's archive hash, logs every signing tool to a runner file and checks the entitlements before the
  * upload; no cache in build; one artifact, build's archive, kept a day. Read as text, `#` comment lines left out, as
- * ProfileKeysTest reads the profile journeys; a Codemagic fallback's `codemagic.yaml` gets the rules that read the
- * whole text.
+ * ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it cannot read fails. A Codemagic
+ * fallback's `codemagic.yaml` keeps build and sign apart (design.md 10.1).
  */
 class WorkflowRulesTest {
     @Test
@@ -92,10 +92,13 @@ class WorkflowRulesTest {
     private fun broken(text: String): List<String> {
         val code = codeOf(text)
         val lines = code.lines()
-        val jobs = jobsOf(lines)
+        val jobs = childrenOf(lines, "jobs").orEmpty()
         val signing = jobs.filter { (name, job) -> name == "sign" || ENVIRONMENT.containsMatchIn(job) }
         return buildList {
-            triggersOf(lines).filter { it !in setOf("push", "workflow_dispatch") }.forEach { add("trigger $it") }
+            val triggers = triggersOf(lines)
+            if (triggers.isEmpty()) add("no triggers parsed")
+            triggers.filter { it !in setOf("push", "workflow_dispatch") }.forEach { add("trigger $it") }
+            if (jobs.isEmpty()) add("no jobs parsed")
             if (permissionBlocks(lines).any { block -> block.any { it !in setOf("contents: read", "{}") } } || lines.none { it == "permissions:" }) {
                 add("permissions beyond contents: read")
             }
@@ -124,7 +127,7 @@ class WorkflowRulesTest {
         val run = stepsOf(job).joinToString("\n") { runOf(it) }
         if (!Regex("""(?m)^\s+environment:\s*testflight\s*$""").containsMatchIn(job)) add("no environment testflight")
         if (!Regex("""(?m)^\s+needs:\s*\[?\s*build\s*]?\s*$""").containsMatchIn(job)) add("no needs build")
-        if (Regex("""actions/checkout@|gradlew|gradle/actions|xcodebuild\s+archive""").containsMatchIn(job) || CACHE.containsMatchIn(job)) add("checkout, Gradle, archive or cache")
+        if (BUILDS.containsMatchIn(job) || CACHE.containsMatchIn(job)) add("checkout, Gradle, archive or cache")
         if ("needs.build.outputs.sha256" !in job || !Regex("""shasum -a 256 -c""").containsMatchIn(run)) add("no SHA-256 check of build's archive")
         val entitlements = run.indexOf("codesign --display --entitlements")
         val upload = run.indexOf("app-store-connect publish")
@@ -136,8 +139,20 @@ class WorkflowRulesTest {
             .forEach { add("signing tool not logged to a file: $it") }
     }
 
-    /** The rules for a Codemagic fallback's `codemagic.yaml`. */
-    private fun codemagicRules(text: String): List<String> = textRules(codeOf(text))
+    /** A Codemagic fallback's `codemagic.yaml`: no pull request trigger, and no workflow both holds a secret and builds. */
+    private fun codemagicRules(text: String): List<String> {
+        val code = codeOf(text)
+        val workflows = childrenOf(code.lines(), "workflows").orEmpty()
+        return buildList {
+            if (workflows.isEmpty()) add("no workflows parsed")
+            workflows.forEach { (name, flow) ->
+                Regex("""\bpull_request\w*""").findAll(flow).map { it.value }.distinct().forEach { add("trigger $it: $name") }
+                val secret = Regex("""(?m)^\s+(groups|integrations|ios_signing|app_store_connect):""").containsMatchIn(flow)
+                if (secret && (BUILDS.containsMatchIn(flow) || CACHE.containsMatchIn(flow))) add("secret in a workflow that builds: $name")
+            }
+            addAll(textRules(code))
+        }
+    }
 
     /** The rules that read the whole text, for any workflow file and for `codemagic.yaml`. */
     private fun textRules(code: String): List<String> = listOfNotNull(
@@ -153,7 +168,7 @@ class WorkflowRulesTest {
         if (at < 0) return listOf("none")
         val inline = lines[at].substringAfter(":").trim()
         if (inline.isNotEmpty()) return inline.trim('[', ']').split(",").map { it.trim() }
-        return lines.drop(at + 1).takeWhile { it.isBlank() || it.startsWith(" ") }.mapNotNull { Regex("""^ {2}([a-z_]+):""").find(it)?.groupValues?.get(1) }
+        return childrenOf(lines, "on").orEmpty().keys.toList()
     }
 
     /** Each `permissions:` block's entries, at the top and in each job. */
@@ -164,15 +179,21 @@ class WorkflowRulesTest {
         lines.drop(index + 1).takeWhile { it.isBlank() || it.indentOf() > indent }.filter { it.isNotBlank() }.map { it.trim() }
     }
 
-    /** Each job's text by name: the keys two spaces in under `jobs:`. */
-    private fun jobsOf(lines: List<String>): Map<String, String> {
-        val body = lines.dropWhile { it.trim() != "jobs:" }.drop(1)
-        val jobs = linkedMapOf<String, MutableList<String>>()
+    /**
+     * The text of each key under the top-level [key] (`on`, `jobs`, `workflows`), at the indent of its first line, so a
+     * file indented by two, four or any spaces reads the same; null when the file has no such key.
+     */
+    private fun childrenOf(lines: List<String>, key: String): Map<String, String>? {
+        val at = lines.indexOfFirst { Regex("""^['"]?$key['"]?:\s*$""").matches(it) }
+        if (at < 0) return null
+        val body = lines.drop(at + 1).takeWhile { it.isBlank() || it.indentOf() > 0 }
+        val indent = body.firstOrNull { it.isNotBlank() }?.indentOf() ?: return emptyMap()
+        val children = linkedMapOf<String, MutableList<String>>()
         body.forEach { line ->
-            val name = Regex("""^ {2}([A-Za-z0-9_-]+):\s*$""").find(line)?.groupValues?.get(1)
-            if (name != null) jobs[name] = mutableListOf() else jobs.values.lastOrNull()?.add(line)
+            val name = Regex("""^ {$indent}([A-Za-z0-9_-]+):(\s.*)?$""").find(line)?.groupValues?.get(1)
+            if (name != null) children[name] = mutableListOf() else children.values.lastOrNull()?.add(line)
         }
-        return jobs.mapValues { it.value.joinToString("\n") }
+        return children.mapValues { it.value.joinToString("\n") }
     }
 
     /** A job's steps, each from its `- ` to the next at the same indent. */
@@ -206,11 +227,13 @@ class WorkflowRulesTest {
     private companion object {
         val USES = Regex("""(?m)^\s*(?:- )?uses:\s*['"]?([^\s'"#]+)""")
         val PINNED = Regex("""[^@\s]+@[0-9a-f]{40}""")
-        val SECRET = Regex("""\bsecrets\.""")
+        /** `secrets.X`, `secrets['X']`, `toJSON(secrets)` or `secrets: inherit`. */
+        val SECRET = Regex("""\bsecrets\b""")
         val ENVIRONMENT = Regex("""(?m)^\s+environment:""")
         val CACHE = Regex("""actions/cache@|(?m)^\s+(- )?cache:""")
-        /** A signing tool run as a command: at a line's start, or after a shell operator or keyword, not inside a plist's text. */
-        val TOOL = Regex("""(?:^|[;&|(]|\b(?:if|then|do|else|time|exec|sudo)\s)\s*(app-store-connect|keychain|codesign|xcodebuild\s+-exportArchive)\b""")
+        val BUILDS = Regex("""actions/checkout@|gradlew|gradle/actions|xcodebuild\s+archive""")
+        /** A signing tool run as a command, bare, by path or quoted, not inside a plist's `<string>` text. */
+        val TOOL = Regex("""(?:^|[\s;&|("'/])(app-store-connect|keychain|codesign)\b|xcodebuild\s+-exportArchive""")
 
         /** The sign job's wrapper: runs a command with both streams to a runner file and prints only pass or fail. */
         val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>?\s*"\$\w+"\s*2>&1""")
