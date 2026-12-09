@@ -12,6 +12,7 @@ import app.lyrify.tags.TagFixtures.ogg
 import app.lyrify.tags.TagFixtures.oggPages
 import app.lyrify.tags.TagFixtures.opusPackets
 import app.lyrify.tags.TagFixtures.vorbisPackets
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -323,6 +324,34 @@ class PayloadHashTest {
         // The second stream starts past the slice, so the slice still has one.
         assertEquals("4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b", PayloadHash.slice(file("b.ogg", TagFixtures.edges().getValue("two-streams.ogg")).toPath(), 100)?.sha256)
         assertNull(PayloadHash.slice(file("b.m4a", TagFixtures.edges().getValue("fragmented.m4a")).toPath(), 100))
+    }
+
+    @Test
+    fun `an APE tag with a header is not part of the payload, as before the move to shared (A6b council r1, Grok P3-1)`() {
+        val tag = TagFixtures.ape(mapOf("Title" to "Paper Lantern", "Artist" to "Kit Calloway"), header = true)
+        val bytes = mp3(id3v2("TIT2 Paper Lantern".encodeToByteArray()), mp3Audio(frames = 40), v1 = tag + id3v1())
+        assertEquals(Payload(AudioFormat.MP3, "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12"), payload("ape header.mp3", bytes))
+    }
+
+    @Test
+    fun `an mdat with a 64-bit size hashes as before the move to shared (A6b council r1, Opus P3-1)`() {
+        // co64.m4a's audio and chunks behind a 16-byte mdat header (size 1, then the size in 8 bytes).
+        val plain = m4a(moovFirst = false, offsetShift = 8)
+        val bytes = plain.copyOf(24) + Buffer().writeInt(1).write("mdat".encodeToByteArray()).writeLong(16L + 3_000).readByteArray() + plain.copyOfRange(32, plain.size)
+        assertEquals(
+            Payload(AudioFormat.M4A, "c4f9a9709b8dd4b03f4811efa4949b92b4d5c97cbf53e7bd9e3baf54b027741a", "aea50a8f9211a432475590122d60f6a6458b291d1b8adecf677b26d5bbcd8b65"),
+            payload("largesize.m4a", bytes),
+        )
+    }
+
+    @Test
+    fun `a chunk in the second mdat is placed after the first one's audio, as before the move to shared (A6b council r1, Opus P3-2)`() {
+        // two-mdat.m4a with its chunks 1,008 bytes on: the last one starts the second mdat, place 3,000.
+        val bytes = m4a(offsetShift = 1_008) + TagFixtures.box("mdat", Random(8).nextBytes(500))
+        assertEquals(
+            Payload(AudioFormat.M4A, "bebccb6ab29311510cd6762fbc055f3efe87dc6dd6b4ac6ba74b4d87c166b551", "06930e81d909c886cd14b811828657c9d5e07e556f31629302577937f0220b09"),
+            payload("second mdat.m4a", bytes),
+        )
     }
 
     @Test
