@@ -77,6 +77,7 @@ class HuddleSocketTest {
     private class Peer : WebSocketListener() {
         val frames = LinkedBlockingQueue<JsonObject>()
         val closes = LinkedBlockingQueue<Int>()
+        val failures = LinkedBlockingQueue<Throwable>()
         private val opened = CountDownLatch(1)
 
         @Volatile
@@ -94,6 +95,10 @@ class HuddleSocketTest {
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             closes += code
             webSocket.close(code, null)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            failures += t
         }
 
         fun next(): JsonObject = checkNotNull(frames.poll(5, TimeUnit.SECONDS)) { "no frame" }
@@ -840,5 +845,32 @@ class HuddleSocketTest {
         repeat(64) { assertEquals("send", peer.next().text("t")) }
         link.close(1000)
         assertFalse(link.send(frame))
+    }
+
+    @Test
+    fun `a network change drops the socket it leaves at once, with no close`() = runBlocking {
+        // Pinned before A7 moved the socket (lead): cancelled, so nothing waits on the network it left.
+        val left = peer()
+        val moved = peer()
+        val socket = socket()
+        opened(socket, left)
+        socket.networkChanged()
+        assertEquals("hello", moved.next().text("t"))
+        assertNotNull(left.failures.poll(5, TimeUnit.SECONDS))
+        assertNull(left.closes.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun `a socket the server never says ready on is dropped at once, with no close`() = runBlocking {
+        // Pinned before A7 moved the socket (lead): cancelled, as a server that said nothing would not answer a close.
+        val silent = peer()
+        val later = peer()
+        val socket = socket(times.copy(readyMs = 200))
+        socket.open()
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 3_000) }
+        silent.next()
+        assertEquals("hello", later.next().text("t"))
+        assertNotNull(silent.failures.poll(5, TimeUnit.SECONDS))
+        assertNull(silent.closes.poll(500, TimeUnit.MILLISECONDS))
     }
 }
