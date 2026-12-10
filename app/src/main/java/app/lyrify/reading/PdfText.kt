@@ -110,21 +110,21 @@ internal object PdfText {
     enum class Override { NONE, SCANS, FILE }
 
     /** 5.3's four kinds of page. */
-    enum class Kind { TEXT, PICTURE, SCAN, GARBLED }
+    private enum class Kind { TEXT, PICTURE, SCAN, GARBLED }
 
     /**
      * 5.3: a scan with a layer when one image covers at least 80% of the page and its text is invisible or drawn before
      * it ([under]: how many glyphs came before that image); garbled when private-use or U+FFFD letters pass 5%; a picture
      * page under 50 glyphs with an image over most of it; else a text page.
      */
-    fun kind(glyphs: List<Glyph>, cover: Float, under: Int): Kind = when {
+    private fun kind(glyphs: List<Glyph>, cover: Float, under: Int): Kind = when {
         cover >= 0.8f && glyphs.isNotEmpty() && glyphs.withIndex().all { (i, g) -> g.invisible || i < under } -> Kind.SCAN
         unreadable(glyphs.joinToString("") { it.text }) > 0.05f -> Kind.GARBLED
         glyphs.size < 50 && cover > 0.5f -> Kind.PICTURE
         else -> Kind.TEXT
     }
 
-    fun source(kind: Kind, layerOk: Boolean, override: Override): PageSource = when (kind) {
+    private fun source(kind: Kind, layerOk: Boolean, override: Override): PageSource = when (kind) {
         Kind.TEXT -> PageSource.TEXT
         Kind.PICTURE, Kind.GARBLED -> PageSource.OCR
         Kind.SCAN -> when (override) {
@@ -148,19 +148,19 @@ internal object PdfText {
     }
 
     /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, the font's ascent and descent. */
-    data class Glyph(val text: String, val x: Float, val y: Float, val width: Float, val ascent: Float, val descent: Float, val size: Float, val invisible: Boolean)
+    private class Glyph(val text: String, val x: Float, val y: Float, val width: Float, val ascent: Float, val descent: Float, val size: Float, val invisible: Boolean)
 
     /** A word in logical order and its box in the unrotated CropBox, y down. */
-    data class Placed(val text: String, val box: TextBox)
+    private class Placed(val text: String, val box: TextBox)
 
-    data class Line(val rtl: Boolean, val words: List<Placed>)
+    private class Line(val rtl: Boolean, val words: List<Placed>)
 
     /**
      * 6.4's order: lines by baseline, split at column gutters; a line across a gutter ends the block above; columns right
      * to left on an RTL page (at least half its strong letters Arabic or Hebrew), lines top to bottom in each. A line's
      * direction is its page's unless it holds no strong letter of it. A scan's invisible layer is read when nothing shows.
      */
-    fun lines(all: List<Glyph>): List<Line> {
+    private fun lines(all: List<Glyph>): List<Line> {
         val glyphs = all.filterNot { it.invisible }.ifEmpty { all }
         val rtl = strong(glyphs).let { (r, l) -> r > 0 && r >= l }
         val rows = rows(glyphs)
@@ -279,7 +279,7 @@ internal object PdfText {
     }
 
     /** A box in the unrotated CropBox ([w] by [h], y down) as shares of the page shown turned clockwise by [rotation]. */
-    fun shown(box: TextBox, w: Float, h: Float, rotation: Int): TextBox = when (rotation) {
+    private fun shown(box: TextBox, w: Float, h: Float, rotation: Int): TextBox = when (rotation) {
         90 -> TextBox((h - box.bottom) / h, box.left / w, (h - box.top) / h, box.right / w)
         180 -> TextBox((w - box.right) / w, (h - box.bottom) / h, (w - box.left) / w, (h - box.top) / h)
         270 -> TextBox(box.top / h, (w - box.right) / w, box.bottom / h, (w - box.left) / w)
@@ -289,10 +289,10 @@ internal object PdfText {
     /** Private-use and U+FFFD letters over all letters (5.3). */
     private fun unreadable(text: String): Float {
         val letters = text.filter { isLetter(it) }
-        return if (letters.isEmpty()) 0f else letters.count { it.code in 0xE000..0xF8FF || it == '�' }.toFloat() / letters.length
+        return if (letters.isEmpty()) 0f else letters.count { it.code in 0xE000..0xF8FF || it == '\uFFFD' }.toFloat() / letters.length
     }
 
-    private fun isLetter(c: Char): Boolean = classOf(c.code) == CharClass.LETTER || c.code in 0xE000..0xF8FF || c == '�' || c.isSurrogate()
+    private fun isLetter(c: Char): Boolean = classOf(c.code) == CharClass.LETTER || c.code in 0xE000..0xF8FF || c == '\uFFFD' || c.isSurrogate()
 
     private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
 
@@ -311,7 +311,7 @@ internal object PdfText {
     private class TooSlow : RuntimeException()
 
     /** An image drawn on the page: its bounds in user space, and how many glyphs came before it. */
-    class Image(val box: FloatArray, val after: Int)
+    private class Image(val box: FloatArray, val after: Int)
 
     /**
      * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph, and each image's
