@@ -17,6 +17,7 @@ expect object HuddleCrypto {
 
     fun keyPair(random: SecureRandom): KeyPairBytes
 
+    /** The secret [own]'s private key and [public] agree on, null when [public] is off P-256; the iPhone also reads [own]'s point, to complete a PKCS#8 that lacks it. */
     fun agree(own: KeyPairBytes, public: ByteArray): ByteArray?
 
     fun hkdf(secret: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray
@@ -54,6 +55,9 @@ internal object P256Field {
         val right = plus(minus(times(times(x, x), x), plus(plus(x, x), x)), B)
         return compare(times(y, y), right) == 0
     }
+
+    /** [text]'s bytes, two hex digits each. */
+    fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
     /** The 32 big-endian bytes of [bytes] from [from] as limbs. */
     private fun limbs(bytes: ByteArray, from: Int): IntArray = IntArray(LIMBS) { i ->
@@ -114,8 +118,9 @@ internal object P256Field {
 }
 
 /**
- * A P-256 PKCS#8 private key with its public point added (RFC 5915's optional `[1]`): the JVM's SunEC leaves it out and the
- * iPhone's provider needs it (design 5.3, A-1). Plain DER walking, no provider, so the JVM tests it as the iPhone runs it.
+ * A P-256 PKCS#8 private key with its public point added (RFC 5915's optional `[1]`): the JVM's SunEC leaves it out, and
+ * Apple's SecKey path needs it; CryptoKit, which does ECDH here, may read the scalar alone (design 5.3, A-1). Plain DER
+ * walking, no provider, so the JVM tests it as the iPhone runs it.
  */
 internal object Pkcs8 {
     private const val SEQUENCE = 0x30
@@ -123,13 +128,15 @@ internal object Pkcs8 {
     private const val BIT_STRING = 0x03
     private const val CURVE = 0xa0
     private const val PUBLIC_KEY = 0xa1
-    private const val ATTRIBUTES = 0xa0
     private val VERSION = byteArrayOf(0x02, 0x01, 0x00)
     private val EC_VERSION = byteArrayOf(0x02, 0x01, 0x01)
     private val SCALAR = byteArrayOf(OCTET_STRING.toByte(), 32)
 
     /** id-ecPublicKey with prime256v1. */
-    private val ALGORITHM = hex("301306072a8648ce3d020106082a8648ce3d030107")
+    private val ALGORITHM = P256Field.hex("301306072a8648ce3d020106082a8648ce3d030107")
+
+    /** RFC 5915's optional curve field, taken only as prime256v1. */
+    private val P256 = P256Field.hex("a00a06082a8648ce3d030107")
 
     /**
      * [pkcs8] with [point] as its public key: the same bytes when it has one already, null when [pkcs8] is not a P-256
@@ -138,15 +145,16 @@ internal object Pkcs8 {
     fun withPublicKey(pkcs8: ByteArray, point: ByteArray): ByteArray? {
         if (!P256Field.isPublicKey(point)) return null
         val info = inside(elements(pkcs8)?.singleOrNull(), SEQUENCE) ?: return null
-        if (info.size !in 3..4 || !info[0].contentEquals(VERSION) || !info[1].contentEquals(ALGORITHM)) return null
-        if (info.size == 4 && info[3][0] != ATTRIBUTES.toByte()) return null
+        // No attributes: no phone writes them, and without them every field kept has one size.
+        if (info.size != 3 || !info[0].contentEquals(VERSION) || !info[1].contentEquals(ALGORITHM)) return null
         val key = inside(inside(info[2], OCTET_STRING)?.singleOrNull(), SEQUENCE) ?: return null
-        if (key.size < 2 || !key[0].contentEquals(EC_VERSION) || key[1].size != 34 || !key[1].copyOf(2).contentEquals(SCALAR)) return null
+        if (key.size < 2 || !key[0].contentEquals(EC_VERSION) || !key[1].copyOf(2).contentEquals(SCALAR)) return null
         val optional = key.drop(2).map { it[0].toInt() and 0xff }
         if (optional != listOf(CURVE, PUBLIC_KEY).filter { it in optional }) return null
+        if (key.drop(2).any { it[0] == CURVE.toByte() && !it.contentEquals(P256) }) return null
         if (PUBLIC_KEY in optional) return pkcs8
         val spliced = der(SEQUENCE, (key + der(PUBLIC_KEY, der(BIT_STRING, byteArrayOf(0) + point))).reduce(ByteArray::plus))
-        return der(SEQUENCE, info[0] + info[1] + der(OCTET_STRING, spliced) + info.drop(3).fold(ByteArray(0), ByteArray::plus))
+        return der(SEQUENCE, info[0] + info[1] + der(OCTET_STRING, spliced))
     }
 
     /** The DER elements [bytes] holds one after another, each whole; null when they do not parse. */
@@ -174,15 +182,7 @@ internal object Pkcs8 {
         return elements(element.copyOfRange(if (first < 0x80) 2 else 2 + first - 0x80, element.size))
     }
 
-    private fun der(tag: Int, contents: ByteArray): ByteArray {
-        val size = contents.size
-        val length = when {
-            size < 0x80 -> byteArrayOf(size.toByte())
-            size <= 0xff -> byteArrayOf(0x81.toByte(), size.toByte())
-            else -> byteArrayOf(0x82.toByte(), (size shr 8).toByte(), size.toByte())
-        }
-        return byteArrayOf(tag.toByte()) + length + contents
-    }
+    /** [contents] under [tag]; at most 147 bytes here, so one length byte is enough. */
+    private fun der(tag: Int, contents: ByteArray): ByteArray =
+        byteArrayOf(tag.toByte()) + (if (contents.size < 0x80) byteArrayOf(contents.size.toByte()) else byteArrayOf(0x81.toByte(), contents.size.toByte())) + contents
 }
-
-private fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()

@@ -181,16 +181,44 @@ class HuddleCryptoTest {
             assertNull(Pkcs8.withPublicKey(key.copyOf().also { it[1] = 0x84.toByte() }, point), "a four-byte length")
             assertNull(Pkcs8.withPublicKey(key.copyOf().also { it[4 + at] = 1 }, point), "PKCS8 version 1")
             assertNull(Pkcs8.withPublicKey(key.copyOf().also { it[25 + at] = 8 }, point), "another curve")
+            assertNull(Pkcs8.withPublicKey(key.copyOf().also { it[32 + at] = 0 }, point), "ECPrivateKey version 0")
         }
+        val scalar = short.copyOfRange(35, 67)
+        assertNull(Pkcs8.withPublicKey(hex("308193020100${ALGORITHM}047930770201010420") + scalar + hex("a144034200") + point + hex(CURVE), point), "the public key before the curve")
+        assertNull(Pkcs8.withPublicKey(hex("3059020100${ALGORITHM}043f303d0201010420") + scalar + hex(CURVE + CURVE), point), "the curve twice")
+        assertNull(Pkcs8.withPublicKey(hex("3040020100${ALGORITHM}04263024020101041f") + scalar.copyOf(31), point), "a 31-byte scalar")
+        assertNull(Pkcs8.withPublicKey(hex("3043020100${ALGORITHM}042930250201010420") + scalar + hex("0500"), point), "an element after the key in its OCTET STRING")
         assertNull(Pkcs8.withPublicKey(short, point.copyOf().also { it[64] = (it[64] + 1).toByte() }), "a point off the curve")
         assertNull(Pkcs8.withPublicKey(short, point.copyOf(64)), "a 64-byte point")
+    }
+
+    @Test
+    fun `a PKCS8 whose curve field names another curve or holds junk is refused`() {
+        val scalar = bytes(WREN_PRIVATE).copyOfRange(35, 67)
+        assertNull(Pkcs8.withPublicKey(hex("304a020100${ALGORITHM}0430302e0201010420") + scalar + hex("a00706052b81040022"), bytes(WREN_PUBLIC)), "P-384")
+        assertNull(Pkcs8.withPublicKey(hex("304d020100${ALGORITHM}043330310201010420") + scalar + hex("a00a00000000000000000000"), bytes(WREN_PUBLIC)), "junk")
+    }
+
+    @Test
+    fun `a PKCS8 with attributes is refused`() {
+        assertNull(Pkcs8.withPublicKey(hex("3043020100${ALGORITHM}042730250201010420") + bytes(WREN_PRIVATE).copyOfRange(35, 67) + hex("a000"), bytes(WREN_PUBLIC)))
+    }
+
+    /** The iPhone adds whatever point is stored with the key. The printed line says which way this phone's provider went. */
+    @Test
+    fun `a wrong own point never changes the secret it is ignored or refused`() {
+        val wrong = bytes(AUK_PUBLIC)
+        assertNotNull(Pkcs8.withPublicKey(bytes(WREN_PRIVATE), wrong))
+        val secret = HuddleCrypto.agree(KeyPairBytes(wrong, bytes(WREN_PRIVATE)), bytes(AUK_PUBLIC))
+        println("a wrong own point with the i0 JVM key: ${if (secret == null) "refused" else "ignored, the secret unchanged"}")
+        if (secret != null) assertContentEquals(bytes("NKL6A4C8Je2Cq9P8mRlVHZlG8vpW_f7nn6tA1Dg_O_0"), secret)
     }
 
     private fun bytes(text: String): ByteArray = HuddleCrypto.decode(text)!!
 
     private fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-    private companion object {
+    internal companion object {
         const val WREN_PRIVATE = "MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCD6lseE02cYWjcwQdKiObtRNpwb9Jf0WxH3NbCJK3iECw"
         const val WREN_PUBLIC = "BOqDhtG_oWbaG-18Iwu6JIOMj55wUH5fRrwvb7LsEHt3nB5paIZZlnv1_Ocd7_SATr9wHgN662BsxCET9TmM_NA"
         const val AUK_PUBLIC = "BGTiAx6Y5y6vUCzUSgEZo7lewjRNi0Vvk7z_BI19IXmKWX6YV7A2Qhzo60s2U4zRSlTI9nvxVQ05sqdMLyxLkrY"

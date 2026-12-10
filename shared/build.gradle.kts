@@ -60,3 +60,8 @@ tasks.withType<Test>().configureEach {
     // SharedSourceRulesTest reads commonMain's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
 }
+
+// What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
+tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
+    testLogging.showStandardStreams = true
+}

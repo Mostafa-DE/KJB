@@ -31,7 +31,7 @@ actual object HuddleCrypto {
 
     actual fun agree(own: KeyPairBytes, public: ByteArray): ByteArray? {
         if (!isPublicKey(public)) return null
-        // Apple's provider reads a PKCS#8 only with its public key, which a JVM-made one leaves out (design 5.3, A-1).
+        // A JVM-made PKCS#8 leaves out its public key; Apple's SecKey path needs it, CryptoKit's ECDH may not (design 5.3, A-1).
         val private = Pkcs8.withPublicKey(own.private, own.public) ?: own.private
         return try {
             val ecdh = provider.get(ECDH)
