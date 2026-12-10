@@ -411,6 +411,17 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
 }
 
 /**
+ * Who dedicated [playing] and to whom, each by the name this phone ([huddle]) knows them by ([campReactor]); null for a
+ * song with no dedication, or when either one is not in [view]'s Camp, so its chip ([CampDedicationChip]) is not drawn.
+ */
+fun campDedication(playing: Message.CampState, view: CampView, huddle: HuddleState): Pair<CampFace, CampFace>? {
+    val dedication = playing.dedication ?: return null
+    val from = campReactor(view, huddle, playing.by) ?: return null
+    val to = campReactor(view, huddle, dedication.to) ?: return null
+    return Pair(from, to)
+}
+
+/**
  * Who added [playing], the song playing in [view]'s Camp, as this phone ([huddle]) knows them (the owner on 4.5): you, or
  * the name the Camp queue gives them ([campQueueRow]), their face keyed as the Camp's faces are ([campFaces]); none when
  * not known (a KJB 4.2 host's state, or one who left and is not your friend).
@@ -1308,9 +1319,7 @@ internal fun CampDetails(details: @Composable () -> Unit, seek: @Composable () -
 @Composable
 internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
     val playing = rememberCampPlaying(view.timeline) ?: return
-    val dedication = playing.dedication ?: return
-    val from = campReactor(view, huddle, playing.by) ?: return
-    val to = campReactor(view, huddle, dedication.to) ?: return
+    val (from, to) = campDedication(playing, view, huddle) ?: return
     val name = if (from.you) stringResource(R.string.camp_you) else from.name
     val brand = LocalBrandColors.current
     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -1335,7 +1344,7 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
  * The face of who added the song playing in [view]'s Camp ([campAdder]), at the start of the title's row (design 1B, the
  * owner on 4.5); TalkBack reads it as "added by Wren". As each song starts, "added by Wren", or "added by you", floats
  * over the cover's foot for [ADDED_MS] in the Camp's bubble, its tail down at the face, taking no room; again at a tap on
- * the face. A dedicated song shows no bubble and takes no tap: its chip names who added it ([CampDedicationChip]). The
+ * the face. A dedicated song shows no bubble and takes no tap where its chip names who added it ([campDedication]). The
  * bubble is decorative to TalkBack, which reads the face.
  */
 @Composable
@@ -1343,6 +1352,7 @@ internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifi
     val playing = rememberCampPlaying(view.timeline) ?: return
     val face = campAdder(playing, view, huddle) ?: return
     val words = if (face.you) stringResource(R.string.camp_added_by_you) else stringResource(R.string.camp_added_by, face.name)
+    val named = campDedication(playing, view, huddle) != null
     var again by remember { mutableIntStateOf(0) }
     Box(modifier) {
         FriendFace(
@@ -1352,12 +1362,12 @@ internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifi
             Modifier
                 .minimumInteractiveComponentSize()
                 .clip(CircleShape)
-                .then(if (playing.dedication == null) Modifier.clickable(role = Role.Button) { again++ } else Modifier)
+                .then(if (!named) Modifier.clickable(role = Role.Button) { again++ } else Modifier)
                 .clearAndSetSemantics { contentDescription = words },
             id = if (face.you) HuddlePhotos.OWN else face.key,
         )
         // Each song as it starts, by its hash and its Timeline entry; a lane of no size, the bubble standing on it.
-        if (playing.dedication == null) {
+        if (!named) {
             key(playing.hash, playing.c, again) {
                 var shown by remember { mutableStateOf(true) }
                 if (shown) {
