@@ -5275,6 +5275,27 @@ class CampTest {
     }
 
     @Test
+    fun `a dedicated song already coming in the Camp goes next as the adder's, its dedication with it, on every phone`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val note = CampDedication("s-wren", "the ferry, for you")
+        auk.player.songs = mapOf(ferryCopy.path to CampSong(ferry, "h-ferry"))
+        assertTrue(auk.camp.add(listOf(ferryCopy), note))
+        wait(1_000)
+        val next = net.states("auk").last().next
+        assertEquals("moved up, not twice", listOf("h-ferry", "h-bell"), next.map { it.hash })
+        assertEquals("s-auk", next.first().by)
+        assertEquals(note, next.first().dedication)
+        assertEquals(note, net["wren"].camp.timeline!!.entries.first { it.hash == "h-ferry" }.dedication)
+        assertFalse("Auk's dedication is still to come", auk.camp.add(listOf(ferryCopy), note))
+        net["wren"].camp.control(CampAction.NEXT)
+        wait(2_000)
+        val told = CampMoment.Dedicated(camp(net), "s-auk", "s-wren", "the ferry, for you", "h-ferry")
+        assertEquals(listOf(told), net.moments<CampMoment.Dedicated>("wren"))
+        assertEquals(listOf(told), net.moments<CampMoment.Dedicated>("auk"))
+    }
+
+    @Test
     fun `the gone list holds each goodbye 2 min, four at most, the oldest out first`() = runTest {
         val leavers = listOf("auk", "kit", "rook", "moss", "fern")
         val net = camped(leavers + "sage")
