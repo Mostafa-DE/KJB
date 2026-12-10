@@ -1660,9 +1660,10 @@ class Camp(
 
     /**
      * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
-     * before them): they go again to a new host, which the old one's wait never reaches (cf2).
+     * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went: one
+     * none has had for [UNPLACED_MS] is let go, said not added.
      */
-    private val unplaced = ArrayList<CampSong>()
+    private val unplaced = ArrayList<Pair<CampSong, Long>>()
 
 
     /**
@@ -2396,13 +2397,14 @@ class Camp(
         if (added.isEmpty()) return false
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
+        val going = songs.map { it to nowMs() }
         lock.withLock {
             added.forEach { (song, camp) -> mine[camp.hash] = song }
-            unplaced += songs
+            unplaced += going
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
         // One of each, so the same song added again on its way stays.
-        if (!sent) lock.withLock { songs.forEach { unplaced.remove(it) } }
+        if (!sent) lock.withLock { going.forEach { unplaced.remove(it) } }
         return sent
     }
 
@@ -2845,10 +2847,13 @@ class Camp(
             }
             // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
             val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
-            unplaced.removeAll { it.hash in placed }
+            unplaced.removeAll { it.first.hash in placed }
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
-                resend = unplaced.toList()
+                resend = unplaced.map { it.first }
+                // Each has its time again with the new host.
+                unplaced.clear()
+                unplaced += resend.map { it to nowMs() }
                 // A new host's first members' list is the baseline; its answers are to no suggestion of this member's.
                 baseline = null
                 suggesting = null
@@ -2973,7 +2978,7 @@ class Camp(
     private fun mayDedicate(self: String?, to: String, host: String?): Boolean {
         val state = _view.value.state ?: return false
         val inCamp = to == host || state.members.any { it.self == to }
-        val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.dedication != null }
+        val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.first.dedication != null }
         return to != self && inCamp && !waiting
     }
 
@@ -3622,7 +3627,7 @@ class Camp(
             tookOver = true
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
-            Triple(v.hostId, opened, unplaced.map { it.copy(by = huddle.self) }.also { unplaced.clear() })
+            Triple(v.hostId, opened, unplaced.map { it.first.copy(by = huddle.self) }.also { unplaced.clear() })
         }
         log("camp: hosting now, ${joined.size} members")
         _said.tryEmit(CampSaid.HostingNow(null))
@@ -3954,6 +3959,11 @@ class Camp(
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
                     if (suggesting?.let { now - it.second >= SUGGEST_KEEP_MS } == true) suggesting = null
+                    // An add no state has had for a while, its file never here or no room for it, is let go and said.
+                    unplaced.filter { now - it.second >= UNPLACED_MS }.forEach { lost ->
+                        unplaced.remove(lost)
+                        _said.tryEmit(CampSaid.NotAdded(lost.first.song))
+                    }
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
                         val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
