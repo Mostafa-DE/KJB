@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -199,6 +200,22 @@ class ShelfUiTest {
         val same = mirror(first.shelf, both, twins, picks = picked[1], books = played)
         assertEquals(mapOf(kept.id to group) to emptyList<Ask>(), same.attached to same.asks)
         assertEquals(Place.Audio("audio:2", 30_000), same.shelf.groupPlace(listOf(group))?.place)
+    }
+
+    @Test
+    fun onlyAPageWhoseBookIsNotHereAndNotAskedAboutHasTheOneTapRemove() {
+        val away = ShelfView(record(AWAY, "Lantern Keeper", "Auk Tern", "audio:9"), PHONE, emptyMap(), emptySet(), emptyList())
+        val shown = mutableStateOf(away.copy(asks = listOf(Ask.Conflict("/Music/Lantern Keeper", listOf(AWAY)))))
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(shown.value, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Remove from shelf").assertDoesNotExist()
+        shown.value = away.copy(here = setOf(AWAY))
+        compose.onNodeWithContentDescription("Remove from shelf").assertDoesNotExist()
+        shown.value = away
+        compose.onNodeWithContentDescription("Remove from shelf").assertExists()
     }
 
     @Test
