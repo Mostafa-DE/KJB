@@ -446,7 +446,8 @@ data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val
  * its new parts joining the member holding most of its keys (ties to the lowest id) at their live index; a Conflict asks
  * until [picks] (this device's, by book path and a member's id, chosen or rejected) answers it for any member of the
  * group (a file that matched two groups, or a group another live book matched too, never attaches without a "Same",
- * whatever the others were told), and a rejected copy is left alone; otherwise a new record unless every
+ * whatever the others were told), and a rejected copy, or one whose group another live copy was picked for, is left
+ * alone; otherwise a new record unless every
  * key is tombstoned, asking Mixed about each group it shares parts with and no answer joins or cuts. A part not keyed yet
  * takes part in nothing.
  */
@@ -463,7 +464,10 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
     }
     val sharing = live.mapValues { (_, keys) -> keys.flatMap { holders[it].orEmpty() }.map { identity.groupOf(it).first() }.filter { it in groups }.toSet() }
     val matched = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) } }
-    val candidates = live.mapValues { (book, _) -> matched.getValue(book).filter { pick(book.path, it) != false }.sorted() }
+    // Each group's chosen live copy (the last in library order when two were): another copy matching it is left to
+    // Duplicates (3.1) for this read only, so once the chosen copy's files go the other attaches.
+    val chosen = live.keys.flatMap { book -> matched.getValue(book).filter { pick(book.path, it) == true }.map { it to book.path } }.toMap()
+    val candidates = live.mapValues { (book, _) -> matched.getValue(book).filter { pick(book.path, it) != false && (chosen[it] ?: book.path) == book.path }.sorted() }
     val claims = matched.values.flatten().groupingBy { it }.eachCount()
     val rejected = picks.filterValues { !it }.keys.filter { (path, id) -> identity.groupOf(id).first().let { it in groups && pick(path, it) == false } }.mapTo(mutableSetOf()) { it.first }
     val made = mutableMapOf<ShelfId, ShelfRecord>()
@@ -490,7 +494,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
                 asks += mixed(group, others, identity)
             }
             mine.isNotEmpty() -> asks += Ask.Conflict(book.path, mine)
-            book.path in rejected || keys.all(::keyRemoved) -> Unit
+            book.path in rejected || matched.getValue(book).any { (chosen[it] ?: book.path) != book.path } || keys.all(::keyRemoved) -> Unit
             else -> {
                 val id = ShelfId.random(random)
                 val stamp = Stamp(clock.next(), clock.device)
