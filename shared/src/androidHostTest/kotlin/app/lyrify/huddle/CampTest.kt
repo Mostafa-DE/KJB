@@ -8996,6 +8996,7 @@ class CampTest {
         val auk = net["auk"]
         meet(net, "auk", "kit")
         auk.camp.acceptRequest("s-kit")
+        runCurrent()
         assertEquals("no answer: kept for another tap", 1, auk.view.meets.size)
         assertEquals(listOf(CampSaid.NoAnswer), auk.said.filterIsInstance<CampSaid.NoAnswer>())
         auk.link.accepts += Accepted.Taken
@@ -9013,12 +9014,14 @@ class CampTest {
         assertEquals("its row opens it again", MeetState.ACCEPT, auk.row("s-kit"))
         auk.link.accepts += Accepted.Joined(friendOf("kit"))
         auk.camp.acceptRequest("s-kit")
+        runCurrent()
         assertEquals(emptyList<CampMeet>(), auk.view.meets)
         assertEquals(listOf("iv-s-kit.1", "iv-s-kit.1", "iv-s-kit.2", "iv-s-kit.3", "iv-s-kit.4"), auk.link.calls.filter { it.startsWith("accept") }.map { it.removePrefix("accept ") })
         assertEquals(listOf(CampSaid.NoAnswer, CampSaid.RequestTaken, CampSaid.RequestEnded, CampSaid.Friends("kit")), auk.said.filter { it is CampSaid.NoAnswer || it == CampSaid.RequestTaken || it == CampSaid.RequestEnded || it is CampSaid.Friends })
 
         meet(net, "auk", "kit", "iv-s-kit.5")
         assertTrue(auk.camp.stopRequests("s-kit", on = true))
+        runCurrent()
         assertEquals(emptyList<CampMeet>(), auk.view.meets)
         assertEquals(listOf(CampSaid.RequestsStopped("s-kit", "kit")), auk.said.filterIsInstance<CampSaid.RequestsStopped>())
         meet(net, "auk", "kit", "iv-s-kit.6")
