@@ -265,9 +265,9 @@ object ShelfGraph {
         }
     }
 
-    /** Wren's answer to a Conflict: the copy at [path] is [recordId]'s group's book, or not; the next pass reads it. */
-    suspend fun pick(context: Context, path: String, recordId: ShelfId, chosen: Boolean): Boolean = withContext(Dispatchers.IO) {
-        store(context).pick(path, recordId, chosen).also { if (it) again.update { n -> n + 1 } }
+    /** Wren's answers to a Conflict: the copy at [path] is each group's book (by its id in [answers]), or not; the next pass reads them. */
+    suspend fun pick(context: Context, path: String, answers: Map<ShelfId, Boolean>): Boolean = withContext(Dispatchers.IO) {
+        answers.all { (id, chosen) -> store(context).pick(path, id, chosen) }.also { again.update { n -> n + 1 } }
     }
 
     private suspend fun pass(app: Context, store: ShelfStore, clock: ShelfClock, since: Long) {

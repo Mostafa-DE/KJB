@@ -93,7 +93,7 @@ fun BookPageView(view: FullScreen.BookPage) {
                 }
             },
             onAnswer = { x, y, same -> scope.launch { ShelfGraph.change(context) { stored, clock -> stored.answered(x, y, same, clock) } } },
-            onPick = { path, id, chosen -> scope.launch { ShelfGraph.pick(context, path, id, chosen) } },
+            onPick = { path, answers -> scope.launch { ShelfGraph.pick(context, path, answers) } },
         )
         if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
     }
@@ -114,7 +114,7 @@ internal fun BookPageScreen(
     onListen: (Book) -> Unit,
     bookmarks: @Composable (Book) -> Unit,
     onAnswer: (ShelfId, ShelfId, Boolean) -> Unit,
-    onPick: (String, ShelfId, Boolean) -> Unit,
+    onPick: (String, Map<ShelfId, Boolean>) -> Unit,
 ) {
     val shelf = view.shelf
     val members = view.identity.groupOf(id)
@@ -161,7 +161,7 @@ internal fun BookPageScreen(
                         val title = view.text(group, "title").orEmpty()
                         // Two copies of one book share its title: the copy's folder tells them apart.
                         ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.let { copy -> copy.title.takeIf { it != title } ?: copy.folder } ?: ask.book.substringAfterLast('/'), title)) {
-                            onPick(ask.book, group, it)
+                            onPick(ask.book, mapOf(group to it))
                         }
                     }
                 }

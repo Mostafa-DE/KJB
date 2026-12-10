@@ -16,6 +16,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.player.SongState
+import app.lyrify.reading.Ask
 import app.lyrify.reading.DevicePlace
 import app.lyrify.reading.MirrorInput
 import app.lyrify.reading.Place
@@ -102,7 +103,7 @@ class ShelfUiTest {
         val view = ShelfView(shelf, PHONE, emptyMap(), emptySet(), emptyList())
         compose.setContent {
             LyrifyTheme {
-                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _, _ -> })
+                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _ -> })
             }
         }
         compose.onNodeWithText("Lantern Keeper").assertExists()
@@ -131,10 +132,26 @@ class ShelfUiTest {
 
         compose.setContent {
             LyrifyTheme {
-                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _, _ -> })
+                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _ -> })
             }
         }
         both.books.forEach { compose.onNodeWithText("These books share some files. Is ${it.folder} the same book as Salt Lattice?").performScrollTo() }
+    }
+
+    @Test
+    fun oneFileMatchingTwoBooksSameAnswersForThisBookAndAgainstTheOtherNotTheSameOnlyForThisOne() {
+        val auk = record(GONE, "Brass Bell", null, "audio:1")
+        val wren = record(AWAY, "Lantern Keeper", null, "audio:1")
+        val view = ShelfView(wren.copy(records = wren.records + auk.records, parts = wren.parts + auk.parts), PHONE, emptyMap(), setOf(AWAY, GONE), listOf(Ask.Conflict("/Music/Intro", listOf(AWAY, GONE))))
+        val picked = mutableListOf<Map<ShelfId, Boolean>>()
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, answers -> picked += answers })
+            }
+        }
+        compose.onNodeWithText("Not the same").performScrollTo().performClick()
+        compose.onNodeWithText("Same").performScrollTo().performClick()
+        assertEquals(listOf(mapOf(AWAY to false), mapOf(AWAY to true, GONE to false)), picked)
     }
 
     @Test

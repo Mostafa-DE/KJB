@@ -168,6 +168,17 @@ class ShelfTest {
     }
 
     @Test
+    fun `one file matches two groups, Not the same on Wren's leaves Auk's question and attaches nothing`() {
+        val wren = ShelfId("01".repeat(16))
+        val auk = ShelfId("02".repeat(16))
+        val shelf = record(wren, 1..1).mergedWith(record(auk, 1..1))
+        val file = listOf(book("/Music/Intro", 1..1))
+
+        val read = shelf.libraryRead(file, mapOf(("/Music/Intro" to wren) to false), SecureRandom(), clock)
+        assertEquals(emptyMap<String, ShelfId>() to listOf(Ask.Conflict("/Music/Intro", listOf(auk))), read.attached to read.asks)
+    }
+
+    @Test
     fun `a library read of 1,000 audiobooks of 20 parts, every file on disk, attaches each in under two seconds`() {
         val ids = (1..1000).associateWith { ShelfId("%032x".format(it)) }
         val stored = Shelf(
