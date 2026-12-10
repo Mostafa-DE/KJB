@@ -1,19 +1,56 @@
 package app.lyrify.reading
 
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.util.Log
+import app.lyrify.LOG_TAG
+import app.lyrify.Lyrify
 import app.lyrify.SecureRandom
 import app.lyrify.books.BookState
+import app.lyrify.books.BooksGraph
+import app.lyrify.dupes.AudioFile
+import app.lyrify.dupes.ContentHasher
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.SongState
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.StatsGraph
+import app.lyrify.tags.lookup.AndroidImageCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 // S1's mirror (lyrify-bench handoff/readalong/reader-design-r12a.md 9.2, before A10): at each Ready library read it
 // copies `books.json`'s places and finished, `song-state.json`'s book-part bookmarks and the book log's plays onto the
@@ -147,3 +184,158 @@ private fun dayOf(play: LoggedPlay, zone: ZoneId): String =
 /** An id made from [words], so the mirror makes the same row from the same bookmark, day or play every pass. */
 private fun mirrorId(vararg words: String): ShelfId =
     ShelfId(MessageDigest.getInstance("SHA-256").digest(words.joinToString("\u0000").encodeToByteArray()).take(16).joinToString("") { "%02x".format(it) })
+
+/** The shelf as the last pass left it, for the screens: each live book's group by the book's id ([attached]), the groups with a file [here], and the questions. */
+data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<String, ShelfId>, val here: Set<ShelfId>, val asks: List<Ask>) {
+    val identity: Identity by lazy { shelf.identity() }
+}
+
+/**
+ * The shelf's objects, built by hand, one of each per process, as BooksGraph: the store, this process's one clock (every
+ * writer here shares it, so none writes below another's `hlc` after the wall clock went back; S1a r2 P3-2), the mirror
+ * ([start], from `LyrifyApplication.onCreate` in the main process only) and its [view].
+ */
+object ShelfGraph {
+    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
+    private var store: ShelfStore? = null
+    private var clock: ShelfClock? = null
+
+    /** A pass and a person's change, one at a time, so the view never goes back to an older shelf. */
+    private val writing = Mutex()
+
+    /** Bumped when a pass should run again: a file keyed, a Conflict answered. */
+    private val again = MutableStateFlow(0)
+    private var keying: Job? = null
+    private val unkeyable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val coverTried = HashSet<ShelfId>()
+
+    private val _view = MutableStateFlow<ShelfView?>(null)
+    val view: StateFlow<ShelfView?> = _view.asStateFlow()
+
+    /** `files/shelf/shelf.db`. */
+    @Synchronized
+    fun store(context: Context): ShelfStore = store ?: ShelfStore(ShelfDb(context.applicationContext, log = log), log).also { store = it }
+
+    private val started = AtomicBoolean(false)
+
+    /**
+     * The mirror, once a process: a pass [PASS_DELAY_MS] after the library, `books.json`, `song-state.json` or a key last
+     * changed. It follows the library once the app reads it, and never starts a read itself.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun start(app: Context) {
+        if (!started.compareAndSet(false, true)) return
+        Lyrify.background.launch {
+            val store = store(app)
+            val now = System.currentTimeMillis()
+            val kind = if (app.resources.configuration.smallestScreenWidthDp >= TABLET_DP) "TABLET" else "PHONE"
+            val device = store.device(SecureRandom(), Build.MODEL, kind, now) ?: return@launch
+            val clock = store.clock(device, System::currentTimeMillis)?.also { clock = it } ?: return@launch
+            val since = store.since(now) ?: return@launch
+            LibraryGraph.current.first { it != null }
+            val books = BooksGraph.store(app)
+            val extras = PlayerExtras.of(app)
+            merge(LibraryGraph.current.filterNotNull().flatMapLatest { it.state }, books.ready, books.state, extras.ready, extras.state, again).collectLatest {
+                delay(PASS_DELAY_MS)
+                pass(app, store, clock, since)
+            }
+        }
+    }
+
+    /** A person's change ([change] of the stored shelf with this process's clock), written and shown. False when not written or before the mirror started. */
+    suspend fun change(context: Context, change: (Shelf, ShelfClock) -> Shelf): Boolean = withContext(Dispatchers.IO) {
+        val clock = clock ?: return@withContext false
+        writing.withLock {
+            val shelf = store(context).update(clock) { change(it, clock) } ?: return@withLock false
+            _view.update { it?.copy(shelf = shelf) }
+            true
+        }
+    }
+
+    /** Wren's answer to a Conflict: the copy at [path] is [recordId]'s group's book, or not; the next pass reads it. */
+    suspend fun pick(context: Context, path: String, recordId: ShelfId, chosen: Boolean): Boolean = withContext(Dispatchers.IO) {
+        store(context).pick(path, recordId, chosen).also { if (it) again.update { n -> n + 1 } }
+    }
+
+    private suspend fun pass(app: Context, store: ShelfStore, clock: ShelfClock, since: Long) {
+        val state = LibraryGraph.current.value?.state?.value
+        val library = (state as? LibraryState.Ready)?.library ?: return
+        val parts = library.books.flatMap { it.parts }
+        val keys = store.keys(parts.associate { it.path to (it.sizeBytes to (it.modifiedAt ?: 0L)) }) ?: return
+        val paths = store.paths() ?: return
+        val picks = store.picks() ?: return
+        val onDisk = (paths.values.flatten() + parts.map { it.path }).filterTo(HashSet()) { File(it).isFile }
+        val books = BooksGraph.store(app).takeIf { it.ready.value && it.readable }?.state?.value
+        val extras = PlayerExtras.of(app).takeIf { it.ready.value && it.readable }?.state?.value
+        val input = MirrorInput(state, books, extras, keys, paths, onDisk::contains, picks, StatsGraph.bookLog(app).all(), since, ZoneId.systemDefault())
+        val view = writing.withLock {
+            var mirrored: Mirrored? = null
+            val shelf = store.update(clock) { shelf -> shelf.mirrored(input, SecureRandom(), clock)?.also { mirrored = it }?.read?.shelf ?: shelf } ?: return
+            val done = mirrored ?: return
+            store.notePaths(done.read.paths)
+            ShelfView(shelf, clock.device, done.read.attached, done.here, done.read.asks).also { _view.value = it }
+        }
+        covers(app, library, view)
+        store.cleanCovers(System.currentTimeMillis(), pulling = false)
+        val missing = parts.filter { it.path !in keys && it.path !in unkeyable }
+        if (missing.isNotEmpty() && keying?.isActive != true) {
+            keying = Lyrify.background.launch {
+                val hasher = ContentHasher()
+                missing.forEach { song ->
+                    val key = keyOf(app, hasher, song)
+                    if (key == null || !store.putKey(song.path, song.sizeBytes, song.modifiedAt ?: 0L, key, System.currentTimeMillis())) unkeyable += song.path
+                    again.update { it + 1 }
+                }
+            }
+        }
+    }
+
+    /**
+     * 3.1's `key` of [song]: its audio payload's, else its bytes'. An `.m4b` is an MP4 like `.m4a`, and PayloadHash reads by
+     * the name's extension (tags/PayloadHash.kt, frozen until S7), so it is read through a link named `.m4a`; when the link
+     * can't be made, its bytes key (S1b's device test says which a phone gives).
+     */
+    private suspend fun keyOf(app: Context, hasher: ContentHasher, song: Song): String? {
+        val file = AudioFile(song.ref.mediaStoreId ?: 0, song.path, displayName = song.fileName, title = song.title, durationMs = song.durationMs, size = song.sizeBytes)
+        if (!song.path.endsWith(".m4b", ignoreCase = true)) return hasher.full(file)
+        val link = File(app.cacheDir, "shelf-links/0.m4a")
+        return try {
+            link.parentFile?.mkdirs()
+            link.delete()
+            Os.symlink(song.path, link.path)
+            hasher.full(file.copy(path = link.path))
+        } catch (e: ErrnoException) {
+            log("shelf: m4b link not made (${e.javaClass.simpleName})")
+            hasher.full(file)
+        } finally {
+            link.delete()
+        }
+    }
+
+    /** A cover copy for each group here that has none (4.1): its first part's art, scaled as CoverPipeline does, tried once a process. */
+    private suspend fun covers(app: Context, library: Library, view: ShelfView) {
+        val books = library.books.associateBy { it.id }
+        view.attached.forEach { (id, survivor) ->
+            val members = view.identity.groupOf(survivor)
+            if (members.first() !in view.here || view.shelf.groupField(members, "coverSha") != null || !coverTried.add(members.first())) return@forEach
+            val art = try {
+                MediaMetadataRetriever().use { it.setDataSource(books.getValue(id).parts.first().path); it.embeddedPicture }
+            } catch (e: RuntimeException) {
+                log("shelf: cover not read (${e.javaClass.simpleName})")
+                null
+            } ?: return@forEach
+            val sha = AndroidImageCodec.jpeg(art, COVER_PX, COVER_QUALITY)?.let { store(app).storeCover(it, null, System.currentTimeMillis()) } ?: return@forEach
+            change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(sha), clock) }
+        }
+    }
+
+    /** How long the mirror waits after a change for the next, so a burst of them is one pass. */
+    private const val PASS_DELAY_MS: Long = 2_000
+
+    /** A device is a TABLET from this smallest width (2.2). */
+    private const val TABLET_DP: Int = 600
+
+    /** As `AndroidImageCodec.jpeg(image, 512, 80)` in 4.1. */
+    private const val COVER_PX: Int = 512
+    private const val COVER_QUALITY: Int = 80
+}

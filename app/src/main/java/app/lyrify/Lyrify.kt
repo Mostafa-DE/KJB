@@ -30,6 +30,7 @@ import app.lyrify.auto.CoverKey
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerGraph
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsStore
 import app.lyrify.similar.SimilarWorker
@@ -101,6 +102,8 @@ class LyrifyApplication : Application(), Configuration.Provider {
         SoundAnalysis.follow(this, Lyrify.background)
         // "Your weekly mix is ready" follows its switch in Settings > Suggestions (off by default).
         WeeklyMixWorker.follow(this, Lyrify.background)
+        // The shelf mirrors books.json, the bookmarks and the book log at each library read (reader S1), here only.
+        if (getProcessName() == packageName) ShelfGraph.start(this)
     }
 }
 

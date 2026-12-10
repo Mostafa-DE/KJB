@@ -457,6 +457,8 @@ class SharedWritesTest {
             "player/OpenedFiles.kt",
             "player/QueueStore.kt",
             "player/SongStateStore.kt",
+            // The shelf's .m4a link to an .m4b while it is keyed, in the cache.
+            "reading/AudiobookMirror.kt",
             // shelf.db, a copy of an unreadable one, and the covers in the app's files.
             "reading/ShelfStore.kt",
             "settings/SettingsStore.kt",
