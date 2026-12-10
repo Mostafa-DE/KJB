@@ -233,7 +233,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     }
     acting?.let { book ->
         val members = view?.attached?.get(book.id)?.let(view.identity::groupOf)
-        BookActionsSheet(book, state, members, onBookPage = members?.let { { nav.show(FullScreen.BookPage(it.first().hex)) } }) { acting = null }
+        BookActionsSheet(book, state, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
     }
 }
 

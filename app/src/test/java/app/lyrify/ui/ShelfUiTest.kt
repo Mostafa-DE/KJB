@@ -120,6 +120,24 @@ class ShelfUiTest {
     }
 
     @Test
+    fun aLiveCopyInAConflictOpensItsGroupsPageWhichAsksAboutItByFolder() {
+        val first = mirror(Shelf())
+        val group = first.attached.getValue(book.id)
+        val copy = (1..3).map { song("Audiobooks/Copies/Salt Lattice/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it) }
+        val both = Library.of(parts + copy, Settings())
+        val view = mirror(first.shelf, both, keys + copy.withIndex().associate { (i, part) -> part.path to "audio:${i + 1}" })
+        assertEquals(emptyMap<String, ShelfId>(), view.attached)
+        both.books.forEach { assertEquals(group, view.pageOf(it.id)) }
+
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _, _ -> })
+            }
+        }
+        both.books.forEach { compose.onNodeWithText("These books share some files. Is ${it.folder} the same book as Salt Lattice?").performScrollTo() }
+    }
+
+    @Test
     fun removeFromShelfHidesWrensBookThroughALibraryReadAndUndoBringsItBack() {
         var view = mirror(Shelf())
         val members = listOf(view.attached.getValue(book.id))
@@ -158,13 +176,14 @@ class ShelfUiTest {
     fun theShelfIsWiredToTheBooksTabTheAppShellAndTheMainProcessOnly() {
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("shelfOf(library.books, view)"))
+        assertTrue(books.contains("onBookPage = view?.pageOf(book.id)"))
         assertTrue(books.substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n").contains("SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove))"))
         assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members)"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
         assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
     }
 
-    private fun mirror(shelf: Shelf): ShelfView {
+    private fun mirror(shelf: Shelf, library: Library = this.library, keys: Map<String, String> = this.keys): ShelfView {
         val done = shelf.mirrored(MirrorInput(LibraryState.Ready(library), null, SongState(), keys, emptyMap(), keys::containsKey, emptyMap(), emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!
         return ShelfView(done.read.shelf, PHONE, done.read.attached, done.here, done.read.asks)
     }

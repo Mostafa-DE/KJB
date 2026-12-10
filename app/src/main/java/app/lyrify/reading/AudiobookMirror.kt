@@ -196,6 +196,9 @@ private fun mirrorId(vararg words: String): ShelfId =
 data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<String, ShelfId>, val here: Set<ShelfId>, val asks: List<Ask>) {
     val identity: Identity by lazy { shelf.identity() }
 
+    /** The group whose page the live book [book] (its id) opens: its own, else the one a Conflict asks it about. */
+    fun pageOf(book: String): ShelfId? = attached[book]
+
     /** A group's text field ([key]: title, author, coverSha) as 13.4 reads it, by any member's id. */
     fun text(id: ShelfId, key: String): String? = (shelf.groupField(identity.groupOf(id), key) as? JsonPrimitive)?.contentOrNull
 }
