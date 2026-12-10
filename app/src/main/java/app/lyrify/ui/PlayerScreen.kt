@@ -1947,7 +1947,7 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * size.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song

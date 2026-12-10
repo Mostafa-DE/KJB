@@ -186,6 +186,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.abs
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
+import app.lyrify.huddle.NowCover
+import app.lyrify.huddle.HuddlePhotos
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 
 /**
  * The Camp's player as the owner's two-phone test on 4.2 r4 asked (fx5): the Campfire header is one compact bar (the
@@ -670,6 +679,211 @@ class CampPlayerLayoutTest {
             compose.onNodeWithText("Auk", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Kit", substring = true).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun theFaceOfWhoAddedTheSongPlayingShowsOnEveryPhoneAsTheCampQueueNamesThemAndTalkBackReadsIt() {
+        // The owner on 4.5: "in camp when someone add song and start playing I would like to show who add it and show for
+        // everyone"; their pick, design 1B: the face by the title. Auk added the song: Wren hosts, Linnet listens too.
+        val activity = compose.activity
+        val wrenFriend = Friend("f-wren", "Wren", "o-wren", "i-wren", "ok", "ik", "j-wren", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Linnet", CampMemberState.LISTENING, "s-linnet"))
+        // Paused, so the song stays where it is whatever the clock reads.
+        val playing = state.copy(playing = false, by = "s-auk", members = members)
+        val wrens = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend)) to CampView(CampPhase.HOSTING, "camp-1", null, "Wren", playing, ownQueue = true)
+        val auks = HuddleState(name = "Auk", self = "s-auk", friends = listOf(wrenFriend)) to CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", playing)
+        val linnets = HuddleState(name = "Linnet", self = "s-linnet", friends = listOf(wrenFriend, friend.copy(rename = "Aukie"))) to auks.second
+        var phone by mutableStateOf(wrens)
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalPhotos provides photos) { Box(Modifier.size(64.dp).testTag(CHIP)) { CampAddedFace(phone.second, phone.first, Modifier) } } } }
+        fun added() = compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_added_by, ""), substring = true)).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].joinToString() }
+        assertEquals(listOf(activity.getString(R.string.camp_added_by, "Auk")), added())
+        assertTrue("Auk's face on the host's phone", shown(CHIP, AUK_PHOTO).size > FACE_PX)
+        phone = auks
+        compose.waitForIdle()
+        assertEquals(listOf(activity.getString(R.string.camp_added_by_you)), compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_added_by_you))).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].joinToString() })
+        assertTrue("your own face on Auk's phone", shown(CHIP, OWN_PHOTO).size > FACE_PX && shown(CHIP, AUK_PHOTO).isEmpty())
+        // Linnet calls Auk Aukie.
+        phone = linnets
+        compose.waitForIdle()
+        assertEquals(listOf(activity.getString(R.string.camp_added_by, "Aukie")), added())
+        assertTrue("Auk's face on Linnet's phone", shown(CHIP, AUK_PHOTO).size > FACE_PX)
+        // Not Linnet's friend: by the host's name for them.
+        phone = linnets.first.copy(friends = listOf(wrenFriend)) to linnets.second
+        compose.waitForIdle()
+        assertEquals(listOf(activity.getString(R.string.camp_added_by, "Auk")), added())
+        // The next song is Linnet's: the face follows it.
+        phone = wrens.first to wrens.second.copy(state = playing.copy(by = "s-linnet"))
+        compose.waitForIdle()
+        assertEquals(listOf(activity.getString(R.string.camp_added_by, "Linnet")), added())
+        // A KJB 4.2 host's state names no one; one who left and is not your friend is no one this phone knows.
+        for (by in listOf(null, "s-gone")) {
+            phone = linnets.first to linnets.second.copy(state = playing.copy(by = by))
+            compose.waitForIdle()
+            assertEquals(emptyList<String>(), added())
+            assertTrue(shown(CHIP, AUK_PHOTO).isEmpty())
+        }
+    }
+
+    @Test
+    fun aSongsStartFloatsAddedByOverTheCoversFootFor4SecondsItsTailOnTheFaceAndATapOnTheFaceShowsItAgain() {
+        // Design 1B: "added by Auk" over the cover as each song starts, then gone; a tap on the face brings it back.
+        val activity = compose.activity
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Linnet", CampMemberState.LISTENING, "s-linnet"))
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
+        var view by mutableStateOf(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk", members = members), ownQueue = true))
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalPhotos provides photos, LocalLayoutDirection provides direction) {
+                    // As the player lays them out: the cover's box, then the face at the title row's start, 12 dp under it.
+                    Column(Modifier.width(360.dp)) {
+                        Box(Modifier.fillMaxWidth().height(240.dp).testTag(COVER))
+                        Box(Modifier.fillMaxWidth().padding(top = 12.dp)) { CampAddedFace(view, wren, Modifier) }
+                    }
+                }
+            }
+        }
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        fun face(name: String) = compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, name))
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, bubbles())
+        assertTrue("Auk's face in it", shown(CAMP_BUBBLE_TAG, AUK_PHOTO).size > FACE_PX)
+        // Decorative to TalkBack, which reads the face.
+        compose.onNodeWithText(activity.getString(R.string.camp_added_by, "Auk"), useUnmergedTree = true).assertDoesNotExist()
+        for (rtl in listOf(false, true)) {
+            direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+            val tail = compose.onNodeWithTag(CAMP_BUBBLE_TAIL_TAG, useUnmergedTree = true).getBoundsInRoot()
+            val bubble = compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot()
+            val at = face("Auk").getBoundsInRoot()
+            assertEquals("right to left $rtl: the tail at $tail, the face at $at", ((at.left + at.right) / 2).value, ((tail.left + tail.right) / 2).value, 1f)
+            assertTrue("right to left $rtl: the tail at $tail under the bubble at $bubble", tail.top >= bubble.bottom - 1.dp && tail.bottom <= at.top)
+            val cover = compose.onNodeWithTag(COVER).getBoundsInRoot()
+            assertTrue("right to left $rtl: the bubble at $bubble, over the foot of the cover at $cover", bubble.left >= 0.dp && bubble.right <= 360.dp && bubble.top >= cover.top && bubble.bottom <= cover.bottom + 12.dp)
+        }
+        compose.mainClock.advanceTimeBy(2_800)
+        assertEquals("still there at 3.9 s", 1, bubbles())
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals("gone by 4.5 s", 0, bubbles())
+        // The next song, Linnet's: theirs as it starts.
+        view = view.copy(state = view.state!!.copy(song = CardSong("Brass Bell", "Kit Calloway", null, 180_000), hash = "h-bell", by = "s-linnet"))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, bubbles())
+        compose.mainClock.advanceTimeBy(3_500)
+        assertEquals(0, bubbles())
+        // A tap on the face shows it again.
+        face("Linnet").assertHasClickAction().performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(1, bubbles())
+        compose.mainClock.advanceTimeBy(3_500)
+        assertEquals(0, bubbles())
+    }
+
+    @Test
+    fun aDedicatedSongShowsTheFaceAndItsChipButNoBubbleSoWhoAddedItIsNamedOnce() {
+        // Design 1B: the dedication's chip ("Auk dedicates this to you") names who added it already.
+        val activity = compose.activity
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
+        val view = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk", dedication = CampDedication("s-wren")), ownQueue = true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                Column(Modifier.width(360.dp)) {
+                    Box(Modifier.fillMaxWidth().height(240.dp))
+                    CampAddedFace(view, wren, Modifier)
+                    CampDedicationChip(view, wren)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicates_you, "Auk")).assertExists()
+        // The face stays, with nothing to show on a tap.
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, "Auk")).assertHasNoClickAction()
+        assertEquals(0, compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size)
+        compose.onNodeWithText(activity.getString(R.string.camp_added_by, "Auk"), substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theFaceSitsAtTheTitlesStartBesideItsWordsAtFontOneAndAHalfAndTheTitleStillEndsInDotsRightToLeftToo() {
+        val activity = compose.activity
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
+        val view = hosting.copy(state = state.copy(playing = false, by = "s-auk"))
+        val ui = ui("/storage/emulated/0/Music/Made up/$LONG")
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        compose.setContent {
+            Shell(1.5f) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Column(Modifier.width(360.dp)) { TitleAndLinks(ui, LibrarySettings(), book = null, react = {}, face = { CampAddedFace(view, wren, Modifier.align(Alignment.CenterStart)) }, onChapters = {}) }
+                }
+            }
+        }
+        for (rtl in listOf(false, true)) {
+            direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            compose.waitForIdle()
+            val title = compose.onNodeWithText(LONG)
+            val layout = mutableListOf<TextLayoutResult>().also { title.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+            assertEquals(1, layout.lineCount)
+            assertTrue("the title ends in dots", layout.isLineEllipsized(0))
+            val words = title.getBoundsInRoot()
+            val face = compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, "Auk")).getBoundsInRoot()
+            val at = "right to left $rtl: the face at $face, the title at $words"
+            if (rtl) assertTrue(at, face.left >= words.right - 0.5.dp && face.right <= 360.dp + 0.5.dp) else assertTrue(at, face.right <= words.left + 0.5.dp && face.left >= -0.5.dp)
+            assertEquals(at, ((words.top + words.bottom) / 2).value, ((face.top + face.bottom) / 2).value, 1f)
+        }
+    }
+
+    @Test
+    fun theFaceAndItsBubbleTakeNoHeightFromTheCoverAt360() = addedTakesNoHeight()
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun theFaceAndItsBubbleTakeNoHeightFromTheCoverAt320() = addedTakesNoHeight()
+
+    @Test
+    @Config(qualifiers = "w800dp-h400dp-xhdpi")
+    fun theFaceAndItsBubbleTakeNoHeightFromTheCoverInLandscape() = addedTakesNoHeight()
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun theFaceAndItsBubbleTakeNoHeightFromTheCoverAt412() = addedTakesNoHeight()
+
+    /**
+     * Opus r1 P2-1 and the owner's 1B: in the real player of a Camp hosted here, a song Auk added shows Auk's face and its
+     * bubble, and the cover (or the lyrics) is as tall and where it is with no adder; the Camp row stays on screen. At font
+     * 1 and 1.5.
+     */
+    private fun addedTakesNoHeight() {
+        val activity = compose.activity
+        inTheAppsCamp(listOf(friend)) {
+            player()
+            for (scale in listOf(1f, 1.5f)) {
+                fontScale = scale
+                val covers = listOf(null, "s-auk").map { by ->
+                    camp(hosting.copy(state = state.copy(playing = false, by = by)))
+                    assertEquals(if (by == null) 0 else 1, compose.onAllNodes(hasContentDescription(activity.getString(R.string.camp_added_by, "Auk"))).fetchSemanticsNodes().size)
+                    compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, TITLE)).getBoundsInRoot()
+                }
+                val at = "at font $scale: with no adder ${covers[0]}, with Auk ${covers[1]}"
+                assertEquals(at, covers[0].top.value, covers[1].top.value, 0.5f)
+                assertEquals(at, (covers[0].bottom - covers[0].top).value, (covers[1].bottom - covers[1].top).value, 0.5f)
+                val queue = compose.onAllNodesWithContentDescription(activity.getString(R.string.player_queue)).fetchSemanticsNodes().single().boundsInRoot
+                val foot = compose.onRoot().getBoundsInRoot().bottom
+                assertTrue("at font $scale, the Camp row's Queue at $queue, the screen's foot at $foot", queue.bottom > queue.top && with(compose.density) { queue.bottom.toDp() } <= foot)
+            }
+        }
+    }
+
+    /** Auk's photo and yours, each one colour, so a face shows whose it is ([FriendFace]'s id). */
+    private val photos = mapOf("f-auk" to AUK_PHOTO, HuddlePhotos.OWN to OWN_PHOTO).mapValues { (_, color) ->
+        NowCover(ByteArrayOutputStream().also { Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray())
+    }
+
+    /** Each pixel of the node tagged [tag] near [color], by its x. */
+    private fun shown(tag: String, color: Int): List<Int> = compose.onNodeWithTag(tag, useUnmergedTree = true).captureToImage().asAndroidBitmap().let { shot ->
+        (0 until shot.width).flatMap { x -> (0 until shot.height).filter { y -> listOf(16, 8, 0).all { abs((color shr it and 0xFF) - (shot.getPixel(x, y) shr it and 0xFF)) <= 12 } }.map { x } }
     }
 
     @Test
@@ -3229,15 +3443,18 @@ class CampPlayerLayoutTest {
             // Paper Lantern, for Wren from Kit, ended 10 s ago.
             fun walked(next: CampSong) = member.copy(state = state.copy(serverMs = System.currentTimeMillis() - 210_000, by = "s-kit", dedication = CampDedication("s-wren"), next = listOf(next), members = state.members + wren))
             camp(walked(bell("s-auk")))
-            compose.setContent { Shell(1f) { Box(Modifier.width(360.dp)) { rememberHuddleState()?.let { CampDedicationChip(rememberCampView(), it) } } } }
+            compose.setContent { Shell(1f) { Column(Modifier.width(360.dp)) { rememberHuddleState()?.let { CampDedicationChip(rememberCampView(), it); CampAddedFace(rememberCampView(), it, Modifier) } } } }
             val forYou = activity.getString(R.string.camp_dedicates_you, "Kit")
             val forAuk = activity.getString(R.string.camp_dedicated, "Auk", activity.getString(R.string.camp_you))
             compose.waitUntil(5_000) { listOf(forYou, forAuk).any { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } }
             compose.onNodeWithText(forYou).assertDoesNotExist()
             compose.onNodeWithText(forAuk).assertExists()
+            // Who added the song walked on to: Wren, this phone (Opus r1 P3-3).
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by_you)).assertExists()
             camp(walked(bell(null)))
             compose.onNodeWithText(forAuk).assertDoesNotExist()
             compose.onNodeWithText(forYou).assertDoesNotExist()
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by_you)).assertExists()
         }
     }
 
@@ -3863,6 +4080,12 @@ class CampPlayerLayoutTest {
 
     private companion object {
         const val BAND = "band"
+        const val CHIP = "chip"
+        const val COVER = "cover"
+        val AUK_PHOTO = 0xFF22AA44.toInt()
+        val OWN_PHOTO = 0xFF2244CC.toInt()
+        // A 24 dp face at xxhdpi is 72 px across: well over a few stray pixels.
+        const val FACE_PX = 1_000
         const val CAMP = "camp"
         const val NORMAL = "normal"
         // A file the library does not know is named by its file's name (shownTitle).
