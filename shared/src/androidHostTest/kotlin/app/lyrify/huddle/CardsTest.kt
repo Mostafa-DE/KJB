@@ -1086,7 +1086,7 @@ class CardsTest {
     }
 
     @Test
-    fun `Friends can invite goes in the state as "mi", absent reads off, a KJB 4_5 passes over it, and this KJB speaks level 6 (F1)`() {
+    fun `Friends can invite goes in the state as "mi", absent reads off, a KJB 4_5 passes over it, and a member's ask needs level 6 (F1)`() {
         val invite = camp.copy(membersInvite = true)
         assertEquals(invite, Messages.decode(Messages.encode(invite)))
         assertEquals(setOf("mi"), qOf(invite).keys - qOf(camp).keys)
@@ -1095,8 +1095,39 @@ class CardsTest {
         assertFalse((Messages.decode(boxed("""$head,"mi":"yes"}}""")) as Message.CampState).membersInvite)
         // A 4.5 KJB knows neither the key nor the two types: it reads the state without it and the signals as a newer KJB's.
         assertEquals(camp, (Messages.decode(Messages.encode(invite)) as Message.CampState).copy(membersInvite = false))
-        assertEquals(Messages.LEVEL, Messages.BRING_LEVEL)
-        assertEquals(6, Messages.LEVEL)
+        assertEquals(6, Messages.BRING_LEVEL)
+    }
+
+    // A friend request in a Camp (F2, level 7).
+
+    @Test
+    fun `a friend request names who as "wh" and its code as "iv", the host's ack of one names who, and a code too long, too short or not base64url reads as none, never the signal (F2)`() {
+        val code = "A".repeat(Messages.MEET_CODE_MAX)
+        val ask = Message.CampSignal("m1", 1, campId, CampSignalType.MEET_ASK, who = auk, code = code)
+        val meet = Message.CampSignal("m2", 1, campId, CampSignalType.MEET, who = auk, code = code)
+        val heard = Message.CampSignal("m3", 1, campId, CampSignalType.HEARD, who = auk)
+        listOf(ask, meet, heard).forEach { assertEquals(it, Messages.decode(Messages.encode(it))) }
+        assertEquals("meet_ask", (qOf(ask)["y"] as JsonPrimitive).content)
+        assertEquals(setOf("c", "y", "wh", "iv"), qOf(meet).keys)
+        assertEquals(setOf("c", "y", "wh"), qOf(heard).keys)
+        assertEquals("the longest code pads to 1 KiB", 1_024, Messages.encode(meet).size)
+        val long = signal(CampSignalType.MEET, ""","wh":"$auk","iv":"${"A".repeat(Messages.MEET_CODE_MAX + 1)}"""")!!
+        assertNull(long.code)
+        assertEquals(auk, long.who)
+        assertNull(signal(CampSignalType.MEET, ""","wh":"$auk","iv":"${"A".repeat(99)}"""")!!.code)
+        assertNull(signal(CampSignalType.MEET_ASK, ""","wh":"$auk","iv":"${"A".repeat(199)}+"""")!!.code)
+        assertNull(signal(CampSignalType.MEET_ASK, ""","wh":"short","iv":"$code"""")!!.who)
+    }
+
+    @Test
+    fun `a member who takes friend requests goes in the state as "mt", absent reads off, and this KJB speaks level 7 (F2)`() {
+        val meets = camp.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, self = auk, meets = true)))
+        assertEquals(meets, Messages.decode(Messages.encode(meets)))
+        assertEquals(setOf("n", "e", "w", "mt"), ((qOf(meets)["m"] as JsonArray).single() as JsonObject).keys)
+        val without = camp.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, self = auk)))
+        assertFalse((Messages.decode(Messages.encode(without)) as Message.CampState).members.single().meets)
+        assertEquals(7, Messages.LEVEL)
+        assertEquals(Messages.LEVEL, Messages.MEET_LEVEL)
     }
 
     // A song file's synced lyrics (4.3). Made-up lines only.
