@@ -1078,7 +1078,8 @@ class HuddleTest {
         assertTrue(server.invites.isEmpty())
         val accepted = juniper.accept(juniper.parse(link(wren))!!)
         assertTrue(accepted is Accepted.Joined)
-        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), wren.cancel(wrenState.now.invites.single().token))
+        val joined = wren.cancel(wrenState.now.invites.single().token)
+        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), joined)
         assertTrue(server.invites.isEmpty())
     }
 
@@ -1106,10 +1107,10 @@ class HuddleTest {
         assertEquals("Accept again sends the same join", Accepted.NoAnswer, wren.accept(wren.parse(fromKea)!!, fromKea.substringAfter('#')))
         assertEquals(1, wrenState.now.joins.size)
         server.online = true
-        val fromAuk = link(auk)
+        val fromKeaPlain = link(kea)
         server.online = false
         wrenState.change { state -> state.copy(joins = state.joins + (1..20).map { PendingJoin("join-$it", "data", "out", "in", "ok", "ik", "Friend $it") }) }
-        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromAuk)!!))
+        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKeaPlain)!!))
         assertEquals("plain joins past the newest 20 go, a Camp join stays", listOf(true) + List(20) { false }, wrenState.now.joins.map { it.camp })
         wrenState.change { state -> state.copy(joins = state.joins.filter { it.camp }) }
         server.online = true
