@@ -1,5 +1,6 @@
 package app.lyrify.reading
 
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.SecureRandom
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookPlace
@@ -188,6 +189,31 @@ class AudiobookMirrorTest {
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
         assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000))!!.read.shelf.records.getValue(id).finishedAt)
+    }
+
+    @Test
+    fun `one pass through the store at 1,000 audiobooks of 20 parts, first and steady, each in under five seconds`() {
+        val songs = (1..1000).flatMap { n -> (1..20).map { i -> song("Audiobooks/Book $n/${"%02d".format(i)}.mp3", album = "Book $n", durationMs = 600_000, track = i) } }
+        val big = LibraryState.Ready(Library.of(songs, Settings()))
+        val keyed = songs.withIndex().associate { (i, part) -> part.path to "audio:$i" }
+        val db = ShelfDb(ApplicationProvider.getApplicationContext(), null)
+        val store = ShelfStore(db)
+        // As ShelfGraph's pass: the mirror inside one store update, then the parts' paths noted.
+        val pass = {
+            val started = System.nanoTime()
+            var read: LibraryRead? = null
+            store.update(clock) { shelf -> shelf.mirrored(MirrorInput(big, BookState(), SongState(), keyed, emptyMap(), { true }, emptyMap(), emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!.read.also { read = it }.shelf }
+            store.notePaths(read!!.paths)
+            (System.nanoTime() - started) / 1_000_000
+        }
+
+        val first = pass()
+        now = T0 + 60_000
+        val steady = pass()
+        println("shelf: one pass at 1,000 audiobooks of 20 parts on the JVM: first $first ms, steady $steady ms")
+        assertEquals(1000, store.load()?.records?.size)
+        assertTrue("$first ms, $steady ms", first < 5_000 && steady < 5_000)
+        db.close()
     }
 
     private fun mirror(
