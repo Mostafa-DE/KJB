@@ -84,7 +84,7 @@ fun BookPageView(view: FullScreen.BookPage) {
         BookPageScreen(
             shelf, members.first(), books,
             onBack = { nav.close(view) },
-            // With no copy here, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
+            // With no copy attached, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
             onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, it) } } },
             onListen = { play(connection, it, state, nav) },
             bookmarks = { book ->
@@ -133,7 +133,18 @@ internal fun BookPageScreen(
     val readMs = shelf.readMs(members)
     val zone = ZoneId.systemDefault()
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop, actions = { ChromeIconButton(if (live != null) R.drawable.ic_more_horiz else R.drawable.ic_delete, stringResource(if (live != null) R.string.books_more else R.string.shelf_remove), onMenu) }, onBack = onBack) }) { padding ->
+    PageFrame(
+        topBar = { under, backdrop ->
+            BackTopBar("", under, backdrop, actions = {
+                if (live != null) {
+                    ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.books_more), onMenu)
+                } else if (members.first() !in view.here && view.asks.none { it is Ask.Conflict && it.groups.any(members::contains) }) {
+                    // Remove tombstones the record's keys: only once no copy of it may be in the library.
+                    ChromeIconButton(R.drawable.ic_delete, stringResource(R.string.shelf_remove), onMenu)
+                }
+            }, onBack = onBack)
+        },
+    ) { padding ->
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
