@@ -5331,6 +5331,32 @@ class CampTest {
     }
 
     @Test
+    fun `a member's add to a Camp at its ceiling goes nowhere, said nothing, and frees a dedication after a while`() = runTest {
+        val net = camped(listOf("kit", "auk"), CampSettings(membersAdd = true))
+        val wren = net["wren"]
+        val kit = net["kit"]
+        val auk = net["auk"]
+        val refs = List(Timeline.CAMP_QUEUE_CEILING) { SongRef("/storage/emulated/0/Music/Kit $it.mp3") }
+        kit.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Kit $at", "Rook Ellery", null, 600_000), "h-kit-$at") }
+        wren.player.mine = wren.player.mine + refs.withIndex().associate { (at, ref) -> "h-kit-$at" to ref } + ("h-tin" to tinRoof)
+        refs.chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(kit.camp.add(songs))
+            wait(1_000)
+        }
+        assertEquals("past 500, as nothing could go", Timeline.CAMP_QUEUE_CEILING, wren.camp.timeline!!.entries.count { !it.gone })
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-wren")))
+        wait(1_000)
+        assertFalse(wren.camp.timeline!!.entries.any { it.hash == "h-tin" })
+        assertFalse("its dedication still to come", auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+        wait(Camp.UNPLACED_MS)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+    }
+
+    @Test
     fun `the gone list holds each goodbye 2 min, four at most, the oldest out first`() = runTest {
         val leavers = listOf("auk", "kit", "rook", "moss", "fern")
         val net = camped(leavers + "sage")

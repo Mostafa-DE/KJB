@@ -700,6 +700,9 @@ data class Timeline(
         /** The most songs a Camp holds (5.6); an add past it keeps what fits. */
         const val CAMP_QUEUE_MAX: Int = 500
 
+        /** A member's songs nothing can make room for go past [CAMP_QUEUE_MAX] up to this, then nowhere. */
+        const val CAMP_QUEUE_CEILING: Int = 600
+
         /** The most songs before the one playing a Camp starts with (5.1), so Previous at its start still goes back. */
         const val CAMP_BEFORE_MAX: Int = 100
 
