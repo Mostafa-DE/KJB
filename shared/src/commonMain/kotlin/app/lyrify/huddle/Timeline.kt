@@ -587,28 +587,41 @@ data class Timeline(
 
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
-     * next songs, a song already coming moving there (a dedicated one the adder's, its dedication with it, unless it has its
-     * own, 4.5); else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to
-     * CAMP_QUEUE_MAX. With the id of the first song placed.
+     * next songs, a song already coming moving there as the adder's, its favourite kept (4.5: with the add's dedication); one
+     * already coming with a dedication keeps it, and the add goes in as its own entry right after it. Else at the end before
+     * the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but a member's song always
+     * fits: the songs played go first, the oldest first, then the host's own still to come (its queue's and Autoplay's), the
+     * last first, never another member's; with none of them, it goes nowhere. With the id of the first song placed.
      */
     private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
         val coming = entries.drop(cursor + 1).filterNot { it.gone }
         var id = nextId
         var room = CAMP_QUEUE_MAX - entries.count { !it.gone }
-        val going = songs.mapNotNull { song ->
+        val standing = listOfNotNull(current, pending, held).map { it.entryId }
+        val spare = (entries.take(cursor.coerceAtLeast(0)) + coming.filter { it.fed || it.by == host }.reversed())
+            .filter { entry -> !entry.gone && entry.id !in standing && songs.none { it.hash != null && it.hash == entry.hash } }.iterator()
+        val dropped = HashSet<Long>()
+        // Each song placed, with the song already coming it goes right after, if any.
+        val placed = songs.mapNotNull { song ->
             val twin = coming.firstOrNull { song.hash != null && it.hash == song.hash }
             when {
-                twin != null -> twin.takeIf { next }?.let { if (song.dedication != null && it.dedication == null) it.copy(by = song.by, favourite = song.favourite, dedication = song.dedication) else it }?.copy(playNext = true)
-                room-- > 0 -> song.copy(id = id++, playNext = next, gone = false)
+                twin != null && !next -> null
+                twin != null && twin.dedication == null -> twin.copy(by = song.by, dedication = song.dedication, playNext = true) to null
+                room-- > 0 || song.by != null && song.by != host && !song.fed && spare.hasNext() && dropped.add(spare.next().id) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
                 else -> null
             }
         }
-        val first = going.firstOrNull() ?: return this to null
-        val rest = entries.filterNot { entry -> going.any { it.id == entry.id } }
-        val fed = rest.drop(cursor + 1).indexOfFirst { it.fed }.takeIf { it >= 0 && songs.none { song -> song.fed } }
-        val at = if (next) cursor + 1 + rest.drop(cursor + 1).takeWhile { it.playNext }.size else fed?.let { cursor + 1 + it } ?: rest.size
-        return copy(entries = rest.take(at) + going + rest.drop(at), nextId = id) to first.id
+        val first = placed.firstOrNull()?.first ?: return this to null
+        val going = placed.filter { it.second == null }.map { it.first }
+        val rest = entries.filterNot { entry -> entry.id in dropped || going.any { it.id == entry.id } }
+        val from = rest.indexOfFirst { it.id == named?.entryId }
+        val fed = rest.drop(from + 1).indexOfFirst { it.fed }.takeIf { it >= 0 && songs.none { song -> song.fed } }
+        val at = if (next) from + 1 + rest.drop(from + 1).takeWhile { it.playNext }.size else fed?.let { from + 1 + it } ?: rest.size
+        val lined = placed.filter { it.second != null }.fold(rest.take(at) + going + rest.drop(at)) { line, (song, twin) ->
+            (line.indexOfFirst { it.id == twin } + 1).let { after -> line.take(after) + song + line.drop(after) }
+        }
+        return copy(entries = lined, nextId = id) to first.id
     }
 
     /** [id] moved before [beforeId] (to the end with none), among the songs still to come only (section 3): never the song named. */
