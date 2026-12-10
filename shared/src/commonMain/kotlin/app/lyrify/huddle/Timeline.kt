@@ -587,8 +587,9 @@ data class Timeline(
 
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
-     * next songs, a song already coming moving there; else at the end before the songs Autoplay fed, a song already coming
-     * staying where it is. Up to CAMP_QUEUE_MAX. With the id of the first song placed.
+     * next songs, a song already coming moving there (a dedicated one the adder's, its dedication with it, unless it has its
+     * own, 4.5); else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to
+     * CAMP_QUEUE_MAX. With the id of the first song placed.
      */
     private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
@@ -598,7 +599,7 @@ data class Timeline(
         val going = songs.mapNotNull { song ->
             val twin = coming.firstOrNull { song.hash != null && it.hash == song.hash }
             when {
-                twin != null -> twin.takeIf { next }?.copy(playNext = true)
+                twin != null -> twin.takeIf { next }?.let { if (song.dedication != null && it.dedication == null) it.copy(by = song.by, favourite = song.favourite, dedication = song.dedication) else it }?.copy(playNext = true)
                 room-- > 0 -> song.copy(id = id++, playNext = next, gone = false)
                 else -> null
             }
