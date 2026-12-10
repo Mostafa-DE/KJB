@@ -5296,6 +5296,25 @@ class CampTest {
     }
 
     @Test
+    fun `a member's song no state of the host's has after a while is said not added, and frees a dedication`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        auk.player.songs = mapOf(ferryCopy.path to CampSong(ferry, "h-ferry"), tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+        assertTrue(auk.camp.add(listOf(ferryCopy)))
+        // Wren lacks the tin roof, and its file never comes.
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-wren")))
+        wait(1_000)
+        assertEquals(listOf("h-ferry", "h-bell"), net.states("auk").last().next.map { it.hash })
+        assertFalse("its dedication still to come", auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+        wait(Camp.UNPLACED_MS - 2_000)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        wait(2_000)
+        assertEquals(listOf(CampSaid.NotAdded(tin)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+    }
+
+    @Test
     fun `the gone list holds each goodbye 2 min, four at most, the oldest out first`() = runTest {
         val leavers = listOf("auk", "kit", "rook", "moss", "fern")
         val net = camped(leavers + "sage")

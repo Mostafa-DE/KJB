@@ -1047,6 +1047,9 @@ sealed interface CampSaid {
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
 
+    /** A member: "Couldn't add <song> to the Camp", one of its adds no state of its host's had for [Camp.UNPLACED_MS]. */
+    data class NotAdded(val song: CardSong) : CampSaid
+
     /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
 }
@@ -4243,6 +4246,9 @@ class Camp(
 
         /** The songs of a member's ADD wait at most this long for one before them still on its way (ma1). */
         const val ADD_ORDER_MS: Long = 120_000
+
+        /** How long a member's add waits for a host's state to have it, before it is let go and said not added. */
+        const val UNPLACED_MS: Long = 2 * ADD_ORDER_MS
 
         /** A host's state goes at least this often while live. */
         const val HEARTBEAT_MS: Long = 15_000

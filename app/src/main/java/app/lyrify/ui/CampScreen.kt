@@ -1933,6 +1933,7 @@ internal fun CampHost() {
                 is CampSaid.Added ->
                     if (said.more == 0) resources.getString(R.string.camp_added_said, said.name, said.song.title) else resources.getQuantityString(R.plurals.camp_added_said_more, said.more, said.name, said.song.title, said.more)
                 is CampSaid.NotSending -> resources.getString(R.string.camp_not_sending, said.name)
+                is CampSaid.NotAdded -> resources.getString(R.string.camp_not_added_said, said.song.title)
                 CampSaid.EndedEmpty -> resources.getString(R.string.camp_ended_empty)
                 // The host's skip banner and answer sheet show them.
                 is CampSaid.AsksToSkip -> null
