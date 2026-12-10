@@ -1092,6 +1092,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier, thump: Animatable
 internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier: Modifier = Modifier, down: Boolean = false, onGone: () -> Unit) {
     val reduced = LocalReducedMotion.current
     val coral = LocalBrandColors.current.highlight
+    val flip = down && LocalLayoutDirection.current == LayoutDirection.Rtl
     val come = remember { Animatable(0f) }
     val go = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -1163,7 +1164,7 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
             )
         },
         modifier = modifier.fillMaxWidth().graphicsLayer {
-            transformOrigin = TransformOrigin((tail ?: (size.width - BUBBLE_REACH.toPx())) / size.width, if (down) 1f else 0f)
+            transformOrigin = TransformOrigin((tail?.let { if (flip) size.width - it else it } ?: (size.width - BUBBLE_REACH.toPx())) / size.width, if (down) 1f else 0f)
             alpha = minOf(1f, come.value) * (1f - go.value)
             if (reduced) return@graphicsLayer
             val pop = (0.4f + 0.6f * come.value) * (1f - 0.06f * go.value)
@@ -1175,7 +1176,7 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
         val edge = 2.dp.roundToPx()
         val bubble = body.measure(Constraints(maxWidth = (constraints.maxWidth - 2 * edge).coerceAtLeast(0)))
         val tip = point.measure(Constraints())
-        val at = tail?.let { if (down && layoutDirection == LayoutDirection.Rtl) constraints.maxWidth - it else it }?.roundToInt() ?: (constraints.maxWidth - BUBBLE_REACH.roundToPx())
+        val at = tail?.let { if (flip) constraints.maxWidth - it else it }?.roundToInt() ?: (constraints.maxWidth - BUBBLE_REACH.roundToPx())
         val left = (at + BUBBLE_REACH.roundToPx() - bubble.width).coerceIn(edge, (constraints.maxWidth - edge - bubble.width).coerceAtLeast(edge))
         layout(constraints.maxWidth, tip.height + bubble.height) {
             bubble.place(left, if (down) 0 else tip.height - 1)
