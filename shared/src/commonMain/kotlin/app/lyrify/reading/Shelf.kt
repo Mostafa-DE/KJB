@@ -320,7 +320,14 @@ data class Shelf(
      * Remove from shelf ([removed] true) or its Undo (4.1): `removed` on every member, and a tombstone on each content key
      * of the group's parts as stored, one stamp past the newest tombstone that resolves to the same key (9.2 step 2).
      */
-    fun removal(members: Collection<ShelfId>, removed: Boolean, clock: ShelfClock): Shelf = this
+    fun removal(members: Collection<ShelfId>, removed: Boolean, clock: ShelfClock): Shelf {
+        val stones = parts.values.filter { it.recordId in members }.map { it.key }.distinct().associateWith { key ->
+            val row = tombstones[key]
+            val newest = tombstones.values.filter { resolved(it.key) == resolved(key) }.maxOfOrNull { it.stamp }
+            RecordTombstone(key, removed, clock.past(clock.next(), newest), row?.format ?: 1, row?.extra ?: NO_EXTRA)
+        }
+        return edited(members, "removed", JsonPrimitive(removed), clock).copy(tombstones = tombstones + stones)
+    }
 
     /** Start over: one W1 to [start] on the place member, and `finishedAt` null on every member (13.4, 13.5). */
     fun startedOver(members: Collection<ShelfId>, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf =

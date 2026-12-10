@@ -147,7 +147,7 @@ class ShelfUiTest {
     fun theShelfIsWiredToTheBooksTabTheAppShellAndTheMainProcessOnly() {
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         assertTrue(books.contains("shelfOf(library.books, view)"))
-        assertTrue(books.substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n").contains("SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove))"))
+        assertTrue(books.substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n").contains("SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove))"))
         assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members)"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
         assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))

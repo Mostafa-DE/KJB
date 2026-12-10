@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
@@ -188,6 +189,9 @@ private fun mirrorId(vararg words: String): ShelfId =
 /** The shelf as the last pass left it, for the screens: each live book's group by the book's id ([attached]), the groups with a file [here], and the questions. */
 data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<String, ShelfId>, val here: Set<ShelfId>, val asks: List<Ask>) {
     val identity: Identity by lazy { shelf.identity() }
+
+    /** A group's text field ([key]: title, author, coverSha) as 13.4 reads it, by any member's id. */
+    fun text(id: ShelfId, key: String): String? = (shelf.groupField(identity.groupOf(id), key) as? JsonPrimitive)?.contentOrNull
 }
 
 /**

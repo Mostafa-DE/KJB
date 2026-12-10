@@ -46,7 +46,7 @@ class BooksUiTest {
     /** Sense audit M-10: a book never played is NotStarted (bookStatus), already at its start. */
     @Test
     fun `a long press on Wren's book offers Start over only once it was played, as Mark finished only before it is finished`() {
-        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n")
         assertTrue(sheet.contains("if (bookStatus(book, state) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
     }
 

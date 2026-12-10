@@ -1,14 +1,109 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import app.lyrify.R
 import app.lyrify.books.Book
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.marksOf
+import app.lyrify.reading.Ask
+import app.lyrify.reading.Place
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
 import app.lyrify.reading.ShelfView
+import app.lyrify.reading.answered
+import app.lyrify.reading.groupField
+import app.lyrify.reading.groupParts
+import app.lyrify.reading.resolved
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.time.Instant
+import java.time.ZoneId
 
+// A book's page on the shelf (reader-design-r12a.md 4.2, reader S1b): the book as its record keeps it, here or not.
+
+/** A book's page: the shelf's view of its record; it closes when the book leaves the shelf. */
 @Composable
 fun BookPageView(view: FullScreen.BookPage) {
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val toasts = LocalToasts.current
+    // Answers, and Remove's toast with its Undo, outlive the page.
+    val scope = LocalLifecycleOwner.current.lifecycleScope
+    val connection = remember(context) { PlayerGraph.connection(context) }
+    val shown = ShelfGraph.view.collectAsStateWithLifecycle().value
+    val books = rememberLibraryUi()?.library?.books.orEmpty().associateBy { it.id }
+    val state = rememberBooks()
+    val extras = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value
+    var menu by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val shelf = shown ?: return@Box
+        val members = shelf.identity.groupOf(ShelfId(view.recordId))
+        LaunchedEffect(shelf) { if (members.none { it in shelf.shelf.records && !shelf.shelf.shownRemoved(it) }) nav.close(view) }
+        val book = shelf.attached.entries.firstOrNull { it.value in members }?.let { books[it.key] }
+        BookPageScreen(
+            shelf, members.first(), books,
+            onBack = { nav.close(view) },
+            // With no copy here, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
+            onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, it) } } },
+            onListen = { play(connection, it, state, nav) },
+            bookmarks = { book ->
+                val marks = extras.marksOf(book.parts.first().path, book)
+                if (marks.isNotEmpty()) {
+                    SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(top = 16.dp, bottom = 4.dp))
+                    BookmarkList(marks, book) { at ->
+                        jumpTo(context, at.song, at.mark.positionMs)
+                        nav.show(FullScreen.Player)
+                    }
+                }
+            },
+            onAnswer = { x, y, same -> scope.launch { ShelfGraph.change(context) { stored, clock -> stored.answered(x, y, same, clock) } } },
+            onPick = { path, id, chosen -> scope.launch { ShelfGraph.pick(context, path, id, chosen) } },
+        )
+        if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
+    }
 }
 
+/**
+ * The page of [id]'s group in [view]: its head, Listen or Continue while its files are here ([books], the library's by
+ * id), the shelf's questions about it, its bookmarks while a copy is here ([bookmarks]), History by day
+ * from every device, and each device's last place.
+ */
 @Composable
 internal fun BookPageScreen(
     view: ShelfView,
@@ -21,4 +116,95 @@ internal fun BookPageScreen(
     onAnswer: (ShelfId, ShelfId, Boolean) -> Unit,
     onPick: (String, ShelfId, Boolean) -> Unit,
 ) {
+    val shelf = view.shelf
+    val members = view.identity.groupOf(id)
+    val live = view.attached.entries.firstOrNull { it.value in members }?.let { books[it.key] }
+    val parts = shelf.groupParts(members).sortedBy { it.index ?: Long.MAX_VALUE }
+    val total = parts.sumOf { it.length }
+    // A spot's part number, and where it is in the whole book.
+    val spot = { at: Place.Audio -> parts.indexOfFirst { it.key == shelf.resolved(at.partKey) }.let { i -> i + 1 to parts.take(i.coerceAtLeast(0)).sumOf { it.length } + at.ms } }
+    val place = shelf.groupPlace(members)?.place as? Place.Audio
+    val finishedAt = (shelf.groupField(members, "finishedAt") as? JsonPrimitive)?.longOrNull
+    val readMs = shelf.readMs(members)
+    val zone = ZoneId.systemDefault()
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop, actions = { ChromeIconButton(if (live != null) R.drawable.ic_more_horiz else R.drawable.ic_delete, stringResource(if (live != null) R.string.books_more else R.string.shelf_remove), onMenu) }, onBack = onBack) }) { padding ->
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = ScreenPadding, end = ScreenPadding, top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                SongCover(rememberShelfCover(view, id), size = 120.dp, shape = RoundedCornerShape(20.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(view.text(id, "title").orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    view.text(id, "author")?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    listOfNotNull(
+                        stringResource(R.string.shelf_audiobook, duration(total)),
+                        stringResource(R.string.shelf_listened, duration(readMs)).takeIf { readMs > 0 },
+                        finishedAt?.let { stringResource(R.string.shelf_finished_on, dayText(Instant.ofEpochMilli(it).atZone(zone).toLocalDate(), year = true)) },
+                        stringResource(R.string.shelf_not_here).takeIf { members.first() !in view.here },
+                    ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
+                    if (place != null && total > 0) ThinProgress(spot(place).second.toFloat() / total)
+                }
+            }
+            if (live != null && members.first() in view.here) {
+                LyrifyButton(stringResource(if (place == null || finishedAt != null) R.string.shelf_listen else R.string.books_continue), onClick = { onListen(live) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+            }
+            view.asks.forEach { ask ->
+                when {
+                    ask is Ask.Mixed && (ask.record in members || ask.other in members) -> {
+                        val other = if (ask.record in members) ask.other else ask.record
+                        ShelfAsk(stringResource(R.string.shelf_mixed, view.text(other, "title").orEmpty())) { onAnswer(ask.record, ask.other, it) }
+                    }
+                    ask is Ask.Conflict && ask.groups.any { it in members } -> {
+                        val group = ask.groups.first { it in members }
+                        ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.title ?: ask.book.substringAfterLast('/'), view.text(group, "title").orEmpty())) {
+                            onPick(ask.book, group, it)
+                        }
+                    }
+                }
+            }
+            live?.let { bookmarks(it) }
+            val days = shelf.sessions.values.filter { it.recordId in members }.groupBy { Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() }.toSortedMap(reverseOrder())
+            if (days.isNotEmpty()) SectionTitle(stringResource(R.string.edit_history), Modifier.padding(top = 16.dp, bottom = 4.dp))
+            days.forEach { (day, runs) -> ShelfLine(dayText(day, weekday = true), null, duration(runs.sumOf { it.activeMs })) }
+            val places = shelf.placesList(members).filter { it.place is Place.Audio }
+            if (places.isNotEmpty()) SectionTitle(stringResource(R.string.shelf_places), Modifier.padding(top = 16.dp, bottom = 4.dp))
+            places.forEach { line ->
+                val at = line.place as Place.Audio
+                ShelfLine(
+                    if (line.device == view.device) stringResource(R.string.shelf_this_device) else line.name,
+                    stringResource(R.string.shelf_part_at, spot(at).first, clock(at.ms)),
+                    dayText(Instant.ofEpochMilli(line.savedAt.at).atZone(zone).toLocalDate()),
+                )
+            }
+        }
+    }
+}
+
+/** A question the shelf asks about this book (3.1, 13.4): "Same" answers it true, "Not the same" false. */
+@Composable
+private fun ShelfAsk(text: String, onAnswer: (Boolean) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LyrifyButton(stringResource(R.string.shelf_same), { onAnswer(true) }, kind = ButtonKind.SECONDARY, compact = true)
+            LyrifyButton(stringResource(R.string.edit_not_same), { onAnswer(false) }, kind = ButtonKind.SECONDARY, compact = true)
+        }
+    }
+}
+
+/** A row of History or Places: what it is ([title], and [line] under it), and [end] at its end in the quieter ink. */
+@Composable
+private fun ShelfLine(title: String, line: String?, end: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            line?.let { Text(it, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Text(end, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
