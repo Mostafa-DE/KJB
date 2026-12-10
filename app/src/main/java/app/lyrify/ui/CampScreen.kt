@@ -1344,8 +1344,9 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
  * The face of who added the song playing in [view]'s Camp ([campAdder]), at the start of the title's row (design 1B, the
  * owner on 4.5); TalkBack reads it as "added by Wren". As each song starts, "added by Wren", or "added by you", floats
  * just above the face, between the cover and the title (over the cover's foot only where the cover fills its box), for
- * [ADDED_MS] in the Camp's bubble, its tail down at the face, taking no room; again at a tap on the face. A dedicated song shows no bubble and takes no tap where its chip names who added it ([campDedication]). The
- * bubble is decorative to TalkBack, which reads the face.
+ * [ADDED_MS] in the Camp's bubble, its tail down at the face, taking no room; again at a tap on the face. A dedicated
+ * song shows no bubble and takes no tap where its chip names who added it ([campDedication]). The bubble is decorative
+ * to TalkBack, which reads the face.
  */
 @Composable
 internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifier) {
