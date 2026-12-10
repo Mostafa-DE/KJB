@@ -202,6 +202,9 @@ class Huddle(
      */
     private val waiting = AtomicInt(0)
 
+    /** Friend requests from before this start ended ([endRequests]): a Camp is kept in memory only, so none of them is current. */
+    private val started: Job = scope.launch { endRequests() }
+
     init {
         // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
         // socket took: [HuddleSocket.waiting]): the server let it go as it pushed it (council c2 round 2, Grok).
@@ -232,15 +235,18 @@ class Huddle(
 
     /**
      * A new invite's link, with [card] in it when it fits ([LINK_CARD_MAX_BYTES]), else sent once a friend joins. The
-     * server gets the invite's slot first, so a friend can accept it.
+     * server gets the invite's slot first, so a friend can accept it. With [forSelf], a friend request in the Camp [campId]
+     * (F2): only that member's accept makes a friend ([accepted]), and it ends with the Camp stay ([endRequests]).
      */
     suspend fun invite(card: Card?, forSelf: String? = null, campId: String? = null): Invited {
+        // Made after those from before this start are ended, so never one of them.
+        started.join()
         val name = now().name ?: return Invited.NoName
         val self = self() ?: return Invited.NoAnswer
         val pair = HuddleCrypto.keyPair(random)
         val token = ByteArray(Invites.TOKEN_BYTES).also(random::nextBytes)
         val inLink = card?.takeIf { Messages.cardJson(it).toString().encodeToByteArray().size <= LINK_CARD_MAX_BYTES }
-        val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink)
+        val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink, forSelf, campId)
         if (!server.createInvite(Invites.joinId(token, pair.public), pending.owner)) return Invited.NoAnswer
         // The link tells what this KJB speaks: with no friend yet, every friend knows it from their invite or join on.
         // Past the newest INVITES_MAX, the oldest go at the next sync ([joins]), once the server says nobody joined them.
@@ -364,12 +370,6 @@ class Huddle(
         if (now().outbox.none { it.id == messageId }) return@withLock false
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
-
-    suspend fun endRequests(forSelf: String? = null, except: String? = null): Boolean = true
-
-    suspend fun cancelRequest(forSelf: String): Cancelled = Cancelled.NoAnswer
-
-    suspend fun stopRequests(self: String, on: Boolean): Boolean = true
 
     /** Posts what waits to go and is due; false when the server did not answer. */
     suspend fun flush(): Boolean = one.withLock { flushNow() }
@@ -653,6 +653,40 @@ class Huddle(
     }
 
     /**
+     * Ends your friend requests ([invite] with a member's `self`): those to [forSelf] only, or every one but those in the
+     * Camp [except]. Each stays until the server says its slot is gone ([joins]), so one ended offline is not lost, and an
+     * accept that beat the end still makes the friend. False when it could not be written.
+     */
+    suspend fun endRequests(forSelf: String? = null, except: String? = null): Boolean {
+        val ends = { invite: PendingInvite -> invite.forSelf != null && !invite.ended && (forSelf == null || invite.forSelf == forSelf) && (except == null || invite.campId != except) }
+        if (now().invites.none(ends)) return true
+        return storage.change { state -> state.copy(invites = state.invites.map { if (ends(it)) it.copy(ended = true) else it }) }
+    }
+
+    /**
+     * Takes back your friend requests to [forSelf], ended or not ([cancel]): Done once the server says each slot is gone
+     * (none left is gone too), Joined when they had accepted one, NoAnswer while it does not answer. Two members asking
+     * each other at once (R-CROSS) wait for it, so never both slots are accepted.
+     */
+    suspend fun cancelRequest(forSelf: String): Cancelled {
+        var answer: Cancelled = Cancelled.Done
+        for (request in now().invites.filter { it.forSelf == forSelf }) {
+            when (val cancelled = cancel(request.token)) {
+                is Cancelled.Joined -> return cancelled
+                // One a sync read meanwhile is gone too.
+                Cancelled.NoAnswer -> if (now().invites.any { it.token == request.token }) answer = Cancelled.NoAnswer
+                Cancelled.Done -> Unit
+            }
+        }
+        return answer
+    }
+
+    /** Stop requests: the member [self] ([Friend.self]) sends you no friend request in a Camp any more; [on] false is its Undo. */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean = withContext(NonCancellable) {
+        storage.change { state -> state.copy(stopped = (state.stopped - self + listOfNotNull(self.takeIf { on })).takeLast(HuddleState.STOPPED_MAX)) }
+    }
+
+    /**
      * The backup's Huddle section now, the history with it ([HuddleBackup.seal]): sealed with the backup passphrase, plain
      * without one; null when the history cannot be read.
      */
@@ -912,6 +946,7 @@ class Huddle(
      * the slot deleted) or gone (it expired there). Asked also past their week by this phone's clock, so a join late in
      * the week is still seen; the server ends them by its own. Past the newest [INVITES_MAX] still waiting, the oldest go
      * from the server first, so nobody joins one this phone stopped asking about; one whose delete it did not hear stays.
+     * So does an ended friend request ([endRequests]), deleted at each sync until the server answers.
      */
     private suspend fun joins(): Boolean {
         val waiting = ArrayList<PendingInvite>()
@@ -921,7 +956,7 @@ class Huddle(
                 return false
             }
             when (status) {
-                InviteStatus.Waiting -> waiting += invite
+                InviteStatus.Waiting -> if (!invite.ended) waiting += invite else if (server.deleteInvite(invite.owner)) forget(listOf(invite))
                 InviteStatus.Gone -> forget(listOf(invite))
                 is InviteStatus.Accepted -> accepted(invite, status.data)
             }
@@ -932,8 +967,8 @@ class Huddle(
 
     /**
      * [invite], which a friend accepted with [data] ([joins], or [cancel] too late): they are added, with the card that did
-     * not fit the link, and the slot deleted; an accept that does not open, or one from a friend already, ends the invite
-     * with nobody added. The friend added, as written; null when nobody was.
+     * not fit the link, and the slot deleted; an accept that does not open, one from a friend already, or a friend request's
+     * from another than its member, ends the invite with nobody added. The friend added, as written; null when nobody was.
      */
     private suspend fun accepted(invite: PendingInvite, data: String): Friend? {
         val now = clock()
@@ -949,6 +984,11 @@ class Huddle(
             // A friend already, whose KJB did not know the invite was yours (user 2026-11-25): the slot is used up and
             // nobody is added; their KJB lets its new one go once it learns who you are ([twinless]).
             log("huddle: an accept from a friend already, invite ended")
+            if (forget(listOf(invite))) server.deleteInvite(invite.owner)
+            return null
+        } else if (invite.forSelf != null && joined.self != invite.forSelf) {
+            // A friend request is the member's it was for: the host who relayed its code, or anyone, takes it from nobody.
+            log("huddle: an accept from another than the one asked, invite ended")
             if (forget(listOf(invite))) server.deleteInvite(invite.owner)
             return null
         } else {

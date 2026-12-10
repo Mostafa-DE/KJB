@@ -997,7 +997,7 @@ class HuddleTest {
         assertEquals(listOf(kea, auk), wrenState.now.stopped)
         assertTrue(wren.stopRequests(auk, false))
         assertEquals(listOf(kea), wrenState.now.stopped)
-        val many = (1..HuddleState.STOPPED_MAX).map { "s$it".padEnd(22, '0') }
+        val many = (1..HuddleState.STOPPED_MAX).map { "s$it".padStart(22, '0') }
         many.forEach { assertTrue(wren.stopRequests(it, true)) }
         assertEquals(many, wrenState.now.stopped)
         val (newPhone, newState) = phone(storage = MemoryHuddle(HuddleState(name = "Wren", stopped = listOf(auk))))
