@@ -88,6 +88,16 @@ class ShelfUiTest {
     }
 
     @Test
+    fun wrensOnlyBookMarkedNotABookWithItsFilesHereLeavesNoBooksTab() {
+        val empty = Library.of(emptyList(), Settings())
+        val first = mirror(Shelf())
+        // Not a book: the library holds no book now, and the record's files are still here.
+        val view = mirror(first.shelf, empty).copy(here = first.here)
+        assertEquals(first.here, view.shelf.records.keys)
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, empty, view))
+    }
+
+    @Test
     fun theBookPageShowsTheHistoryByDayAndEachDevicesPlace() {
         val base = record(AWAY, "Lantern Keeper", "Auk Tern", "audio:1", "audio:2")
         val tablet = ShelfDevice(TABLET, "Auk's tablet", "TABLET", Stamp(T0, TABLET))
