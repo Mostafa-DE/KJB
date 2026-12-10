@@ -1068,21 +1068,20 @@ class CardsTest {
     // A member asks its host to invite a friend (F1, level 6).
 
     @Test
-    fun `a member's ask names who as "wh", the host's ack names the ask as "rf", and one missing or malformed reads that field as none, never the signal (F1)`() {
+    fun `a member's ask and the host's ack each name the friend asked for as "wh", one missing or malformed reading as none, never the signal (F1)`() {
         val bring = Message.CampSignal("m1", 1, campId, CampSignalType.BRING, who = auk)
-        val heard = Message.CampSignal("m2", 1, campId, CampSignalType.HEARD, ref = "YnJpbmctb25lLTEyMzQ1Ng")
+        val heard = Message.CampSignal("m2", 1, campId, CampSignalType.HEARD, who = auk)
         assertEquals(bring, Messages.decode(Messages.encode(bring)))
         assertEquals(heard, Messages.decode(Messages.encode(heard)))
         assertEquals(setOf("c", "y", "wh"), qOf(bring).keys)
-        assertEquals(setOf("c", "y", "rf"), qOf(heard).keys)
+        assertEquals(setOf("c", "y", "wh"), qOf(heard).keys)
         assertEquals(1_024, Messages.encode(bring).size)
         // Read as the signal with the field none, so a hostile one never holds a mailbox; each handler drops it.
-        assertNull(signal(CampSignalType.BRING, "")!!.who)
-        assertNull(signal(CampSignalType.BRING, ""","wh":"short"""")!!.who)
-        assertNull(signal(CampSignalType.BRING, ""","wh":7""")!!.who)
-        assertNull(signal(CampSignalType.HEARD, "")!!.ref)
-        assertNull(signal(CampSignalType.HEARD, ""","rf":"not an id"""")!!.ref)
-        assertEquals(CampSignalType.HEARD, signal(CampSignalType.HEARD, ""","rf":"not an id"""")!!.type)
+        for (type in listOf(CampSignalType.BRING, CampSignalType.HEARD)) {
+            assertNull(signal(type, "")!!.who)
+            assertNull(signal(type, ""","wh":"short"""")!!.who)
+            assertEquals(type, signal(type, ""","wh":7""")!!.type)
+        }
         assertNull("a Camp's signal still names its Camp", Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"y":"bring","wh":"$auk"}}""")))
     }
 
