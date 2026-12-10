@@ -10,16 +10,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.FakeLibrarySource
@@ -160,6 +167,21 @@ class PlayerExtrasRowTest {
         player(Suggested.MOOD)
         everything(on = false)
         compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop)).performClick()
+        stopped()
+    }
+
+    @Test
+    fun theCrossIsA48DpTargetAndATapBesideItsMiddleStillStopsTheMood() {
+        player(Suggested.MOOD)
+        everything(on = false)
+        val cross = compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop))
+        cross.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val touch = cross.fetchSemanticsNode().touchBoundsInRoot
+        val least = with(compose.density) { 48.dp.toPx() }
+        assertTrue("the cross's touch area ${touch.size} is at least 48 dp both ways", touch.width >= least && touch.height >= least)
+        val at = cross.getBoundsInRoot()
+        // 8 dp toward the words from the cross's middle.
+        compose.onRoot().performTouchInput { click(Offset(((at.left + at.right) / 2 - 8.dp).toPx(), ((at.top + at.bottom) / 2).toPx())) }
         stopped()
     }
 
