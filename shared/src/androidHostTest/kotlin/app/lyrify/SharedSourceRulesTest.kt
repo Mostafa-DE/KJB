@@ -40,10 +40,11 @@ class SharedSourceRulesTest {
             |    const val ARG_MAX = 3
             |    @HiddenFromObjC val NULL = 0
             |    val maxName = 4 // NULL in a comment is fine
+            |    val MAXPATHLEN = 1024
             |}
             |class BOOL
         """.trimMargin()
-        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "BOOL"), macroNames(probe))
+        assertEquals(listOf("NAME_MAX", "MIN", "PATH_MAX", "MAXPATHLEN", "BOOL"), macroNames(probe))
     }
 
     @Test
@@ -100,11 +101,12 @@ class SharedSourceRulesTest {
         val OBJC_NAME = Regex("""@(?:kotlin\.native\.)?ObjCName\(\s*(?:name\s*=\s*)?"(\w+)""")
         val HIDDEN = Regex("""\b(?:private|internal)\b|@(?:kotlin\.native\.)?HiddenFromObjC\b""")
 
-        /** Darwin and POSIX macros a header could meet: limits.h and sys/syslimits.h, then the C and Objective-C basics. */
-        val MACROS = setOf(
-            "NAME_MAX", "PATH_MAX", "LINE_MAX", "ARG_MAX", "OPEN_MAX", "CHILD_MAX", "LINK_MAX", "PIPE_BUF", "NGROUPS_MAX", "IOV_MAX",
-            "CHAR_BIT", "INT_MAX", "INT_MIN", "LONG_MAX", "LONG_MIN", "UINT_MAX", "ULONG_MAX",
-            "TRUE", "FALSE", "YES", "NO", "NULL", "nil", "Nil", "EOF", "BUFSIZ", "MIN", "MAX", "ABS", "DEBUG", "BOOL",
-        )
+        /**
+         * Names the header's Foundation import may define: the C constants of Kotlin/Native's iOS platform klibs
+         * (ios-sdk-constants.txt says how it was made), and the macros and typedef cinterop cannot make constants.
+         */
+        val MACROS = checkNotNull(SharedSourceRulesTest::class.java.getResource("/ios-sdk-constants.txt")) { "ios-sdk-constants.txt" }
+            .readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }.toSet() +
+            setOf("YES", "NO", "NULL", "nil", "Nil", "MIN", "MAX", "ABS", "DEBUG", "BOOL")
     }
 }
