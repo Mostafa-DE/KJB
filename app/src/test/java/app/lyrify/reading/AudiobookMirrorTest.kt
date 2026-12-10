@@ -12,6 +12,7 @@ import app.lyrify.library.song
 import app.lyrify.player.SongState
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LoggedPlay
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -56,6 +57,48 @@ class AudiobookMirrorTest {
         assertEquals(listOf("audio:2"), kept.annotationsOf(kept.records.keys).map { spot(it).first })
         assertTrue(kept.annotations.values.single { spot(it).first == "audio:2" }.fields.containsKey("bookmarkId"))
         assertEquals(second.id, kept.annotations.values.single { spot(it).first == "audio:2" }.fields.getValue("bookmarkId").jsonPrimitive.long)
+    }
+
+    @Test
+    fun `Wren's second copy makes a Conflict and her bookmark stays on the record`() {
+        val (marked, _) = SongState().withBookmark(SongRef(paths[0]), 60_000, "the storm")!!
+        val first = mirror(Shelf(), songs = marked)!!.read
+        val id = first.attached.getValue(book.id)
+        val copy = (1..3).map { song("Audiobooks/Copies/Salt Lattice/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it) }
+        val both = LibraryState.Ready(Library.of(parts + copy, Settings()))
+        val twins = keys + copy.withIndex().associate { (i, part) -> part.path to "audio:${i + 1}" }
+
+        val read = mirror(first.shelf, library = both, songs = marked, keys = twins, paths = stored(id), onDisk = (paths + copy.map { it.path }).toSet())!!.read
+        assertTrue(read.asks.any { it is Ask.Conflict })
+        assertEquals(listOf("the storm"), read.shelf.annotationsOf(listOf(id)).map { it.note })
+    }
+
+    @Test
+    fun `a retag drops a part's print for one pass and its bookmark stays, then shows with the key back`() {
+        val (marked, _) = SongState().withBookmark(SongRef(paths[0]), 60_000, "the storm")!!
+        val first = mirror(Shelf(), songs = marked)!!.read
+        val id = first.attached.getValue(book.id)
+
+        val retagged = mirror(first.shelf, songs = marked, keys = keys - paths[0], paths = stored(id))!!.read.shelf
+        assertEquals(listOf("the storm"), retagged.annotationsOf(listOf(id)).map { it.note })
+        now = T0 + 60_000
+        val keyed = mirror(retagged, songs = marked, paths = stored(id))!!.read.shelf
+        assertEquals(listOf("the storm"), keyed.annotationsOf(listOf(id)).map { it.note })
+    }
+
+    @Test
+    fun `a bookmark this device marked deleted while song-state still has it comes back`() {
+        val (marked, _) = SongState().withBookmark(SongRef(paths[0]), 60_000, "the storm")!!
+        val first = mirror(Shelf(), songs = marked)!!.read
+        val id = first.attached.getValue(book.id)
+        val note = first.shelf.annotations.values.single()
+        val wrong = first.shelf.copy(annotations = mapOf(note.id to note.edited("deleted", JsonPrimitive(true), Stamp(T0 + 1, PHONE))))
+        assertEquals(emptyList<Annotation>(), wrong.annotationsOf(listOf(id)))
+
+        now = T0 + 60_000
+        val back = mirror(wrong, songs = marked, paths = stored(id))!!.read.shelf
+        assertEquals(listOf("the storm"), back.annotationsOf(listOf(id)).map { it.note })
+        assertTrue(back.annotations.getValue(note.id).stamps.getValue("deleted") > Stamp(T0 + 1, PHONE))
     }
 
     @Test
@@ -138,11 +181,15 @@ class AudiobookMirrorTest {
         library: LibraryState = LibraryState.Ready(this.library),
         books: BookState? = BookState(),
         songs: SongState? = SongState(),
+        keys: Map<String, String> = this.keys,
         paths: Map<Pair<ShelfId, String>, List<String>> = emptyMap(),
         onDisk: Set<String> = this.paths.toSet(),
         plays: List<LoggedPlay>? = emptyList(),
         since: Long = T0,
     ): Mirrored? = shelf.mirrored(MirrorInput(library, books, songs, keys, paths, onDisk::contains, emptyMap(), plays, since, ZoneOffset.UTC), SecureRandom(), clock)
+
+    /** Each part's last known path as `shelf.db` keeps it for [id] (`parts.paths`), as a pass reads it. */
+    private fun stored(id: ShelfId) = keys.entries.associate { (path, key) -> (id to key) to listOf(path) }
 
     /** A bookmark's part key and ms. */
     private fun spot(note: Annotation): Pair<String, Long> = note.fields.getValue("anchor").jsonObject.getValue("spot").jsonObject.let {
