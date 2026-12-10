@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -58,7 +57,6 @@ import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
-import app.lyrify.suggestions.ReasonKind
 import app.lyrify.suggestions.Suggestions
 import app.lyrify.suggestions.WhyNow
 import kotlinx.coroutines.launch
@@ -205,11 +203,10 @@ internal fun AdventureChoice(adventure: Adventure, modifier: Modifier = Modifier
 }
 
 /**
- * Why this? for [song], right [after] a song when it came after one, from [by] in a queue (with Keep this mood's [reason]
- * for its songs): what counted (and what counted against it), the mix right now with Familiar, Mix and Discover, when it
- * can come back, and for a suggestion Not now and Never, which close it and go to [onHold] (the caller's, whose scope
- * outlives the sheet: [hold]). From the player while the queue is [keeping] a mood, it is the mood's drawer (design 2C,
- * the owner on 4.5): More like the first song and Change it up after Why this?, first when [lost], then Stop.
+ * Why this? for [song], right [after] a song when it came after one, from [by] in a queue: what counted (and what counted
+ * against it), the mix right now with Familiar, Mix and Discover, when it can come back, and Not now and Never, which
+ * close it and go to [onHold] (the caller's, whose scope outlives the sheet: [hold]; none for a song not suggested).
+ * While the queue is [keeping] a mood it is the mood's drawer, the player having no room: its [reason] and help, first when [lost].
  */
 @Composable
 internal fun WhySheet(
@@ -307,62 +304,25 @@ private fun reasonIcon(reason: Reason): Int = when (reason) {
 
 // The player and Up next
 
-/**
- * In the player's chips row ([ExtrasChips]): with [pill], a suggestion's pill ([Queue.suggests]: not a song the user added
- * to a suggested list) that opens Why this? ("Suggested by Autoplay · Why this?"); while [open], Why this?, which is Keep
- * this mood's drawer while the queue keeps one ([lost]: its help first), with the reason for the mood's songs
- * ([MoodGraph]) the player has no room for (the owner on 4.5).
- */
+/** A suggestion's pill in the player's chips row ([ExtrasChips]), which opens Why this? ("Suggested by Autoplay · Why this?"). */
 @Composable
-internal fun SuggestedPill(ui: PlayerUi, pill: Boolean, lost: Boolean, open: Boolean, onOpen: (Boolean) -> Unit) {
-    val context = LocalContext.current
-    val toasts = LocalToasts.current
-    val suggestions = rememberSuggestions()
-    // Not now and Never from Why this? finish here, on the player's scope, after the sheet has gone.
-    val scope = rememberCoroutineScope()
-    val by = ui.item.suggested
-    val song = ui.song ?: return
-    if (pill) {
-        val mark = when (by) {
-            Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
-            Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
-            // With the mood stopped, a song it picked is a plain suggestion.
-            Suggested.MOOD, null -> stringResource(R.string.suggest_mark)
-        }
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button) { onOpen(true) }) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.clip(CircleShape).background(LocalBrandColors.current.suggestionContainer).padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(16.dp))
-                Text(stringResource(R.string.suggest_pill, mark), style = MaterialTheme.typography.labelLarge, color = LocalBrandColors.current.suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+internal fun SuggestedPill(by: Suggested?, onOpen: () -> Unit) {
+    val mark = when (by) {
+        Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
+        Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
+        // With the mood stopped, a song it picked is a plain suggestion.
+        Suggested.MOOD, null -> stringResource(R.string.suggest_mark)
+    }
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button, onClick = onOpen)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.clip(CircleShape).background(LocalBrandColors.current.suggestionContainer).padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_explore), contentDescription = null, tint = LocalBrandColors.current.suggestion, modifier = Modifier.size(16.dp))
+            Text(stringResource(R.string.suggest_pill, mark), style = MaterialTheme.typography.labelLarge, color = LocalBrandColors.current.suggestion, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    if (!open) return
-    val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
-    val after = before?.let { ui.library?.resolver?.find(it.song) }
-    // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
-    val mood = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { by == Suggested.MOOD && it.queueId == ui.queue.id }?.reasons?.get(song.path)
-    val like = mood?.path?.let { ui.library?.song(it)?.title }
-    val reason = when {
-        mood?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
-        mood?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
-        mood?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
-        mood?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
-        else -> null
-    }
-    WhySheet(
-        song,
-        after,
-        by,
-        onDismiss = { onOpen(false) },
-        reason = reason,
-        keeping = ui.queue.mood != null,
-        lost = lost,
-        onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,
-    )
 }
 
 /**
