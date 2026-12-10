@@ -461,6 +461,8 @@ class SharedWritesTest {
             "reading/AudiobookMirror.kt",
             // shelf.db, a copy of an unreadable one, and the covers in the app's files.
             "reading/ShelfStore.kt",
+            // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in (:reading).
+            "reading/ReadingService.kt",
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",
