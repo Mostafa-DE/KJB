@@ -1,0 +1,106 @@
+package app.lyrify.reading
+
+import androidx.test.core.app.ApplicationProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+
+/**
+ * 5.3's page source: kinds.pdf (reportlab, the lane's own) holds a scan with an invisible layer under a whole-page
+ * image, a picture page with a caption, and a text page with a small picture; garbled.pdf maps its letters to private
+ * use through its ToUnicode map. Then the book page's override, the layer check, and r295 2d's locks.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PageSourceTest {
+    @Before
+    fun init() = PDFBoxResourceLoader.init(ApplicationProvider.getApplicationContext())
+
+    @Test
+    fun `a scan with a layer, a picture page, a text page and a garbled page`() {
+        load("kinds").use { kinds ->
+            val scan = PdfText.read(kinds, 0, { true })
+            assertEquals(PageSource.SCAN_LAYER, scan.source)
+            assertTrue(scan.lines.isNotEmpty())
+            assertTrue(PdfText.scanText(kinds, 0).orEmpty().contains("ك"))
+            val picture = PdfText.read(kinds, 1, { true })
+            assertEquals(PageSource.OCR to emptyList<TextLine>(), picture.source to picture.lines)
+            assertEquals(null, PdfText.scanText(kinds, 1))
+            val text = PdfText.read(kinds, 2, { true })
+            assertEquals(PageSource.TEXT, text.source)
+            assertTrue(text.lines.size >= 5)
+        }
+        load("garbled").use { garbled ->
+            val page = PdfText.read(garbled, 0, { true })
+            assertEquals(PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
+        }
+    }
+
+    @Test
+    fun `a scan's layer is used only when the layer check passes, and the book page's override wins`() {
+        load("kinds").use { kinds ->
+            assertEquals(PageSource.OCR, PdfText.read(kinds, 0, { false }).source)
+            assertEquals(PageSource.OCR, PdfText.read(kinds, 0, { true }, PdfText.Override.SCANS).source)
+            assertEquals(PageSource.SCAN_LAYER, PdfText.read(kinds, 0, { false }, PdfText.Override.FILE).source)
+            assertEquals(PageSource.TEXT, PdfText.read(kinds, 2, { false }, PdfText.Override.SCANS).source)
+        }
+        var asked = 0
+        load("ar-amiri").use { PdfText.read(it, 0, { asked++; true }) }
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun `the layer check fails on private use, a script the page does not hold, and presentation forms`() {
+        val arabic = "كان الصباح هادئا في المدينة القديمة قرأت الكتاب كله في ليلة واحدة ".repeat(4)
+        assertTrue(PdfText.layerOk(listOf(arabic, arabic + "PDF")))
+        assertTrue(PdfText.layerOk(emptyList()))
+        assertFalse(PdfText.layerOk(listOf(arabic + "")))
+        assertFalse(PdfText.layerOk(listOf(arabic + "Ελληνικά κείμενα εδώ")))
+        assertFalse(PdfText.layerOk(listOf(arabic + "ﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪ")))
+        assertTrue(PdfText.layerOk(listOf(arabic, arabic, arabic, "".repeat(10))))
+    }
+
+    @Test
+    fun `a password locks, DRM locks, an empty user password opens`() {
+        val open = ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                document.addPage(PDPage())
+                document.protect(StandardProtectionPolicy("owner", "", AccessPermission()))
+                document.save(bytes)
+            }
+        }.toByteArray()
+        PdfText.open(open.inputStream(), open.size.toLong()).use { assertEquals(1, it.numberOfPages) }
+        val locked = ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                document.addPage(PDPage())
+                document.protect(StandardProtectionPolicy("owner", "Wren", AccessPermission()))
+                document.save(bytes)
+            }
+        }.toByteArray()
+        assertEquals(PdfText.Refusal.LOCKED, refusal { PdfText.open(locked.inputStream(), locked.size.toLong()) })
+        val drm = checkNotNull(javaClass.getResource("/reading/drm.pdf")).readBytes()
+        assertEquals(PdfText.Refusal.DRM, refusal { PdfText.open(drm.inputStream(), drm.size.toLong()) })
+        assertEquals(PdfText.Refusal.TOO_BIG, refusal { PdfText.open(open.inputStream(), 301L * 1024 * 1024) })
+        assertEquals(PdfText.Refusal.UNREADABLE, refusal { PdfText.open("not a PDF".byteInputStream(), 9) })
+    }
+
+    private fun load(name: String): PDDocument = PDDocument.load(checkNotNull(javaClass.getResourceAsStream("/reading/$name.pdf")) { name })
+
+    private fun refusal(open: () -> PDDocument): PdfText.Refusal? = try {
+        open().close()
+        null
+    } catch (e: PdfText.Refused) {
+        e.reason
+    }
+}

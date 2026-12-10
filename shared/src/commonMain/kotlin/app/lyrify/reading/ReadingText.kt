@@ -2,6 +2,7 @@ package app.lyrify.reading
 
 import app.lyrify.NormalForm
 import app.lyrify.normalize
+import kotlinx.serialization.Serializable
 
 /** Folded text (3.2) and, for each of its chars, the offset in the source text of the char it came from. */
 data class Folded(val text: String, val sources: List<Int>)
@@ -90,6 +91,45 @@ fun sketch(folded: String): List<Long>? {
 
 /** The share of [a]'s and [b]'s 64 values that are equal: the estimated overlap of their shingles. */
 fun likeness(a: List<Long>, b: List<Long>): Double = a.indices.count { a[it] == b[it] }.toDouble() / a.size
+
+/** A page's text (2.3): its lines in reading order (5.3, 6.4). Boxes are shares of the page as shown, after its /Rotate. */
+@Serializable
+data class PageText(
+    val page: Int,
+    val width: Float,
+    val height: Float,
+    val rotation: Int,
+    val source: PageSource,
+    val layer: String,
+    val confidence: Float? = null,
+    val lines: List<TextLine>,
+)
+
+/** Where a page's text comes from (5.3). */
+enum class PageSource { TEXT, OCR, SCAN_LAYER }
+
+enum class TextDir { LTR, RTL }
+
+/** A line (2.3): its column's direction (6.4), its box and its words in logical order. */
+@Serializable
+data class TextLine(val paragraphDir: TextDir, val box: TextBox, val words: List<Word>)
+
+/** A word as shown, in logical order, with its UAX #9 embedding [level]: selection paints by visual runs of it (4.4). */
+@Serializable
+data class Word(val text: String, val box: TextBox, val level: Int, val conf: Float? = null)
+
+/** Shares of the shown page's width and height, from its top left. */
+@Serializable
+data class TextBox(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/** UAX #9's bidi classes that KJB's word-granular algorithm (2.3) uses: no explicit embeddings, isolates or brackets. */
+enum class BidiClass { L, R, AL, EN, AN, ES, ET, CS, NSM, WS, ON }
+
+fun bidiClass(text: String): BidiClass = BidiClass.ON
+
+fun bidiLevels(classes: List<BidiClass>, rtl: Boolean): IntArray = IntArray(classes.size)
+
+fun visualOrder(levels: IntArray): IntArray = IntArray(levels.size)
 
 /** The decoded table: sorted ranges with their classes, and the simple lowercase mapping. */
 internal class UnicodeTables(text: String) {
