@@ -22,6 +22,7 @@ import { Route as ApiV1FilesDoneRouteImport } from './routes/api/v1/files/done'
 import { Route as ApiV1FilesDownloadRouteImport } from './routes/api/v1/files/download'
 import { Route as ApiV1FilesGrantRouteImport } from './routes/api/v1/files/grant'
 import { Route as ApiV1InvitesAcceptRouteImport } from './routes/api/v1/invites/accept'
+import { Route as ApiV1InvitesCancelRouteImport } from './routes/api/v1/invites/cancel'
 import { Route as ApiV1InvitesCreateRouteImport } from './routes/api/v1/invites/create'
 import { Route as ApiV1InvitesDeleteRouteImport } from './routes/api/v1/invites/delete'
 import { Route as ApiV1InvitesStatusRouteImport } from './routes/api/v1/invites/status'
@@ -97,6 +98,11 @@ const ApiV1InvitesAcceptRoute = ApiV1InvitesAcceptRouteImport.update({
   path: '/api/v1/invites/accept',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1InvitesCancelRoute = ApiV1InvitesCancelRouteImport.update({
+  id: '/api/v1/invites/cancel',
+  path: '/api/v1/invites/cancel',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1InvitesCreateRoute = ApiV1InvitesCreateRouteImport.update({
   id: '/api/v1/invites/create',
   path: '/api/v1/invites/create',
@@ -152,6 +158,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
   '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
+  '/api/v1/invites/cancel': typeof ApiV1InvitesCancelRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
   '/api/v1/invites/status': typeof ApiV1InvitesStatusRoute
@@ -175,6 +182,7 @@ export interface FileRoutesByTo {
   '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
   '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
+  '/api/v1/invites/cancel': typeof ApiV1InvitesCancelRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
   '/api/v1/invites/status': typeof ApiV1InvitesStatusRoute
@@ -199,6 +207,7 @@ export interface FileRoutesById {
   '/api/v1/files/download': typeof ApiV1FilesDownloadRoute
   '/api/v1/files/grant': typeof ApiV1FilesGrantRoute
   '/api/v1/invites/accept': typeof ApiV1InvitesAcceptRoute
+  '/api/v1/invites/cancel': typeof ApiV1InvitesCancelRoute
   '/api/v1/invites/create': typeof ApiV1InvitesCreateRoute
   '/api/v1/invites/delete': typeof ApiV1InvitesDeleteRoute
   '/api/v1/invites/status': typeof ApiV1InvitesStatusRoute
@@ -224,6 +233,7 @@ export interface FileRouteTypes {
     | '/api/v1/files/download'
     | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
+    | '/api/v1/invites/cancel'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
     | '/api/v1/invites/status'
@@ -247,6 +257,7 @@ export interface FileRouteTypes {
     | '/api/v1/files/download'
     | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
+    | '/api/v1/invites/cancel'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
     | '/api/v1/invites/status'
@@ -270,6 +281,7 @@ export interface FileRouteTypes {
     | '/api/v1/files/download'
     | '/api/v1/files/grant'
     | '/api/v1/invites/accept'
+    | '/api/v1/invites/cancel'
     | '/api/v1/invites/create'
     | '/api/v1/invites/delete'
     | '/api/v1/invites/status'
@@ -294,6 +306,7 @@ export interface RootRouteChildren {
   ApiV1FilesDownloadRoute: typeof ApiV1FilesDownloadRoute
   ApiV1FilesGrantRoute: typeof ApiV1FilesGrantRoute
   ApiV1InvitesAcceptRoute: typeof ApiV1InvitesAcceptRoute
+  ApiV1InvitesCancelRoute: typeof ApiV1InvitesCancelRoute
   ApiV1InvitesCreateRoute: typeof ApiV1InvitesCreateRoute
   ApiV1InvitesDeleteRoute: typeof ApiV1InvitesDeleteRoute
   ApiV1InvitesStatusRoute: typeof ApiV1InvitesStatusRoute
@@ -397,6 +410,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiV1InvitesAcceptRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/invites/cancel': {
+      id: '/api/v1/invites/cancel'
+      path: '/api/v1/invites/cancel'
+      fullPath: '/api/v1/invites/cancel'
+      preLoaderRoute: typeof ApiV1InvitesCancelRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/invites/create': {
       id: '/api/v1/invites/create'
       path: '/api/v1/invites/create'
@@ -470,6 +490,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1FilesDownloadRoute: ApiV1FilesDownloadRoute,
   ApiV1FilesGrantRoute: ApiV1FilesGrantRoute,
   ApiV1InvitesAcceptRoute: ApiV1InvitesAcceptRoute,
+  ApiV1InvitesCancelRoute: ApiV1InvitesCancelRoute,
   ApiV1InvitesCreateRoute: ApiV1InvitesCreateRoute,
   ApiV1InvitesDeleteRoute: ApiV1InvitesDeleteRoute,
   ApiV1InvitesStatusRoute: ApiV1InvitesStatusRoute,

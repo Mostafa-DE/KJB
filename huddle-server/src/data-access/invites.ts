@@ -79,3 +79,22 @@ export async function deleteInvite(owner: string) {
     .where(and(eq(invites.ownerHash, ownerHash), isNotNull(invites.data)))
   return used.rowCount ?? 0
 }
+
+/**
+ * Cancels the invite this owner id created and tells what it found, in one transaction: `cancelled` when nobody had
+ * accepted it (deleted, so a later accept finds nothing), `accepted` with the friend's answer left as it is (the owner
+ * reads and deletes it as after a status), `used` once the owner read that answer, `gone` when no live invite is left.
+ * The delete and an accept are each one conditional statement on the row, so exactly one of them wins; it never nulls
+ * an answer.
+ */
+export async function cancelInvite(owner: string) {
+  const live = and(eq(invites.ownerHash, storageKey(owner)), gt(invites.expiresAt, new Date()))
+  return db.transaction(async (tx) => {
+    const deleted = await tx.delete(invites).where(and(live, isNull(invites.acceptedAt)))
+    if (deleted.rowCount) return { state: "cancelled" } as const
+    const [row] = await tx.select({ data: invites.data, acceptedAt: invites.acceptedAt }).from(invites).where(live)
+    if (!row?.acceptedAt) return { state: "gone" } as const
+    if (row.data === null) return { state: "used" } as const
+    return { state: "accepted", data: row.data } as const
+  })
+}
