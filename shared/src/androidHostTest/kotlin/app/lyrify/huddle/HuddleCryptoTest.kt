@@ -98,5 +98,28 @@ class HuddleCryptoTest {
         assertNull(HuddleCrypto.decode("ab+/"))
     }
 
+    /**
+     * T-i0-1's golden set made by HuddleCrypto and FileSeal on the JVM (ios/spike, ios-spike/spike/.../JvmVectors.kt; its
+     * PKCS#8 has no public key): throwaway Wren and Auk keys, made for that file only.
+     */
+    @Test
+    fun `the i0 golden vectors made on the JVM agree, derive and open the same here`() {
+        fun bytes(text: String): ByteArray = HuddleCrypto.decode(text)!!
+        val secret = bytes("NKL6A4C8Je2Cq9P8mRlVHZlG8vpW_f7nn6tA1Dg_O_0")
+        assertArrayEquals(secret, HuddleCrypto.agree(bytes("MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCD6lseE02cYWjcwQdKiObtRNpwb9Jf0WxH3NbCJK3iECw"), bytes("BGTiAx6Y5y6vUCzUSgEZo7lewjRNi0Vvk7z_BI19IXmKWX6YV7A2Qhzo60s2U4zRSlTI9nvxVQ05sqdMLyxLkrY")))
+        val zero = HuddleCrypto.agree(bytes("MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCAy--It0FFd9651kco_uu4mX3hX9J0InayxmEj-NMK0yw"), bytes("BMIOeEOseFe0yt09xRnhhig70TqVjlM5HKMNfyCYpP3o5eLveJNm2v_SvrkLZroBc1N_-O_yjgRBOzFBSl3YLUE"))
+        assertArrayEquals(bytes("ABVqNQDCUeW-VIDfv4-F16Hil8cBqlvzmv7dEAhX6aM"), zero)
+        assertEquals(0.toByte(), zero!![0])
+        val derived = bytes("68N7D4R7t-FNJ7cJ303tMjfvEiMr6t6emuafakyG-69Pki_XpGUcl2GReASLxVjrvopIQo2Ih_kuBZeyyUXcjw")
+        assertArrayEquals(derived, HuddleCrypto.hkdf(secret, ByteArray(0), bytes("a2piLWh1ZGRsZS1zcGlrZQ"), derived.size))
+        assertArrayEquals(bytes("QXVrIHNheXMgaGkgdG8gV3Jlbg"), HuddleCrypto.open(bytes("68N7D4R7t-FNJ7cJ303tMjfvEiMr6t6emuafakyG-68"), bytes("AUz4lnus9SQ0Enw4ZaPrsedVSRxCyvCTfdSYEe5vMMKublVk5roLgw3kTtI590IV"), bytes("d3Jlbi1tYWlsYm94")))
+        assertArrayEquals(bytes("UtTYpGh6B4E0eILjs9MnzR6FLhPgKDCuK-Z2LweJznQ"), HuddleCrypto.passphraseKey("wren and auk backup".toCharArray(), bytes("daCOCiAtpneTbwY5-ZCeQA"), 210_000))
+        val fileKey = bytes("GAAriOJOuHHb4ZuSTZ6DXJkrIXlBkHEK_DijkvkdHFI")
+        val filePlain = bytes("nq4eNJyYS33ttY5wF70YvF6Uob1fMRkC14k_jpYacx9samWrsiV6ePhGDHms03FomEzXo9YQ1HW7sY6LlrXGPqi2u4I7Y2LNYDubT6YtEYDKdjaKzFlzV5AyLQ6pMtw6RIB8eVTMH8p1wfMa2WV8t0cljNctDnoUl15Kcagu9LTEOxTGmWuULeu_qnDjRvAZCReFE941NlkER2KmXjNp9cvMmbSLLc0PWfmHepQTKxiu4NiuvZOduGJG-4k7jjgpgKUB_X0Nhrv5VVmTX7Wo8EWKQ95Rc6PcHizN1E951MvmR5_b3KqTQI4bfn3jEwxLTVpdjB8RL-4nVpgRDGT-L70dseECEaDk1J9B5YQOaE1g6CJJaBOGiVsxx_qtVhqaq0eFQbJflkG1XuEg219BlghxkbkqhwGHZrwMCrzN0MNDsmqifeCIFPVegDe9DlfLLOqCis3CDncUgSCPK_GOCc2Y5i1J7SnaQB594duSSuOzuCPcJyigPKeUko4nIv0stqM_UdiPFEU7KwhQDoXWdvAJ_Znfb9lWW9H5ImIkt6cRAJ49EsZiO49uYrN-WHdPDIjArfpvcDkB7w56fQbXuZu3sxmA3WkpqMvdm1OeuZmggFxFcS7-6lxqbUptwGP3xvzPc0aNPhJ80f4vJQsf6HmP9VJZUa9NEC-ZVfbsQzlYFyb3NY6bgnka9Afcpl6MH5aSKTrgRQdiMXe4N3NvkoeyPft2zVy6GkgvJdaodvMtqSOIF9FhcpHGagdMigsZbdiWPjK-5BdeaFxV8UMKB6--vDc4M1K0iSrM2uVYfsbrVlRgwolHHl5w8_lCthcSEB6m1ILSaSXOf5zsRLHkNNs5bvyJryME2PO58CYCpp0aIzXtvczb3nCIE3Jnd74t-bifkZuOUTCpkFsBilD9ll7EDPDtIGU9HptZOizAxkhFXjL32zVBnI1Fi4yJygrydKmh3qp70CaxDGgSIXsfx8e4kn3d5QN9OdbNfHNiLTVX_oGZshWsokwcDtClm4AanbF1vBgr88EFs_W4Osv89mXNruWwlJoIsQcaXhb7s1FFE9qDYEdGvxrQkjrUf_1D0taSPqgYQA4hsfg4WC0GCStR43_herSarmwG5qMemguCfbajuWfci6yqhr4Fkjc8wUb3XQ0jYm5V2OCuPb1VjUsEkHN_E4zZStgsrH0Hf55UHK4323NC3DGNUDm1YNlHrYHAc8LtS1rEp3el2_kdcrjVXCigN63AIpPOWw4-MWz1MYEkPlcGjMs7sPzPDeu7iiI0ucjpQMt-u2TcqdiBhTb0lFT5x7oe44VtqAogf_DIEWmCsB-MXw")
+        val fileSealed = bytes("yIbWUbycNwrko8Oz74O00DDOG92_V9AE7jPGT82MQiz-g5pNAAxVZSEFKVlm1VSQvMvfICsjSoYh-ow9uZELayyOghRKd2NV8WuAZswAqVE3UJXJo4vn6aZhKkKL7EvAFB2ConC5kuh9ZN-2lSxFv3Z-LmhLLqyIXbXR5MVR4dlA8aDlR-kIueMGp4IrNsG3JovAqN6rkhXKik46Gw2CCSbcLjtTUWbtSKqFdLr0OxTTM1MuWKSN3iHFbp-KBtClO_wWAHzwm0d9c7M7cISTFUcRSmOMSnmsQLG5HM3YqMIv03Xd3QSn2dBxz1gBwI5s0rE0bK6F2jxOBvOynxpK4lu90Sjs-_CQe_HXbjWaWU4Gufjn5BwiXYVI8SgN61ZqLmrpbpFpJA5efINZ6aLbdQCPA3sJvPxN1Tztvukz8zyG47Xrd3ZW0-aR7hZmYWwosXC7yQto6Cbb10Q9FiwpdwIOVm8Ghq1u24LSxTu8HJDuenA51rPZu6b7Vrs2OX39kqOZBXh97agMk-V6KaoAyDVkpfMj12u-WIC2ux-yqEmHLpgjkA95UveIxY6TD8ewDEvcywvFCMZN0gGghgPzSHlpNkjwrGgLqe8uAKhO6TVM44yVESbm2XrrwYdulM9x_zuttt-c9U88IoDDv10PtlEc2wBVlzRDvJ7IsnxLsBJrsQtGmEcvJ1ZPu4EP_TrwOKuXMsALl7uIDwVjXt42ls8sv7gZhZv2Y_pbwRehbeL9M_X_T2zBWzwrUL3gR-_P-QjpmfBzgl54k4Ubu1KCftOKEnNt4rX8KNJPElEXul0JVRiBBm1BnQ5N6wbwqlUZOiGKQZACD6h_jmn_G9exxMFbOrT_NK0ZKGX98wBWBRpWTwpfndChjVFpc8uDY9-_b57PMHvvWEYwimPk94T0kxSqEf6epjefLBQhZMrrA9IMoNX7KkcN2WADDbxflupOH2gGsaEcis1WfoYnwFTjAC2iZXglubYV1nhAt0xvzfHtGAKqUsL-fZPl1gKGOQjVd4nKaRXKeGsmH1BxC1c8XomA563Kzfx-ZK9FGZd9krjXjju0F0vNRahs-NT3_FAIx55PQcVMyT1kBJ_fRVeupmq5Yj6oxwMpQgS7BIMzbp-tcfan1QLcwEwpTqNGRXh-TCKld955f3MKF2gXiWbRNsJlrGYFBVQCCQJPxAzfvFo4qfk_-Eg2Pad-wJf7ZVAuUEEuHsJJmKMGDZKkcK2bPzWtRNfFA7xF85XP77uKTHN7thVNXS1AOtVI1wepn_y8m2x8B97JzUF5NgwD57buuSS2spXhYw49RfOPceRmO8GcNcwyY89uPdM8MDEO2vm5zTe9Tj0L05Y")
+        assertArrayEquals(fileSealed, FileSeal.seal(fileKey, 3, last = true, filePlain))
+        assertArrayEquals(filePlain, FileSeal.open(fileKey, 3, last = true, fileSealed))
+    }
+
     private fun hex(text: String): ByteArray = text.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
