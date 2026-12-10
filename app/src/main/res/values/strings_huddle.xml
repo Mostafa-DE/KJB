@@ -445,6 +445,17 @@
         <item quantity="other">%1$d friends invited</item>
     </plurals>
     <string name="camp_not_let_in">%1$s didn\'t let you in this time</string>
+    <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
+    <string name="camp_ask_invite_title">Ask %1$s to invite</string>
+    <string name="camp_ask_invite_text">%1$s decides who gets an invite. You won\'t hear back.</string>
+    <string name="camp_ask_invite_group">Asked</string>
+    <string name="camp_ask_invite_button">Ask</string>
+    <string name="camp_ask_invite_everyone">Every friend of yours who can join is here or was asked.</string>
+    <string name="camp_ask_invite_full">This Camp is full.</string>
+    <string name="camp_bring_asked">Asked %1$s</string>
+    <!-- "Kit wants to invite Moss": a member's ask, to the host. -->
+    <string name="camp_wants_invite">%1$s wants to invite %2$s</string>
+    <string name="camp_brought">%1$s invited %2$s</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>
     <string name="camp_everyone">Everyone</string>
@@ -452,6 +463,8 @@
     <string name="camp_everyone_text">Anyone can skip, go back, pick a song, or add songs.</string>
     <string name="camp_members_add">Friends can add songs</string>
     <string name="camp_members_add_text">They play next, after songs friends added before.</string>
+    <string name="camp_members_invite">Friends can invite</string>
+    <string name="camp_members_invite_text">When they ask for someone who\'s also your friend, your invite goes right away. Off: you choose.</string>
     <string name="camp_auto_send">Send songs friends don\'t have</string>
     <string name="camp_auto_send_text">Your copy goes to them through KJB, up to 150 MB a song, deleted once they have it or after 3 days.</string>
     <!-- "Your Camp is on. 3 friends invited." -->

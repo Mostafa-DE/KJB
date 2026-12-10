@@ -2012,6 +2012,8 @@ internal fun CampHost() {
                 // The host's skip banner and answer sheet show them.
                 is CampSaid.AsksToSkip -> null
                 is CampSaid.AsksToJoin -> null
+                is CampSaid.Brought -> null
+                is CampSaid.Asked -> null
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }

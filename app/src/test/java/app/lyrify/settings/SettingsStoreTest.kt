@@ -136,6 +136,7 @@ class SettingsStoreTest {
             CampControl.EVERYONE, membersAdd = true, autoSend = false, membersKeep = false, lateMs = mapOf("bluetooth:Harbour Buds" to 180, "wired" to 20), keep = false,
             reactionsSent = mapOf("🎸" to 4, "❤️" to 2, "💜" to 1),
             cleanWords = true,
+            membersInvite = true,
         ),
         // Changed on purpose (fx13): Ask me is the default now, so the changed value is Send automatically.
         huddle = HuddleSettings(wifiOnly = true, sendNoteSeen = true, sendFile = false, askFirst = false, autoDownload = false),
@@ -247,7 +248,7 @@ class SettingsStoreTest {
             """"display":{"theme":"DARK","pureBlack":true,"dock":[{"tab":"FAVOURITES","shown":true},{"tab":"LIBRARY","shown":true},{"tab":"QUEUES","shown":true},{"tab":"PLAYLISTS","shown":false},{"tab":"BOOKS","shown":true},{"tab":"DOWNLOADS","shown":false},{"tab":"TOOLS","shown":false},{"tab":"INSIGHTS","shown":true},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true}],"dockStyle":"SLIM","hideDockOnScroll":true},""" +
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
-            """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true},""" +
+            """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
             """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"openCamps":false}}"""
         val defaultText =
             """{"version":6,""" +
@@ -262,7 +263,7 @@ class SettingsStoreTest {
             """"display":{"theme":"SYSTEM","pureBlack":false,"dock":[{"tab":"LIBRARY","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"QUEUES","shown":false},{"tab":"FAVOURITES","shown":false},{"tab":"DOWNLOADS","shown":false},{"tab":"BOOKS","shown":false},{"tab":"INSIGHTS","shown":false},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true},{"tab":"TOOLS","shown":true}],"dockStyle":"STANDARD","hideDockOnScroll":false},""" +
             """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
             """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
-            """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false},""" +
+            """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false,"membersInvite":false},""" +
             """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"openCamps":false}}"""
         assertEquals(changedText, SettingsJson.encode(changed))
         assertEquals(changed, SettingsJson.decode(changedText))

@@ -496,7 +496,19 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
  * invited gets a notification and joins without asking, in any way in.
  */
 @Composable
-internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: Int, onDismiss: () -> Unit, onInvite: (List<String>) -> Unit) {
+internal fun InviteCampSheet(
+    able: List<Friend>,
+    invited: List<Friend>,
+    room: Int,
+    title: String = "",
+    text: String = "",
+    everyone: String = "",
+    full: String = "",
+    group: String = "",
+    button: String = "",
+    onDismiss: () -> Unit,
+    onInvite: (List<String>) -> Unit,
+) {
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(

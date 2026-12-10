@@ -1018,6 +1018,9 @@ data class CampInvite(val campId: String, val hostId: String, val hostName: Stri
 /** A friend [friendId] ([name]) asks to join the host's Ask to join Camp (cm1): Let in or Not now. */
 data class CampKnock(val friendId: String, val name: String)
 
+/** The member [byId] ([byName]) asks the host to invite [friendId] ([name]), a friend of both (F1): Invite or Not now. */
+data class CampBring(val byId: String, val byName: String, val friendId: String, val name: String)
+
 /** A member [friendId] ([name]) asks the host to skip the song of state [seq], the [song] playing then: Skip or Keep, for [Camp.ASK_MS]. */
 data class CampAsk(val friendId: String, val name: String, val seq: Long, val song: CampSong? = null)
 
@@ -1037,6 +1040,11 @@ sealed interface CampSaid {
 
     /** The host: "<name> asks to join" (cm1). */
     data class AsksToJoin(val name: String) : CampSaid
+
+    /** The host, Friends can invite on: "<by> invited <name>" (F1). */
+    data class Brought(val by: String, val name: String) : CampSaid
+
+    data class Asked(val host: String) : CampSaid
 
     /** "<host> didn't let you in this time" (cm1). */
     data class NotLetIn(val name: String) : CampSaid
@@ -1143,6 +1151,8 @@ data class CampView(
     val suggestions: List<CampSuggestion> = emptyList(),
     val suggestAnswer: CampSuggestAnswer? = null,
     val micTo: String? = null,
+    val brings: List<CampBring> = emptyList(),
+    val brought: Set<String> = emptySet(),
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1187,6 +1197,10 @@ fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
  */
 fun campSocial(view: CampView, huddle: HuddleState): Boolean =
     view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.SOCIAL_LEVEL }
+
+fun campBrings(view: CampView, huddle: HuddleState): Boolean = false
+
+fun campBringRoom(view: CampView): Int = -1
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -2261,6 +2275,10 @@ class Camp(
         if (add && friend != null) added(friend, listOf(suggestion.song), suggestion.name)
         sendState()
     }
+
+    suspend fun bring(friendIds: List<String>) {}
+
+    suspend fun answerBring(friendId: String, yes: Boolean): Boolean = true
 
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
