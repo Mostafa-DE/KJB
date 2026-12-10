@@ -96,7 +96,7 @@ object Invites {
      */
     fun join(invite: Invite, name: String, self: String?, random: SecureRandom): Joining? {
         val own = HuddleCrypto.keyPair(random)
-        val secret = HuddleCrypto.agree(own.private, invite.publicKey) ?: return null
+        val secret = HuddleCrypto.agree(own, invite.publicKey) ?: return null
         val keys = pairKeys(secret, invite.token, inviterKey = invite.publicKey, joinerKey = own.public, inviter = false)
         val hello = JsonObject(listOfNotNull(NAME_KEY to JsonPrimitive(name), self?.let { SELF_KEY to JsonPrimitive(it) }, LEVEL_KEY to JsonPrimitive(Messages.LEVEL)).toMap()).toString().encodeToByteArray()
         return Joining(own.public, HuddleCrypto.seal(keys.outKey, hello, joinId(invite.token, invite.publicKey).encodeToByteArray(), random), keys)
@@ -107,7 +107,7 @@ object Invites {
      * and [hello]. Null when the hello was not sealed for this invite by that key.
      */
     fun joined(own: KeyPairBytes, token: ByteArray, joinerKey: ByteArray, hello: ByteArray): Joined? {
-        val secret = HuddleCrypto.agree(own.private, joinerKey) ?: return null
+        val secret = HuddleCrypto.agree(own, joinerKey) ?: return null
         val keys = pairKeys(secret, token, inviterKey = own.public, joinerKey = joinerKey, inviter = true)
         val opened = HuddleCrypto.open(keys.inKey, hello, joinId(token, own.public).encodeToByteArray()) ?: return null
         val hello = jsonObject(opened.decodeToString()) ?: return null

@@ -39,15 +39,15 @@ actual object HuddleCrypto {
     }
 
     /**
-     * The 32-byte secret [private] and the other side's [public] key agree on; null when [public] is not a point of
+     * The 32-byte secret [own]'s private key and the other side's [public] key agree on; null when [public] is not a point of
      * P-256 ([isPublicKey]), so a made-up key never takes part.
      */
-    actual fun agree(private: ByteArray, public: ByteArray): ByteArray? {
+    actual fun agree(own: KeyPairBytes, public: ByteArray): ByteArray? {
         if (!isPublicKey(public)) return null
         return try {
             val keys = KeyFactory.getInstance(EC)
             val agreement = KeyAgreement.getInstance(ECDH)
-            agreement.init(keys.generatePrivate(PKCS8EncodedKeySpec(private)))
+            agreement.init(keys.generatePrivate(PKCS8EncodedKeySpec(own.private)))
             agreement.doPhase(keys.generatePublic(X509EncodedKeySpec(P256_KEY_PREFIX + public)), true)
             agreement.generateSecret()
         } catch (_: GeneralSecurityException) {

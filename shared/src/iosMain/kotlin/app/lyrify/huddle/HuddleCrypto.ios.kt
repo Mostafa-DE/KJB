@@ -29,13 +29,15 @@ actual object HuddleCrypto {
         return KeyPairBytes(pair.publicKey.encodeToByteArrayBlocking(EC.PublicKey.Format.RAW), pair.privateKey.encodeToByteArrayBlocking(EC.PrivateKey.Format.DER))
     }
 
-    actual fun agree(private: ByteArray, public: ByteArray): ByteArray? {
+    actual fun agree(own: KeyPairBytes, public: ByteArray): ByteArray? {
         if (!isPublicKey(public)) return null
+        // Apple's provider reads a PKCS#8 only with its public key, which a JVM-made one leaves out (design 5.3, A-1).
+        val private = Pkcs8.withPublicKey(own.private, own.public) ?: own.private
         return try {
             val ecdh = provider.get(ECDH)
-            val own = ecdh.privateKeyDecoder(EC.Curve.P256).decodeFromByteArrayBlocking(EC.PrivateKey.Format.DER, private)
+            val key = ecdh.privateKeyDecoder(EC.Curve.P256).decodeFromByteArrayBlocking(EC.PrivateKey.Format.DER, private)
             val other = ecdh.publicKeyDecoder(EC.Curve.P256).decodeFromByteArrayBlocking(EC.PublicKey.Format.RAW, public)
-            own.sharedSecretGenerator().generateSharedSecretToByteArrayBlocking(other)
+            key.sharedSecretGenerator().generateSharedSecretToByteArrayBlocking(other)
         } catch (_: Exception) {
             null
         }
