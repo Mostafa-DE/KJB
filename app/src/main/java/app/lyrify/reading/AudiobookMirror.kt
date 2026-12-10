@@ -197,7 +197,7 @@ data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<St
     val identity: Identity by lazy { shelf.identity() }
 
     /** The group whose page the live book [book] (its id) opens: its own, else the one a Conflict asks it about. */
-    fun pageOf(book: String): ShelfId? = attached[book]
+    fun pageOf(book: String): ShelfId? = attached[book] ?: asks.firstNotNullOfOrNull { ask -> (ask as? Ask.Conflict)?.takeIf { it.book == book }?.groups?.first() }
 
     /** A group's text field ([key]: title, author, coverSha) as 13.4 reads it, by any member's id. */
     fun text(id: ShelfId, key: String): String? = (shelf.groupField(identity.groupOf(id), key) as? JsonPrimitive)?.contentOrNull

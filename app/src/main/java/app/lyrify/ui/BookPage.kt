@@ -158,7 +158,9 @@ internal fun BookPageScreen(
                     }
                     ask is Ask.Conflict && ask.groups.any { it in members } -> {
                         val group = ask.groups.first { it in members }
-                        ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.title ?: ask.book.substringAfterLast('/'), view.text(group, "title").orEmpty())) {
+                        val title = view.text(group, "title").orEmpty()
+                        // Two copies of one book share its title: the copy's folder tells them apart.
+                        ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.let { copy -> copy.title.takeIf { it != title } ?: copy.folder } ?: ask.book.substringAfterLast('/'), title)) {
                             onPick(ask.book, group, it)
                         }
                     }
