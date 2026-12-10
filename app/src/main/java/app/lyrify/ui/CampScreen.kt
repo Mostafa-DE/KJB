@@ -410,6 +410,13 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
 }
 
 /**
+ * Who added [playing], the song playing in [view]'s Camp, as this phone ([huddle]) knows them (the owner on 4.5): you, or
+ * the name the Camp queue gives them ([campQueueRow]), their face keyed as the Camp's faces are ([campFaces]); none when
+ * not known (a KJB 4.2 host's state, or one who left and is not your friend).
+ */
+fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): CampFace? = null
+
+/**
  * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
  * no longer knows; the bubble shows it unless its tail points at theirs), for [ms]; TalkBack hears it when it should
  * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
@@ -1074,7 +1081,7 @@ internal fun CampReactions(view: CampView, modifier: Modifier, thump: Animatable
  * when it should ([CampNote.announce]), else passes over it, as over a reaction.
  */
 @Composable
-internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, onGone: () -> Unit) {
+internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier: Modifier = Modifier, down: Boolean = false, onGone: () -> Unit) {
     val reduced = LocalReducedMotion.current
     val coral = LocalBrandColors.current.highlight
     val come = remember { Animatable(0f) }
@@ -1312,6 +1319,17 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
             )
         }
     }
+}
+
+/**
+ * The face of who added the song playing in [view]'s Camp ([campAdder]), at the start of the title's row (design 1B, the
+ * owner on 4.5); TalkBack reads it as "added by Wren". As each song starts, "added by Wren", or "added by you", floats
+ * over the cover's foot for [ADDED_MS] in the Camp's bubble, its tail down at the face, taking no room; again at a tap on
+ * the face. A dedicated song shows no bubble and takes no tap: its chip names who added it ([CampDedicationChip]). The
+ * bubble is decorative to TalkBack, which reads the face.
+ */
+@Composable
+internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifier) {
 }
 
 /**

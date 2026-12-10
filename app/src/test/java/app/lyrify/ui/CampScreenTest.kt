@@ -206,6 +206,22 @@ class CampScreenTest {
     }
 
     @Test
+    fun `who added the song playing is you or the name the Camp queue gives them, keyed as the Camp's faces, none when not known (the owner on 4_5)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        val listening = member(state = state(members = members))
+        fun adder(view: CampView, by: String?) = campAdder(view.state!!.copy(by = by), view, me)?.let { Triple(it.name, it.key, it.you) }
+        assertEquals(Triple("Wren", "s-wren", true), adder(listening, "s-wren"))
+        assertEquals("a friend you renamed", Triple("Auk B", "f-auk", false), adder(listening, "s-auk"))
+        assertEquals("a member who is not your friend, by the host's name", Triple("moss", "s-moss", false), adder(listening, "s-moss"))
+        assertEquals("the host, your friend, coloured as the host's face", Triple("kit", "f-kit", false), adder(listening, "s-kit"))
+        assertEquals("a friend who left", Triple("rook", "f-rook", false), adder(listening, "s-rook"))
+        assertNull("one who left and is not your friend", adder(listening, "s-gone"))
+        assertNull("a 4.2 host's state", adder(listening, null))
+        assertNull("no song", campAdder(listening.state!!.copy(by = "s-auk", song = null), listening, me))
+        assertEquals("on the host's phone", Triple("Auk B", "f-auk", false), adder(host(state(members = members)), "s-auk"))
+    }
+
+    @Test
     fun `a face says whether that member is getting the song as the host lists them, and the host is away only by its own presence, never by a wait (cm1, tl3)`() {
         val members = listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", getting = true), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         // "Waiting for <host>" (quiet for 45 s, or the Camp past its end, 14.6) is the pill's to say, not the host's face (lead, tl3).
