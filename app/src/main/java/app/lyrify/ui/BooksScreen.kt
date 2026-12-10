@@ -107,9 +107,9 @@ import java.io.File
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
 // the Books tab with its Continue row and cards, the chapter sheet, and the player's book parts.
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book, or the shelf ([view]) a record not removed. */
+/** Whether Library shows [tab] now: the Books tab only while the library holds a book, or the shelf ([view]) a not-here card. */
 fun libraryTabShows(tab: LibraryTab, library: Library?, view: ShelfView?): Boolean =
-    tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true || view?.shelf?.records?.keys?.any { !view.shelf.shownRemoved(it) } == true
+    tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true || view != null && shelfOf(emptyList(), view).second.isNotEmpty()
 
 // The menus
 
