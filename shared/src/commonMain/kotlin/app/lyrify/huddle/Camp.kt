@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1473,6 +1474,15 @@ class Camp(
     private var joinsAgain = 0
     private var lastSent = 0L
 
+    /** [lastHeard] and [lastSent] on [bootMs]: their ages count the time the phone slept or the process was frozen (F-26). */
+    private var lastHeardBoot = 0L
+    private var lastSentBoot = 0L
+
+    /** Both clocks at the last gap check ([gapCheck]), from [goLive] on, and the gate after a freeze ([resumed]), open when null. */
+    private var checkedTicks = 0L
+    private var checkedBoot = 0L
+    private var gate: Gate? = null
+
     /**
      * When (the clock since boot) the server last answered this phone's clock sample, and when a hand-over's due time last
      * asked it for one ([tick]): a member takes the Camp over only while it hears the server itself (fx3 item 6).
@@ -1888,6 +1898,7 @@ class Camp(
             if (settings.join == CampJoin.INVITE) invited = friends.mapTo(HashSet()) { it.id } else opened = friends.mapTo(HashSet()) { it.id }
             startedAt = serverNow
             lastSent = nowMs()
+            lastSentBoot = bootMs()
             refs += now.queue.mapIndexed { at, (_, ref) -> at + 1L to ref }
             // The files it queued are the Camp's songs here, the matcher only for songs with none (5.5).
             val copies = songs.mapNotNull { entry -> entry.hash?.let { it to now.queue[(entry.id - 1).toInt()].second } }.toMap() + listOfNotNull(now.queue.getOrNull(now.at)?.let { now.hash to it.second })
@@ -1940,6 +1951,7 @@ class Camp(
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
             joinsAgain = 0
             lastHeard = joinedAt
+            lastHeardBoot = bootMs()
             startedAt = invite.startedAt
             _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null, suggestAnswer = null, micTo = null) }
             goLive()
@@ -2087,14 +2099,15 @@ class Camp(
     /**
      * The host's End for everyone: a last state with `ended` to the members, an END to every friend invited; it plays on with
      * the Camp's songs ([playsOn]), and its [closing] line (4.5, social, [Messages.CAMP_CLOSERS]) with them. A member leaves.
+     * Without [tell] it ends on this phone alone, nothing sent (F-26).
      */
-    suspend fun end(closing: String? = null) {
+    suspend fun end(closing: String? = null, tell: Boolean = true) {
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
             return
         }
         val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
-        sendState(ended = true, closing = line)
+        if (tell) sendState(ended = true, closing = line)
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         val (campId, told) = lock.withLock {
@@ -2110,7 +2123,7 @@ class Camp(
         playOn(rest, keepIn)
         log("camp: ended, ${told.size} told")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) } }
+        if (tell) told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) } }
     }
 
     /**
@@ -2636,13 +2649,82 @@ class Camp(
      * Back from a freeze (state table F-26): the gap check runs it first on any tick or send path, and the platform on its
      * way back to the front or to play. Again while its gate is closed, nothing more.
      */
-    suspend fun resumed() {
+    suspend fun resumed() = lock.withLock { freezeOver() }
+
+    /**
+     * [resumed] under [lock], while live: the socket from before the freeze dropped, then the gate closed and its own sync
+     * started, again each [GATE_RETRY_MS] and at once on a network change till one answers. A host's gate holds
+     * its sends only once its last send is [WAITING_MS] old; younger, no member can have taken over yet.
+     */
+    private fun freezeOver() {
+        if (live == null || gate != null) return
+        dropSocket()
+        val boot = bootMs()
+        val gate = Gate(boot, _view.value.phase != CampPhase.HOSTING || boot - lastSentBoot >= WAITING_MS)
+        this.gate = gate
+        log("camp: back from a freeze")
+        scope.launch {
+            while (!link.sync()) {
+                withTimeoutOrNull(GATE_RETRY_MS) { gate.retry.receive() }
+                if (lock.withLock { this@Camp.gate !== gate }) return@launch
+            }
+            // Answered, what it read handed over first. A held host ends here at GONE_MS and tells no one (an END is obeyed
+            // from anyone), else waits for a late invite ([tick]); a member dates the newest state by the server's clock.
+            val handOver = lock.withLock {
+                if (this@Camp.gate !== gate) return@launch
+                val boot = bootMs()
+                val v = _view.value
+                if (v.phase == CampPhase.HOSTING) {
+                    when {
+                        !gate.holds -> this@Camp.gate = null
+                        boot - lastSentBoot >= GONE_MS -> scope.launch { end(tell = false) }
+                        else -> gate.until = boot + WAITING_MS
+                    }
+                    return@launch
+                }
+                this@Camp.gate = null
+                gate.newest?.let { serverMs -> serverNow()?.let { (it - serverMs).coerceAtLeast(0) } }?.let { age ->
+                    lastHeard = nowMs() - age
+                    lastHeardBoot = boot - age
+                }
+                if (v.phase in MEMBER && boot - lastHeardBoot >= GONE_MS) {
+                    stop()
+                    files.ended()
+                    _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
+                    log("camp: host gone while frozen")
+                    return@launch
+                }
+                gate.handOver?.takeIf { (from, _) -> from == v.hostId && boot - lastHeardBoot < HAND_OVER_MS }
+            }
+            handOver?.let { (_, bye) -> takeOver(handedOver = true, bye = bye) }
+        }
+    }
+
+    /**
+     * F-26's gap check, first on every tick and send path while live: either clock moved [resumeGapMs] past a tick's wait
+     * since the last check, so this process was frozen. Frozen with the phone awake, [lastHeard] moves on by the time frozen,
+     * so a member's quiet counts only the time it ran; a gap on the clock since boot alone (a doze) moves no timer.
+     */
+    private suspend fun gapCheck() {
+        val gap = resumeGapMs ?: return
+        lock.withLock {
+            if (live == null) return
+            val now = nowMs()
+            val boot = bootMs()
+            val frozen = now - checkedTicks - TICK_MS
+            if (frozen >= gap) lastHeard += frozen
+            val thawed = frozen >= gap || boot - checkedBoot >= gap
+            checkedTicks = now
+            checkedBoot = boot
+            if (thawed) freezeOver()
+        }
     }
 
     /** The phone moved to another network (HuddleGraph): while live, the clock is sampled afresh as at a join (ck1). */
     fun networkChanged() {
         scope.launch {
             lock.withLock {
+                gate?.retry?.trySend(Unit)
                 if (live == null) return@withLock
                 resampling?.cancel()
                 resampling = null
@@ -2808,6 +2890,8 @@ class Camp(
                 return
             }
             lastHeard = nowMs()
+            lastHeardBoot = bootMs()
+            gate?.let { it.newest = maxOf(it.newest ?: state.serverMs, state.serverMs) }
             // Its time to come (ss1), the server's clock from the host's stamp as it went to now, kept with the others of the
             // last HERE period ([deliveries], ruling 12). Only from a state that names no start, whose time is only its own;
             // one slower than [STALL_MS] (a mailbox let go after a doze), or one that waited on the host ([waits]), is no
@@ -3052,7 +3136,9 @@ class Camp(
             signal.type == CampSignalType.END -> ended(signal.campId, signal.closing)
             signal.campId == null || signal.campId != v.campId -> Unit
             v.phase == CampPhase.HOSTING -> hostHeard(friend, signal)
-            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> takeOver(handedOver = true, bye = signal.bye)
+            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER ->
+                // Held while the gate is closed (F-26): taken, if at all, once its sync answered ([resumed]).
+                if (resumeGapMs == null || lock.withLock { gate?.also { it.handOver = friend.id to signal.bye } } == null) takeOver(handedOver = true, bye = signal.bye)
             signal.type == CampSignalType.NOT_IN && friend.id == v.hostId && v.phase == CampPhase.JOINING -> lock.withLock {
                 stop()
                 _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }
@@ -3632,6 +3718,7 @@ class Camp(
             _moments.tryEmit(CampMoment.NewHost(base.campId, huddle.self, bye))
             suggesting = null
             lastSent = nowMs()
+            lastSentBoot = bootMs()
             _view.update { it.copy(phase = CampPhase.HOSTING, hostId = null, hostName = huddle.name, away = null, waiting = false, ownQueue = false) }
             tookOver = true
             // Its own songs added that the old host still waited for go on its timeline (cf2).
@@ -3659,6 +3746,8 @@ class Camp(
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
      */
     private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null) {
+        gapCheck()
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
@@ -3765,6 +3854,7 @@ class Camp(
                 )
                 listMoments(state.campId, state.members, huddle.self)
                 lastSent = nowMs()
+                lastSentBoot = bootMs()
                 gen = generation
                 if (sent != null) {
                     // Stored moved on to now, so its readers (the hasher, the feeder, End) see the live place with no tap.
@@ -3902,6 +3992,7 @@ class Camp(
      * [EMPTY_PAUSED_MS] paused or stopped (the host's own End); a member's timers, and its HERE to a host on 4.3.
      */
     private suspend fun tick() {
+        gapCheck()
         val huddle = link.huddle()
         val self = huddle.self
         val now = nowMs()
@@ -3909,6 +4000,7 @@ class Camp(
         var beat = false
         var take = false
         var empty = false
+        var lost = false
         var members = false
         var here: Message.CampSignal? = null
         var rejoin: Message.CampSignal? = null
@@ -3940,6 +4032,11 @@ class Camp(
                     // heartbeat 15 s on (fx4, fx2-F2). Once its start's settle is over: before, its states keep the start, the
                     // place read then maybe before its audio came out (council round 4, Fable P3-2, fx6 item 4).
                     val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at + CampFollower.SETTLE_MS } } == true
+                    // Back from a freeze (F-26): no late invite came, so it hosts on; or no sync answered and it is long gone.
+                    gate?.let { gate ->
+                        if (gate.until?.let { boot >= it } == true) this.gate = null
+                        lost = gate.holds && gate.until == null && boot - gate.since >= WAITING_MS && boot - lastSentBoot >= GONE_MS
+                    }
                     beat = now - lastSent >= HEARTBEAT_MS || started
                     // The host's presence, never its player: out of the Camp, or the Camp ran out (5.7, 18.14 item 2).
                     val still = player == null || v.away != null || line?.let { l -> serverNow()?.let(l::rebased) ?: l }?.mode != Timeline.Mode.PLAYING
@@ -3989,7 +4086,8 @@ class Camp(
                     }
                     val quiet = now - lastHeard
                     when {
-                        quiet >= GONE_MS -> {
+                        // Back from a freeze, no sync answered for WAITING_MS: gone as it would be had it stayed up (F-26).
+                        quiet >= GONE_MS || gate?.let { boot - it.since >= WAITING_MS && boot - lastHeardBoot >= GONE_MS } == true -> {
                             stop()
                             files.ended()
                             _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
@@ -3999,7 +4097,7 @@ class Camp(
                         // it if it does (Q14): one listed ahead of it, or one named on a list from before its host put the
                         // listening ones first. Both host if that one's states miss it till then (the stated cost); a late
                         // listener is never a fallback, so one ahead stopping with the host leaves no host (R20's residual).
-                        quiet >= HAND_OVER_MS && self != null && v.state != null && v.state.members.let { members ->
+                        quiet >= HAND_OVER_MS && gate == null && self != null && v.state != null && v.state.members.let { members ->
                             val first = members.firstOrNull()?.self == self
                             val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.state == CampMemberState.STEPPED_OUT }?.self == self
                             first && !defers || defers && quiet >= HAND_OVER_MS + DEFER_MS
@@ -4009,6 +4107,10 @@ class Camp(
                 }
                 else -> Unit
             }
+        }
+        if (lost) {
+            log("camp: no answer since the freeze, ending here")
+            scope.launch { end(tell = false) }
         }
         if (empty) {
             log("camp: no one in it, paused, ending")
@@ -4047,6 +4149,8 @@ class Camp(
 
     /** Live: the live link held, the clock sampled, the timers run. Under [lock]. */
     private fun goLive() {
+        checkedTicks = nowMs()
+        checkedBoot = bootMs()
         hold = link.hold()
         sampling = sampleClock()
         live = scope.launch {
@@ -4132,6 +4236,7 @@ class Camp(
 
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
+        gate = null
         rollBack()
         sampling?.cancel()
         sampling = null
@@ -4223,6 +4328,18 @@ class Camp(
 
     private fun nowMs(): Long = ticks() / 1_000_000
 
+    /**
+     * Closed from [resumed] ([since], on [bootMs]) till its own sync answers (F-26): it [holds] a host's sends, or a member's
+     * take-over, meanwhile. The newest state of this Camp heard since (the server's clock), a HAND_OVER held (its sender and
+     * goodbye), and how long a host whose sync answered waits for a late invite ([until]); [retry] wakes the sync at once.
+     */
+    private class Gate(val since: Long, val holds: Boolean) {
+        val retry = Channel<Unit>(Channel.CONFLATED)
+        var newest: Long? = null
+        var handOver: Pair<String, String?>? = null
+        var until: Long? = null
+    }
+
     companion object {
         /**
          * A member's control shown at once ([guess]) rolls back this long after it got to the server without a state; a
@@ -4289,6 +4406,9 @@ class Camp(
         const val WAITING_MS: Long = 45_000
         const val HAND_OVER_MS: Long = 60_000
         const val GONE_MS: Long = 180_000
+
+        /** How soon the gate's sync after a freeze goes again when the last got no answer (F-26), not Huddle's RETRY_MS. */
+        private const val GATE_RETRY_MS: Long = 3_000
 
         /**
          * A stepped-out member waits this much more before it hosts when a listening one may host first: first on a list
