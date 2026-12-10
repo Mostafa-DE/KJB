@@ -4257,6 +4257,9 @@ class Camp(
         /** The songs of a member's ADD wait at most this long for one before them still on its way (ma1). */
         const val ADD_ORDER_MS: Long = 120_000
 
+        /** How long a host waits for the file of a member's song it lacks, from its ADD, before it lets the song go. */
+        const val ADD_FILE_MS: Long = 10 * 60_000
+
         /** How long a member's add waits for a host's state to have it, before it is let go and said not added. */
         const val UNPLACED_MS: Long = 2 * ADD_ORDER_MS
 
