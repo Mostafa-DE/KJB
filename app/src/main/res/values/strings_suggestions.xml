@@ -75,6 +75,7 @@
     <string name="suggest_mood_changed">Trying a different feel</string>
     <string name="suggest_mood_first">More like the first song</string>
     <string name="suggest_mood_change">Change it up</string>
+    <string name="suggest_mood_lost">Not feeling it?</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
     <string name="suggest_snoozed">Not suggested until %1$s</string>
