@@ -326,8 +326,8 @@ internal fun SuggestedPill(ui: PlayerUi, pill: Boolean, lost: Boolean, open: Boo
         val mark = when (by) {
             Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
             Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
-            Suggested.MOOD -> stringResource(R.string.suggest_by_mood)
-            null -> stringResource(R.string.suggest_mark)
+            // With the mood stopped, a song it picked is a plain suggestion.
+            Suggested.MOOD, null -> stringResource(R.string.suggest_mark)
         }
         Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button) { onOpen(true) }) {
             Row(
