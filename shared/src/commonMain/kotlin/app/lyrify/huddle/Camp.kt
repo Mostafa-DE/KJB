@@ -3502,8 +3502,9 @@ class Camp(
     /**
      * The members' additions whose songs are here go in while this phone hosts, in the order they came, each run of one
      * member's in one step, one call at a time ([placing]): one still on its way holds back the songs of its ADD after it
-     * for [ADD_ORDER_MS] at most, as its file may never come (it goes in once it is here, after them). While the host's
-     * own queue leads, they wait for its player (back once its service is), which they go into.
+     * for [ADD_ORDER_MS] at most, as its file may never come (it goes in once it is here, after them, within [ADD_FILE_MS]
+     * of its ADD; else it is let go). While the host's own queue leads, they wait for its player (back once its service
+     * is), which they go into.
      */
     private suspend fun placeAdds() = placing.withLock {
         if (_view.value.phase != CampPhase.HOSTING || player == null && _view.value.ownQueue) return@withLock
@@ -3516,10 +3517,9 @@ class Camp(
                     held += waiting
                     return@mapNotNull null
                 }
-                copy?.let {
-                    adds.remove(waiting)
-                    waiting to it
-                }
+                // Its file not here in time: let go, as it may never come.
+                if (copy != null || now - waiting.at >= ADD_FILE_MS) adds.remove(waiting)
+                copy?.let { waiting to it }
             }
         }
         // A run of one member's songs at a time, so two members' stay in the order they came.
@@ -4260,8 +4260,11 @@ class Camp(
         /** How long a host waits for the file of a member's song it lacks, from its ADD, before it lets the song go. */
         const val ADD_FILE_MS: Long = 10 * 60_000
 
-        /** How long a member's add waits for a host's state to have it, before it is let go and said not added. */
-        const val UNPLACED_MS: Long = 2 * ADD_ORDER_MS
+        /**
+         * How long a member's add waits for a host's state to have it, before it is let go and said not added: past the
+         * host's [ADD_FILE_MS], with a minute for the ADD's way there and the state's way back.
+         */
+        const val UNPLACED_MS: Long = ADD_FILE_MS + 60_000
 
         /** A host's state goes at least this often while live. */
         const val HEARTBEAT_MS: Long = 15_000
