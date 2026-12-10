@@ -18,6 +18,23 @@ sealed interface InviteStatus {
 }
 
 /**
+ * How taking an invite back on the server went (`invites/cancel`): [Cancelled] nobody had accepted it, and now nobody
+ * can; [Accepted] a friend did first, with [Accepted.data] as a status gives it; [Used] its maker's KJB read that accept
+ * already; [Gone] it expired or was never made. [NoRoute]: a server from before the route answered its own not_found.
+ */
+sealed interface CancelAnswer {
+    data object Cancelled : CancelAnswer
+
+    data class Accepted(val data: String) : CancelAnswer
+
+    data object Used : CancelAnswer
+
+    data object Gone : CancelAnswer
+
+    data object NoRoute : CancelAnswer
+}
+
+/**
  * How accepting an invite on the server went: [TAKEN] someone accepted first, [USED] someone accepted first and its maker
  * read it, [GONE] it expired or its maker took it back.
  */
@@ -61,6 +78,9 @@ interface HuddleServer {
     suspend fun inviteStatus(owner: String): InviteStatus?
 
     suspend fun deleteInvite(owner: String): Boolean
+
+    /** Takes the invite [owner] made back, saying whether a friend accepted it first; null without an answer. */
+    suspend fun cancelInvite(owner: String): CancelAnswer?
 
     /** Posts [data] of [kind] in [box]; with [wake] (the friend's [Friend.push]) the server wakes their phone (spec 4). */
     suspend fun send(box: String, kind: Kind, data: String, wake: String? = null): PostAnswer
@@ -124,7 +144,10 @@ sealed interface Cancelled {
     /** Gone from this phone and the server: the link opens nothing any more. */
     data object Done : Cancelled
 
-    /** A friend had accepted it already: they are added, as at the next sync, not taken back. */
+    /**
+     * A friend had accepted it already: they are added, as at the next sync, not taken back. A friend request's says so
+     * of a friend you had already too.
+     */
     data class Joined(val friend: Friend) : Cancelled
 
     /** Huddle's server did not answer, or the friend could not be written: the invite stays. */

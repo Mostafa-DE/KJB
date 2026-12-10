@@ -276,7 +276,9 @@ class Huddle(
      * answers an accept it kept as joined (huddle-server/API.md), so the first never landed and nobody is added; past
      * that, it most likely reached the inviter and the server let the used invite go: this phone joins too.
      */
-    suspend fun accept(invite: Invite): Accepted {
+    suspend fun requestFriend(forSelf: String, campId: String): String? = null
+
+    suspend fun accept(invite: Invite, code: String? = null): Accepted {
         val state = now()
         val joinId = Invites.joinId(invite.token, invite.publicKey)
         state.friendBy(invite)?.let { return Accepted.Already(it) }
@@ -657,10 +659,10 @@ class Huddle(
      * Camp [except]. Each stays until the server says its slot is gone ([joins]), so one ended offline is not lost, and an
      * accept that beat the end still makes the friend. False when it could not be written.
      */
-    suspend fun endRequests(forSelf: String? = null, except: String? = null): Boolean {
-        val ends = { invite: PendingInvite -> invite.forSelf != null && !invite.ended && (forSelf == null || invite.forSelf == forSelf) && (except == null || invite.campId != except) }
-        if (now().invites.none(ends)) return true
-        return storage.change { state -> state.copy(invites = state.invites.map { if (ends(it)) it.copy(ended = true) else it }) }
+    suspend fun endRequests(keepCampId: String? = null) {
+        val ends = { invite: PendingInvite -> invite.forSelf != null && !invite.ended && invite.campId != keepCampId }
+        if (now().invites.none(ends)) return
+        storage.change { state -> state.copy(invites = state.invites.map { if (ends(it)) it.copy(ended = true) else it }) }
     }
 
     /**
