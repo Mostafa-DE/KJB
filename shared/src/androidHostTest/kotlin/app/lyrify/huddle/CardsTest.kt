@@ -1065,6 +1065,41 @@ class CardsTest {
         assertEquals(bell, kept.song)
     }
 
+    // A member asks its host to invite a friend (F1, level 6).
+
+    @Test
+    fun `a member's ask names who as "wh", the host's ack names the ask as "rf", and one missing or malformed reads that field as none, never the signal (F1)`() {
+        val bring = Message.CampSignal("m1", 1, campId, CampSignalType.BRING, who = auk)
+        val heard = Message.CampSignal("m2", 1, campId, CampSignalType.HEARD, ref = "YnJpbmctb25lLTEyMzQ1Ng")
+        assertEquals(bring, Messages.decode(Messages.encode(bring)))
+        assertEquals(heard, Messages.decode(Messages.encode(heard)))
+        assertEquals(setOf("c", "y", "wh"), qOf(bring).keys)
+        assertEquals(setOf("c", "y", "rf"), qOf(heard).keys)
+        assertEquals(1_024, Messages.encode(bring).size)
+        // Read as the signal with the field none, so a hostile one never holds a mailbox; each handler drops it.
+        assertNull(signal(CampSignalType.BRING, "")!!.who)
+        assertNull(signal(CampSignalType.BRING, ""","wh":"short"""")!!.who)
+        assertNull(signal(CampSignalType.BRING, ""","wh":7""")!!.who)
+        assertNull(signal(CampSignalType.HEARD, "")!!.ref)
+        assertNull(signal(CampSignalType.HEARD, ""","rf":"not an id"""")!!.ref)
+        assertEquals(CampSignalType.HEARD, signal(CampSignalType.HEARD, ""","rf":"not an id"""")!!.type)
+        assertNull("a Camp's signal still names its Camp", Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"y":"bring","wh":"$auk"}}""")))
+    }
+
+    @Test
+    fun `Friends can invite goes in the state as "mi", absent reads off, a KJB 4_5 passes over it, and this KJB speaks level 6 (F1)`() {
+        val invite = camp.copy(membersInvite = true)
+        assertEquals(invite, Messages.decode(Messages.encode(invite)))
+        assertEquals(setOf("mi"), qOf(invite).keys - qOf(camp).keys)
+        assertFalse((Messages.decode(Messages.encode(camp)) as Message.CampState).membersInvite)
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
+        assertFalse((Messages.decode(boxed("""$head,"mi":"yes"}}""")) as Message.CampState).membersInvite)
+        // A 4.5 KJB knows neither the key nor the two types: it reads the state without it and the signals as a newer KJB's.
+        assertEquals(camp, (Messages.decode(Messages.encode(invite)) as Message.CampState).copy(membersInvite = false))
+        assertEquals(Messages.LEVEL, Messages.BRING_LEVEL)
+        assertEquals(6, Messages.LEVEL)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"
