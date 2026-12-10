@@ -74,6 +74,7 @@ class PlayerExtrasRowTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var putBack: () -> Unit = {}
     private var fontScale by mutableStateOf(1f)
+    private val toasts = ToastState()
 
     private val seed = song("Music/Made up/Harbour Glass.mp3", title = "Harbour Glass", artist = "Wren Calloway", album = "Tide Lines")
     private val playing = song("Music/Made up/Copper Sky.mp3", title = "Copper Sky", artist = "Auk Ellery", album = "Lantern Weather")
@@ -240,11 +241,27 @@ class PlayerExtrasRowTest {
         compose.waitForIdle()
     }
 
+    @Test
+    fun neverFromThePillKeepsItsUndoAfterTheNextSongTakesTheRowAway() {
+        player(Suggested.AUTOPLAY)
+        everything(on = false)
+        compose.onNodeWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.suggest_never)).performClick()
+        val nevered = words(R.string.suggest_nevered)
+        compose.waitUntil(10_000) { toasts.current?.toast?.text == nevered }
+        // Wren's own song comes on: nothing is left in the row, which goes.
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.at(it.current!!.items.first().uid, now = 3) } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText(words(R.string.suggest_pill, words(R.string.suggest_by_autoplay))).assertCountEquals(0)
+        assertEquals("the Never message with its Undo", nevered, toasts.current?.toast?.text)
+    }
+
     @Composable
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             LyrifyTheme(content = content)
         }
     }
