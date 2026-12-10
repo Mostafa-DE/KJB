@@ -442,13 +442,24 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's Play next of a song already coming with someone else's dedication goes in as its own entry right after it, that dedication left with its giver`() {
+    fun `a member's dedicated Play next of a song already coming with someone else's dedication goes in as its own entry right after it, that dedication left with its giver`() {
         val theirs = CampDedication(ROOK, "from Auk")
         val mine = CampDedication(ROOK, "from Wren")
         val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK, dedication = theirs)), next = true), 5_000)
         val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN, dedication = mine)), next = true), 5_100)
         assertEquals(listOf(1L, 6L, 7L, 2L, 3L, 4L, 5L), added.ids)
         assertEquals(listOf(AUK to theirs, WREN to mine), added.entries.slice(1..2).map { it.by to it.dedication })
+    }
+
+    @Test
+    fun `a member's plain Play next of a song already coming with someone else's dedication moves it up as it is, so it plays once`() {
+        val theirs = CampDedication(ROOK, "from Auk")
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK, dedication = theirs)), next = false), 5_000)
+        val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), added.ids)
+        val moved = added.entries[1]
+        assertEquals(AUK to theirs, moved.by to moved.dedication)
+        assertTrue(moved.playNext)
     }
 
     @Test
