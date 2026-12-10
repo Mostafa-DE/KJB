@@ -139,6 +139,15 @@ class ShelfTest {
     }
 
     @Test
+    fun `two live copies match one group, Not the same on one leaves the other's question and attaches nothing`() {
+        val id = ShelfId("01".repeat(16))
+        val copies = listOf(book("/Music/Salt Lattice", 1..4), book("/Download/Salt Lattice", 1..4))
+
+        val read = record(id, 1..4).libraryRead(copies, mapOf(("/Download/Salt Lattice" to id) to false), SecureRandom(), clock)
+        assertEquals(emptyMap<String, ShelfId>() to listOf(Ask.Conflict("/Music/Salt Lattice", listOf(id))), read.attached to read.asks)
+    }
+
+    @Test
     fun `Wren's picks still answer after a manual link makes another record the group's survivor`() {
         val older = ShelfId("01".repeat(16))
         val id = ShelfId("02".repeat(16))

@@ -7,11 +7,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.lyrify.SecureRandom
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BookState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -105,7 +108,7 @@ class ShelfUiTest {
         val view = ShelfView(shelf, PHONE, emptyMap(), emptySet(), emptyList())
         compose.setContent {
             LyrifyTheme {
-                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _ -> })
+                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = {})
             }
         }
         compose.onNodeWithText("Lantern Keeper").assertExists()
@@ -136,7 +139,7 @@ class ShelfUiTest {
 
         compose.setContent {
             LyrifyTheme {
-                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _ -> })
+                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = {})
             }
         }
         both.books.forEach { compose.onNodeWithText("These books share some files. Is ${it.folder} the same book as Salt Lattice?").performScrollTo() }
@@ -147,15 +150,45 @@ class ShelfUiTest {
         val auk = record(GONE, "Brass Bell", null, "audio:1")
         val wren = record(AWAY, "Lantern Keeper", null, "audio:1")
         val view = ShelfView(wren.copy(records = wren.records + auk.records, parts = wren.parts + auk.parts), PHONE, emptyMap(), setOf(AWAY, GONE), listOf(Ask.Conflict("/Music/Intro", listOf(AWAY, GONE))))
-        val picked = mutableListOf<Map<ShelfId, Boolean>>()
+        val picked = mutableListOf<Map<Pair<String, ShelfId>, Boolean>>()
         compose.setContent {
             LyrifyTheme {
-                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, answers -> picked += answers })
+                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { picked += it })
             }
         }
         compose.onNodeWithText("Not the same").performScrollTo().performClick()
         compose.onNodeWithText("Same").performScrollTo().performClick()
-        assertEquals(listOf(mapOf(AWAY to false), mapOf(AWAY to true, GONE to false)), picked)
+        assertEquals(listOf(mapOf(("/Music/Intro" to AWAY) to false), mapOf(("/Music/Intro" to AWAY) to true, ("/Music/Intro" to GONE) to false)), picked)
+    }
+
+    @Test
+    fun twoCopiesOfOneBookNotTheSameOnOneLeavesTheOthersQuestionSameOnOneLeavesTheOtherToDuplicates() {
+        val first = mirror(Shelf())
+        val group = first.attached.getValue(book.id)
+        val copy = (1..3).map { song("Audiobooks/Copies/Salt Lattice/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it) }
+        val both = Library.of(parts + copy, Settings())
+        val (kept, other) = both.books
+        val twins = keys + copy.withIndex().associate { (i, part) -> part.path to "audio:${i + 1}" }
+        val view = mirror(first.shelf, both, twins)
+        assertEquals(listOf(Ask.Conflict(kept.id, listOf(group)), Ask.Conflict(other.id, listOf(group))), view.asks)
+        val picked = mutableListOf<Map<Pair<String, ShelfId>, Boolean>>()
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(view, group, both.books.associateBy { it.id }, onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { picked += it })
+            }
+        }
+        compose.onAllNodesWithText("Not the same")[1].performScrollTo().performClick()
+        compose.onAllNodesWithText("Same")[0].performScrollTo().performClick()
+        assertEquals(listOf(mapOf((other.id to group) to false), mapOf((kept.id to group) to true, (other.id to group) to false)), picked)
+
+        val one = mirror(first.shelf, both, twins, picks = picked[0])
+        assertEquals(emptyMap<String, ShelfId>() to listOf(Ask.Conflict(kept.id, listOf(group))), one.attached to one.asks)
+
+        // Both copies were played; the record's place is the attached copy's.
+        val played = BookState().withPlace(kept, BookPlace(1, 30_000), T0).withPlace(other, BookPlace(0, 10_000), T0 + 1_000)
+        val same = mirror(first.shelf, both, twins, picks = picked[1], books = played)
+        assertEquals(mapOf(kept.id to group) to emptyList<Ask>(), same.attached to same.asks)
+        assertEquals(Place.Audio("audio:2", 30_000), same.shelf.groupPlace(listOf(group))?.place)
     }
 
     @Test
@@ -204,8 +237,8 @@ class ShelfUiTest {
         assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
     }
 
-    private fun mirror(shelf: Shelf, library: Library = this.library, keys: Map<String, String> = this.keys): ShelfView {
-        val done = shelf.mirrored(MirrorInput(LibraryState.Ready(library), null, SongState(), keys, emptyMap(), keys::containsKey, emptyMap(), emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!
+    private fun mirror(shelf: Shelf, library: Library = this.library, keys: Map<String, String> = this.keys, picks: Map<Pair<String, ShelfId>, Boolean> = emptyMap(), books: BookState? = null): ShelfView {
+        val done = shelf.mirrored(MirrorInput(LibraryState.Ready(library), books, SongState(), keys, emptyMap(), keys::containsKey, picks, emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!
         return ShelfView(done.read.shelf, PHONE, done.read.attached, done.here, done.read.asks)
     }
 
