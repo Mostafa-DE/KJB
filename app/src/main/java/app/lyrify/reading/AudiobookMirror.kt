@@ -141,18 +141,17 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
 
 /**
  * `song-state.json`'s bookmarks on the parts of each attached book ([parts], by book id) as BOOKMARK annotations, a
- * changed note edited; one of this device's gone from it while its part's key is [onDisk] deleted (9.2).
+ * changed note edited. One of this device's gone from `song-state.json` while its part's key is [onDisk] is deleted (9.2);
+ * one still there is live whatever this pass attached or keyed, and comes back if this device had deleted it.
  */
 private fun Shelf.bookmarked(songs: SongState, read: LibraryRead, parts: Map<String, List<String>>, identity: Identity, keys: Map<String, String>, onDisk: Set<String>, clock: ShelfClock): Shelf {
     var shelf = this
-    val live = mutableSetOf<ShelfId>()
     read.attached.forEach { (id, survivor) ->
         val members = identity.groupOf(survivor)
         parts.getValue(id).forEach { path ->
             val key = keys[path] ?: return@forEach
             songs.bookmarksOf(path).forEach { mark ->
                 val note = mirrorId("bookmark", clock.device.hex, mark.id.toString())
-                live += note
                 val row = shelf.annotations[note]
                 val written = when {
                     row == null -> Stamp(clock.next(), clock.device).let { stamp ->
@@ -170,12 +169,19 @@ private fun Shelf.bookmarked(songs: SongState, read: LibraryRead, parts: Map<Str
             }
         }
     }
-    val gone = shelf.annotations.values.filter { row ->
+    val live = songs.bookmarks.values.flatten().mapTo(HashSet()) { mirrorId("bookmark", clock.device.hex, it.id.toString()) }
+    val changed = shelf.annotations.values.mapNotNull { row ->
         val mark = (row.fields["bookmarkId"] as? JsonPrimitive)?.longOrNull
         val spot = ((row.fields["anchor"] as? JsonObject)?.get("spot")?.jsonObject?.let(Place::of) as? Place.Audio)?.partKey
-        !row.deleted && row.id !in live && mark != null && mirrorId("bookmark", clock.device.hex, mark.toString()) == row.id && spot != null && shelf.resolved(spot) in onDisk
+        val deleted = when {
+            mark == null || mirrorId("bookmark", clock.device.hex, mark.toString()) != row.id -> null
+            row.deleted && row.id in live && row.stamps["deleted"]?.device == clock.device -> false
+            !row.deleted && row.id !in live && spot != null && shelf.resolved(spot) in onDisk -> true
+            else -> null
+        }
+        deleted?.let { row.edited("deleted", JsonPrimitive(it), clock.past(clock.next(), row.stamps["deleted"])) }
     }
-    return gone.fold(shelf) { done, row -> done.copy(annotations = done.annotations + (row.id to row.edited("deleted", JsonPrimitive(true), clock.past(clock.next(), row.stamps["deleted"])))) }
+    return shelf.copy(annotations = shelf.annotations + changed.associateBy { it.id })
 }
 
 /** The day [play] started on, by the zone it was logged in, else the phone's. */
