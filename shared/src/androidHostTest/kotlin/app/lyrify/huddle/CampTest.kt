@@ -2269,6 +2269,11 @@ class CampTest {
 
         override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = sent.add(Triple(song, friendIds, campId))
 
+        /** Songs whose upload this phone has under way. */
+        val uploading = mutableSetOf<String>()
+
+        override fun uploading(hash: String): Boolean = hash in uploading
+
         override fun room(size: Long): Boolean = room
 
         override fun fetch(file: SongFile, how: CampFetch) {
@@ -5315,19 +5320,49 @@ class CampTest {
     }
 
     @Test
-    fun `a member's songs placed past the window of next songs its host's states carry are never said not added`() = runTest {
+    fun `a member's songs placed past the window of next songs its host's states carry are never said not added, and free a dedication after a while`() = runTest {
         val net = camped(listOf("auk"), CampSettings(membersAdd = true))
         val auk = net["auk"]
         val refs = List(Messages.CAMP_NEXT_MAX + 5) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
-        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") } + (copperMoon.path to CampSong(bell, "h-copper"))
         net["wren"].player.mine = net["wren"].player.mine + refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref }
-        refs.chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+        refs.dropLast(1).chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
             assertTrue(auk.camp.add(songs))
             wait(1_000)
         }
+        assertTrue(auk.camp.add(refs.takeLast(1), CampDedication("s-wren")))
+        wait(1_000)
         assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        assertFalse("its dedication still to come", auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
         wait(Camp.UNPLACED_MS + 2_000)
         assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+    }
+
+    @Test
+    fun `a member's song whose file it still uploads waits for it however long, one placed after 20 minutes is never said not added, one whose upload stalled frees a dedication`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val wren = net["wren"]
+        val auk = net["auk"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"), ferryCopy.path to CampSong(ferry, "h-ferry"))
+        auk.files.uploading += listOf("h-tin", "h-copper")
+        assertTrue(auk.camp.add(listOf(tinRoof)))
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+        wait(20 * 60_000)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        assertFalse("its dedication still to come", auk.camp.add(listOf(ferryCopy), CampDedication("s-wren")))
+        // The tin roof's upload ends as its file is here; the copper moon's stalls, its file never here.
+        wren.files.here["h-tin"] = tinRoof
+        auk.files.uploading.clear()
+        wait(2_000)
+        assertTrue(wren.camp.timeline!!.entries.any { it.hash == "h-tin" })
+        wait(Camp.UNPLACED_MS - 4_000)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        wait(4_000)
+        assertEquals(listOf(CampSaid.NotAdded(copper)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        assertTrue(auk.camp.add(listOf(ferryCopy), CampDedication("s-wren")))
     }
 
     @Test

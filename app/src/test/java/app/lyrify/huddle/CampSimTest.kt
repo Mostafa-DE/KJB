@@ -268,6 +268,7 @@ class CampSimTest {
             }
             private val files = object : CampFiles {
                 override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
+                override fun uploading(hash: String): Boolean = false
                 override fun room(size: Long): Boolean = true
                 override fun fetch(file: SongFile, how: CampFetch) = Unit
                 override fun playable(hash: String): SongRef? = null

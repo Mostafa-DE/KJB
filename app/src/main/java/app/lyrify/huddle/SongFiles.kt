@@ -761,6 +761,8 @@ class SongFiles(
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
+    override fun uploading(hash: String): Boolean = false
+
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
