@@ -29,6 +29,7 @@ import app.lyrify.reading.ShelfRecord
 import app.lyrify.reading.ShelfView
 import app.lyrify.reading.Stamp
 import app.lyrify.reading.mirrored
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -70,6 +71,16 @@ class ShelfUiTest {
         compose.setContent { LyrifyTheme { NotHereCard(view, AWAY, Modifier) { opened = AWAY } } }
         compose.onNodeWithContentDescription("Lantern Keeper, Auk Tern, Not on this device").assertExists().performClick()
         assertEquals(AWAY, opened)
+    }
+
+    @Test
+    fun anEmptyLibraryWithARecordNotRemovedShowsTheBooksTab() {
+        val empty = Library.of(emptyList(), Settings())
+        val lantern = ShelfView(record(AWAY, "Lantern Keeper", "Auk Tern", "audio:9"), PHONE, emptyMap(), emptySet(), emptyList())
+        assertTrue(libraryTabShows(LibraryTab.BOOKS, empty, lantern))
+        val removed = lantern.copy(shelf = lantern.shelf.removal(listOf(AWAY), true, clock))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, empty, removed))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, empty, null))
     }
 
     @Test

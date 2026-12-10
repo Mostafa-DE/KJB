@@ -80,6 +80,8 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.QueueTarget
 import app.lyrify.player.SongsTabSource
 import app.lyrify.player.SourceKind
+import app.lyrify.reading.ShelfGraph
+import app.lyrify.reading.ShelfView
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
@@ -124,7 +126,7 @@ fun LibraryPage() {
     val nav = LocalNavigator.current
     val ui = rememberLibraryUi() ?: return
     val dock = LocalDockBar.current
-    val tabs = shownLibraryTabs(ui.settings.library, ui.library)
+    val tabs = shownLibraryTabs(ui.settings.library, ui.library, ShelfGraph.view.collectAsStateWithLifecycle().value)
     val opensOn = libraryOpensOn(tabs, ui.settings.library.opensOn)
     val tab = nav.state.libraryTab?.takeIf { it in tabs } ?: opensOn
     val head = rememberLibraryHead(ui.settings, opensOn)
@@ -227,9 +229,9 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }.value
 }
 
-/** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book); Songs at least. */
-fun shownLibraryTabs(settings: LibrarySettings, library: Library?): List<LibraryTab> =
-    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+/** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books with a book or a record on the shelf, [view]); Songs at least. */
+fun shownLibraryTabs(settings: LibrarySettings, library: Library?, view: ShelfView?): List<LibraryTab> =
+    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library, view) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
  * The tab Library opens on (user feedback 2026-11-17, item 1): the one the user [chosen] by holding it ("Open here
