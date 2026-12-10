@@ -215,7 +215,7 @@ object ShelfGraph {
     /** A pass and a person's change, one at a time, so the view never goes back to an older shelf. */
     private val writing = Mutex()
 
-    /** Bumped when a pass should run again: a file keyed, a person's change or Conflict answer, so its question leaves at once. */
+    /** Bumped when a pass should run again: a file keyed, a person's change or Conflict answer, so its question leaves on that pass, [PASS_DELAY_MS] later. */
     private val again = MutableStateFlow(0)
     private var keying: Job? = null
     private val unkeyable: MutableSet<String> = ConcurrentHashMap.newKeySet()
