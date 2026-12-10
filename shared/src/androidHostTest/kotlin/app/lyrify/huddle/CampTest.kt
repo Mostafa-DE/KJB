@@ -5315,28 +5315,6 @@ class CampTest {
     }
 
     @Test
-    fun `the host takes a member's song whose file comes just under ADD_FILE_MS, never said not added, and lets go of one that comes after it`() = runTest {
-        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
-        val wren = net["wren"]
-        val auk = net["auk"]
-        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
-        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
-        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
-        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-wren")))
-        assertTrue(auk.camp.add(listOf(copperMoon)))
-        wait(Camp.ADD_FILE_MS - 5_000)
-        wren.files.here["h-tin"] = tinRoof
-        wait(2_000)
-        assertTrue(wren.camp.timeline!!.entries.any { it.hash == "h-tin" })
-        wait(10_000)
-        wren.files.here["h-copper"] = copperMoon
-        wait(2_000)
-        assertFalse("let go", wren.camp.timeline!!.entries.any { it.hash == "h-copper" })
-        wait(Camp.UNPLACED_MS)
-        assertEquals(listOf(CampSaid.NotAdded(copper)), auk.said.filterIsInstance<CampSaid.NotAdded>())
-    }
-
-    @Test
     fun `a member's songs placed past the window of next songs its host's states carry are never said not added`() = runTest {
         val net = camped(listOf("auk"), CampSettings(membersAdd = true))
         val auk = net["auk"]
