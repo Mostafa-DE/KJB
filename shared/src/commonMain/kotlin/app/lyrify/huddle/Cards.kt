@@ -1072,6 +1072,9 @@ object Messages {
     /** A Camp's members besides the host, at most (spec 2.1). */
     const val CAMP_MEMBERS_MAX: Int = 9
 
+    /** A member's asks to invite a friend ([CampSignalType.BRING]) its host acks in one Camp, one a friend, at most (F1). */
+    const val CAMP_BRINGS_MAX: Int = 5
+
     /** A Camp's or a song file's id: 16 random bytes, base64url. */
     private val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
 

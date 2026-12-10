@@ -663,6 +663,7 @@ object SettingsJson {
                         "join" to it.join.name,
                         "reactionsSent" to JsonObject(it.reactionsSent.mapValues { (_, sent) -> JsonPrimitive(sent) }),
                         "cleanWords" to it.cleanWords,
+                        "membersInvite" to it.membersInvite,
                     )
                 },
                 "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
@@ -813,6 +814,7 @@ object SettingsJson {
                     join = it.choice("join", d.camp.join),
                     reactionsSent = (it["reactionsSent"] as? JsonObject)?.let(::reactionsSent) ?: d.camp.reactionsSent,
                     cleanWords = it.flag("cleanWords", d.camp.cleanWords),
+                    membersInvite = it.flag("membersInvite", d.camp.membersInvite),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {
