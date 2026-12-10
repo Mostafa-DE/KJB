@@ -237,6 +237,30 @@ class HuddleStoreTest {
     }
 
     @Test
+    fun `a friend request's slot and the stopped members go to huddle json and come back, and an invite from before is one for anyone`() {
+        val request = PendingInvite("pub-2", "private-key-2", "tok-2", "owner-id-2", 3_500, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1", ended = true)
+        val state = full.copy(invites = full.invites + request, stopped = listOf("Kea".padEnd(22, '0')))
+        assertEquals(state, HuddleJson.decode(HuddleJson.encode(state)))
+        val before = HuddleJson.decode("""{"schemaVersion":2,"invites":[{"publicKey":"p","privateKey":"k","token":"t","owner":"o","madeAt":1}]}""")
+        assertEquals(PendingInvite("p", "k", "t", "o", 1), before.invites.single())
+        assertNull(before.invites.single().forSelf)
+        assertFalse(before.invites.single().ended)
+        assertTrue(before.stopped.isEmpty())
+    }
+
+    @Test
+    fun `a restore adds the backup's stopped members to the phone's, at most 200 with the phone's own kept, and a friend request's slot comes back ended`() {
+        val request = PendingInvite("pub-2", "private-key-2", "tok-2", "owner-id-2", 3_500, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")
+        val backed = (1..HuddleState.STOPPED_MAX).map { "s$it" }
+        val phone = HuddleState(name = "Wren", stopped = listOf("mine"))
+        val backup = full.copy(outbox = emptyList(), backupKey = null, invites = full.invites + request, stopped = backed + "mine")
+        val restored = phone.restored(backup, null)
+        assertEquals("a Camp is kept in memory only: none is current on a new phone", full.invites + request.copy(ended = true), restored.invites)
+        assertEquals(backed.drop(1) + "mine", restored.stopped)
+        assertEquals("once each", restored, restored.restored(backup, null))
+    }
+
+    @Test
     fun `a plain backup's restore keeps the phone's own passphrase key, and a sealed one's key replaces it`() {
         val mine = BackupKey("salt-1", 1_000, "key-1")
         val phone = HuddleState(name = "Wren", backupKey = mine)
