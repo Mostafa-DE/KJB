@@ -200,6 +200,18 @@ object HuddleGraph {
                 override fun hold(): Job = made.syncWhileInFront()
 
                 override suspend fun huddle(): HuddleState = made.state.first()
+
+                override suspend fun requestFriend(forSelf: String, campId: String): String? = made.requestFriend(forSelf, campId)
+
+                override suspend fun cancelRequest(forSelf: String): Cancelled = made.cancelRequest(forSelf)
+
+                override suspend fun endRequests(keepCampId: String?) = made.endRequests(keepCampId)
+
+                override fun parse(code: String): Invite? = made.parse(code)
+
+                override suspend fun accept(code: String): Accepted = made.parse(code)?.let { made.accept(it, code) } ?: Accepted.Expired
+
+                override suspend fun stopRequests(self: String, on: Boolean): Boolean = made.stopRequests(self, on)
             }
             camp = Camp(campLink, songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.

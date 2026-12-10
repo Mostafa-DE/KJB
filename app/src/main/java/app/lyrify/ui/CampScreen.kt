@@ -2018,6 +2018,10 @@ internal fun CampHost() {
                 is CampSaid.Brought -> resources.getString(R.string.camp_brought, said.by, said.name)
                 is CampSaid.Asked -> resources.getString(R.string.camp_bring_asked, said.host)
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
+                CampSaid.NoAnswer -> resources.getString(R.string.huddle_no_answer)
+                is CampSaid.Friends -> resources.getString(R.string.huddle_joined, said.name)
+                // Friend requests in a Camp (F2): their words come with their sheets.
+                is CampSaid.RequestSent, CampSaid.RequestTaken, is CampSaid.RequestLeft, CampSaid.RequestEnded, is CampSaid.RequestsStopped -> null
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }

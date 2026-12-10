@@ -265,6 +265,19 @@ class CampSimTest {
                 override fun hold(): Job = Job()
 
                 override suspend fun huddle(): HuddleState = me
+
+                // No friend requests in a Camp here (F2).
+                override suspend fun requestFriend(forSelf: String, campId: String): String? = null
+
+                override suspend fun cancelRequest(forSelf: String): Cancelled = Cancelled.Done
+
+                override suspend fun endRequests(keepCampId: String?) = Unit
+
+                override fun parse(code: String): Invite? = null
+
+                override suspend fun accept(code: String): Accepted = Accepted.Expired
+
+                override suspend fun stopRequests(self: String, on: Boolean): Boolean = false
             }
             private val files = object : CampFiles {
                 override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
@@ -2182,7 +2195,7 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, tinTune), startMs = 0)
         sim["kit"].down = true
         sim.run(95_000)
-        assertEquals("kit away and lost, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", lost = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+        assertEquals("kit away and lost, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", meets = true), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", lost = true, meets = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
         sim["wren"].down = true
         val gone = sim.now
         sim.run(Camp.HAND_OVER_MS + 20_000)
@@ -2320,7 +2333,7 @@ class CampSimTest {
             sim["wren"].joinOrder = listOf("s-kit", "s-auk")
             sim["kit"].userPause()
             sim.run(3_000)
-            assertEquals(listOf(CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+            assertEquals(listOf(CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", meets = true), CampMember("auk", CampMemberState.LISTENING, "s-auk", meets = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
         }
         sim.run(Camp.HAND_OVER_MS + 10_000)
         assertEquals(emptyList<String>(), sim.hosts())
