@@ -107,6 +107,45 @@ class SongFilesTest {
     }
 
     @Test
+    fun `records and parts seal byte for byte as before the move to shared (T-A6b-1)`() = runTest {
+        fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+        fun sha(bytes: ByteArray) = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+        val bytes = Random(61).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 70_000)
+        fun record(index: Int) = bytes.copyOfRange(index * FileSeal.RECORD_BYTES, minOf(bytes.size, (index + 1) * FileSeal.RECORD_BYTES))
+        assertEquals(34, FileSeal.records(bytes.size.toLong()))
+        assertEquals(4_464, FileSeal.length(bytes.size.toLong(), 33))
+        assertEquals(FileSeal.SEALED_RECORD_BYTES.toLong(), FileSeal.offset(17))
+        assertEquals("c2ea9bbc429a394d3635fd21d3f207beffe8ddd68c45fa373e8a22ac22ffc221", sha(FileSeal.seal(key, 0, last = false, record(0))))
+        assertEquals("12c4460693e432b1817a61864c7f680e95c45bed9fe38e65f778b446f02ba73c", sha(FileSeal.seal(key, 17, last = false, record(17))))
+        assertEquals("387f6e89df839e76ffb493aba892ea7a8496fa9ea12aabdcd1e4db8f4e05272c", sha(FileSeal.seal(key, 33, last = true, record(33))))
+        assertEquals("f9c3a148c86daff5c180761e6509eda2fea981", hex(FileSeal.seal(key, 5, last = true, "abc".encodeToByteArray())))
+
+        // Sent: each part is kept by the SHA-256 of its plain bytes before it goes (no answer here), and its records open
+        // with the card's key.
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        assertEquals(SendAnswer.SENT, sender.files(backgroundScope).send(sender.song(bytes), listOf(wren.id)))
+        val fileId = server.files.keys.single()
+        server.putsLeft = 0
+        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        val book = File(sender.root, "huddle-files.json").readText()
+        for (digest in listOf("HAOPDlMbGrJUGxvcxaPa1dQFDnisrX3LvF2MlJzAhKA", "V7JSyv0ygw7dV3Xe3ahXagPeGMIjaIMSsp9hgg1usCs", "hqBveny7p5nWRjzUbB1KYbokG7HngMSiDvI4OKhRkN8")) {
+            assertTrue(digest, digest in book)
+        }
+        server.putsLeft = Int.MAX_VALUE
+        assertEquals(FileStep.DONE, sender.files(backgroundScope).upload(fileId))
+        val cardKey = HuddleCrypto.decode(sender.friends.cards.last().second.file!!.key!!)!!
+        val parts = (0..2).map { server.objects.getValue("f/$fileId/${"%04d".format(it)}") }
+        assertEquals(listOf(1_048_832, 1_048_832, 70_032), parts.map { it.size })
+        val opened = (0 until 34).map { index ->
+            val part = parts[index / FileSeal.PART_RECORDS]
+            val at = FileSeal.offset(index).toInt()
+            FileSeal.open(cardKey, index, index == 33, part.copyOfRange(at, minOf(part.size, at + FileSeal.SEALED_RECORD_BYTES)))!!
+        }
+        assertArrayEquals(bytes, opened.fold(ByteArray(0)) { all, record -> all + record })
+    }
+
+    @Test
     fun `a received song goes into the kjb folder there is, any case, else a new Music_kjb`() {
         val root = folder.newFolder("storage")
         // None yet: Music/kjb, made when the song is saved.
@@ -530,9 +569,10 @@ class SongFilesTest {
         assertEquals(listOf("create", "done", "grant"), server.calls.filter { it in setOf("create", "done", "grant") })
         val (to, card) = sender.friends.cards.last()
         assertEquals(juniper.id, to)
-        assertEquals(fileId, card.file!!.fileId)
-        assertEquals("c".repeat(22), card.file.campId)
-        assertTrue(card.file.token != sender.friends.cards.first().second.file?.token)
+        val file = card.file!!
+        assertEquals(fileId, file.fileId)
+        assertEquals("c".repeat(22), file.campId)
+        assertTrue(file.token != sender.friends.cards.first().second.file?.token)
     }
 
     @Test

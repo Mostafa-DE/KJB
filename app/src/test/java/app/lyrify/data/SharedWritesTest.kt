@@ -457,6 +457,8 @@ class SharedWritesTest {
             "player/OpenedFiles.kt",
             "player/QueueStore.kt",
             "player/SongStateStore.kt",
+            // shelf.db, a copy of an unreadable one, and the covers in the app's files.
+            "reading/ShelfStore.kt",
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",

@@ -53,6 +53,25 @@ class SqlHuddleLogTest {
         assertNull(log.campHistorySince(0))
     }
 
+    @Test
+    fun `a Camp's recap reads its rows in one transaction, and reads the same once they are folded`() = runBlocking {
+        val visit = CampVisit("c-1", T0, hosted = true, endedAt = T0 + 600_000, lastSeen = T0 + 600_000, togetherMs = 600_000, friends = mapOf("wren" to 600_000L), inMs = 600_000)
+        assertTrue(log.keepCamp(visit))
+        assertTrue(log.keepReaction(KeptReaction("r-1", "c-1", T0 + 5, "🔥", sent = true, friend = null, hash = null)))
+        assertTrue(log.keepCampSong(KeptCampSong("c-1", T0, "h-1", CardSong("Lantern", "Auk", null, 200_000))))
+        inTransaction.clear()
+
+        val recap = log.recapOf("c-1")
+        // Visit, reactions, songs, moments and recap: a sweep can never run between them.
+        assertEquals(listOf(true, true, true, true, true), inTransaction)
+        assertEquals(mapOf("wren" to 600_000L), recap?.friends)
+        assertEquals(mapOf("🔥" to 1), recap?.sent)
+        assertEquals(listOf("h-1"), recap?.songs?.map { it.hash })
+
+        assertTrue(log.foldCamps(emptySet()))
+        assertEquals(recap, log.recapOf("c-1"))
+    }
+
     private companion object {
         const val T0: Long = 1_800_000_000_000L
         const val HOUR: Long = 3_600_000L

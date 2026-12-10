@@ -69,138 +69,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.security.GeneralSecurityException
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.withLock
 import kotlin.coroutines.resume
 import kotlin.math.abs
-
-/**
- * A song file's sealed form (spec 3.1): the song in records of [RECORD_BYTES], each sealed with AES-256-GCM under the
- * file's own key, its nonce the record's index (12 bytes, big-endian) and its AAD `"kjb-file-1" || index (8 bytes) ||
- * last (1 byte)`. A record opens only with that key, at its own place, as the last record or not: a part tampered with,
- * records swapped, or the file cut short never opens. [PART_RECORDS] records make a part, one object in the bucket.
- */
-object FileSeal {
-    const val RECORD_BYTES: Int = 65_536
-    /** A record sealed: its text and GCM's 16-byte tag. */
-    const val SEALED_RECORD_BYTES: Int = RECORD_BYTES + 16
-    const val PART_RECORDS: Int = 16
-
-    /** The records a song of [size] bytes takes. */
-    fun records(size: Long): Int = ((size + RECORD_BYTES - 1) / RECORD_BYTES).toInt()
-
-    /** [plain], record [index] of the song, sealed with [key]; [last] for the song's last record. */
-    fun seal(key: ByteArray, index: Int, last: Boolean, plain: ByteArray): ByteArray = cipher(Cipher.ENCRYPT_MODE, key, index, last).doFinal(plain)
-
-    /** Record [index] opened from [sealed]; null when it is not that record of the file sealed with [key]. */
-    fun open(key: ByteArray, index: Int, last: Boolean, sealed: ByteArray): ByteArray? = try {
-        cipher(Cipher.DECRYPT_MODE, key, index, last).doFinal(sealed)
-    } catch (_: GeneralSecurityException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
-    }
-
-    /** Record [index]'s length before sealing, in a song of [size] bytes. */
-    internal fun length(size: Long, index: Int): Int = minOf(RECORD_BYTES.toLong(), size - index.toLong() * RECORD_BYTES).toInt()
-
-    /** Where record [index] starts in its part, sealed. */
-    internal fun offset(index: Int): Long = (index % PART_RECORDS).toLong() * SEALED_RECORD_BYTES
-
-    private fun cipher(mode: Int, key: ByteArray, index: Int, last: Boolean): Cipher = Cipher.getInstance(AES_GCM).apply {
-        init(mode, SecretKeySpec(key, AES), GCMParameterSpec(TAG_BITS, ByteBuffer.allocate(NONCE_BYTES).putInt(0).putLong(index.toLong()).array()))
-        updateAAD(ByteBuffer.allocate(AAD.size + Long.SIZE_BYTES + 1).put(AAD).putLong(index.toLong()).put(if (last) 1 else 0).array())
-    }
-
-    private const val AES_GCM = "AES/GCM/NoPadding"
-    private const val AES = "AES"
-    private const val NONCE_BYTES = 12
-    private const val TAG_BITS = 128
-    private val AAD = "kjb-file-1".encodeToByteArray()
-}
-
-/** A friend a file goes to: the mailbox you send them messages in, and their own [token] for it. */
-data class FileRecipient(val mailbox: String, val token: String)
-
-/** What `files/create` answered. */
-sealed interface FileMade {
-    /** The server's id for the file, its parts and end, and a PUT link for each part, in order. */
-    data class Made(val file: String, val parts: Int, val expiresAt: Long, val urls: List<String>) : FileMade
-
-    /** The server's no, with its error code: too large, a daily amount used up, the bucket full. */
-    data class Refused(val error: String?) : FileMade
-
-    data object NoAnswer : FileMade
-}
-
-/** What `files/grant` answered: granted, the file gone, or its 9 recipients all taken. */
-enum class FileGrant { GRANTED, GONE, FULL, NO_ANSWER }
-
-/** What `files/done` answered. */
-sealed interface FileDone {
-    data object Complete : FileDone
-
-    /** The [parts] the bucket lacks, each with a new PUT link. */
-    data class Missing(val parts: List<Int>, val urls: List<String>) : FileDone
-
-    data object Gone : FileDone
-
-    data object NoAnswer : FileDone
-}
-
-/** What `files/download` answered. */
-sealed interface FileLinks {
-    /** A GET link per part; [complete] once the owner's upload is done (a part may still be on its way before). */
-    data class Ready(val size: Long, val parts: Int, val expiresAt: Long, val complete: Boolean, val urls: List<String>) : FileLinks
-
-    /** Ended, expired, or never this token's. */
-    data object Gone : FileLinks
-
-    data object NoAnswer : FileLinks
-}
-
-/** Huddle's server's song file routes (huddle-server/API.md "Song files"). Never throws. */
-interface FileServer {
-    suspend fun createFile(owner: String, size: Long, recipients: List<FileRecipient>): FileMade
-
-    suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant
-
-    suspend fun doneFile(owner: String, file: String): FileDone
-
-    suspend fun downloadFile(file: String, token: String): FileLinks
-
-    suspend fun ackFile(file: String, token: String): Boolean
-
-    suspend fun deleteFile(owner: String, file: String): Boolean
-}
-
-/** What a bucket's link answered: its status and its bytes. */
-class Got(val status: Int, val bytes: ByteArray)
-
-/** The bucket, through the links the server signs: a part's PUT, and a range of one by GET. Null without an answer. */
-interface Bucket {
-    suspend fun put(url: String, body: ByteArray): Int?
-
-    suspend fun get(url: String, from: Long, to: Long): Got?
-}
 
 /** Huddle as song files use it: friends, a card to one, and a Camp signal (a RESEND) at once. */
 interface FileFriends {
@@ -1050,7 +933,7 @@ class SongFiles(
                                 // and time is tried at the job's backoff till files/done answers Gone; access taken back waits on
                                 // canSave above.
                                 val (digest, body) = try {
-                                    sealPart(file, key, sent.size, part)
+                                    RandomAccessFile(file, "r").use { song -> sealPart({ offset, into -> song.seek(offset); song.readFully(into) }, key, sent.size, part) }
                                 } catch (e: IOException) {
                                     log("song file: a part could not be read (${e.javaClass.simpleName})")
                                     return@withPermit null
@@ -1097,25 +980,6 @@ class SongFiles(
         return null
     }
 
-    /** Part [part] of the song at [file], [size] bytes: the SHA-256 of its plain bytes, and each record sealed with [key]. */
-    private fun sealPart(file: File, key: ByteArray, size: Long, part: Int): Pair<String, ByteArray> {
-        val records = FileSeal.records(size)
-        val first = part * FileSeal.PART_RECORDS
-        val last = minOf(records, first + FileSeal.PART_RECORDS) - 1
-        val sealed = ByteArrayOutputStream()
-        val digest = MessageDigest.getInstance("SHA-256")
-        RandomAccessFile(file, "r").use { song ->
-            for (record in first..last) {
-                val plain = ByteArray(FileSeal.length(size, record))
-                song.seek(record.toLong() * FileSeal.RECORD_BYTES)
-                song.readFully(plain)
-                digest.update(plain)
-                sealed.write(FileSeal.seal(key, record, record == records - 1, plain))
-            }
-        }
-        return HuddleCrypto.encode(digest.digest()) to sealed.toByteArray()
-    }
-
     /** The cards waiting for [fileId]'s upload, sent; done once each went (or its friend is gone), else tried again. */
     private suspend fun cards(fileId: String): FileStep {
         val sent = book().sent.firstOrNull { it.fileId == fileId } ?: return FileStep.FAILED
@@ -1146,7 +1010,8 @@ class SongFiles(
                     message.lyrics?.let { campLyrics[file.fileId] = it }
                 }
                 // One without its key or token is a backup's, not to be had.
-                if (file.campId != null || file.key == null || file.token == null) return
+                val token = file.token
+                if (file.campId != null || file.key == null || token == null) return
                 val auto = phone.autoDownload()
                 val stage = when {
                     file.host !in hosts -> {
@@ -1202,7 +1067,7 @@ class SongFiles(
                 if (added && next == FileStage.WAITING) if (parked) claim(file.fileId, yes = true) else phone.receiveLater(file.fileId, phone.wifiOnly(), follow = held != null)
                 // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer,
                 // or once the Camp's copy that downloads with it has landed (c5 r11).
-                if (added && next == FileStage.SAVED && (file.token == busy || !server.ackFile(file.fileId, file.token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId != file.fileId) it else if (parked) it.copy(card = it.card?.copy(file = it.card.file.copy(token = null))) else it.copy(file = it.file.copy(token = null)) }) } == null)) {
+                if (added && next == FileStage.SAVED && (file.token == busy || !server.ackFile(file.fileId, token) || change { book -> book.copy(incoming = book.incoming.map { if (it.fileId != file.fileId) it else if (parked) it.copy(card = it.card?.copy(file = it.card.file.copy(token = null))) else it.copy(file = it.file.copy(token = null)) }) } == null)) {
                     phone.receiveLater(file.fileId, false)
                 }
             }
@@ -2121,7 +1986,7 @@ class SongFiles(
          * Whether the song at [path] is in the kjb folder: the user's own music folder named "kjb", in any case, at any
          * depth (item 139). Of two copies of a song, its copy wins (item 105).
          */
-        fun inKjbFolder(path: String): Boolean = path.split('/').dropLast(1).any { it.equals(KJB, ignoreCase = true) }
+        fun inKjbFolder(path: String): Boolean = songInKjbFolder(path)
 
         /**
          * Where received songs are saved on the volume at [root] (item 139): the kjb folder there is, in any case, at the
@@ -2132,7 +1997,7 @@ class SongFiles(
         } ?: File(root, "$MUSIC/$KJB")
 
         /** The scheme a song arriving plays by: `kjbfile://<fileId>` ([source]). */
-        const val SCHEME: String = "kjbfile"
+        const val SCHEME: String = SONG_FILE_SCHEME
 
         /** The waits before a part's or a range's tries again (spec 3.3). */
         private val RETRY_MS: List<Long> = listOf(2_000, 10_000, 30_000)
@@ -2170,7 +2035,7 @@ class SongFiles(
         /** The runs a song all here is tried to be saved in, All files access given (c5): then it failed. */
         internal const val SAVE_TRIES = 5
 
-        private const val KJB = "kjb"
+        private const val KJB = KJB_FOLDER
         private const val MUSIC = "Music"
         private const val KEY_BYTES = 32
         private const val PARALLEL_PARTS = 3

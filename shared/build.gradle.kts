@@ -31,14 +31,33 @@ kotlin {
         }
     }
 
+    // From the first expect class (SecureRandom): quiets the Beta warning (KT-61573).
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
+
     sourceSets {
         commonMain.dependencies {
-            implementation(libs.kotlinx.serialization.json)
+            // Settings' public API shows its DayOfWeek and YearMonth to :app, the JSON readers their JsonObject, Camp its
+            // StateFlow and PayloadHash its okio.Path: api.
+            api(libs.kotlinx.datetime)
+            api(libs.kotlinx.serialization.json)
+            api(libs.kotlinx.coroutines.core)
+            implementation(libs.atomicfu)
+            api(libs.okio)
         }
-        // The iPhone app's placeholder screen until :shared-ui (design.md, rows I1 and U1).
         iosMain.dependencies {
+            implementation(libs.cryptography.core)
+            implementation(libs.cryptography.provider.optimal)
+            implementation(libs.cryptography.random)
+            // The iPhone app's placeholder screen until :shared-ui (design.md, rows I1 and U1).
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
+        }
+        // The moved tests (design row A10): kotlin.test's annotations and asserts, and CampTest's runTest, on every target.
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.kotlinx.coroutines.test)
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
@@ -58,4 +77,9 @@ tasks.withType<Test>().configureEach {
     inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
     // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
+}
+
+// What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.
+tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
+    testLogging.showStandardStreams = true
 }

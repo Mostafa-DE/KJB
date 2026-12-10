@@ -9,9 +9,9 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.audio.OwnPreset
 import app.lyrify.audio.PresetChoice
-import app.lyrify.backup.SectionJson.flag
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
@@ -265,7 +265,7 @@ object BackupFixtures {
 
     /** 3.1.1's reading of the plays section (backup/BackupSections.kt at v3.1.1), word for word. */
     fun plays311(text: String): List<LoggedPlay>? {
-        val root = SectionJson.jsonObject(text) ?: return null
+        val root = JsonFields.jsonObject(text) ?: return null
         val plays = (root["plays"] as? JsonArray ?: return null).mapNotNull(::play311)
         return plays + (root["skips"] as? JsonArray).orEmpty().mapNotNull(::play311).filter { it.isShort }
     }

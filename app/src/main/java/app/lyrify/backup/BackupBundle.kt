@@ -2,11 +2,11 @@ package app.lyrify.backup
 
 import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqProfilesJson
-import app.lyrify.backup.SectionJson.flag
-import app.lyrify.backup.SectionJson.int
-import app.lyrify.backup.SectionJson.jsonObject
-import app.lyrify.backup.SectionJson.long
-import app.lyrify.backup.SectionJson.text
+import app.lyrify.backup.JsonFields.flag
+import app.lyrify.backup.JsonFields.int
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.long
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.books.BookState
 import app.lyrify.books.BooksJson
 import app.lyrify.data.LedgerJson
@@ -116,21 +116,6 @@ enum class Section(val key: String, val version: Int) {
     /** The file of its part [part] (from 2) in the zip, gzipped ([BackupBundle.PART_BYTES]). */
     fun partFile(part: Int): String = "$key-$part.json.gz"
 }
-
-/**
- * A song a backup names, as the library had it when the backup was made, so another phone can find it ([SongMatcher]):
- * its path below the storage root ([relativePath], "Music/Rips/01 Song.mp3"), then its tags, length and size. Backups
- * from before 3.0's complete backup have neither [relativePath] nor [sizeBytes].
- */
-data class BackupSong(
-    val path: String,
-    val title: String,
-    val artist: String?,
-    val album: String?,
-    val durationMs: Long,
-    val relativePath: String? = null,
-    val sizeBytes: Long? = null,
-)
 
 /** What the stores held when the backup was made; a store that could not be read is null, and its section is left out. */
 data class BackupSnapshot(
@@ -273,17 +258,6 @@ sealed interface BackupRead {
         DUPLICATE,
     }
 }
-
-/** How much a backup may hold once unpacked; reading stops as soon as one is passed, so a zip bomb costs little. */
-data class ZipLimits(
-    /** One entry, unpacked; one part of a section, unpacked from its gzip too. */
-    val entryBytes: Long = 32L * 1024 * 1024,
-    /** Every entry together, unpacked, also those not read. */
-    val totalBytes: Long = 96L * 1024 * 1024,
-    val entries: Int = 64,
-    /** The parts after a section's first ([BackupBundle.PART_BYTES]), of every section in parts together, unpacked from their gzip: some 850,000 plays. */
-    val partsBytes: Long = 256L * 1024 * 1024,
-)
 
 /**
  * The backup zip (spec "Backup and restore"; user feedback 2026-11-11, point 23: everything KJB knows, so a new phone

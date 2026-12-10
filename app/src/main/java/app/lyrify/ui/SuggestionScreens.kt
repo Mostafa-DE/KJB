@@ -104,6 +104,8 @@ import java.time.ZonedDateTime
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toJavaDayOfWeek
+import kotlinx.datetime.toKotlinDayOfWeek
 
 // Suggestions' pages (SG1, the approved mockup suggest/preview-suggestions-v2.html): For you (the Library card, its page
 // and the Insights section), More like this, Settings > Suggestions, Never suggest and Suggestions health. The mark, the
@@ -802,14 +804,14 @@ private fun SuggestionSettingsRows(onOpen: (Page) -> Unit) {
             var days by remember { mutableStateOf(false) }
             val today = rememberToday()
             Box {
-                ValueRow(SettingItem.WEEKLY_DAY, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay)))) { days = true }
+                ValueRow(SettingItem.WEEKLY_DAY, weekdayText(today.with(TemporalAdjusters.nextOrSame(settings.weeklyDay.toJavaDayOfWeek())))) { days = true }
                 LyrifyMenu(expanded = days, onDismiss = { days = false }) {
                     DayOfWeek.entries.forEach { day ->
                         MenuRow(weekdayText(today.with(TemporalAdjusters.nextOrSame(day))), null, {
                             days = false
                             // A new day makes a new mix at once: a hide of the old one goes with it.
-                            change { it.copy(weeklyDay = day, weeklyHiddenUntil = null) }
-                        }, selected = day == settings.weeklyDay)
+                            change { it.copy(weeklyDay = day.toKotlinDayOfWeek(), weeklyHiddenUntil = null) }
+                        }, selected = day == settings.weeklyDay.toJavaDayOfWeek())
                     }
                 }
             }

@@ -234,16 +234,6 @@ object CutTags {
     }
 }
 
-/** The songs KJB offers to cut: files of the formats every phone decodes (Android's supported media formats). */
-object CutFormats {
-    private val EXTENSIONS: Set<String> = setOf("mp3", "m4a", "mp4", "aac", "flac", "ogg", "oga", "opus", "wav", "3gp", "amr", "mka", "webm")
-
-    fun reads(path: String): Boolean {
-        val name = path.substringAfterLast('/')
-        return '.' in name && name.substringAfterLast('.').lowercase() in EXTENSIONS
-    }
-}
-
 /** A time in a song to the hundredth: "1:12.25", "1:02:03.50" past an hour. */
 fun cutTime(ms: Long): String {
     val hundredths = ms.coerceAtLeast(0) / 10

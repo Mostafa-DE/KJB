@@ -4,9 +4,13 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.MediaStore
 import app.lyrify.data.SharedWrites
+import app.lyrify.huddle.SongBytes
 import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.of
+import app.lyrify.tags.slice
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -14,82 +18,58 @@ import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
  * Content hashes of audio files, read-only. A song in a format the tag engine knows is hashed by its audio payload
  * alone ([PayloadHash]), so two copies with other tags hash the same: [partial] covers the payload's first [sliceBytes],
  * [full] all of it. Any other file by its bytes: the first and last [sliceBytes] ([partial]), or every byte ([full]),
- * whatever its size: equal ends never make two files identical. A file is only ever opened for reading.
+ * whatever its size: equal ends never make two files identical. A file is only ever opened for reading. The keys are
+ * made by [ContentKeys], which the iPhone shares.
  */
 class ContentHasher(
-    private val sliceBytes: Int = SLICE_BYTES,
+    private val sliceBytes: Int = ContentKeys.SLICE_BYTES,
     private val open: (Path) -> SeekableByteChannel = { Files.newByteChannel(it, StandardOpenOption.READ) },
 ) {
     /** A first look at a file: its [key], and [final] when a full hash would add nothing (it read everything). */
     data class Slice(val key: String, val final: Boolean)
 
+    private val keys = ContentKeys(sliceBytes)
+
     /** The two slices hold every byte of a file of [size]: its partial hash is its full one. */
-    fun partialIsWhole(size: Long): Boolean = size <= 2L * sliceBytes
+    fun partialIsWhole(size: Long): Boolean = keys.partialIsWhole(size)
 
     /** Equal partial hashes of two files of [size] still leave their middles unknown. */
-    fun needsFull(size: Long): Boolean = !partialIsWhole(size)
+    fun needsFull(size: Long): Boolean = keys.needsFull(size)
 
     /** The start of [file]'s audio, or else its first and last slices (all of it, when that is no more); null when it cannot be read. */
     suspend fun partial(file: AudioFile): Slice? {
-        PayloadHash.slice(File(file.path).toPath(), sliceBytes.toLong())?.let { return Slice("$AUDIO${it.format}:${it.sha256}", it.whole) }
-        val hash = hash(file) { channel, digest, buffer ->
-            if (partialIsWhole(file.size)) {
-                digestRange(channel, 0, file.size, digest, buffer)
-            } else {
-                digestRange(channel, 0, sliceBytes.toLong(), digest, buffer)
-                digestRange(channel, file.size - sliceBytes, sliceBytes.toLong(), digest, buffer)
-            }
-        } ?: return null
-        return Slice("$BYTES${file.size}:$hash", !needsFull(file.size))
+        PayloadHash.slice(File(file.path).toPath(), sliceBytes.toLong())?.let { return Slice(keys.audio(it.format, it.sha256), it.whole) }
+        return hash(file) { keys.partial(file.size, it) }?.let { Slice(it, !needsFull(file.size)) }
     }
 
     /** All of [file]'s audio, or else every byte of it; null when it cannot be read or is not [AudioFile.size] long. */
     suspend fun full(file: AudioFile): String? {
         val context = currentCoroutineContext()
-        PayloadHash.of(File(file.path).toPath()) { context.ensureActive() }?.let { return "$AUDIO${it.format}:${it.sha256}" }
-        return hash(file) { channel, digest, buffer -> digestRange(channel, 0, file.size, digest, buffer) }?.let { "$BYTES${file.size}:$it" }
+        PayloadHash.of(File(file.path).toPath()) { context.ensureActive() }?.let { return keys.audio(it.format, it.sha256) }
+        return hash(file) { keys.full(file.size, it) }
     }
 
-    private suspend fun hash(file: AudioFile, read: suspend (SeekableByteChannel, MessageDigest, ByteBuffer) -> Boolean): String? = try {
+    /** [key] read from [file]'s channel; null when it cannot be read or is not [AudioFile.size] long. */
+    private suspend fun hash(file: AudioFile, key: suspend (SongBytes) -> String): String? = try {
         open(File(file.path).toPath()).use { channel ->
-            val digest = MessageDigest.getInstance("SHA-256")
-            val complete = channel.size() == file.size && read(channel, digest, ByteBuffer.allocate(BUFFER_BYTES))
-            if (complete) digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') } else null
+            if (channel.size() != file.size) return@use null
+            key { offset, into ->
+                if (channel.position() != offset) channel.position(offset)
+                val buffer = ByteBuffer.wrap(into)
+                // Ended early: the file shrank meanwhile.
+                while (buffer.hasRemaining()) if (channel.read(buffer) <= 0) throw EOFException()
+            }
         }
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {
         null
-    }
-
-    /** Feeds [length] bytes from [start] to [digest]; false when the file ends before them (it shrank meanwhile). */
-    private suspend fun digestRange(channel: SeekableByteChannel, start: Long, length: Long, digest: MessageDigest, buffer: ByteBuffer): Boolean {
-        channel.position(start)
-        var left = length
-        while (left > 0) {
-            currentCoroutineContext().ensureActive()
-            buffer.clear()
-            buffer.limit(minOf(buffer.capacity().toLong(), left).toInt())
-            val read = channel.read(buffer)
-            if (read <= 0) return false
-            digest.update(buffer.array(), 0, read)
-            left -= read
-        }
-        return true
-    }
-
-    companion object {
-        const val SLICE_BYTES: Int = 1024 * 1024
-        private const val BUFFER_BYTES: Int = 64 * 1024
-        private const val AUDIO = "audio:"
-        private const val BYTES = "bytes:"
     }
 }
 

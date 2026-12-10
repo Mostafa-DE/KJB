@@ -74,6 +74,7 @@ import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.random.Random
+import kotlinx.datetime.toJavaDayOfWeek
 
 // Suggestions for the whole app: the taste kept up to date from the play log (only the new plays read), the songs the
 // user held out (Not now, Never), today's For you, Autoplay's and Smart shuffle's songs for the queue playing, More like
@@ -276,7 +277,7 @@ class Suggestions(
         val now = clock()
         val settings = held()
         val held = settings.heldPaths(now, library)
-        val made = dayOf(now, zone).date.with(TemporalAdjusters.previousOrSame(settings.weeklyDay))
+        val made = dayOf(now, zone).date.with(TemporalAdjusters.previousOrSame(settings.weeklyDay.toJavaDayOfWeek()))
         val start = made.atStartOfDay(zone).toInstant().toEpochMilli()
         val mix = thisWeek?.takeIf { it.day == made.toString() } ?: loadMix(weeklyFile)?.takeIf { it.day == made.toString() } ?: run {
             if (plays.count { it.counted && it.startedAt < start } < WEEKLY_FIRST_PLAYS) return WeeklyMix.Waiting(plays.count { it.counted }, made.plusWeeks(1))

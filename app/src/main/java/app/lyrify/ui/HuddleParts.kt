@@ -100,6 +100,7 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.picture
 import app.lyrify.library.Song
 import coil3.compose.AsyncImage
 

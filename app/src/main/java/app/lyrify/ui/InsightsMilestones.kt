@@ -92,6 +92,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.toKotlinYearMonth
 
 // Insights' cards of what you keep and reach (the approved mockup, handoff/insights/preview-insights-v1.html): books and
 // podcasts, your library, your listening type, milestones and badges; and the monthly recap's card on Library's start
@@ -546,7 +547,7 @@ internal fun monthText(month: YearMonth, today: YearMonth = YearMonth.now(), sho
 private fun RecapStartCard(month: YearMonth, modifier: Modifier) {
     val nav = LocalNavigator.current
     val change = rememberSettingsChange()
-    val done = { change { it.copy(nav = it.nav.copy(recapSeen = month)) } }
+    val done = { change { it.copy(nav = it.nav.copy(recapSeen = month.toKotlinYearMonth())) } }
     val title = stringResource(R.string.insights_recap_title, monthText(month))
     val close = stringResource(R.string.insights_close)
     SwipeToDismissBox(state = rememberSwipeToDismissBoxState(), backgroundContent = {}, onDismiss = { done() }, modifier = modifier) {

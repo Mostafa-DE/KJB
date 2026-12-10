@@ -11,3 +11,32 @@ actual fun normalize(text: String, form: NormalForm): String = Normalizer.normal
         NormalForm.NFKD -> Normalizer.Form.NFKD
     },
 )
+
+actual typealias SecureRandom = java.security.SecureRandom
+
+/** Today's ConcurrentHashMap, so Android behaves as before. */
+actual class ConcurrentMap<K : Any, V : Any> actual constructor() : MutableMap<K, V> {
+    private val map = java.util.concurrent.ConcurrentHashMap<K, V>()
+    actual override val size: Int get() = map.size
+    actual override fun isEmpty(): Boolean = map.isEmpty()
+    actual override fun containsKey(key: K): Boolean = map.containsKey(key)
+    actual override fun containsValue(value: V): Boolean = map.containsValue(value)
+    actual override fun get(key: K): V? = map[key]
+    actual override fun put(key: K, value: V): V? = map.put(key, value)
+    actual override fun remove(key: K): V? = map.remove(key)
+    actual override fun putAll(from: Map<out K, V>) = map.putAll(from)
+    actual override fun clear() = map.clear()
+    actual override val keys: MutableSet<K> get() = map.keys
+    actual override val values: MutableCollection<V> get() = map.values
+    actual override val entries: MutableSet<MutableMap.MutableEntry<K, V>> get() = map.entries
+    actual fun getOrPutAtomic(key: K, make: () -> V): V = map.computeIfAbsent(key) { make() }
+    actual fun mergeAtomic(key: K, value: V, merge: (V, V) -> V): V = map.merge(key, value) { old, new -> merge(old, new) }!!
+}
+
+actual class SnapshotList<T> actual constructor() : Iterable<T> {
+    private val list = java.util.concurrent.CopyOnWriteArrayList<T>()
+    actual override fun iterator(): Iterator<T> = list.iterator()
+    actual operator fun plusAssign(element: T) {
+        list.add(element)
+    }
+}

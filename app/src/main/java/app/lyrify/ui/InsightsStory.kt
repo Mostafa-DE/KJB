@@ -82,6 +82,8 @@ import java.time.YearMonth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toJavaYearMonth
+import kotlinx.datetime.toKotlinYearMonth
 
 // Your story (the approved mockup's part 2, handoff/insights/preview-insights-v1.html): a month, the year so far or the
 // period Insights shows as full screen slides. Tap the right side for the next, the left for the one before, hold to
@@ -352,7 +354,7 @@ internal fun StoriesRow(page: app.lyrify.stats.InsightsPage, modifier: Modifier 
     val change = rememberSettingsChange()
     val recaps = page.cards.recaps
     val latest = recaps.firstOrNull()?.month
-    val due = latest != null && settings.nav.recapSeen?.let { it >= latest } != true
+    val due = latest != null && settings.nav.recapSeen?.let { it.toJavaYearMonth() >= latest } != true
     val today = rememberToday()
     val month = java.time.YearMonth.from(today)
     LazyRow(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -366,7 +368,7 @@ internal fun StoriesRow(page: app.lyrify.stats.InsightsPage, modifier: Modifier 
         recaps.forEachIndexed { i, recap ->
             item(key = "recap ${recap.month}") {
                 StoryRing(monthText(recap.month), new = i == 0 && due, covers = recap.covers, name = null) {
-                    if (i == 0) change { it.copy(nav = it.nav.copy(recapSeen = recap.month)) }
+                    if (i == 0) change { it.copy(nav = it.nav.copy(recapSeen = recap.month.toKotlinYearMonth())) }
                     nav.show(FullScreen.Story(month = recap.month.toString()))
                 }
             }

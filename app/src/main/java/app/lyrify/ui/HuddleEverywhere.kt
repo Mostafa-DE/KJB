@@ -68,6 +68,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.picture
 import app.lyrify.settings.LibraryTab
 import java.util.Date
 import kotlinx.coroutines.launch

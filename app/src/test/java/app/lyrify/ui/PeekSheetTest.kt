@@ -30,6 +30,7 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.song
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,7 +77,7 @@ class PeekSheetTest {
 
     @Test
     fun aSongYouHaveHasOnePlayButtonAndTheRowsSayWhereTheyGo() {
-        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { PeekSheet(wren, state(), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.onNodeWithText("Play").assertIsEnabled()
         noneOfTheOldButtons()
         // Neither the line on where Play along starts.
@@ -90,7 +91,7 @@ class PeekSheetTest {
 
     @Test
     fun aSongYouLackOffersTheFriendsCopyAndAnOlderKjbSaysWhyNot() {
-        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { PeekSheet(wren, state(), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.onNodeWithText("Get Wren's copy").assertIsEnabled()
         noneOfTheOldButtons()
         assertEquals(0, count("Play"))
@@ -99,7 +100,7 @@ class PeekSheetTest {
     @Test
     fun aFriendOnAKjbBefore42GetsAButtonThatSaysTheyNeedIt() {
         val older = wren.copy(level = 1)
-        compose.setContent { Shell { PeekSheet(older, state(friend = older), CardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { PeekSheet(older, state(friend = older), cardMatcher(emptyList()), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.onNodeWithText("Wren needs KJB 4.2 to send songs").assertIsNotEnabled()
         noneOfTheOldButtons()
         assertEquals(0, count("Get Wren's copy"))
@@ -143,7 +144,7 @@ class PeekSheetTest {
         val camp = HuddleGraph.camp(compose.activity)
         val invite = CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE)
         camp.putView(CampView(CampPhase.INVITED, invites = listOf(invite)))
-        compose.setContent { Shell { PeekSheet(wren, state(), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { PeekSheet(wren, state(), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Wren's Camp").assertExists()
         compose.onNode(hasText("Join") and hasClickAction()).assertExists()
@@ -165,7 +166,7 @@ class PeekSheetTest {
         val camp = HuddleGraph.camp(compose.activity)
         val older = wren.copy(level = Messages.LYRICS_LEVEL)
         camp.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", older.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
-        compose.setContent { Shell { PeekSheet(older, state(friend = older), CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
+        compose.setContent { Shell { PeekSheet(older, state(friend = older), cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) } }
         compose.waitForIdle()
         compose.onNodeWithText("Wren's Camp").assertExists()
         // On this phone, already on 4.4, it is the host who needs it (ss1, Opus review).
@@ -187,7 +188,7 @@ class PeekSheetTest {
         compose.setContent {
             val now = System.currentTimeMillis()
             val state = state().let { it.copy(friends = it.friends + wren.copy(id = "f-kit", name = "Kit", self = "s-kit"), live = mapOf(wren.id to it.live.getValue(wren.id).copy(at = now - 10_000, openCamp = inCamp))) }
-            Shell { PeekSheet(wren, state, CardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) }
+            Shell { PeekSheet(wren, state, cardMatcher(listOf(tide)), onPlayer = {}, onPage = {}, onSheet = {}) }
         }
         compose.waitForIdle()
         compose.onNodeWithText("Kit's Camp").assertExists()
@@ -235,7 +236,7 @@ class PeekSheetTest {
         // Not known: neither Play nor anything for a song you lack, as if the song were missing.
         for (words in listOf("Play", "Get Wren's copy", "Wren needs KJB 4.2 to send songs")) assertEquals(words, 0, count(words))
         val before = compose.onNodeWithText("Wren").getBoundsInRoot().top
-        matcher = CardMatcher(listOf(tide))
+        matcher = cardMatcher(listOf(tide))
         compose.waitForIdle()
         compose.onNodeWithText("Play").assertExists()
         // The owner's 4.2 r4 sheet grew by some 120 px once the match came.
@@ -250,7 +251,7 @@ class PeekSheetTest {
         // as Robolectric's library may never be read (and its readiness raced the check before). The first frame holds
         // that very matcher, with no build of its own. Before it is ready a sheet shows a blank button:
         // aMatchNotKnownYetShowsNoAction..., on its own state.
-        val ready = CardMatcher(listOf(tide))
+        val ready = cardMatcher(listOf(tide))
         val kept = HuddleGraph.putMatcher(MutableStateFlow(ready))
         try {
             val first = mutableListOf<CardMatcher?>()

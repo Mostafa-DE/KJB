@@ -183,6 +183,28 @@ object TagFixtures {
     /** The number of pages in Ogg [bytes]. */
     fun oggPages(bytes: ByteArray): Int = (0..bytes.size - 4).count { bytes[it] == 'O'.code.toByte() && bytes.copyOfRange(it, it + 4).contentEquals("OggS".encodeToByteArray()) }
 
+    /**
+     * One file for each edge of the payload rules (design 5.8), by name: ID3v2 and ID3v1, ID3v2 unsynchronisation, APE
+     * before ID3v1, two mdat boxes, 64-bit offsets, a fragmented M4A, FLAC blocks after an ID3v2 tag, Vorbis comments
+     * over several pages, Opus, a second Ogg stream, and a format with no payload.
+     */
+    fun edges(): Map<String, ByteArray> {
+        val title = "TIT2 Paper Lantern".encodeToByteArray()
+        return linkedMapOf(
+            "id3.mp3" to mp3(id3v2(title, version = 4, padding = 40), mp3Audio(frames = 40), v1 = id3v1()),
+            "unsync.mp3" to mp3(id3v2(title).also { it[5] = (it[5].toInt() or 0x80).toByte() }, mp3Audio(frames = 40)),
+            "ape.mp3" to mp3(id3v2(title), mp3Audio(frames = 40), v1 = ape(mapOf("Title" to "Paper Lantern", "Artist" to "Kit Calloway")) + id3v1()),
+            "two-mdat.m4a" to m4a() + box("mdat", Random(8).nextBytes(500)),
+            "co64.m4a" to m4a(moovFirst = false, co64 = true),
+            "fragmented.m4a" to m4a() + box("moof", ByteArray(20)),
+            "id3.flac" to flac(picture = Random(4).nextBytes(300), id3Prefix = id3v2(title)),
+            "vorbis.ogg" to ogg(vorbisPackets(comment = Random(9).nextBytes(70_000)), headers = 3),
+            "opus.opus" to ogg(opusPackets(), headers = 2),
+            "two-streams.ogg" to ogg(vorbisPackets(), headers = 3, secondSerialAt = 2),
+            "notes.wav" to Random(10).nextBytes(5_000),
+        )
+    }
+
     private fun syncsafe(size: Int): ByteArray =
         byteArrayOf((size shr 21 and 0x7F).toByte(), (size shr 14 and 0x7F).toByte(), (size shr 7 and 0x7F).toByte(), (size and 0x7F).toByte())
 

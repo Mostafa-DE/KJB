@@ -6,8 +6,8 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The rules for :shared's commonMain, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1, rules 1 and 2):
- * no JDK or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests do), and no
+ * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1, rules 1
+ * and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests do), and no
  * `@Synchronized` or JVM `@Volatile`, which compile in common code but do nothing on Kotlin/Native (atomicfu's
  * `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments left out, as ProfileKeysTest reads the
  * profile journeys.
@@ -24,6 +24,7 @@ class SharedSourceRulesTest {
         val bad = """
             |import java.io.File
             |import android.os.SystemClock
+            |import org.junit.Test
             |// import javax.crypto.Cipher in a comment is fine
             |class Probe {
             |    @Synchronized fun tick() = Unit
@@ -36,9 +37,10 @@ class SharedSourceRulesTest {
     }
 
     private fun sources(): List<File> {
-        val dir = File("src/commonMain")
-        assertTrue("run from the shared module: ${dir.absolutePath}", dir.isDirectory)
-        return dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        return listOf(File("src/commonMain"), File("src/commonTest")).flatMap { dir ->
+            assertTrue("run from the shared module: ${dir.absolutePath}", dir.isDirectory)
+            dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        }
     }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
@@ -52,7 +54,7 @@ class SharedSourceRulesTest {
     private fun codeOf(text: String): String = text.replace(Regex("""/\*[\s\S]*?\*/"""), "").lines().joinToString("\n") { it.substringBefore("//") }
 
     private companion object {
-        val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx)\.""")
+        val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

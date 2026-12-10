@@ -68,8 +68,9 @@ Third-party software and assets built into the app (player, screens and storage)
 - Compose Multiplatform 1.12.0 (org.jetbrains.compose, org.jetbrains.androidx;
   https://github.com/JetBrains/compose-multiplatform), Apache License 2.0, Copyright JetBrains s.r.o. and respective
   authors and developers. Brought in by Coil.
-- The Kotlin standard library 2.4.21, kotlinx.coroutines 1.11.0, kotlinx.serialization 1.12.0 and atomicfu 0.28.0
-  (https://github.com/JetBrains/kotlin, https://github.com/Kotlin), Apache License 2.0, Copyright JetBrains s.r.o.
+- The Kotlin standard library 2.4.21, kotlinx.coroutines 1.11.0, kotlinx.serialization 1.12.0, kotlinx-datetime 0.8.0
+  and atomicfu 0.33.0 (https://github.com/JetBrains/kotlin, https://github.com/Kotlin), Apache License 2.0, Copyright
+  JetBrains s.r.o.
   Their NOTICE files are below.
 - JetBrains Java annotations 23.0.0 (https://github.com/JetBrains/java-annotations), Apache License 2.0, Copyright
   JetBrains s.r.o.
@@ -77,8 +78,8 @@ Third-party software and assets built into the app (player, screens and storage)
 - Coil 3.6.3 (io.coil-kt.coil3:coil-compose and coil-gif, https://github.com/coil-kt/coil), Apache License 2.0,
   Copyright 2026 Coil Contributors. Loads song covers from the phone and plays the Camp reactions' animated emoji; no
   network use.
-- Okio 3.18.1 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc. Brought in by Coil,
-  DataStore and OkHttp.
+- Okio 3.18.2 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc. The Huddle backup's gzip;
+  also brought in by Coil, DataStore and OkHttp.
 - OkHttp 5.5.1 (com.squareup.okhttp3:okhttp, https://github.com/square/okhttp), Apache License 2.0, Copyright Square,
   Inc. Huddle's live link to its server (a WebSocket).
 - The Public Suffix List (https://publicsuffix.org), as OkHttp compiles it into its assets/PublicSuffixDatabase.list,

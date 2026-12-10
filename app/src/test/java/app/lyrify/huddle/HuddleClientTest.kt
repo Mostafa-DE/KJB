@@ -1,13 +1,17 @@
 package app.lyrify.huddle
 
-import app.lyrify.backup.SectionJson.jsonObject
+import app.lyrify.backup.JsonFields.jsonObject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,7 +24,10 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.net.ServerSocket
 import java.net.URI
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Huddle's HTTP calls as huddle-server/API.md has them: what each sends, how each answer reads, retries and limits. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -29,8 +36,18 @@ class HuddleClientTest {
     private val box = "b".repeat(43)
     private val other = "c".repeat(43)
 
-    /** One answer: [code], [body] and a Retry-After of [retryAfter] seconds, or a network failure ([fails]). */
-    private class Answer(val code: Int, val body: String = "", val fails: Boolean = false, val retryAfter: String? = null)
+    /**
+     * One answer: [code], [body] and a Retry-After of [retryAfter] seconds (after one of [earlierRetryAfter]), or a network
+     * failure ([fails], [bodyFails] while its body is read).
+     */
+    private class Answer(
+        val code: Int,
+        val body: String = "",
+        val fails: Boolean = false,
+        val retryAfter: String? = null,
+        val bodyFails: Boolean = false,
+        val earlierRetryAfter: String? = null,
+    )
 
     private class FakeConnection(uri: URI, private val answer: Answer) : HttpURLConnection(uri.toURL()) {
         val headers = mutableMapOf<String, String>()
@@ -47,11 +64,22 @@ class HuddleClientTest {
 
         override fun getResponseCode(): Int = if (answer.fails) throw IOException("no network") else answer.code
 
-        override fun getInputStream(): InputStream = if (answer.code >= 400) throw IOException("an error") else ByteArrayInputStream(answer.body.toByteArray())
+        override fun getInputStream(): InputStream = if (answer.code >= 400) throw IOException("an error") else body()
 
-        override fun getErrorStream(): InputStream? = if (answer.code >= 400) ByteArrayInputStream(answer.body.toByteArray()) else null
+        override fun getErrorStream(): InputStream? = if (answer.code >= 400) body() else null
+
+        private fun body(): InputStream = if (answer.bodyFails) object : InputStream() {
+            override fun read(): Int = throw IOException("reset")
+        } else ByteArrayInputStream(answer.body.toByteArray())
+
+        /** The length its body streamed with ([setFixedLengthStreamingMode]); -1 for a body sent buffered. */
+        val streamedLength: Long get() = if (fixedContentLength != -1) fixedContentLength.toLong() else fixedContentLengthLong
 
         override fun getContentLengthLong(): Long = answer.body.length.toLong()
+
+        // As Android's: the values of a name in the order they came, and getHeaderField the last of them.
+        override fun getHeaderFields(): Map<String?, List<String>> =
+            mapOf<String?, List<String>>("Retry-After" to listOfNotNull(answer.earlierRetryAfter, answer.retryAfter)).filterValues { it.isNotEmpty() }
 
         override fun getHeaderField(name: String): String? = answer.retryAfter.takeIf { name.equals("Retry-After", ignoreCase = true) }
 
@@ -77,7 +105,8 @@ class HuddleClientTest {
 
     private fun TestScope.client(vararg answers: Answer): HuddleClient {
         val queue = answers.toMutableList()
-        return HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), log = { logged += it }, clock = { now }, ticks = { ticks += 1; testScheduler.currentTime * 1_000_000 + ticks }) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        return HuddleClient(host, "KJB/test", http, clock = { now }, ticks = { ticks += 1; testScheduler.currentTime * 1_000_000 + ticks }, log = { logged += it })
     }
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.content
@@ -247,10 +276,11 @@ class HuddleClientTest {
         // Council c2 (Claude): a wall clock set back during the read made KJB wait that much longer, and one set on waited none.
         val empty = """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[],"more":false}]}"""
         for (jump in listOf(-3_600_000L, 3_600_000L)) {
-            val huddle = HuddleClient(host, "KJB/test", StandardTestDispatcher(testScheduler), clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 }) { uri ->
+            val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri ->
                 now += jump
                 FakeConnection(uri, Answer(200, empty))
             }
+            val huddle = HuddleClient(host, "KJB/test", http, clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 })
             val began = testScheduler.currentTime
             assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(listOf(box), waitMs = 25_000))
             assertEquals("$jump", 25_000L, testScheduler.currentTime - began)
@@ -460,5 +490,121 @@ class HuddleClientTest {
         assertNull(huddle.get("file:///data/x", 0, 1))
         assertEquals("no connection for a link that is not HTTPS", 4, opened.size)
         assertTrue("no link in the log", logged.none { "songs-1a2b" in it || "X-Amz" in it })
+    }
+
+    @Test
+    fun `the HTTP port sends what it is asked and reads the status, headers and body, following no redirect`() = runBlocking {
+        // T-A7-1: UrlConnectionHttp against a stand-in server.
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(201).addHeader("Retry-After", "7").body("""{"ok":true}""").build())
+            server.enqueue(MockResponse.Builder().code(302).addHeader("Location", server.url("/elsewhere").toString()).body("moved").build())
+            val headers = mapOf("Content-Type" to "application/json", "User-Agent" to "KJB/test")
+            val body = """{"invite":"i"}""".encodeToByteArray()
+            val made = UrlConnectionHttp().exchange(HttpRequest("POST", server.url("/api/v1/invites/create").toString(), headers, body, 1_000, 1_000, 1_024) { true })
+            val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("POST", request.method)
+            assertEquals("/api/v1/invites/create", request.url.encodedPath)
+            assertEquals("application/json", request.headers["Content-Type"])
+            assertEquals("KJB/test", request.headers["User-Agent"])
+            assertEquals("${body.size}", request.headers["Content-Length"])
+            assertArrayEquals(body, request.body?.toByteArray())
+            made as HttpAnswer.Answered
+            assertEquals(201, made.status)
+            assertEquals("7", made.headers["retry-after"])
+            assertEquals("""{"ok":true}""", made.body?.decodeToString())
+
+            val moved = UrlConnectionHttp().exchange(HttpRequest("GET", server.url("/f").toString(), emptyMap(), null, 1_000, 1_000, 1_024) { it != 302 })
+            moved as HttpAnswer.Answered
+            assertEquals(302, moved.status)
+            assertEquals("a body the request does not read", 0, moved.body?.size)
+            assertEquals("not followed", 2, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `the HTTP port reads an error's body, reads none past its limit, and tells no answer from nothing sent`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(404).body("""{"error":"not_found"}""").build())
+            server.enqueue(MockResponse.Builder().code(200).body("a".repeat(2_048)).build())
+            server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).build())
+            fun ask(url: String = server.url("/x").toString(), readMs: Int = 1_000) = HttpRequest("GET", url, emptyMap(), null, 1_000, readMs, 1_024) { true }
+            val error = UrlConnectionHttp().exchange(ask()) as HttpAnswer.Answered
+            assertEquals(404, error.status)
+            assertEquals("""{"error":"not_found"}""", error.body?.decodeToString())
+            assertNull("longer than its limit", (UrlConnectionHttp().exchange(ask()) as HttpAnswer.Answered).body)
+            val late = UrlConnectionHttp().exchange(ask(readMs = 300))
+            assertEquals("SocketTimeoutException", (late as HttpAnswer.Failed).cause)
+            assertEquals(HttpAnswer.Unsent, UrlConnectionHttp().exchange(ask("https:///no-host")))
+            assertEquals(HttpAnswer.Unsent, UrlConnectionHttp().exchange(ask("not a url")))
+        }
+        val closed = ServerSocket(0).use { it.localPort }
+        val refused = UrlConnectionHttp().exchange(HttpRequest("GET", "http://127.0.0.1:$closed/x", emptyMap(), null, 1_000, 1_000, 1_024) { true })
+        assertEquals("ConnectException", (refused as HttpAnswer.Failed).cause)
+    }
+
+    @Test
+    fun `each exchange blocks on the IO dispatcher it was given, never the caller's thread`() = runBlocking {
+        // Pinned before A7 moved the client (lead): HttpURLConnection's blocking calls stay off the caller's thread.
+        val link = "https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc"
+        val answers = mutableListOf(Answer(201, """{"expiresAt":1}"""), Answer(200), Answer(206, "abc"))
+        val threads = mutableListOf<String>()
+        Executors.newSingleThreadExecutor { Thread(it, "huddle-io") }.asCoroutineDispatcher().use { io ->
+            val huddle = HuddleClient(host, "KJB/test", UrlConnectionHttp(io) { uri ->
+                threads += Thread.currentThread().name.substringBefore(" @")
+                FakeConnection(uri, answers.removeAt(0))
+            }, clock = { now }, ticks = System::nanoTime)
+            assertTrue(huddle.createInvite("i".repeat(43), "o".repeat(43)))
+            assertEquals(200, huddle.put(link, byteArrayOf(1)))
+            assertEquals(206, huddle.get(link, 0, 2)?.status)
+        }
+        assertEquals(listOf("huddle-io", "huddle-io", "huddle-io"), threads)
+    }
+
+    @Test
+    fun `a part's PUT reads no answer, an API redirect's is not read, and a range reads whatever came`() = runTest {
+        // Pinned before A7 (lead): each body is read where it was, so one that fails to read fails only the calls that read it.
+        val link = "https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc"
+        val huddle = client(Answer(200, "ok", bodyFails = true), Answer(302, "moved", bodyFails = true), Answer(302, "moved", bodyFails = true), Answer(404, "gone", bodyFails = true))
+        assertEquals(200, huddle.put(link, byteArrayOf(1)))
+        assertFalse(huddle.createInvite("i".repeat(43), "o".repeat(43)))
+        assertEquals("huddle: invites/create redirected, not followed", logged.last())
+        assertNull("a range's redirect is read as any answer", huddle.get(link, 0, 1))
+        assertNull(huddle.get(link, 0, 1))
+        assertEquals(listOf("huddle: bucket GET got no answer (IOException)", "huddle: bucket GET got no answer (IOException)"), logged.takeLast(2))
+    }
+
+    @Test
+    fun `a part streams with its length, and an API call's body goes buffered`() = runTest {
+        // Pinned before A7 (lead): a buffered body is one the connection may send again on a stale connection.
+        val huddle = client(Answer(200), Answer(201, """{"expiresAt":1}"""))
+        huddle.put("https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc", byteArrayOf(1, 2, 3))
+        assertTrue(huddle.createInvite("i".repeat(43), "o".repeat(43)))
+        assertEquals(3L, opened[0].streamedLength)
+        assertEquals(-1L, opened[1].streamedLength)
+    }
+
+    @Test
+    fun `a 429 that names two Retry-Afters waits the last`() = runTest {
+        // Pinned before A7 (lead): HttpURLConnection's getHeaderField(name) is the last value of the name.
+        val huddle = client(Answer(429, """{"error":"rate_limited"}""", retryAfter = "120", earlierRetryAfter = "1"), Answer(201, """{"id":"1"}"""))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        now += 1_000
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals("huddle: messages/send not asked (retry_after, 119 s left)", logged.last())
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun `a 429 whose body fails to read still waits its Retry-After`() = runTest {
+        // Pinned before A7 (council r1): the wait is set from the status and headers, before the body is read.
+        val huddle = client(Answer(429, """{"error":"rate_limited"}""", retryAfter = "120", bodyFails = true), Answer(201, """{"id":"1"}"""))
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals("huddle: messages/send got no answer (IOException)", logged.last())
+        now += 1_000
+        assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
+        assertEquals("huddle: messages/send not asked (retry_after, 119 s left)", logged.last())
+        assertEquals(1, opened.size)
     }
 }

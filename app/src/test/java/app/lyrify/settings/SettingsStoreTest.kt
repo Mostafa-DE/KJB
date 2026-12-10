@@ -2,6 +2,7 @@ package app.lyrify.settings
 
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.Messages
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +18,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.time.DayOfWeek
-import java.time.YearMonth
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.YearMonth
 
 /** The 3.0 settings: their defaults, and what a stored file of any age or shape reads as. Made-up names only. */
 class SettingsStoreTest {
@@ -96,7 +97,7 @@ class SettingsStoreTest {
         nav = NavSettings(
             favouritesTab = FavouritesTab.ARTISTS,
             settingsSections = mapOf(SettingsSection.LYRICS to true, SettingsSection.PLAYBACK to false),
-            recapSeen = YearMonth.of(2026, 10),
+            recapSeen = YearMonth(2026, 10),
         ),
         display = DisplaySettings(
             theme = ThemeChoice.DARK,
@@ -210,6 +211,13 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `every reaction and heart a phone sends is counted back, and a retired one is left out`() {
+        val sent = (Messages.CAMP_REACTIONS + Messages.CAMP_HEARTS).withIndex().associate { (n, emoji) -> emoji to n + 1 }
+        val stored = SettingsJson.encode(Settings(camp = CampSettings(reactionsSent = sent + Messages.CAMP_REACTIONS_RETIRED.associateWith { 7 })))
+        assertEquals(sent, SettingsJson.decode(stored)!!.camp.reactionsSent)
+    }
+
+    @Test
     fun `no file, or an empty object, reads as the defaults`() = runBlocking {
         assertEquals(Settings(), store(File(folder.root, "settings.json")).data.first())
         assertEquals(Settings(), SettingsJson.decode("{}"))
@@ -222,6 +230,73 @@ class SettingsStoreTest {
         assertEquals(changed, SettingsJson.decode(SettingsJson.encode(changed)))
         assertEquals(Settings(), SettingsJson.decode(SettingsJson.encode(Settings())))
         assertTrue(""""version":${SettingsJson.VERSION}""" in SettingsJson.encode(Settings()))
+    }
+
+    @Test
+    fun `the stored text of every setting stays as KJB writes it today, and reads back to the same settings`() {
+        val changedText =
+            """{"version":6,""" +
+            """"playback":{"rememberPlace":"ALL_SONGS","headsetButtons":false,"skipShortClips":false,"countPlayAfterPercent":70,"skipBackSeconds":15,"skipForwardSeconds":5,"connectDevices":[{"id":4,"name":"Example Buds"},{"id":9,"name":"Car Kit Demo"}]},""" +
+            """"audio":{"levelling":"ALBUM","crossfadeSeconds":6},""" +
+            """"library":{"tabs":[{"tab":"ALBUMS","shown":true},{"tab":"SONGS","shown":true},{"tab":"GENRES","shown":true},{"tab":"ARTISTS","shown":false},{"tab":"FOLDERS","shown":true},{"tab":"BOOKS","shown":false},{"tab":"PLAYLISTS","shown":false}],"foldersToSkip":["Recordings/Calls","Music/Voice Notes"],"showFileNames":true,"songSort":"RECENTLY_ADDED","songReversed":true,"songFilter":"PLAIN","albumSort":"YEAR","albumReversed":true,"artistSort":"MOST_SONGS","artistReversed":true,"listSorts":{"ALBUM":{"key":"FILE_NAME","reversed":true},"PLAYLIST":{"key":"PLAY_COUNT","reversed":false},"MOST_PLAYED":{"key":"TITLE","reversed":false},"FAVOURITES":{"key":"OWN","reversed":false}},"listPeriods":{"RECENTLY_ADDED":"ALL_TIME","RECENTLY_PLAYED":"DAYS_365","MOST_PLAYED":"DAYS_60"},"hiddenSongs":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13},{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3"}],"leftOutOfInsights":[{"path":"/storage/emulated/0/Music/Sleep/Rain on Tin.mp3","id":21},{"path":"/storage/emulated/0/Music/Kids/Paper Boats.mp3"}],"artistSplit":{"enabled":false,"separators":[";","&","with"],"exceptions":["Rowan & Fennick"]},"opensOn":"ALBUMS","findSimilarOnline":false},""" +
+            """"lyrics":{"showWhenLocked":true,"textSize":"XL","textWeight":"REGULAR","textAlign":"CENTRE"},""" +
+            """"playerUi":{"showLyrics":true,"flipHintShown":true,"recentQueueHintShown":true},""" +
+            """"backup":{"automatic":true,"folderUri":"content://com.android.externalstorage.documents/tree/primary%3ABackups","made":["primary:Backups/KJB backup 2026-11-10.zip"]},""" +
+            """"advanced":{"gaplessPlayback":false,"audioOffload":true,"notificationButtons":"SHUFFLE_REPEAT","levellingBoostDb":-4,"keepAlbumsGapless":false},""" +
+            """"nav":{"favouritesTab":"ARTISTS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{"LYRICS":true,"PLAYBACK":false},"recapSeen":"2026-10","recapRead":null,"recapDue":false},""" +
+            """"display":{"theme":"DARK","pureBlack":true,"dock":[{"tab":"FAVOURITES","shown":true},{"tab":"LIBRARY","shown":true},{"tab":"QUEUES","shown":true},{"tab":"PLAYLISTS","shown":false},{"tab":"BOOKS","shown":true},{"tab":"DOWNLOADS","shown":false},{"tab":"TOOLS","shown":false},{"tab":"INSIGHTS","shown":true},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true}],"dockStyle":"SLIM","hideDockOnScroll":true},""" +
+            """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
+            """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
+            """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true},""" +
+            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"openCamps":false}}"""
+        val defaultText =
+            """{"version":6,""" +
+            """"playback":{"rememberPlace":"LONG_SONGS","headsetButtons":true,"skipShortClips":true,"countPlayAfterPercent":50,"skipBackSeconds":30,"skipForwardSeconds":10,"connectDevices":[]},""" +
+            """"audio":{"levelling":"AUTO","crossfadeSeconds":0},""" +
+            """"library":{"tabs":[{"tab":"SONGS","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"ALBUMS","shown":true},{"tab":"ARTISTS","shown":true},{"tab":"FOLDERS","shown":true},{"tab":"BOOKS","shown":true},{"tab":"GENRES","shown":false}],"foldersToSkip":[],"showFileNames":false,"songSort":"TITLE","songReversed":false,"songFilter":"ALL","albumSort":"TITLE","albumReversed":false,"artistSort":"NAME","artistReversed":false,"listSorts":{},"listPeriods":{},"hiddenSongs":[],"leftOutOfInsights":[],"artistSplit":{"enabled":true,"separators":[";","/",",","feat.","ft.","featuring"],"exceptions":["AC/DC","Tyler, The Creator"]},"opensOn":null,"findSimilarOnline":true},""" +
+            """"lyrics":{"showWhenLocked":false,"textSize":"M","textWeight":"BOLD","textAlign":"LEFT"},""" +
+            """"playerUi":{"showLyrics":false,"flipHintShown":false,"recentQueueHintShown":false},""" +
+            """"backup":{"automatic":false,"folderUri":null,"made":[]},""" +
+            """"advanced":{"gaplessPlayback":true,"audioOffload":false,"notificationButtons":"FAVOURITE","levellingBoostDb":0,"keepAlbumsGapless":true},""" +
+            """"nav":{"favouritesTab":"SONGS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{},"recapSeen":null,"recapRead":null,"recapDue":false},""" +
+            """"display":{"theme":"SYSTEM","pureBlack":false,"dock":[{"tab":"LIBRARY","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"QUEUES","shown":false},{"tab":"FAVOURITES","shown":false},{"tab":"DOWNLOADS","shown":false},{"tab":"BOOKS","shown":false},{"tab":"INSIGHTS","shown":false},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true},{"tab":"TOOLS","shown":true}],"dockStyle":"STANDARD","hideDockOnScroll":false},""" +
+            """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
+            """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
+            """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false},""" +
+            """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"openCamps":false}}"""
+        assertEquals(changedText, SettingsJson.encode(changed))
+        assertEquals(changed, SettingsJson.decode(changedText))
+        assertEquals(defaultText, SettingsJson.encode(Settings()))
+        assertEquals(Settings(), SettingsJson.decode(defaultText))
+    }
+
+    @Test
+    fun `a recap month reads as java_time's YearMonth did and writes ISO 8601 past 9999`() {
+        fun seen(month: String) = SettingsJson.decode("""{"nav":{"recapSeen":"$month","recapRead":"$month"}}""")?.nav?.let { "${it.recapSeen} ${it.recapRead}" }
+        mapOf(
+            "2026-10" to "2026-10 2026-10", "1999-01" to "1999-01 1999-01", "0001-12" to "0001-12 0001-12", "0000-01" to "0000-01 0000-01",
+            // Past 9999 a year writes with ISO 8601's "+" (java.time wrote "10000-01", which its own parse refused).
+            "9999-12" to "9999-12 9999-12", "+10000-01" to "+10000-01 +10000-01", "-0001-06" to "-0001-06 -0001-06",
+            "10000-01" to "null null", "+2026-10" to "null null", "2026-13" to "null null", "2026-00" to "null null", "2026-1" to "null null",
+            "26-10" to "null null", "2026-10-01" to "null null", "2026/10" to "null null", " 2026-10" to "null null", "2026-10 " to "null null",
+            "\uFF12\uFF10\uFF12\uFF16-10" to "null null",
+        ).forEach { (stored, read) -> assertEquals(stored, read, seen(stored)) }
+        mapOf(
+            YearMonth(2026, 1) to "2026-01", YearMonth(999, 3) to "0999-03", YearMonth(12345, 7) to "+12345-07", YearMonth(-5, 2) to "-0005-02",
+        ).forEach { (month, stored) ->
+            val text = SettingsJson.encode(Settings(nav = NavSettings(recapSeen = month, recapRead = month)))
+            assertTrue(text, """"recapSeen":"$stored","recapRead":"$stored"""" in text)
+        }
+    }
+
+    @Test
+    fun `the weekly mix's day reads and writes by its English name, and any other text reads Monday`() {
+        fun day(stored: String) = SettingsJson.decode("""{"suggestions":{"weeklyDay":"$stored"}}""")?.suggestions?.weeklyDay
+        listOf("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY").forEach { name ->
+            assertEquals(name, day(name).toString())
+            assertTrue(""""weeklyDay":"$name"""" in SettingsJson.encode(Settings(suggestions = SuggestionSettings(weeklyDay = day(name)!!))))
+        }
+        listOf("monday", "Mon", "1", "").forEach { assertEquals(it, "MONDAY", day(it).toString()) }
     }
 
     @Test
@@ -411,15 +486,15 @@ class SettingsStoreTest {
     fun `the month whose recap card was opened or closed reads back, none from a file before Insights or a damaged one`() {
         fun nav(json: String) = SettingsJson.decode("""{"nav":$json}""")?.nav
 
-        assertEquals(YearMonth.of(2026, 10), nav("""{"recapSeen":"2026-10"}""")?.recapSeen)
+        assertEquals(YearMonth(2026, 10), nav("""{"recapSeen":"2026-10"}""")?.recapSeen)
         assertNull(nav("""{"lastTab":"TOOLS"}""")?.recapSeen)
         assertNull(nav("""{"recapSeen":"October"}""")?.recapSeen)
         assertNull(nav("""{"recapSeen":202610}""")?.recapSeen)
         assertNull(Settings().nav.recapSeen)
         assertTrue(""""recapSeen":"2026-10"""" in SettingsJson.encode(changed))
         // A backup from before Insights, restored over the phone's settings, keeps the month the phone closed (Grok b-ui).
-        val phone = Settings(nav = NavSettings(recapSeen = YearMonth.of(2026, 10)))
-        assertEquals(YearMonth.of(2026, 10), SettingsJson.decode("""{"nav":{"lastTab":"TOOLS"}}""", phone)?.nav?.recapSeen)
+        val phone = Settings(nav = NavSettings(recapSeen = YearMonth(2026, 10)))
+        assertEquals(YearMonth(2026, 10), SettingsJson.decode("""{"nav":{"lastTab":"TOOLS"}}""", phone)?.nav?.recapSeen)
     }
 
     @Test

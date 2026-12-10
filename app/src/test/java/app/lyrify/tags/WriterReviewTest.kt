@@ -1473,8 +1473,8 @@ class WriterReviewTest {
      */
     @Test
     fun `the tag engine never turns an error into an answer`() {
-        val files = listOf("SafeWriter", "WriteJournal", "UndoStore", "PayloadHash", "TagFile", "BusyFiles", "TagsGraph")
-            .map { File("src/main/java/app/lyrify/tags/$it.kt") } +
+        val files = listOf("SafeWriter", "WriteJournal", "UndoStore", "TagFile", "BusyFiles", "TagsGraph")
+            .map { File("src/main/java/app/lyrify/tags/$it.kt") } + File("../shared/src/commonMain/kotlin/app/lyrify/tags/PayloadHash.kt") +
             File("src/main/java/app/lyrify/data/SharedWrites.kt") + File("src/debug/java/app/lyrify/tags/TagKillService.kt")
         assertTrue("run from the app module: ${File("").absolutePath}", files.all { it.isFile })
         val calls = Regex("""\.length\(\)|\.exists\(\)|\.isFile\b|\.isDirectory\b|\.listFiles\(""")

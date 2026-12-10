@@ -148,13 +148,6 @@ fun storedPlayOf(path: String?, startedAt: Long?, mediaId: Long?, heardMs: Long?
     )
 }
 
-/** A row of `plays.db` as a query gives it: a column's value by its name, null when it is NULL or of another kind. */
-interface PlayRow {
-    fun text(column: String): String?
-
-    fun number(column: String): Long?
-}
-
 /**
  * A play as a row of [PlaysSchema.ALL] has it, read as leniently as [storedPlayOf]: a code this version does not know is
  * UNKNOWN (a kind of list: none), a time-zone offset out of range none; a row without how it began has no
