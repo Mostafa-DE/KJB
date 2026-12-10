@@ -512,7 +512,7 @@ object HuddleBackup {
 /**
  * This phone's state with [backup]'s restored into it: friends, invites and joins it does not have yet (a join whose
  * answer was lost, sent again as it was, makes the same friend on both phones), each friend's latest play of the two,
- * its own name and Listen privately kept when set, and [key] (the passphrase the restore was opened with) kept for the
+ * its own name and Listen privately kept when set, the members stopped on either ([HuddleState.stopped]), and [key] (the passphrase the restore was opened with) kept for the
  * next backups. The backup's past friends it does not know come back as past friends, and a friend who left this phone
  * stays left, their latest play too (a backup made before). The backup's cards and plays go to the history
  * (Huddle.restore).
@@ -527,10 +527,12 @@ fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
         self = self ?: backup.self,
         friends = friends + backup.friends.filter { it.inBox !in boxes && it.id !in left },
         past = past + backup.past.filter { gone -> gone.id !in left && friends.none { it.id == gone.id } },
-        invites = invites + backup.invites.filter { it.token !in tokens },
+        // A Camp is kept in memory only: none of a backup's friend requests is current.
+        invites = invites + backup.invites.filter { it.token !in tokens }.map { if (it.forSelf != null) it.copy(ended = true) else it },
         joins = joins + backup.joins.filter { it.joinId !in joinIds },
         plays = latestPlays(plays + backup.plays.filter { it.friend !in left }),
         privateUntil = privateUntil ?: backup.privateUntil,
+        stopped = (backup.stopped.filter { it !in stopped } + stopped).takeLast(HuddleState.STOPPED_MAX),
         // A plain backup brings no key: the phone keeps its own.
         backupKey = key ?: backupKey,
     )
