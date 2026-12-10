@@ -421,3 +421,68 @@ describe("POST /api/v1/invites/cancel", () => {
     expect(expired).toMatchObject({ status: 200, body: { state: "gone" } })
   })
 })
+
+// A KJB before 4.7 never calls invites/cancel: its create, accept, status and delete answer as they did before the route.
+describe("an app before invites/cancel", () => {
+  it("gets the same answers for an invite accepted, retried, read and deleted, and for one deleted before anyone accepted", async () => {
+    const ids = await createdInvite()
+    const hello = sealed(300)
+
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+    const retried = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+    const another = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    const status = await call(handleInviteStatus, { owner: ids.owner })
+    const deleted = await call(handleDeleteInvite, { owner: ids.owner })
+    const read = await call(handleInviteStatus, { owner: ids.owner })
+    const retriedAfterRead = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+    const anotherAfterRead = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+    const unaccepted = await createdInvite()
+    const cancelled = await call(handleDeleteInvite, { owner: unaccepted.owner })
+    const late = await call(handleAcceptInvite, { invite: unaccepted.invite, data: hello })
+    const deletedAgain = await call(handleDeleteInvite, { owner: unaccepted.owner })
+
+    const acceptedAt = accepted.body.acceptedAt
+    expect(accepted).toMatchObject({ status: 200, body: { acceptedAt: expect.any(Number) } })
+    expect(retried).toMatchObject({ status: 200, body: { acceptedAt } })
+    expect(another).toMatchObject({ status: 409, body: { error: "already_accepted" } })
+    expect(status).toMatchObject({ status: 200, body: { state: "accepted", data: hello, acceptedAt } })
+    expect(deleted).toMatchObject({ status: 200, body: { deleted: 1 } })
+    expect(read).toMatchObject({ status: 404, body: { error: "not_found" } })
+    expect(retriedAfterRead).toMatchObject({ status: 200, body: { acceptedAt } })
+    expect(anotherAfterRead).toMatchObject({ status: 409, body: { error: "used" } })
+    expect(cancelled).toMatchObject({ status: 200, body: { deleted: 1 } })
+    expect(late).toMatchObject({ status: 404, body: { error: "not_found" } })
+    expect(deletedAgain).toMatchObject({ status: 200, body: { deleted: 0 } })
+  })
+
+  it("is still held to 60 accept tries an hour from one address for invites it does not hold", async () => {
+    const ip = randomIp()
+    for (let i = 0; i < LIMITS.rate.inviteAccept.limit; i++) {
+      expect((await call(handleAcceptInvite, { invite: randomId(), data: sealed(10) }, { ip })).status).toBe(404)
+    }
+
+    const refused = await call(handleAcceptInvite, { invite: randomId(), data: sealed(10) }, { ip })
+
+    expect(refused).toMatchObject({ status: 429, body: { error: "rate_limited" } })
+  })
+})
+
+describe("POST /api/v1/invites/cancel without the owner id", () => {
+  it("refuses a body without a well-formed owner, and tells a guessed or link-only id nothing but gone, leaving the invite as it was", async () => {
+    const ids = await createdInvite()
+
+    const empty = await call(handleCancelInvite, {})
+    const malformed = await call(handleCancelInvite, { owner: "not-an-id" })
+    const notJson = await call(handleCancelInvite, "owner", { contentType: "text/plain" })
+    const guessed = await call(handleCancelInvite, { owner: randomId() })
+    const linkOnly = await call(handleCancelInvite, { owner: ids.invite })
+    const status = await call(handleInviteStatus, { owner: ids.owner })
+
+    expect(empty).toEqual(expect.objectContaining({ status: 400, body: { error: "bad_request", field: "owner" } }))
+    expect(malformed).toEqual(expect.objectContaining({ status: 400, body: { error: "bad_request", field: "owner" } }))
+    expect(notJson).toEqual(expect.objectContaining({ status: 415, body: { error: "unsupported_media_type" } }))
+    expect(guessed).toEqual(expect.objectContaining({ status: 200, body: { state: "gone" } }))
+    expect(linkOnly).toEqual(expect.objectContaining({ status: 200, body: { state: "gone" } }))
+    expect(status).toMatchObject({ status: 200, body: { state: "waiting" } })
+  })
+})
