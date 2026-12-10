@@ -299,8 +299,8 @@ sealed interface Message {
      * (4.4, tl2a). From 4.5 (social; a KJB before passes over them): an ADD's [dedication] of its first song and whether it
      * is a [suggest]ion (only to a host at [Messages.SOCIAL_LEVEL]); a LEAVE's or a HAND_OVER's [bye]
      * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. From 4.6 (F1): a BRING's [who], the friend asked for
-     * (their [HuddleState.self]), and a HEARD's [ref], the id of the ask it acks; either reads as none when it does not
-     * read, never the signal. Any other without the extras its type takes does not open.
+     * (their [HuddleState.self]), and the HEARD that acks it names them too; it reads as none when it does not read,
+     * never the signal. Any other without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -331,7 +331,6 @@ sealed interface Message {
         val closing: String? = null,
         val drink: Boolean = false,
         val who: String? = null,
-        val ref: String? = null,
     ) : Message
 }
 
@@ -361,7 +360,7 @@ class NowCover(val jpeg: ByteArray)
  * dedication ("t" to whom, "m" its note), "xs" cues ("i" id, "c" code, "r" time, "w" who), "gn" the gone list ("w" who,
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
- * From 4.6 (F1): a BRING's "wh", a HEARD's "rf", a state's "mi".
+ * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi".
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -729,8 +728,7 @@ object Messages {
                     CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
-                    CampSignalType.BRING -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
-                    CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, ref = signal.text(REF_KEY)?.takeIf(RANDOM_ID::matches))
+                    CampSignalType.BRING, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
                 }
             }
             else -> null
@@ -935,7 +933,6 @@ object Messages {
                                 message.closing?.let { put(CLOSING_KEY, JsonPrimitive(it)) }
                                 if (message.drink) put(DRINK_KEY, JsonPrimitive(true))
                                 message.who?.let { put(WHO_KEY, JsonPrimitive(it)) }
-                                message.ref?.let { put(REF_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -1166,9 +1163,8 @@ object Messages {
     private const val DRINK_KEY = "dk"
     private const val LOST_KEY = "lc"
 
-    /** A member's asks to invite (F1): who, the ack's ask, and Friends can invite. */
+    /** A member's asks to invite (F1): who, and Friends can invite. */
     private const val WHO_KEY = "wh"
-    private const val REF_KEY = "rf"
     private const val MEMBERS_INVITE_KEY = "mi"
     private const val TO_KEY = "t"
     private const val CODE_KEY = "c"
