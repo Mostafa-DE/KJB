@@ -232,7 +232,9 @@ object ShelfGraph {
 
     /**
      * The mirror, once a process: a pass [PASS_DELAY_MS] after the library, `books.json`, `song-state.json` or a key last
-     * changed. It follows the library once the app reads it, and never starts a read itself.
+     * changed. It follows the library once the app reads it, and never starts a read itself. S7 stops it before the first
+     * library read after S7's change lands, so before the m4b re-key and M5: a pass would read M5's moved bookmarks as
+     * removed and write new places on the re-keyed parts (S1b r1, Opus P2-4, Grok P2).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun start(app: Context) {
