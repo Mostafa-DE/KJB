@@ -427,6 +427,54 @@ class TimelineTest {
     }
 
     @Test
+    fun `a member's Play next of a song already coming takes it over with their dedication, its favourite kept, whether the host's own, Autoplay's or another member's plain add`() {
+        val dedication = CampDedication(ROOK, "for you")
+        for ((twin, next) in listOf(Entry(0, FERN, "h-f", by = ROOK, favourite = true) to false, Entry(0, FERN, "h-f", by = ROOK, fed = true) to false, Entry(0, FERN, "h-f", by = AUK) to true)) {
+            val coming = camp().does(Command.Add(listOf(twin), next), 5_000)
+            val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN, dedication = dedication)), next = true), 5_100)
+            assertEquals("moved, not twice: $twin", listOf(1L, 6L, 2L, 3L, 4L, 5L), added.ids)
+            val moved = added.entries[1]
+            assertEquals(WREN, moved.by)
+            assertEquals(dedication, moved.dedication)
+            assertEquals(twin.favourite, moved.favourite)
+            assertTrue(moved.playNext)
+        }
+    }
+
+    @Test
+    fun `a member's Play next of a song already coming with someone else's dedication goes in as its own entry right after it, that dedication left with its giver`() {
+        val theirs = CampDedication(ROOK, "from Auk")
+        val mine = CampDedication(ROOK, "from Wren")
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK, dedication = theirs)), next = true), 5_000)
+        val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN, dedication = mine)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 7L, 2L, 3L, 4L, 5L), added.ids)
+        assertEquals(listOf(AUK to theirs, WREN to mine), added.entries.slice(1..2).map { it.by to it.dedication })
+    }
+
+    @Test
+    fun `a member's add always fits a full Camp, the oldest played song goes first, then the host's own last song to come, never another member's add`() {
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it in 400..498) AUK else ROOK) }, playing = 2, positionMs = 0, serverNow = 0)
+        fun Timeline.added(hash: String, by: String = WREN, fed: Boolean = false) = does(Command.Add(listOf(Entry(0, GORSE, hash, by = by, fed = fed)), next = !fed), 5_000)
+        val played = full.added("h-a").added("h-b")
+        assertEquals(Timeline.CAMP_QUEUE_MAX, played.entries.size)
+        assertEquals("the two played first", listOf(3L, 501L, 502L), played.ids.take(3))
+        val own = played.added("h-c")
+        assertEquals(Timeline.CAMP_QUEUE_MAX, own.entries.size)
+        assertFalse("then the host's own last", 500L in own.ids)
+        assertTrue(400L in own.ids)
+        assertTrue("never a member's", (401L..499L).all { it in own.ids })
+        assertEquals("the host's own add keeps what fits", own.ids, own.added("h-d", by = ROOK).ids)
+        assertEquals("and Autoplay's", own.ids, own.added("h-e", fed = true).ids)
+    }
+
+    @Test
+    fun `a member's add to a full Camp with nothing to make room for it goes nowhere`() {
+        val members = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0) ROOK else AUK) }, playing = 0, positionMs = 0, serverNow = 0)
+        val added = members.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = WREN)), next = true), 5_000)
+        assertEquals(members.ids, added.ids)
+    }
+
+    @Test
     fun `from run out, a Next from the run-out face goes one song on to the first song added, ALREADY_THERE while the room walks there or plays it (18_23 item 4, council r7 Opus F5)`() {
         val added = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f"), Entry(0, GORSE, "h-g")), next = false), 10 * SONG_MS)
         for (at in listOf(10 * SONG_MS + 100, 10 * SONG_MS + 1_000)) {
@@ -1434,6 +1482,7 @@ class TimelineTest {
         const val ROOK = "rook"
         const val WREN = "wren"
         const val KIT = "kit"
+        const val AUK = "auk"
         const val SONG_MS: Long = 20_000
 
         /** A start's lead; with COALESCE_MS a start is stamped 450 ms after its command. */
