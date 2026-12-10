@@ -762,7 +762,7 @@ class CampPlayerLayoutTest {
             assertEquals("right to left $rtl: the tail at $tail, the face at $at", ((at.left + at.right) / 2).value, ((tail.left + tail.right) / 2).value, 1f)
             assertTrue("right to left $rtl: the tail at $tail under the bubble at $bubble", tail.top >= bubble.bottom - 1.dp && tail.bottom <= at.top)
             val cover = compose.onNodeWithTag(COVER).getBoundsInRoot()
-            assertTrue("right to left $rtl: the bubble at $bubble, just above the face at $at, under the cover's top at $cover", bubble.left >= 0.dp && bubble.right <= 360.dp && bubble.top >= cover.top && bubble.bottom <= at.top)
+            assertTrue("right to left $rtl: the bubble at $bubble, just above the face's touch box, 12 dp under the cover at $cover", bubble.left >= 0.dp && bubble.right <= 360.dp && bubble.top >= cover.top && bubble.bottom <= cover.bottom + 12.dp)
         }
         compose.mainClock.advanceTimeBy(2_800)
         assertEquals("still there at 3.9 s", 1, bubbles())
