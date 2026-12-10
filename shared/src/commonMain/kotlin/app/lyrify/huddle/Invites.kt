@@ -6,6 +6,8 @@ import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /**
  * An invite as its link carries it (hd-research-check.md S4 and U2): the inviter's one-off P-256 [publicKey] and random
@@ -47,7 +49,9 @@ object Invites {
     const val PATH: String = "/i"
     const val TOKEN_BYTES: Int = 16
 
-    /** The longest name, in characters. */
+    /** The longest name, in characters. `nameMax` on the iPhone, whose header would read NAME_MAX as Darwin's macro. */
+    @OptIn(ExperimentalObjCName::class)
+    @ObjCName("nameMax")
     const val NAME_MAX: Int = 40
 
     /** Who a phone is in Huddle ([HuddleState.self]): 16 random bytes, base64url; anything else a friend tells is none. */
