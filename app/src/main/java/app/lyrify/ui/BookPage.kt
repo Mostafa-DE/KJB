@@ -165,8 +165,9 @@ internal fun BookPageScreen(
                         val group = ask.groups.first { it in members }
                         val title = view.text(group, "title").orEmpty()
                         // Two copies of one book share its title: the copy's folder tells them apart.
-                        ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.let { copy -> copy.title.takeIf { it != title } ?: copy.folder } ?: ask.book.substringAfterLast('/'), title)) {
-                            onPick(if (it) ask.groups.associate { other -> (ask.book to other) to (other == group) } else mapOf((ask.book to group) to false))
+                        ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.let { copy -> copy.title.takeIf { it != title } ?: copy.folder } ?: ask.book.substringAfterLast('/'), title)) { same ->
+                            // "Same" picks this copy: the group's other copies are left to Duplicates (3.1).
+                            onPick(if (same) ask.groups.associate { (ask.book to it) to (it == group) } + view.asks.filterIsInstance<Ask.Conflict>().filter { it.book != ask.book && group in it.groups }.associate { (it.book to group) to false } else mapOf((ask.book to group) to false))
                         }
                     }
                 }
