@@ -5,6 +5,7 @@ import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
 import { handleAcceptInvite } from "./accept"
+import { handleCancelInvite } from "./cancel"
 import { handleCreateInvite } from "./create"
 import { handleDeleteInvite } from "./delete"
 import { handleInviteStatus } from "./status"
@@ -208,6 +209,19 @@ describe("POST /api/v1/invites/accept", () => {
     expect([kept.status, retried.status, next.status]).toEqual([200, 200, 200])
   })
 
+  it("counts no try for the same accept again, so a phone that resends a Camp join at each sync is never refused", async () => {
+    const ip = randomIp()
+    const ids = await createdInvite()
+    const hello = sealed(300)
+    for (let i = 0; i <= LIMITS.rate.inviteAccept.limit; i++) {
+      expect((await call(handleAcceptInvite, { invite: ids.invite, data: hello }, { ip })).status).toBe(200)
+    }
+
+    const another = await call(handleAcceptInvite, { invite: randomId(), data: sealed(10) }, { ip })
+
+    expect(another.status).toBe(404)
+  })
+
   it("refuses an invite that waited more than 7 days", async () => {
     const ids = await createdInvite()
 
@@ -361,5 +375,49 @@ describe("POST /api/v1/invites/delete", () => {
     expect(byOwner).toMatchObject({ status: 200, body: { deleted: 1 } })
     expect(again).toMatchObject({ status: 200, body: { deleted: 0 } })
     expect(status.status).toBe(404)
+  })
+})
+
+describe("POST /api/v1/invites/cancel", () => {
+  it("deletes an invite nobody accepted, after which an accept finds nothing, and says it is gone when asked again", async () => {
+    const ids = await createdInvite()
+
+    const byLinkHolder = await call(handleCancelInvite, { owner: ids.invite })
+    const cancelled = await call(handleCancelInvite, { owner: ids.owner })
+    const again = await call(handleCancelInvite, { owner: ids.owner })
+    const accepted = await call(handleAcceptInvite, { invite: ids.invite, data: sealed(300) })
+
+    expect(byLinkHolder).toMatchObject({ status: 200, body: { state: "gone" } })
+    expect(cancelled).toMatchObject({ status: 200, body: { state: "cancelled" } })
+    expect(again).toMatchObject({ status: 200, body: { state: "gone" } })
+    expect(accepted).toMatchObject({ status: 404, body: { error: "not_found" } })
+  })
+
+  it("answers an accept that came first with its data, and leaves it for the owner to read", async () => {
+    const ids = await createdInvite()
+    const hello = sealed(300)
+    await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+
+    const cancelled = await call(handleCancelInvite, { owner: ids.owner })
+    const status = await call(handleInviteStatus, { owner: ids.owner })
+    const retried = await call(handleAcceptInvite, { invite: ids.invite, data: hello })
+
+    expect(cancelled).toEqual(expect.objectContaining({ status: 200, body: { state: "accepted", data: hello } }))
+    expect(status).toMatchObject({ status: 200, body: { state: "accepted", data: hello } })
+    expect(retried.status).toBe(200)
+  })
+
+  it("says used once the owner read the accept, and gone once the invite expired unaccepted", async () => {
+    const read = await createdInvite()
+    await call(handleAcceptInvite, { invite: read.invite, data: sealed(300) })
+    await call(handleDeleteInvite, { owner: read.owner })
+    const waited = await createdInvite()
+
+    const used = await call(handleCancelInvite, { owner: read.owner })
+    advanceClock(7 * DAY_MS + 1000)
+    const expired = await call(handleCancelInvite, { owner: waited.owner })
+
+    expect(used).toMatchObject({ status: 200, body: { state: "used" } })
+    expect(expired).toMatchObject({ status: 200, body: { state: "gone" } })
   })
 })

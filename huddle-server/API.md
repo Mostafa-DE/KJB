@@ -122,7 +122,7 @@ it is used, and only the SHA-256 of `data` stays, until then. Errors: `400`, `40
 cancelled before anyone accepted), `409 already_accepted` (accepted with other data, not read by the owner yet), `409
 used` (accepted with other data and read by the owner), `413 too_large`, `429` (60 per hour per IP; `data` counts in the
 IP's data per hour and day and, 1,024 bytes at least, in its 9 MiB of cards a day, none of it when refused with `404`,
-`409` or `503`, or when it is the same accept again), `503 storage_full`.
+`409` or `503`, or when it is the same accept again, which is not one of the 60 either), `503 storage_full`.
 
 ### `POST /api/v1/invites/status`
 
@@ -150,6 +150,29 @@ Errors: `400`, `404 not_found` (unknown, expired, deleted, or used).
 `200 {"deleted": 1}` or `{"deleted": 0}` when there was nothing to delete (safe to retry). Delete as soon as the
 accept has been read, and when the user cancels an invite. An invite nobody accepted is deleted; an accepted one is
 used: its `data` goes, and a later accept with other data gets `409 used` instead of `404`, until its expiry.
+
+### `POST /api/v1/invites/cancel`
+
+The inviting phone takes an invite back and learns whether someone accepted it first.
+
+```json
+{ "owner": "<id>" }
+```
+
+`200`, one of:
+
+```json
+{ "state": "cancelled" }
+{ "state": "accepted", "data": "<base64url>" }
+{ "state": "used" }
+{ "state": "gone" }
+```
+
+`cancelled`: nobody had accepted it, and it is deleted; an accept after this gets `404 not_found`. `accepted`: an accept
+came first; its `data` is left as it is, for the owner to read and then delete as after `invites/status`. `used`: the
+owner read the accept already (`invites/delete`). `gone`: there is no live invite for this owner (never made, expired,
+or cancelled). The delete and an accept never both win: exactly one of `cancelled` and the accept's `200` happens. Safe
+to retry. Errors: `400`. A server without this route answers `404 not_found`, as for any unknown path.
 
 ## Mailboxes and messages
 
