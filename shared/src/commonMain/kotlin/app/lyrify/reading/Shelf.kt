@@ -445,7 +445,8 @@ data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val
  * 3.1 at a `Ready` library read, against groups (13.4): a book attaches to the one group it matches Full, Grown or Majority,
  * its new parts joining the member holding most of its keys (ties to the lowest id) at their live index; a Conflict asks
  * until [picks] (this device's, by book path and a member's id, chosen or rejected) answers it for any member of the
- * group, and a rejected copy is left alone; otherwise a new record unless every
+ * group (a file that matched two groups never attaches without a "Same", whatever the other was told), and a rejected copy
+ * is left alone; otherwise a new record unless every
  * key is tombstoned, asking Mixed about each group it shares parts with and no answer joins or cuts. A part not keyed yet
  * takes part in nothing.
  */
@@ -461,7 +462,8 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
         if (true in answers) true else if (false in answers) false else null
     }
     val sharing = live.mapValues { (_, keys) -> keys.flatMap { holders[it].orEmpty() }.map { identity.groupOf(it).first() }.filter { it in groups }.toSet() }
-    val candidates = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) && pick(book.path, it) != false }.sorted() }
+    val matched = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) } }
+    val candidates = live.mapValues { (book, _) -> matched.getValue(book).filter { pick(book.path, it) != false }.sorted() }
     val claims = candidates.values.flatten().groupingBy { it }.eachCount()
     val rejected = picks.filterValues { !it }.keys.filter { (path, id) -> identity.groupOf(id).first().let { it in groups && pick(path, it) == false } }.mapTo(mutableSetOf()) { it.first }
     val made = mutableMapOf<ShelfId, ShelfRecord>()
@@ -473,7 +475,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
     for (book in books.filter { live.getValue(it).isNotEmpty() }) {
         val keys = live.getValue(book)
         val mine = candidates.getValue(book)
-        val group = mine.firstOrNull { pick(book.path, it) == true } ?: mine.singleOrNull()?.takeIf { claims[it] == 1 }
+        val group = mine.firstOrNull { pick(book.path, it) == true } ?: mine.singleOrNull()?.takeIf { claims[it] == 1 && matched.getValue(book).size == 1 }
         val others = sharing.getValue(book).filter { pick(book.path, it) != false }
         when {
             group != null -> {

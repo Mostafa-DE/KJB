@@ -161,7 +161,7 @@ internal fun BookPageScreen(
                         val title = view.text(group, "title").orEmpty()
                         // Two copies of one book share its title: the copy's folder tells them apart.
                         ShelfAsk(stringResource(R.string.shelf_conflict, books[ask.book]?.let { copy -> copy.title.takeIf { it != title } ?: copy.folder } ?: ask.book.substringAfterLast('/'), title)) {
-                            onPick(ask.book, mapOf(group to it))
+                            onPick(ask.book, if (it) ask.groups.associateWith { other -> other == group } else mapOf(group to false))
                         }
                     }
                 }
