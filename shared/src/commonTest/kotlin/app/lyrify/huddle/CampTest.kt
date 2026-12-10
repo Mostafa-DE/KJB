@@ -5890,6 +5890,20 @@ class CampTest {
         assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
     }
 
+    @Test
+    fun `a first member whose host went quiet takes nothing over while its gate's sync is out and takes over once it answered T-A11-2`() = runTest {
+        val net = hostSilent(55_000)
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(30_000)
+        kit.link.syncMs = 20_000
+        net.thaw("kit", awakeMs = 0)
+        wait(15_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet 70 s, its gate closed")
+        wait(8_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
     /** Wren, an iPhone host, frozen [ms] right after a state of its own, its members on Android; Kit hosts from 60 s on. */
     private suspend fun TestScope.hostFrozen(ms: Long, awakeMs: Long? = null): Pair<Net, Int> {
         val net = camped(iphones = setOf("wren"))
