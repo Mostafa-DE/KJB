@@ -5337,6 +5337,22 @@ class CampTest {
     }
 
     @Test
+    fun `a member's songs placed past the window of next songs its host's states carry are never said not added`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val refs = List(Messages.CAMP_NEXT_MAX + 5) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") }
+        net["wren"].player.mine = net["wren"].player.mine + refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref }
+        refs.chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(auk.camp.add(songs))
+            wait(1_000)
+        }
+        assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+    }
+
+    @Test
     fun `the gone list holds each goodbye 2 min, four at most, the oldest out first`() = runTest {
         val leavers = listOf("auk", "kit", "rook", "moss", "fern")
         val net = camped(leavers + "sage")
