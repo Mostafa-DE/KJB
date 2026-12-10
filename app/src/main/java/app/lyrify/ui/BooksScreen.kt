@@ -91,6 +91,10 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
+import app.lyrify.reading.Shelf
+import app.lyrify.reading.ShelfClock
+import app.lyrify.reading.ShelfId
+import app.lyrify.reading.ShelfView
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import kotlinx.coroutines.delay
@@ -507,3 +511,12 @@ private const val CHAPTER_LOOK_MS: Long = 500
 
 private const val TRACK_ALPHA = 0.16f
 private const val TICK_ALPHA = 0.7f
+
+internal fun shelfOf(books: List<Book>, view: ShelfView?): Pair<List<Book>, List<ShelfId>> = books to emptyList()
+
+@Composable
+internal fun NotHereCard(view: ShelfView, id: ShelfId, modifier: Modifier, onOpen: () -> Unit) {
+}
+
+internal suspend fun ToastState.removeFromShelf(resources: Resources, members: List<ShelfId>, change: suspend ((Shelf, ShelfClock) -> Shelf) -> Boolean) {
+}

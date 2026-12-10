@@ -1,0 +1,178 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import app.lyrify.SecureRandom
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.song
+import app.lyrify.player.SongState
+import app.lyrify.reading.DevicePlace
+import app.lyrify.reading.MirrorInput
+import app.lyrify.reading.Place
+import app.lyrify.reading.ReadSession
+import app.lyrify.reading.RecordPart
+import app.lyrify.reading.Shelf
+import app.lyrify.reading.ShelfClock
+import app.lyrify.reading.ShelfDevice
+import app.lyrify.reading.ShelfId
+import app.lyrify.reading.ShelfRecord
+import app.lyrify.reading.ShelfView
+import app.lyrify.reading.Stamp
+import app.lyrify.reading.mirrored
+import app.lyrify.settings.Settings
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.ZoneOffset
+
+/** The shelf on screen (reader-design-r12a.md 4.1, 4.2): the not-here card, the book page, Remove from shelf and its Undo. Made-up names. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class ShelfUiTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var now = T0
+    private val clock = ShelfClock(PHONE, T0, { now })
+    private val parts = (1..3).map { song("Audiobooks/Salt Lattice/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it) }
+    private val library = Library.of(parts, Settings())
+    private val book = library.books.single()
+    private val keys = parts.withIndex().associate { (i, part) -> part.path to "audio:${i + 1}" }
+
+    @Test
+    fun aRecordWithNoFileHereIsANotHereCardThatOpensItsBookPage() {
+        val here = mirror(Shelf())
+        val lantern = record(AWAY, "Lantern Keeper", "Auk Tern", "audio:9")
+        val gone = record(GONE, "Brass Bell", null, "audio:8")
+        val shelf = here.shelf.copy(records = here.shelf.records + lantern.records + gone.records + (GONE to gone.records.getValue(GONE).edited("removed", JsonPrimitive(true), Stamp(T0, PHONE))), parts = here.shelf.parts + lantern.parts + gone.parts)
+        val view = here.copy(shelf = shelf)
+        assertEquals(listOf(book) to listOf(AWAY), shelfOf(library.books, view))
+
+        var opened: ShelfId? = null
+        compose.setContent { LyrifyTheme { NotHereCard(view, AWAY, Modifier) { opened = AWAY } } }
+        compose.onNodeWithContentDescription("Lantern Keeper, Auk Tern, Not on this device").assertExists().performClick()
+        assertEquals(AWAY, opened)
+    }
+
+    @Test
+    fun theBookPageShowsTheHistoryByDayAndEachDevicesPlace() {
+        val base = record(AWAY, "Lantern Keeper", "Auk Tern", "audio:1", "audio:2")
+        val tablet = ShelfDevice(TABLET, "Auk's tablet", "TABLET", Stamp(T0, TABLET))
+        val shelf = base.copy(
+            devices = mapOf(TABLET to tablet),
+            places = mapOf(
+                (AWAY to PHONE) to DevicePlace(AWAY, PHONE, Place.Audio("audio:2", 65_000), Stamp(T0 + 3 * DAY, PHONE), false, T0 + 3 * DAY, Stamp(T0 + 3 * DAY, PHONE)),
+                (AWAY to TABLET) to DevicePlace(AWAY, TABLET, Place.Audio("audio:1", 30_000), Stamp(T0 + DAY, TABLET), true, T0 + DAY, Stamp(T0 + DAY, TABLET)),
+            ),
+            sessions = listOf(
+                session(1, T0, 30 * MINUTE),
+                session(2, T0 + HOUR, 15 * MINUTE),
+                session(3, T0 + 2 * DAY, 20 * MINUTE),
+            ).associateBy { it.id },
+        )
+        val view = ShelfView(shelf, PHONE, emptyMap(), emptySet(), emptyList())
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(view, AWAY, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = { _, _, _ -> })
+            }
+        }
+        compose.onNodeWithText("Lantern Keeper").assertExists()
+        compose.onNodeWithText("Audiobook · 20 m").assertExists()
+        compose.onNodeWithText("1 h 5 m listened").assertExists()
+        compose.onNodeWithText("Not on this device").assertExists()
+        compose.onNodeWithText("History").performScrollTo()
+        compose.onNodeWithText("45 m").performScrollTo()
+        compose.onNodeWithText("20 m").performScrollTo()
+        compose.onNodeWithText("Places").performScrollTo()
+        compose.onNodeWithText("This device").performScrollTo()
+        compose.onNodeWithText("Part 2 at 1:05").performScrollTo()
+        compose.onNodeWithText("Auk's tablet").performScrollTo()
+        compose.onNodeWithText("Part 1 at 0:30").performScrollTo()
+    }
+
+    @Test
+    fun removeFromShelfHidesWrensBookThroughALibraryReadAndUndoBringsItBack() {
+        var view = mirror(Shelf())
+        val members = listOf(view.attached.getValue(book.id))
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val resources = compose.activity.resources
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                LyrifyTheme {
+                    Box {
+                        ToastSlot()
+                        LaunchedEffect(Unit) {
+                            toasts.removeFromShelf(resources, members) { change ->
+                                now += 1_000
+                                view = view.copy(shelf = change(view.shelf, clock))
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Removed from shelf").assertExists()
+        assertEquals(emptyList<Any>() to emptyList<ShelfId>(), shelfOf(library.books, view))
+        // The next library read keeps it off the shelf, and makes no new record for its files.
+        view = mirror(view.shelf)
+        assertEquals(emptyList<Any>() to emptyList<ShelfId>(), shelfOf(library.books, view))
+        assertEquals(members.toSet(), view.shelf.records.keys)
+
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertFalse(view.shelf.shownRemoved(members.single()))
+        assertEquals(listOf(book) to emptyList<ShelfId>(), shelfOf(library.books, mirror(view.shelf)))
+    }
+
+    @Test
+    fun theShelfIsWiredToTheBooksTabTheAppShellAndTheMainProcessOnly() {
+        val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
+        assertTrue(books.contains("shelfOf(library.books, view)"))
+        assertTrue(books.substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n").contains("SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove))"))
+        assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
+        assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
+    }
+
+    private fun mirror(shelf: Shelf): ShelfView {
+        val done = shelf.mirrored(MirrorInput(LibraryState.Ready(library), null, SongState(), keys, emptyMap(), keys::containsKey, emptyMap(), emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!
+        return ShelfView(done.read.shelf, PHONE, done.read.attached, done.here, done.read.asks)
+    }
+
+    private fun record(id: ShelfId, title: String, author: String?, vararg keys: String) = Shelf(
+        records = mapOf(id to ShelfRecord(id, JsonObject(listOfNotNull("kind" to JsonPrimitive("AUDIOBOOK"), "title" to JsonPrimitive(title), author?.let { "author" to JsonPrimitive(it) }).toMap()), mapOf("title" to Stamp(T0, PHONE)))),
+        parts = keys.withIndex().associate { (i, key) -> (id to key) to RecordPart(id, key, JsonObject(mapOf("index" to JsonPrimitive(i), "length" to JsonPrimitive(600_000))), emptyMap()) },
+    )
+
+    private fun session(n: Int, start: Long, ms: Long) = ReadSession(ShelfId("5".repeat(31) + n), AWAY, PHONE, start, start + ms, ms, stamp = Stamp(start + ms, PHONE))
+
+    private companion object {
+        const val T0: Long = 1_800_000_000_000L
+        const val MINUTE: Long = 60_000
+        const val HOUR: Long = 60 * MINUTE
+        const val DAY: Long = 24 * HOUR
+        val PHONE = ShelfId("a1".repeat(16))
+        val TABLET = ShelfId("b2".repeat(16))
+        val AWAY = ShelfId("0a".repeat(16))
+        val GONE = ShelfId("0b".repeat(16))
+    }
+}

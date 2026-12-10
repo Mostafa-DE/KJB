@@ -37,6 +37,22 @@
     <string name="book_source">Book · %1$s</string>
     <string name="queue_source_book">Book</string>
 
+    <!-- The shelf and a book's page (reader S1). -->
+    <string name="shelf_not_here">Not on this device</string>
+    <string name="shelf_book_page">Book page</string>
+    <string name="shelf_remove">Remove from shelf</string>
+    <string name="shelf_removed">Removed from shelf</string>
+    <string name="shelf_listen">Listen</string>
+    <string name="shelf_audiobook">Audiobook · %1$s</string>
+    <string name="shelf_listened">%1$s listened</string>
+    <string name="shelf_finished_on">Finished %1$s</string>
+    <string name="shelf_places">Places</string>
+    <string name="shelf_this_device">This device</string>
+    <string name="shelf_part_at">Part %1$d at %2$s</string>
+    <string name="shelf_mixed">Some files match %1$s. Same book?</string>
+    <string name="shelf_same">Same</string>
+    <string name="shelf_conflict">These books share some files. Is %1$s the same book as %2$s?</string>
+
     <!-- A book's buttons in the notification, on the lock screen and in the car. -->
     <string name="book_back_30">Back 30 s</string>
     <string name="book_forward_30">Forward 30 s</string>

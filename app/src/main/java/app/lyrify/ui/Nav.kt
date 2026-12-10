@@ -294,6 +294,10 @@ sealed interface FullScreen {
      */
     @Serializable @SerialName("campRecap")
     data class CampRecap(val campId: String, val fromInsights: Boolean = false) : FullScreen
+
+    /** A book's page on the shelf, by its record's id (BookPage.kt, reader S1b, design 4.2). */
+    @Serializable @SerialName("bookPage")
+    data class BookPage(val recordId: String) : FullScreen
 }
 
 /** A page on a tab's stack, and where Back from it goes when it was opened from a full-screen view or a song's sheet. */
