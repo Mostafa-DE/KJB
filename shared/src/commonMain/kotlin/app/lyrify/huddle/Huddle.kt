@@ -234,7 +234,7 @@ class Huddle(
      * A new invite's link, with [card] in it when it fits ([LINK_CARD_MAX_BYTES]), else sent once a friend joins. The
      * server gets the invite's slot first, so a friend can accept it.
      */
-    suspend fun invite(card: Card?): Invited {
+    suspend fun invite(card: Card?, forSelf: String? = null, campId: String? = null): Invited {
         val name = now().name ?: return Invited.NoName
         val self = self() ?: return Invited.NoAnswer
         val pair = HuddleCrypto.keyPair(random)
@@ -364,6 +364,12 @@ class Huddle(
         if (now().outbox.none { it.id == messageId }) return@withLock false
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
+
+    suspend fun endRequests(forSelf: String? = null, except: String? = null): Boolean = true
+
+    suspend fun cancelRequest(forSelf: String): Cancelled = Cancelled.NoAnswer
+
+    suspend fun stopRequests(self: String, on: Boolean): Boolean = true
 
     /** Posts what waits to go and is due; false when the server did not answer. */
     suspend fun flush(): Boolean = one.withLock { flushNow() }

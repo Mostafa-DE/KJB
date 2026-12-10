@@ -90,10 +90,23 @@ data class PastFriend(val id: String, val name: String, val leftAt: Long)
 /**
  * An invite no friend joined yet: its key pair and token (base64url), its [owner] id on the server (only this phone
  * knows it: it reads and deletes the invite), when it was made, and a [card] to send once joined; [linked]: the card the
- * link itself carries, kept in the history as sent once a friend joins.
+ * link itself carries, kept in the history as sent once a friend joins. A friend request in a Camp (F2) is one for the
+ * member [forSelf] only ([Friend.self]) in the Camp [campId]; [ended] once that Camp stay is over, kept until the server
+ * says its slot is gone.
  */
 @Serializable
-data class PendingInvite(val publicKey: String, val privateKey: String, val token: String, val owner: String, val madeAt: Long, val card: Card? = null, val linked: Card? = null)
+data class PendingInvite(
+    val publicKey: String,
+    val privateKey: String,
+    val token: String,
+    val owner: String,
+    val madeAt: Long,
+    val card: Card? = null,
+    val linked: Card? = null,
+    val forSelf: String? = null,
+    val campId: String? = null,
+    val ended: Boolean = false,
+)
 
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
@@ -222,10 +235,15 @@ data class HuddleState(
      * again starts a new one. Read only while they play; in memory only, as [live].
      */
     @Transient val playingSince: Map<String, Long> = emptyMap(),
+    /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
+    val stopped: List<String> = emptyList(),
 ) {
     companion object {
         /** Listen privately until turned back on. */
         const val FOREVER: Long = Long.MAX_VALUE
+
+        /** The most [stopped] kept: the oldest go. */
+        const val STOPPED_MAX: Int = 200
     }
 }
 
