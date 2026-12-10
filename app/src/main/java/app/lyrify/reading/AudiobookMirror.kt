@@ -306,7 +306,7 @@ object ShelfGraph {
     /**
      * 3.1's `key` of [song]: its audio payload's, else its bytes'. An `.m4b` is an MP4 like `.m4a`, and PayloadHash reads by
      * the name's extension (tags/PayloadHash.kt, frozen until S7), so it is read through a link named `.m4a`; when the link
-     * can't be made, its bytes key (S1b's device test says which a phone gives).
+     * can't be made or read through, its bytes key (3.1; S1b's device test says which a phone gives).
      */
     internal suspend fun keyOf(app: Context, hasher: ContentHasher, song: Song): String? {
         val file = AudioFile(song.ref.mediaStoreId ?: 0, song.path, displayName = song.fileName, title = song.title, durationMs = song.durationMs, size = song.sizeBytes)
@@ -316,7 +316,7 @@ object ShelfGraph {
             link.parentFile?.mkdirs()
             link.delete()
             Os.symlink(song.path, link.path)
-            hasher.full(file.copy(path = link.path))
+            hasher.full(file.copy(path = link.path)) ?: hasher.full(file)
         } catch (e: ErrnoException) {
             log("shelf: m4b link not made (${e.javaClass.simpleName})")
             hasher.full(file)
