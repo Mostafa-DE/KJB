@@ -106,7 +106,7 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
  * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
  * both).
  */
-data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false, val drink: Boolean = false, val lost: Boolean = false)
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meets: Boolean = false)
 
 /**
  * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
@@ -153,7 +153,7 @@ data class CampSuggestAnswer(val id: String, val added: Boolean)
  * [BRING] (F1): a member asks its host to invite a friend of theirs; [HEARD], the host's ack of a member's ask. Each only
  * to a phone at [Messages.BRING_LEVEL].
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE, BRING, HEARD }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE, BRING, HEARD, MEET_ASK, MEET }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -331,6 +331,7 @@ sealed interface Message {
         val closing: String? = null,
         val drink: Boolean = false,
         val who: String? = null,
+        val code: String? = null,
     ) : Message
 }
 
@@ -404,6 +405,10 @@ object Messages {
 
     /** A Camp's member asks a host at this level to invite a friend ([CampSignalType.BRING], F1). */
     const val BRING_LEVEL: Int = 6
+
+    const val MEET_LEVEL: Int = 7
+
+    const val MEET_CODE_MAX: Int = 512
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
@@ -729,6 +734,7 @@ object Messages {
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
                     CampSignalType.BRING, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
+                    CampSignalType.MEET_ASK, CampSignalType.MEET -> Message.CampSignal(id, at, campId, type)
                 }
             }
             else -> null
