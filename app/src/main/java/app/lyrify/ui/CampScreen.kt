@@ -83,6 +83,7 @@ import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSaid
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileSeal
@@ -414,7 +415,13 @@ fun campReactor(view: CampView, huddle: HuddleState, self: String?): CampFace? {
  * the name the Camp queue gives them ([campQueueRow]), their face keyed as the Camp's faces are ([campFaces]); none when
  * not known (a KJB 4.2 host's state, or one who left and is not your friend).
  */
-fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): CampFace? = null
+fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): CampFace? {
+    val song = playing.song ?: return null
+    val row = campQueueRow(CampSong(song, playing.hash.orEmpty(), playing.by), view, huddle, now = true, local = null)
+    if (!row.you && row.by == null) return null
+    val key = huddle.friends.firstOrNull { it.self == playing.by }?.id ?: playing.by.orEmpty()
+    return CampFace(row.by ?: huddle.name.orEmpty(), key, row.you, host = false, away = false)
+}
 
 /**
  * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
@@ -1076,9 +1083,10 @@ internal fun CampReactions(view: CampView, modifier: Modifier, thump: Animatable
 /**
  * A Camp moment's bubble (4.5, design 5.2, the owner's mockup C), the width of the band's lane under it: [note]'s words,
  * its sender's face in it ([CampNote.face]) and its one button ([onReply] with its cue); its tail at [tail], the sender's
- * face's x in the lane (else the lane's end), the bubble's end [BUBBLE_REACH] past it where it fits. It pops from its tail,
- * shows for its time, then goes ([onGone]); with animations removed it only fades. TalkBack hears it from a live region
- * when it should ([CampNote.announce]), else passes over it, as over a reaction.
+ * face's x in the lane (else the lane's end), the bubble's end [BUBBLE_REACH] past it where it fits; [down], the tail
+ * under it, pointing down, at [tail] from the start ([CampAddedFace]). It pops from its tail, shows for its time, then
+ * goes ([onGone]); with animations removed it only fades. TalkBack hears it from a live region when it should
+ * ([CampNote.announce]), else passes over it, as over a reaction.
  */
 @Composable
 internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier: Modifier = Modifier, down: Boolean = false, onGone: () -> Unit) {
@@ -1145,6 +1153,7 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
                 Modifier
                     .testTag(CAMP_BUBBLE_TAIL_TAG)
                     .size(12.dp, 7.dp)
+                    .graphicsLayer { rotationZ = if (down) 180f else 0f }
                     .background(ground, GenericShape { size, _ ->
                         moveTo(size.width / 2, 0f)
                         lineTo(size.width, size.height)
@@ -1153,8 +1162,8 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
                     }),
             )
         },
-        modifier = Modifier.fillMaxWidth().graphicsLayer {
-            transformOrigin = TransformOrigin((tail ?: (size.width - BUBBLE_REACH.toPx())) / size.width, 0f)
+        modifier = modifier.fillMaxWidth().graphicsLayer {
+            transformOrigin = TransformOrigin((tail ?: (size.width - BUBBLE_REACH.toPx())) / size.width, if (down) 1f else 0f)
             alpha = minOf(1f, come.value) * (1f - go.value)
             if (reduced) return@graphicsLayer
             val pop = (0.4f + 0.6f * come.value) * (1f - 0.06f * go.value)
@@ -1166,11 +1175,11 @@ internal fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit,
         val edge = 2.dp.roundToPx()
         val bubble = body.measure(Constraints(maxWidth = (constraints.maxWidth - 2 * edge).coerceAtLeast(0)))
         val tip = point.measure(Constraints())
-        val at = tail?.roundToInt() ?: (constraints.maxWidth - BUBBLE_REACH.roundToPx())
+        val at = tail?.let { if (down && layoutDirection == LayoutDirection.Rtl) constraints.maxWidth - it else it }?.roundToInt() ?: (constraints.maxWidth - BUBBLE_REACH.roundToPx())
         val left = (at + BUBBLE_REACH.roundToPx() - bubble.width).coerceIn(edge, (constraints.maxWidth - edge - bubble.width).coerceAtLeast(edge))
         layout(constraints.maxWidth, tip.height + bubble.height) {
-            bubble.place(left, tip.height - 1)
-            tip.place(at - tip.width / 2, 0)
+            bubble.place(left, if (down) 0 else tip.height - 1)
+            tip.place(at - tip.width / 2, if (down) bubble.height - 1 else 0)
         }
     }
 }
@@ -1330,6 +1339,41 @@ internal fun CampDedicationChip(view: CampView, huddle: HuddleState) {
  */
 @Composable
 internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifier) {
+    val playing = rememberCampPlaying(view.timeline) ?: return
+    val face = campAdder(playing, view, huddle) ?: return
+    val words = if (face.you) stringResource(R.string.camp_added_by_you) else stringResource(R.string.camp_added_by, face.name)
+    var again by remember { mutableIntStateOf(0) }
+    Box(modifier) {
+        FriendFace(
+            face.name,
+            if (face.you) OwnFaceColor else friendColor(face.key),
+            24.dp,
+            Modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .then(if (playing.dedication == null) Modifier.clickable(role = Role.Button) { again++ } else Modifier)
+                .clearAndSetSemantics { contentDescription = words },
+            id = if (face.you) HuddlePhotos.OWN else face.key,
+        )
+        // Each song as it starts, by its hash and its Timeline entry; a lane of no size, the bubble standing on it.
+        if (playing.dedication == null) {
+            key(playing.hash, playing.c, again) {
+                var shown by remember { mutableStateOf(true) }
+                if (shown) {
+                    CampBubble(
+                        CampNote(words, face, ADDED_MS),
+                        with(LocalDensity.current) { (TOUCH / 2).toPx() },
+                        onReply = {},
+                        down = true,
+                        modifier = Modifier.layout { measurable, constraints ->
+                            val bubble = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            layout(0, 0) { bubble.place(if (layoutDirection == LayoutDirection.Rtl) -bubble.width else 0, -bubble.height) }
+                        },
+                    ) { shown = false }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -2052,6 +2096,7 @@ private const val DEDICATION_MS = 6_500L
 private const val DEDICATION_YOURS_MS = 9_000L
 private const val BUBBLE_IN_MS = 380
 private const val BUBBLE_OUT_MS = 300
+private const val ADDED_MS = 4_000L
 private val BUBBLE_REACH = 26.dp
 
 /**

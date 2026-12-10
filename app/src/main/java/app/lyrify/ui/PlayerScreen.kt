@@ -849,6 +849,7 @@ fun PlayerView(settings: Settings) {
                                         settings.library,
                                         bookNow,
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
+                                        face = if (inCamp) ({ rememberHuddleState()?.let { CampAddedFace(campView, it, Modifier.align(Alignment.CenterStart)) } }) else null,
                                         onTitleRow = { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
                                     if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
@@ -1943,8 +1944,8 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
- * line; the button reaches past the row's top and foot, so the row is no taller than the title and the cover keeps its
- * size.
+ * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
+ * top and foot, so the row is no taller than the title and the cover keeps its size.
  */
 @Composable
 internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
@@ -1963,7 +1964,12 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
         )
-        if (react != null) Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) { react() }
+        if (react != null) {
+            Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
+                react()
+                face?.invoke(this)
+            }
+        }
     }
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
         val opened = ui.opened
