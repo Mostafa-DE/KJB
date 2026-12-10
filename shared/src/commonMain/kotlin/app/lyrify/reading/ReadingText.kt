@@ -125,11 +125,138 @@ data class TextBox(val left: Float, val top: Float, val right: Float, val bottom
 /** UAX #9's bidi classes that KJB's word-granular algorithm (2.3) uses: no explicit embeddings, isolates or brackets. */
 enum class BidiClass { L, R, AL, EN, AN, ES, ET, CS, NSM, WS, ON }
 
-fun bidiClass(text: String): BidiClass = BidiClass.ON
+/**
+ * A word's or a glyph's class (2.3): its first strong letter's (Arabic AL, Hebrew R, any other letter L), else EN or AN
+ * for its digits, else NSM when it is only marks, WS when only space, a lone character's own class, or ON.
+ */
+fun bidiClass(text: String): BidiClass {
+    val classes = buildList {
+        var i = 0
+        while (i < text.length) {
+            add(charBidiClass(Utf16.codePointAt(text, i)))
+            i += Utf16.charCount(text, i)
+        }
+    }
+    return classes.firstOrNull { it == BidiClass.L || it == BidiClass.R || it == BidiClass.AL }
+        ?: classes.firstOrNull { it == BidiClass.EN || it == BidiClass.AN }
+        ?: when {
+            classes.isEmpty() -> BidiClass.ON
+            classes.all { it == BidiClass.NSM } -> BidiClass.NSM
+            classes.all { it == BidiClass.WS } -> BidiClass.WS
+            classes.size == 1 -> classes[0]
+            else -> BidiClass.ON
+        }
+}
 
-fun bidiLevels(classes: List<BidiClass>, rtl: Boolean): IntArray = IntArray(classes.size)
+/**
+ * UAX #9 over a line's words or glyphs, each one class (2.3): W1 to W7, N1, N2, I1 and I2, the paragraph [rtl] or not,
+ * with no explicit embeddings, so the whole line is one isolating run sequence.
+ */
+fun bidiLevels(classes: List<BidiClass>, rtl: Boolean): IntArray {
+    val sos = if (rtl) BidiClass.R else BidiClass.L
+    val t = classes.toMutableList()
+    var previous = sos
+    for (i in t.indices) {
+        if (t[i] == BidiClass.NSM) t[i] = previous
+        previous = t[i]
+    }
+    var strong = sos
+    for (i in t.indices) {
+        when (t[i]) {
+            BidiClass.L, BidiClass.R, BidiClass.AL -> strong = t[i]
+            BidiClass.EN -> if (strong == BidiClass.AL) t[i] = BidiClass.AN
+            else -> Unit
+        }
+    }
+    for (i in t.indices) if (t[i] == BidiClass.AL) t[i] = BidiClass.R
+    for (i in 1 until t.size - 1) {
+        if (t[i] == BidiClass.ES && t[i - 1] == BidiClass.EN && t[i + 1] == BidiClass.EN) {
+            t[i] = BidiClass.EN
+        } else if (t[i] == BidiClass.CS && t[i - 1] == t[i + 1] && (t[i - 1] == BidiClass.EN || t[i - 1] == BidiClass.AN)) {
+            t[i] = t[i - 1]
+        }
+    }
+    var i = 0
+    while (i < t.size) {
+        if (t[i] != BidiClass.ET) {
+            i++
+            continue
+        }
+        var j = i
+        while (j < t.size && t[j] == BidiClass.ET) j++
+        if ((i > 0 && t[i - 1] == BidiClass.EN) || (j < t.size && t[j] == BidiClass.EN)) for (k in i until j) t[k] = BidiClass.EN
+        i = j
+    }
+    for (k in t.indices) if (t[k] == BidiClass.ES || t[k] == BidiClass.ET || t[k] == BidiClass.CS) t[k] = BidiClass.ON
+    strong = sos
+    for (k in t.indices) {
+        when (t[k]) {
+            BidiClass.L, BidiClass.R -> strong = t[k]
+            BidiClass.EN -> if (strong == BidiClass.L) t[k] = BidiClass.L
+            else -> Unit
+        }
+    }
+    i = 0
+    while (i < t.size) {
+        if (t[i] != BidiClass.WS && t[i] != BidiClass.ON) {
+            i++
+            continue
+        }
+        var j = i
+        while (j < t.size && (t[j] == BidiClass.WS || t[j] == BidiClass.ON)) j++
+        // EN and AN count as R here (N1); with no match, the paragraph's direction (N2).
+        val before = if (i == 0) sos else if (t[i - 1] == BidiClass.L) BidiClass.L else BidiClass.R
+        val after = if (j == t.size) sos else if (t[j] == BidiClass.L) BidiClass.L else BidiClass.R
+        for (k in i until j) t[k] = if (before == after) before else sos
+        i = j
+    }
+    return IntArray(t.size) {
+        when {
+            !rtl && t[it] == BidiClass.R -> 1
+            !rtl -> if (t[it] == BidiClass.EN || t[it] == BidiClass.AN) 2 else 0
+            else -> if (t[it] == BidiClass.R) 1 else 2
+        }
+    }
+}
 
-fun visualOrder(levels: IntArray): IntArray = IntArray(levels.size)
+/** UAX #9's L2: the order to show items with these levels in, reversing runs from the highest level down to the lowest odd one. */
+fun visualOrder(levels: IntArray): IntArray {
+    val order = IntArray(levels.size) { it }
+    if (levels.isEmpty()) return order
+    val lowest = levels.min().let { if (it % 2 == 0) it + 1 else it }
+    for (level in levels.max() downTo lowest) {
+        var i = 0
+        while (i < order.size) {
+            if (levels[order[i]] < level) {
+                i++
+                continue
+            }
+            var j = i
+            while (j < order.size && levels[order[j]] >= level) j++
+            order.reverse(i, j)
+            i = j
+        }
+    }
+    return order
+}
+
+/** One code point's bidi class: UnicodeData's for the Arabic block's exceptions, KJB's table for marks and letters. */
+private fun charBidiClass(cp: Int): BidiClass = when {
+    classOf(cp) == CharClass.MARK -> BidiClass.NSM
+    cp in 0x0660..0x0669 || cp == 0x066B || cp == 0x066C || cp in 0x0600..0x0605 || cp == 0x06DD -> BidiClass.AN
+    cp in '0'.code..'9'.code || cp in 0x06F0..0x06F9 -> BidiClass.EN
+    cp == 0x060C -> BidiClass.CS
+    cp == 0x066A -> BidiClass.ET
+    cp == 0x060E || cp == 0x060F || cp == 0x06DE || cp == 0x06E9 -> BidiClass.ON
+    cp in 0x0600..0x07BF || cp in 0x0860..0x08FF || cp in 0xFB50..0xFDFF || cp in 0xFE70..0xFEFF -> BidiClass.AL
+    cp in 0x0590..0x05FF || cp in 0x07C0..0x085F || cp in 0xFB1D..0xFB4F || cp in 0x10800..0x10FFF || cp in 0x1E800..0x1EFFF -> BidiClass.R
+    classOf(cp) == CharClass.LETTER -> BidiClass.L
+    cp == '+'.code || cp == '-'.code || cp == 0x2212 -> BidiClass.ES
+    cp == '#'.code || cp == '$'.code || cp == '%'.code || cp in 0x00A2..0x00A5 || cp == 0x00B0 || cp == 0x00B1 || cp in 0x2030..0x2034 || cp in 0x20A0..0x20CF -> BidiClass.ET
+    cp == ','.code || cp == '.'.code || cp == '/'.code || cp == ':'.code || cp == 0x00A0 || cp == 0x202F || cp == 0x2044 -> BidiClass.CS
+    cp == ' '.code || cp == 0x09 || cp in 0x2000..0x200A || cp == 0x3000 || cp == 0x2028 -> BidiClass.WS
+    else -> BidiClass.ON
+}
 
 /** The decoded table: sorted ranges with their classes, and the simple lowercase mapping. */
 internal class UnicodeTables(text: String) {

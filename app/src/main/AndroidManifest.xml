@@ -263,6 +263,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- The reader's PDF text, in its own process (reading/ReadingService.kt): KJB binds it, nothing else. -->
+        <service
+            android:name=".reading.ReadingService"
+            android:exported="false"
+            android:process=":reading" />
+
         <!-- Bound by the system while notification access is granted (sample manifest in the
              NotificationListenerService reference uses exported="false"). -->
         <service

@@ -1,23 +1,363 @@
 package app.lyrify.reading
 
+import com.tom_roush.fontbox.cmap.CMap
+import com.tom_roush.fontbox.cmap.CMapParser
+import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSStream
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
+import java.io.IOException
 import java.io.InputStream
+import java.io.StringWriter
+import java.text.Normalizer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
+/**
+ * 5.2 and 5.3: a PDF page's text through PdfBox-Android, read in the `:reading` process only. PdfBox gives each glyph's
+ * text and place (TextPosition's direction-adjusted values: the unrotated CropBox, y down, so lines run along x); KJB's
+ * rules make the lines, columns and words (r1 5.3, 6.4), the logical order (2.3's levels) and the boxes, as shares of
+ * the page shown through its /Rotate. The rules are the S2a bake-off's (s2a-progress.log).
+ */
 internal object PdfText {
+    /** 3.2's layer name: kind, extractor and fold version. */
     const val LAYER: String = "text:pdfbox-2.0.27.0:f1"
 
-    fun read(document: PDDocument, index: Int, layerOk: () -> Boolean, override: Override = Override.NONE): PageText =
-        PageText(index, 0f, 0f, 0, PageSource.TEXT, LAYER, lines = emptyList())
+    /** r295 2d: a page that takes longer is read as unreadable, and KJB's OCR reads it (S3). */
+    const val PAGE_NANOS: Long = 10_000_000_000L
 
-    fun scanText(document: PDDocument, index: Int): String? = null
+    private const val MAX_BYTES = 300L * 1024 * 1024
+    private const val MAX_PAGES = 3_000
 
-    fun open(input: InputStream, size: Long): PDDocument = PDDocument.load(input)
+    /**
+     * Page [index] (from 0): 5.3's source and, when the file's text is used, its lines. [layerOk] is the book's layer
+     * check (on its first three scan pages, [scanText]), asked only for a scan page with no [override].
+     */
+    fun read(document: PDDocument, index: Int, layerOk: () -> Boolean, override: Override = Override.NONE): PageText {
+        val page = document.getPage(index)
+        val crop = page.cropBox
+        val rotation = (page.rotation % 360 + 360) % 360
+        val sideways = rotation % 180 != 0
+        val walk = walk(document, index)
+        val source = walk?.let { source(it.kind, it.kind == Kind.SCAN && override == Override.NONE && layerOk(), override) } ?: PageSource.OCR
+        val lines = if (walk == null || source == PageSource.OCR) emptyList() else lines(walk.glyphs).map { line ->
+            val boxes = line.words.map { shown(it.box, crop.width, crop.height, rotation) }
+            TextLine(
+                if (line.rtl) TextDir.RTL else TextDir.LTR,
+                TextBox(boxes.minOf { it.left }, boxes.minOf { it.top }, boxes.maxOf { it.right }, boxes.maxOf { it.bottom }),
+                line.words.zip(bidiLevels(line.words.map { bidiClass(it.text) }, line.rtl).asList()).zip(boxes) { (word, level), box -> Word(word.text, box, level) },
+            )
+        }
+        return PageText(index, if (sideways) crop.height else crop.width, if (sideways) crop.width else crop.height, rotation, source, LAYER, lines = lines)
+    }
+
+    /** Page [index]'s text as the file has it when it is a scan with a layer (5.3), for [layerOk]; else null. */
+    fun scanText(document: PDDocument, index: Int): String? = walk(document, index)?.takeIf { it.kind == Kind.SCAN }?.glyphs?.joinToString("") { it.text }
+
+    private class Walk(val glyphs: List<Glyph>, val kind: Kind)
+
+    /** PdfBox's walk over one page and its kind; null when it takes over [PAGE_NANOS]. */
+    private fun walk(document: PDDocument, index: Int): Walk? {
+        val crop = document.getPage(index).cropBox
+        val glyphs = try {
+            Glyphs(System.nanoTime() + PAGE_NANOS).apply {
+                startPage = index + 1
+                endPage = index + 1
+                writeText(document, StringWriter())
+            }
+        } catch (_: TooSlow) {
+            return null
+        }
+        val biggest = glyphs.images.maxByOrNull { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) }
+        val cover = biggest?.let { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) / (crop.width * crop.height) } ?: 0f
+        return Walk(glyphs.glyphs, kind(glyphs.glyphs, cover, biggest?.after ?: 0))
+    }
+
+    /**
+     * r295 2d's locks and caps for the file at [input], [size] bytes: an empty user password opens; any other password,
+     * DRM (a security handler PdfBox does not have, such as EBX_HANDLER or LCP), over 300 MB or 3,000 pages refuse.
+     */
+    fun open(input: InputStream, size: Long): PDDocument {
+        if (size > MAX_BYTES) throw Refused(Refusal.TOO_BIG)
+        val document = try {
+            PDDocument.load(input, "", MemoryUsageSetting.setupTempFileOnly())
+        } catch (_: InvalidPasswordException) {
+            throw Refused(Refusal.LOCKED)
+        } catch (e: IOException) {
+            throw Refused(if (e.message.orEmpty().startsWith("No security handler")) Refusal.DRM else Refusal.UNREADABLE)
+        }
+        if (document.numberOfPages > MAX_PAGES) {
+            document.close()
+            throw Refused(Refusal.TOO_BIG)
+        }
+        return document
+    }
 
     enum class Refusal { LOCKED, DRM, TOO_BIG, UNREADABLE }
 
     class Refused(val reason: Refusal) : Exception(reason.name)
 
+    /** "Use KJB's reading of the scans" ([SCANS]) or "Use the file's text" ([FILE]) on the book page (5.3). */
     enum class Override { NONE, SCANS, FILE }
 
-    fun layerOk(pages: List<String>): Boolean = true
+    /** 5.3's four kinds of page. */
+    enum class Kind { TEXT, PICTURE, SCAN, GARBLED }
+
+    /**
+     * 5.3: a scan with a layer when one image covers at least 80% of the page and its text is invisible or drawn before
+     * it ([under]: how many glyphs came before that image); garbled when private-use or U+FFFD letters pass 5%; a picture
+     * page under 50 glyphs with an image over most of it; else a text page.
+     */
+    fun kind(glyphs: List<Glyph>, cover: Float, under: Int): Kind = when {
+        cover >= 0.8f && glyphs.isNotEmpty() && glyphs.withIndex().all { (i, g) -> g.invisible || i < under } -> Kind.SCAN
+        unreadable(glyphs.joinToString("") { it.text }) > 0.05f -> Kind.GARBLED
+        glyphs.size < 50 && cover > 0.5f -> Kind.PICTURE
+        else -> Kind.TEXT
+    }
+
+    fun source(kind: Kind, layerOk: Boolean, override: Override): PageSource = when (kind) {
+        Kind.TEXT -> PageSource.TEXT
+        Kind.PICTURE, Kind.GARBLED -> PageSource.OCR
+        Kind.SCAN -> when (override) {
+            Override.SCANS -> PageSource.OCR
+            Override.FILE -> PageSource.SCAN_LAYER
+            Override.NONE -> if (layerOk) PageSource.SCAN_LAYER else PageSource.OCR
+        }
+    }
+
+    /**
+     * 5.3's layer check on the book's first three scan pages' text, as the file has it: private-use or U+FFFD at most 1%
+     * of letters, letters outside the page's scripts (those holding a fifth of its letters) at most 5%, presentation
+     * forms at most 5%. The OCR agreement half (CER 15%, no reversed line) joins with KJB's OCR in S3.
+     */
+    fun layerOk(pages: List<String>): Boolean = pages.take(3).all { text ->
+        val letters = text.filter { isLetter(it) }
+        val scripts = letters.groupingBy { script(it) }.eachCount()
+        val outside = scripts.filterValues { it * 5 < letters.length }.values.sum()
+        letters.isEmpty() || (unreadable(text) <= 0.01f && outside <= letters.length * 0.05f &&
+            letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
+    }
+
+    /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, the font's ascent and descent. */
+    data class Glyph(val text: String, val x: Float, val y: Float, val width: Float, val ascent: Float, val descent: Float, val size: Float, val invisible: Boolean)
+
+    /** A word in logical order and its box in the unrotated CropBox, y down. */
+    data class Placed(val text: String, val box: TextBox)
+
+    data class Line(val rtl: Boolean, val words: List<Placed>)
+
+    /**
+     * 6.4's order: lines by baseline, split at column gutters; a line across a gutter ends the block above; columns right
+     * to left on an RTL page (at least half its strong letters Arabic or Hebrew), lines top to bottom in each. A line's
+     * direction is its page's unless it holds no strong letter of it. A scan's invisible layer is read when nothing shows.
+     */
+    fun lines(all: List<Glyph>): List<Line> {
+        val glyphs = all.filterNot { it.invisible }.ifEmpty { all }
+        val rtl = strong(glyphs).let { (r, l) -> r > 0 && r >= l }
+        val rows = rows(glyphs)
+        val gutters = gutters(rows)
+        val ordered = mutableListOf<List<Glyph>>()
+        val block = mutableListOf<Pair<Int, List<Glyph>>>()
+        fun flush() {
+            block.groupBy({ it.first }, { it.second }).toSortedMap(if (rtl) reverseOrder() else naturalOrder()).values.forEach { ordered += it }
+            block.clear()
+        }
+        for (row in rows) {
+            if (gutters.isEmpty() || row.any { g -> gutters.any { it.first < g.x + g.width / 2 && g.x + g.width / 2 < it.second } }) {
+                flush()
+                ordered += row
+                continue
+            }
+            for (column in 0..gutters.size) {
+                val low = if (column > 0) gutters[column - 1].second else Float.NEGATIVE_INFINITY
+                val high = if (column < gutters.size) gutters[column].first else Float.POSITIVE_INFINITY
+                row.filter { it.x + it.width / 2 in low..high }.takeIf { it.isNotEmpty() }?.let { block += column to it }
+            }
+        }
+        flush()
+        return ordered.map { row ->
+            val (r, l) = strong(row)
+            val lineRtl = if ((if (rtl) r else l) > 0 || r + l == 0) rtl else !rtl
+            Line(lineRtl, words(row, lineRtl))
+        }
+    }
+
+    /** Glyphs grouped by baseline (within half a size), each row sorted by x. */
+    private fun rows(glyphs: List<Glyph>): List<List<Glyph>> {
+        val rows = mutableListOf<MutableList<Glyph>>()
+        var baseline = 0f
+        var size = 0f
+        for (g in glyphs.sortedWith(compareBy({ it.y }, { it.x }))) {
+            if (rows.isNotEmpty() && abs(g.y - baseline) <= 0.5f * max(g.size, size)) {
+                rows.last() += g
+            } else {
+                rows += mutableListOf(g)
+                baseline = g.y
+                size = g.size
+            }
+        }
+        return rows.map { row -> row.sortedBy { it.x } }
+    }
+
+    /**
+     * T4's gutters: runs of x at least one body size wide that at most a tenth of the rows touch, with three or more rows
+     * holding text on both sides over at least 60% of the text's height.
+     */
+    private fun gutters(rows: List<List<Glyph>>): List<Pair<Float, Float>> {
+        if (rows.size < 3) return emptyList()
+        val size = rows.map { it.first().size }.sorted()[rows.size / 2]
+        val from = rows.minOf { row -> row.minOf { it.x } }.toInt()
+        val cover = IntArray(rows.maxOf { row -> row.maxOf { it.x + it.width } }.toInt() - from + 2)
+        rows.forEach { row ->
+            row.filterNot { it.text.isBlank() }.flatMap { (it.x.toInt() - from)..(it.x + it.width).toInt() - from }.toSet().forEach { cover[it]++ }
+        }
+        val top = rows.first().first().y
+        val bottom = rows.last().first().y
+        val out = mutableListOf<Pair<Float, Float>>()
+        var b = 0
+        while (b < cover.size) {
+            if (cover[b] > rows.size / 10) {
+                b++
+                continue
+            }
+            var c = b
+            while (c < cover.size && cover[c] <= rows.size / 10) c++
+            val low = (from + b).toFloat()
+            val high = (from + c).toFloat()
+            val split = rows.filter { row -> row.any { it.x + it.width <= low + 1 } && row.any { it.x >= high - 1 } }
+            if (high - low >= size && b > 0 && c < cover.size && split.size >= 3 && split.last().first().y - split.first().first().y >= 0.6f * (bottom - top)) {
+                out += low to high
+            }
+            b = c
+        }
+        return out
+    }
+
+    /**
+     * One row's glyphs, sorted by x, as words in logical order: presentation forms become letters (NFKC, as
+     * PDFTextStripper's own normalizeWord), a mark joins the base under its centre, words part at space glyphs and gaps
+     * over 0.2 of the size (T2), and the visual run is put back in logical order by its levels.
+     */
+    private fun words(row: List<Glyph>, rtl: Boolean): List<Placed> {
+        val (marks, bases) = row.partition { isMark(it.text) }
+        val units = bases.map { g ->
+            val text = g.text.map { c -> if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString() }.joinToString("")
+            Piece(text, g.x, g.x + g.width, g.y - g.ascent, g.y + g.descent, g.size)
+        }
+        for (mark in marks) {
+            val centre = mark.x + mark.width / 2
+            units.minByOrNull { if (centre in it.left..it.right) 0f else min(abs(centre - it.left), abs(centre - it.right)) }?.let { it.text += mark.text }
+        }
+        val visual = mutableListOf<Piece?>()
+        units.forEachIndexed { i, unit ->
+            val before = units.getOrNull(i - 1)
+            if (before != null && !unit.space && !before.space && unit.left - before.right > 0.2f * max(unit.size, before.size)) visual += null
+            visual += unit.takeUnless { it.space }
+        }
+        val levels = bidiLevels(visual.map { it?.let { unit -> bidiClass(unit.text) } ?: BidiClass.WS }, rtl)
+        val words = mutableListOf<MutableList<Pair<Piece, Int>>>(mutableListOf())
+        visualOrder(levels).forEach { i -> visual[i]?.let { words.last() += it to levels[i] } ?: words.add(mutableListOf()) }
+        return words.filter { it.isNotEmpty() }.map { word ->
+            Placed(
+                word.joinToString("") { (piece, level) -> if (level % 2 == 1) piece.text.map { MIRROR[it] ?: it }.joinToString("") else piece.text },
+                TextBox(word.minOf { it.first.left }, word.minOf { it.first.top }, word.maxOf { it.first.right }, word.maxOf { it.first.bottom }),
+            )
+        }
+    }
+
+    private class Piece(var text: String, val left: Float, val right: Float, val top: Float, val bottom: Float, val size: Float) {
+        val space: Boolean get() = text.isBlank()
+    }
+
+    /** A box in the unrotated CropBox ([w] by [h], y down) as shares of the page shown turned clockwise by [rotation]. */
+    fun shown(box: TextBox, w: Float, h: Float, rotation: Int): TextBox = when (rotation) {
+        90 -> TextBox((h - box.bottom) / h, box.left / w, (h - box.top) / h, box.right / w)
+        180 -> TextBox((w - box.right) / w, (h - box.bottom) / h, (w - box.left) / w, (h - box.top) / h)
+        270 -> TextBox(box.top / h, (w - box.right) / w, box.bottom / h, (w - box.left) / w)
+        else -> TextBox(box.left / w, box.top / h, box.right / w, box.bottom / h)
+    }
+
+    /** Private-use and U+FFFD letters over all letters (5.3). */
+    private fun unreadable(text: String): Float {
+        val letters = text.filter { isLetter(it) }
+        return if (letters.isEmpty()) 0f else letters.count { it.code in 0xE000..0xF8FF || it == '�' }.toFloat() / letters.length
+    }
+
+    private fun isLetter(c: Char): Boolean = classOf(c.code) == CharClass.LETTER || c.code in 0xE000..0xF8FF || c == '�' || c.isSurrogate()
+
+    private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
+
+    private fun script(c: Char): Character.UnicodeScript = if (c.isSurrogate()) Character.UnicodeScript.UNKNOWN else Character.UnicodeScript.of(c.code)
+
+    /** Right-to-left and left-to-right strong letters. */
+    private fun strong(glyphs: List<Glyph>): Pair<Int, Int> {
+        val classes = glyphs.flatMap { g -> g.text.map { bidiClass(it.toString()) } }
+        return classes.count { it == BidiClass.R || it == BidiClass.AL } to classes.count { it == BidiClass.L }
+    }
+
+    private fun area(r: FloatArray, x0: Float, y0: Float, x1: Float, y1: Float): Float = max(0f, min(r[2], x1) - max(r[0], x0)) * max(0f, min(r[3], y1) - max(r[1], y0))
+
+    private val MIRROR = mapOf('(' to ')', ')' to '(', '[' to ']', ']' to '[', '{' to '}', '}' to '{', '<' to '>', '>' to '<', '«' to '»', '»' to '«')
+
+    private class TooSlow : RuntimeException()
+
+    /** An image drawn on the page: its bounds in user space, and how many glyphs came before it. */
+    class Image(val box: FloatArray, val after: Int)
+
+    /**
+     * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph, and each image's
+     * bounds. A glyph whose font has a ToUnicode map with no entry for it carries no text (LibreOffice puts a mark's
+     * text on its base glyph; PdfBox would fall back to the font's encoding), and C0 controls are dropped.
+     */
+    private class Glyphs(private val deadline: Long) : PDFTextStripper() {
+        val glyphs = mutableListOf<Glyph>()
+        val images = mutableListOf<Image>()
+        private val maps = HashMap<COSDictionary, CMap?>()
+
+        override fun processTextPosition(text: TextPosition) {
+            if (System.nanoTime() > deadline) throw TooSlow()
+            val font = text.font
+            val map = (font.cosObject.getDictionaryObject(COSName.TO_UNICODE) as? COSStream)?.let { stream ->
+                maps.getOrPut(font.cosObject) {
+                    try {
+                        stream.createInputStream().use { CMapParser().parse(it) }.takeIf { it.hasUnicodeMappings() }
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+            }
+            if (map != null && text.characterCodes.all { map.toUnicode(it) == null }) return
+            val chars = text.unicode.orEmpty().filter { it.code >= 0x20 }
+            if (chars.isEmpty()) return
+            val descriptor = font.fontDescriptor
+            val size = text.yScale
+            glyphs += Glyph(
+                chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj,
+                size * (descriptor?.ascent?.takeIf { it > 0 }?.div(1000f) ?: 0.8f),
+                size * (descriptor?.descent?.takeIf { it < 0 }?.let { -it / 1000f } ?: 0.2f),
+                size, graphicsState.textState.renderingMode == RenderingMode.NEITHER,
+            )
+        }
+
+        override fun processOperator(operator: Operator, operands: List<COSBase>) {
+            if (System.nanoTime() > deadline) throw TooSlow()
+            val name = operands.firstOrNull() as? COSName
+            if (operator.name == "Do" && name != null && resources?.getXObject(name) is PDImageXObject) {
+                val m = graphicsState.currentTransformationMatrix
+                val xs = floatArrayOf(m.translateX, m.translateX + m.scaleX, m.translateX + m.shearX, m.translateX + m.scaleX + m.shearX)
+                val ys = floatArrayOf(m.translateY, m.translateY + m.shearY, m.translateY + m.scaleY, m.translateY + m.shearY + m.scaleY)
+                images += Image(floatArrayOf(xs.min(), ys.min(), xs.max(), ys.max()), glyphs.size)
+            }
+            super.processOperator(operator, operands)
+        }
+    }
 }
