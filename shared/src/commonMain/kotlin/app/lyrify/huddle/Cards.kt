@@ -235,7 +235,8 @@ sealed interface Message {
      * Timeline host (4.4, tl2a, Timeline.Sent): the song's entry [c] in its start [cn], the [rev], and this member's last
      * answer [k]; none from a host on its own queue. From a host on 4.5 (social; a KJB before passes over them): the song's
      * [dedication], everyone's [cues] of the last moments, the [gone] list, an ended Camp's [closing] line
-     * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]).
+     * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]). Whether members' asks to
+     * invite go out at once ([membersInvite], F1; a KJB before passes over it).
      */
     data class CampState(
         override val id: String,
@@ -297,7 +298,9 @@ sealed interface Message {
      * screen showed; a CONTROL the [seq] it saw, a PICK's or a REMOVE's [entry], and a HERE the [length] it heard of a song
      * (4.4, tl2a). From 4.5 (social; a KJB before passes over them): an ADD's [dedication] of its first song and whether it
      * is a [suggest]ion (only to a host at [Messages.SOCIAL_LEVEL]); a LEAVE's or a HAND_OVER's [bye]
-     * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. One without the extras its type takes does not open.
+     * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. From 4.6 (F1): a BRING's [who], the friend asked for
+     * (their [HuddleState.self]), and a HEARD's [ref], the id of the ask it acks; either reads as none when it does not
+     * read, never the signal. Any other without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -358,6 +361,7 @@ class NowCover(val jpeg: ByteArray)
  * dedication ("t" to whom, "m" its note), "xs" cues ("i" id, "c" code, "r" time, "w" who), "gn" the gone list ("w" who,
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
+ * From 4.6 (F1): a BRING's "wh", a HEARD's "rf", a state's "mi".
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -376,9 +380,9 @@ object Messages {
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
      * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
      * start at one time on every phone, [CAMP_LEVEL]), 5 from 4.5 (a Camp's cues, dedications, suggestions and goodbyes,
-     * [SOCIAL_LEVEL]). A friend's KJB tells its own.
+     * [SOCIAL_LEVEL]), 6 from 4.6 (a member's asks to invite, [BRING_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 5
+    const val LEVEL: Int = 6
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
@@ -626,6 +630,7 @@ object Messages {
                     // Who controls as a newer KJB tells it: only the host, as far as this one knows.
                     control = CampControl.entries.firstOrNull { it.name.lowercase() == camp.text(CONTROL_KEY) } ?: CampControl.HOST,
                     membersAdd = camp.flag(MEMBERS_ADD_KEY) == true,
+                    membersInvite = camp.flag(MEMBERS_INVITE_KEY) == true,
                     autoSend = camp.flag(AUTO_SEND_KEY) ?: true,
                     membersKeep = camp.flag(MEMBERS_KEEP_KEY) ?: true,
                     // A member in a state a newer KJB tells is left out.
@@ -724,7 +729,8 @@ object Messages {
                     CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
-                    CampSignalType.BRING, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type)
+                    CampSignalType.BRING -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
+                    CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, ref = signal.text(REF_KEY)?.takeIf(RANDOM_ID::matches))
                 }
             }
             else -> null
@@ -856,6 +862,7 @@ object Messages {
                                 }
                                 put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
                                 if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
+                                if (message.membersInvite) put(MEMBERS_INVITE_KEY, JsonPrimitive(true))
                                 if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
                                 if (!message.membersKeep) put(MEMBERS_KEEP_KEY, JsonPrimitive(false))
                                 if (message.members.isNotEmpty()) {
@@ -927,6 +934,8 @@ object Messages {
                                 message.bye?.let { put(BYE_KEY, JsonPrimitive(it)) }
                                 message.closing?.let { put(CLOSING_KEY, JsonPrimitive(it)) }
                                 if (message.drink) put(DRINK_KEY, JsonPrimitive(true))
+                                message.who?.let { put(WHO_KEY, JsonPrimitive(it)) }
+                                message.ref?.let { put(REF_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -1156,6 +1165,11 @@ object Messages {
     private const val BYE_KEY = "by"
     private const val DRINK_KEY = "dk"
     private const val LOST_KEY = "lc"
+
+    /** A member's asks to invite (F1): who, the ack's ask, and Friends can invite. */
+    private const val WHO_KEY = "wh"
+    private const val REF_KEY = "rf"
+    private const val MEMBERS_INVITE_KEY = "mi"
     private const val TO_KEY = "t"
     private const val CODE_KEY = "c"
     private const val GONE_BYE_KEY = "b"
