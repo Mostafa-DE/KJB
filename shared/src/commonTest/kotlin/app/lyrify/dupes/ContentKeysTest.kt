@@ -41,7 +41,7 @@ class ContentKeysTest {
     }
 
     @Test
-    fun `a file with no payload keys by its bytes as before the move to shared (T-A6b-2)`() = runTest {
+    fun `a file with no payload keys by its bytes as before the move to shared T-A6b-2`() = runTest {
         val small = ContentKeys(sliceBytes = 1_000)
         val keys = listOf("fragmented.m4a", "notes.wav").associateWith { name ->
             // Under the real slice every fixture is read whole, so its first look is already its full key.
@@ -59,7 +59,7 @@ class ContentKeysTest {
     }
 
     @Test
-    fun `a song with a payload keys by its audio as before the move to shared (T-A6b-2)`() {
+    fun `a song with a payload keys by its audio as before the move to shared T-A6b-2`() {
         val keys = ContentKeys()
         val hashed = edges.mapValues { (name, bytes) ->
             val path = (folder / name).also { FileSystem.SYSTEM.write(it) { write(bytes) } }

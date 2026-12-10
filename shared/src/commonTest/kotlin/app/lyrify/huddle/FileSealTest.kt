@@ -13,7 +13,7 @@ class FileSealTest {
     private val key = ByteArray(32) { it.toByte() }
 
     @Test
-    fun `records and parts seal byte for byte as before the move to shared (T-A6b-1)`() {
+    fun `records and parts seal byte for byte as before the move to shared T-A6b-1`() {
         fun sha(bytes: ByteArray) = bytes.toByteString().sha256().hex()
         val bytes = Random(61).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 70_000)
         fun record(index: Int) = bytes.copyOfRange(index * FileSeal.RECORD_BYTES, minOf(bytes.size, (index + 1) * FileSeal.RECORD_BYTES))

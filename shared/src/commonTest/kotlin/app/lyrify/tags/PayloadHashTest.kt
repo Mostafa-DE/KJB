@@ -46,7 +46,7 @@ class PayloadHashTest {
     // MP3
 
     @Test
-    fun `an MP3 retag keeps the payload, whatever the ID3v2 version, size, padding, or ID3v1 tag`() {
+    fun `an MP3 retag keeps the payload whatever the ID3v2 version size padding or ID3v1 tag`() {
         val audio = mp3Audio()
         val before = payload("Paper Lantern.mp3", mp3(id3v2("TIT2 Paper Lantern".encodeToByteArray(), version = 3), audio))
         assertNotNull(before)
@@ -61,7 +61,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an MP3's APE tag, before an ID3v1 tag or at the end, is not part of its payload`() {
+    fun `an MP3's APE tag before an ID3v1 tag or at the end is not part of its payload`() {
         val audio = mp3Audio()
         val before = payload("plain.mp3", mp3(audio = audio))
         val ape = TagFixtures.ape(mapOf("Title" to "Paper Lantern"), cover = bigTag(2_000))
@@ -75,7 +75,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an APE footer whose size, items or header don't hold together is audio, not a tag`() {
+    fun `an APE footer whose size items or header don't hold together is audio not a tag`() {
         val audio = mp3Audio()
         fun footer(size: Int, count: Int, flags: Int = 0): ByteArray = "APETAGEX".encodeToByteArray() +
             Buffer().writeIntLe(2000).writeIntLe(size).writeIntLe(count).writeIntLe(flags).writeLongLe(0).readByteArray()
@@ -104,7 +104,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an mp3 file without MPEG audio has no payload, so it is never changed`() {
+    fun `an mp3 file without MPEG audio has no payload so it is never changed`() {
         assertNull(payload("empty.mp3", ByteArray(0)))
         assertNull(payload("tag only.mp3", id3v2(bigTag(100))))
         assertNull(payload("garbage.mp3", id3v2(bigTag(100)) + Random(1).nextBytes(70_000).map { (it.toInt() and 0x7F).toByte() }.toByteArray()))
@@ -114,7 +114,7 @@ class PayloadHashTest {
     // FLAC
 
     @Test
-    fun `a FLAC retag keeps the payload, with any comment, cover, padding, ID3 prefix or ID3v1 tag`() {
+    fun `a FLAC retag keeps the payload with any comment cover padding ID3 prefix or ID3v1 tag`() {
         val audio = flacAudio()
         val before = payload("Paper Lantern.flac", flac(audio = audio))
         assertEquals(AudioFormat.FLAC, before?.format)
@@ -125,7 +125,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `a FLAC audio change changes the payload, and a broken FLAC has none`() {
+    fun `a FLAC audio change changes the payload and a broken FLAC has none`() {
         val audio = flacAudio()
         val before = payload("a.flac", flac(audio = audio))
         assertNotEquals(before, payload("b.flac", flac(audio = audio.copyOf().also { it[100] = (it[100] + 1).toByte() })))
@@ -137,7 +137,7 @@ class PayloadHashTest {
     // M4A
 
     @Test
-    fun `an M4A retag keeps the payload and the chunk layout, moov before or after mdat, 32 or 64-bit offsets`() {
+    fun `an M4A retag keeps the payload and the chunk layout moov before or after mdat 32 or 64-bit offsets`() {
         val audio = Random(3).nextBytes(3_000)
         for (co64 in listOf(false, true)) {
             for (moovFirst in listOf(true, false)) {
@@ -162,7 +162,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an M4A audio change changes the payload, and a fragmented or broken one has none`() {
+    fun `an M4A audio change changes the payload and a fragmented or broken one has none`() {
         val audio = Random(3).nextBytes(3_000)
         val before = payload("a.m4a", m4a(audio = audio))
         assertNotEquals(before?.sha256, payload("b.m4a", m4a(audio = audio.copyOf().also { it[10] = 0 }.also { it[11] = 1 }))?.sha256)
@@ -186,7 +186,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an Opus comment header that grows keeps the payload, an audio change does not`() {
+    fun `an Opus comment header that grows keeps the payload an audio change does not`() {
         val audio = audioPackets()
         val before = payload("Paper Lantern.opus", ogg(opusPackets(audio = audio), headers = 2))
         assertEquals(AudioFormat.OPUS, before?.format)
@@ -202,7 +202,7 @@ class PayloadHashTest {
     // Slices, for Duplicates' prefilter
 
     @Test
-    fun `a payload slice hashes the start of the audio only, the same through a retag, in every format`() {
+    fun `a payload slice hashes the start of the audio only the same through a retag in every format`() {
         val mp3Audio = mp3Audio(frames = 40)
         val audio = audioPackets()
         val copies = listOf(
@@ -229,7 +229,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `Opus in an ogg file is Opus, and a second stream, no audio or no Ogg pages means no payload`() {
+    fun `Opus in an ogg file is Opus and a second stream no audio or no Ogg pages means no payload`() {
         assertEquals(AudioFormat.OPUS, payload("opus.ogg", ogg(opusPackets(), headers = 2))?.format)
         assertNull(payload("two streams.ogg", ogg(vorbisPackets(), headers = 3, secondSerialAt = 2)))
         assertNull(payload("headers only.opus", ogg(opusPackets(audio = emptyList()), headers = 2)))
@@ -241,7 +241,7 @@ class PayloadHashTest {
     // The allowlist
 
     @Test
-    fun `only MP3, FLAC, M4A, Ogg Vorbis and Opus files have a payload`() {
+    fun `only MP3 FLAC M4A Ogg Vorbis and Opus files have a payload`() {
         assertEquals(setOf("mp3", "flac", "m4a", "ogg", "opus"), AudioFormat.EXTENSIONS)
         assertEquals(AudioFormat.MP3, payload("CAPS.MP3", mp3())?.format)
         // MP3 audio under another name: never changed, even though TagLib could open it.
@@ -254,7 +254,7 @@ class PayloadHashTest {
     // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.
 
     @Test
-    fun `the fixtures build the same bytes as before the move to shared (T-A6b-2)`() {
+    fun `the fixtures build the same bytes as before the move to shared T-A6b-2`() {
         fun sha(bytes: ByteArray) = bytes.toByteString().sha256().hex()
         fun List<ByteArray>.joined() = fold(ByteArray(0)) { all, packet -> all + packet }
         val built = mapOf(
@@ -302,7 +302,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `every payload edge hashes as before the move to shared (T-A6b-2)`() {
+    fun `every payload edge hashes as before the move to shared T-A6b-2`() {
         val hashed = TagFixtures.edges().mapValues { (name, bytes) ->
             val path = file(name, bytes)
             assertEquals(bytes.toByteString().sha256().hex(), PayloadHash.fileSha256(path), name)
@@ -330,14 +330,14 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an APE tag with a header is not part of the payload, as before the move to shared (A6b council r1, Grok P3-1)`() {
+    fun `an APE tag with a header is not part of the payload as before the move to shared A6b council r1 Grok P3-1`() {
         val tag = TagFixtures.ape(mapOf("Title" to "Paper Lantern", "Artist" to "Kit Calloway"), header = true)
         val bytes = mp3(id3v2("TIT2 Paper Lantern".encodeToByteArray()), mp3Audio(frames = 40), v1 = tag + id3v1())
         assertEquals(Payload(AudioFormat.MP3, "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12"), payload("ape header.mp3", bytes))
     }
 
     @Test
-    fun `an mdat with a 64-bit size hashes as before the move to shared (A6b council r1, Opus P3-1)`() {
+    fun `an mdat with a 64-bit size hashes as before the move to shared A6b council r1 Opus P3-1`() {
         // co64.m4a's audio and chunks behind a 16-byte mdat header (size 1, then the size in 8 bytes).
         val plain = m4a(moovFirst = false, offsetShift = 8)
         val bytes = plain.copyOf(24) + Buffer().writeInt(1).write("mdat".encodeToByteArray()).writeLong(16L + 3_000).readByteArray() + plain.copyOfRange(32, plain.size)
@@ -348,7 +348,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `a chunk in the second mdat is placed after the first one's audio, as before the move to shared (A6b council r1, Opus P3-2)`() {
+    fun `a chunk in the second mdat is placed after the first one's audio as before the move to shared A6b council r1 Opus P3-2`() {
         // two-mdat.m4a with its chunks 1,008 bytes on: the last one starts the second mdat, place 3,000.
         val bytes = m4a(offsetShift = 1_008) + TagFixtures.box("mdat", Random(8).nextBytes(500))
         assertEquals(

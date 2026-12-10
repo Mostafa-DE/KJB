@@ -24,7 +24,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `a link made on either host opens on both, with the name and the first song`() {
+    fun `a link made on either host opens on both with the name and the first song`() {
         val (_, made) = invite()
         hosts.forEach { host ->
             val link = Invites.link(host, made, random)
@@ -49,7 +49,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `a link inside a chat message, or the code after the hash alone, is found`() {
+    fun `a link inside a chat message or the code after the hash alone is found`() {
         val (_, made) = invite()
         val link = Invites.link(railway, made, random)
         assertNotNull(Invites.parse("I'm sending you Paper Lantern on KJB: $link\nsee you", hosts))
@@ -57,7 +57,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `a link on another host, over http, changed or cut short is not an invite`() {
+    fun `a link on another host over http changed or cut short is not an invite`() {
         val (_, made) = invite()
         val link = Invites.link(railway, made, random)
         assertNull(Invites.parse(link.replace(railway, "huddle.example.net"), hosts))
@@ -71,7 +71,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `the join mailbox is the same for both phones, secret, and one per invite`() {
+    fun `the join mailbox is the same for both phones secret and one per invite`() {
         val (_, one) = invite()
         val (_, two) = invite()
         val id = Invites.joinId(one.token, one.publicKey)
@@ -83,7 +83,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `joining gives both phones one friendship, mirrored, with each other's names and who each is`() {
+    fun `joining gives both phones one friendship mirrored with each other's names and who each is`() {
         val (own, made) = invite(name = "Wren")
         val read = Invites.parse(Invites.link(railway, Invite(made.publicKey, made.token, made.name, made.card, self = "AAECAwQFBgcICQoLDA0ODw"), random), hosts)!!
         assertEquals("AAECAwQFBgcICQoLDA0ODw", read.self)
@@ -106,7 +106,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `a hello for another invite, or with another key, is refused`() {
+    fun `a hello for another invite or with another key is refused`() {
         val (own, made) = invite()
         val (_, other) = invite()
         val joining = Invites.join(made, "Juniper", null, random)!!
@@ -125,7 +125,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `a name is trimmed, kept short and never blank`() {
+    fun `a name is trimmed kept short and never blank`() {
         assertEquals("Wren", Invites.cleanName("  Wren \n"))
         assertEquals("Wren Hale", Invites.cleanName("Wren   Hale"))
         assertEquals(Invites.NAME_MAX, Invites.cleanName("x".repeat(100))!!.length)
@@ -136,7 +136,7 @@ class InvitesTest {
     }
 
     @Test
-    fun `the link and the join tell what each KJB speaks, so friends made on 4_2 can Camp at once`() {
+    fun `the link and the join tell what each KJB speaks so friends made on 4_2 can Camp at once`() {
         val (own, made) = invite(name = "Wren")
         val read = Invites.parse(Invites.link(railway, Invite(made.publicKey, made.token, made.name, made.card, level = Messages.LEVEL), random), hosts)!!
         assertEquals(Messages.LEVEL, read.level)

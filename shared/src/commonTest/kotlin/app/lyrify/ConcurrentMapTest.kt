@@ -16,7 +16,7 @@ class ConcurrentMapTest {
     }
 
     @Test
-    fun `mergeAtomic keeps the value when the key is absent, else the merge of the old and the new, and returns what it kept`() {
+    fun `mergeAtomic keeps the value when the key is absent else the merge of the old and the new and returns what it kept`() {
         val map = ConcurrentMap<String, String>()
         assertEquals("a", map.mergeAtomic("auk", "a") { _, _ -> error("merged with none") })
         assertEquals("ab", map.mergeAtomic("auk", "b") { old, new -> old + new })

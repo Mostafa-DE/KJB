@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
  */
 class TimelineCheckTest : TimelineModel() {
     @Test
-    fun `a held move's face stands still for the host and a member alike, so their Previous past the end of the song before goes back alike (18_22 item 2, council r6 Opus F2)`() {
+    fun `a held move's face stands still for the host and a member alike so their Previous past the end of the song before goes back alike 18_22 item 2 council r6 Opus F2`() {
         // Next onto cold Birch, held; past the end of Alder, Previous: the host's at once, the member's once its post comes and a send told it HELD.
         val cold = Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.PREVIOUS), setOf(Doing.SEND, Doing.BOUNDARY)).start()
         val host = listOf(Event.Tap(ROOK, Kind.NEXT), Event.Host(Doing.BOUNDARY), Event.Tap(ROOK, Kind.PREVIOUS))
@@ -27,7 +27,7 @@ class TimelineCheckTest : TimelineModel() {
     }
 
     @Test
-    fun `a member's scrub chained on its held move stands as the host's does, though no send has answered the scrub yet (18_23 item 2, council r7 Opus F3)`() {
+    fun `a member's scrub chained on its held move stands as the host's does though no send has answered the scrub yet 18_23 item 2 council r7 Opus F3`() {
         // Next onto cold Birch, held, then a scrub of it and 4 s: the host's at once, the member's once a send told it the Next is HELD, the scrub posted and not answered.
         val cold = Profile("cold", setOf(2L), setOf(ROOK, WREN), setOf(Kind.NEXT, Kind.SEEK), setOf(Doing.SEND, Doing.LONG)).start()
         val host = listOf(Event.Tap(ROOK, Kind.NEXT), Event.Tap(ROOK, Kind.SEEK), Event.Host(Doing.LONG))
@@ -41,7 +41,7 @@ class TimelineCheckTest : TimelineModel() {
     }
 
     @Test
-    fun `a member removes the song its screen shows, its guess while a tap waits, never a song only its last send shows (18_23 item 3, Grok r10 review)`() {
+    fun `a member removes the song its screen shows its guess while a tap waits never a song only its last send shows 18_23 item 3 Grok r10 review`() {
         // Wren's Next waits: its screen guesses Birch while its last send still shows Alder.
         val waiting = Profile("picks", emptySet(), setOf(WREN), setOf(Kind.NEXT, Kind.REMOVE), setOf(Doing.SEND)).start().step(Event.Tap(WREN, Kind.NEXT))
         val removed = waiting.step(Event.Tap(WREN, Kind.REMOVE)).truths.getValue(Tapped(WREN, 2))
@@ -50,7 +50,7 @@ class TimelineCheckTest : TimelineModel() {
     }
 
     @Test
-    fun `the oracle's room stands on a song of unknown length as the core does, heard where it runs, and Next from it goes to the song after it (18_22 item 7)`() {
+    fun `the oracle's room stands on a song of unknown length as the core does heard where it runs and Next from it goes to the song after it 18_22 item 7`() {
         val core = Timeline.started(ROOK, SONGS.mapIndexed { at, card -> Entry(at + 1L, if (at == 0) card.copy(durationMs = 0) else card, hash = "h-${at + 1}") }, playing = 0, positionMs = 1_000, serverNow = 0)
         val room = Room(SONGS.mapIndexed { at, card -> Song(at + 1L, card.title, if (at == 0) 0 else card.durationMs, "h-${at + 1}") }, Spot(Start(1, 1), 1_000, 0), starts = 1, nextId = SONGS.size + 1L)
         val t = 60_000L

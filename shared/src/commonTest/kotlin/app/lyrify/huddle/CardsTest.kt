@@ -20,7 +20,7 @@ class CardsTest {
     private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
 
     @Test
-    fun `a friend's card is clipped as KJB sends one, whatever came`() {
+    fun `a friend's card is clipped as KJB sends one whatever came`() {
         // c5: titles, artists, albums and notes were taken whole; the history and the card only ellipsized them.
         val long = "Glass ".repeat(100)
         val card = (Messages.decode(Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern.copy(title = long, artist = long, album = long)), name = long, note = long.repeat(2))))) as Message.Share).card
@@ -48,7 +48,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a profile carries a name as KJB keeps names, and one without any is dropped`() {
+    fun `a profile carries a name as KJB keeps names and one without any is dropped`() {
         assertEquals(1024, Messages.encode(Message.Profile("m1", 1, "Juniper", taken = true)).size)
         val spaced = Messages.decode(Messages.encode(Message.Profile("m1", 1, "  Junco ‮  Vale ")))
         assertEquals(Message.Profile("m1", 1, "Junco Vale"), spaced)
@@ -56,7 +56,7 @@ class CardsTest {
     }
 
     @Test
-    fun `every message is padded to one of a few sizes, so its length tells little`() {
+    fun `every message is padded to one of a few sizes so its length tells little`() {
         assertEquals(1024, Messages.encode(Message.Play("m1", 1, lantern)).size)
         assertEquals(1024, Messages.encode(Message.Bye("m1", 1)).size)
         assertEquals(1024, Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern)))).size)
@@ -67,7 +67,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a list too long for one message keeps its first songs, as many as fit`() {
+    fun `a list too long for one message keeps its first songs as many as fit`() {
         val long = "x".repeat(Messages.TEXT_MAX)
         val huge = Card(CardKind.PLAYLIST, (1..Messages.SONGS_MAX).map { CardSong("${long.drop(4)} $it", long, long, 1_000L * it) }, name = "Huge")
         val bytes = Messages.encode(Message.Share("m1", 1, huge))
@@ -78,7 +78,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a play with long tags of two bytes a character still fits its kilobyte, its tags cut`() {
+    fun `a play with long tags of two bytes a character still fits its kilobyte its tags cut`() {
         val long = "ن".repeat(Messages.TEXT_MAX)
         val play = Message.Play("m1", 1_700_000_000_000, CardSong(long, long, long, 200_000), favourite = true)
         val bytes = Messages.encode(play)
@@ -91,7 +91,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a now comes back with its state and place, padded to a kilobyte, its long tags cut, and a state of a newer KJB is dropped`() {
+    fun `a now comes back with its state and place padded to a kilobyte its long tags cut and a state of a newer KJB is dropped`() {
         listOf(
             Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, favourite = true),
             Message.Now("m2", 1_700_000_000_001, bell, NowState.PAUSED, 0),
@@ -109,7 +109,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a now tells when this playing began and when playing last stopped, and a KJB 4_2_0 reads it as it did, passing over both (ho1)`() {
+    fun `a now tells when this playing began and when playing last stopped and a KJB 4_2_0 reads it as it did passing over both ho1`() {
         val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000)
         val paused = Message.Now("m2", 1_700_000_000_001, bell, NowState.PAUSED, 0, lastPlayed = 1_700_000_000_001)
         fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
@@ -131,7 +131,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a now names the open Camp its sender is in, and a KJB 4_2_0 reads it as it did, passing over the key (cj1)`() {
+    fun `a now names the open Camp its sender is in and a KJB 4_2_0 reads it as it did passing over the key cj1`() {
         val camp = "Y2FtcC1vbmUtMTIzNDU2Nw"
         val playing = Message.Now("m1", 1_700_000_000_000, lantern, NowState.PLAYING, 72_000, playingSince = 1_699_999_000_000, openCamp = camp)
         fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
@@ -150,7 +150,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a now with a cover brings it back, every cover in one size that seals within the server's 12 KiB, and a friend's too large reads as none`() {
+    fun `a now with a cover brings it back every cover in one size that seals within the server's 12 KiB and a friend's too large reads as none`() {
         val largest = Random(7).nextBytes(Messages.COVER_MAX_BYTES)
         val long = "ن".repeat(Messages.TEXT_MAX)
         val now = Message.Now("m1", 1_700_000_000_000, CardSong(long, long, long, 200_000), NowState.PLAYING, 0, favourite = true, cover = NowCover(largest))
@@ -173,7 +173,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a title, artist, album, list name or note loses the controls that reorder or hide text`() {
+    fun `a title artist album list name or note loses the controls that reorder or hide text`() {
         val tricky = "Paper\u202E Lantern\u0007\u2066"
         val share = Message.Share("m1", 1, Card(CardKind.PLAYLIST, listOf(CardSong(tricky, tricky, tricky, 1_000)), name = tricky, note = tricky))
         val card = (Messages.decode(Messages.encode(share)) as Message.Share).card
@@ -232,7 +232,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp's state fills 8,000 bytes, a signal and a song's file card 1 KiB, their long tags cut to fit`() {
+    fun `a Camp's state fills 8000 bytes a signal and a song's file card 1 KiB their long tags cut to fit`() {
         assertEquals(8_000, Messages.encode(camp).size)
         assertEquals(8_000, Messages.encode(camp.copy(song = null, hash = null, next = emptyList(), members = emptyList())).size)
         assertEquals(1024, Messages.encode(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.JOIN)).size)
@@ -251,7 +251,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp's state carries the song playing and the next 20, over an hour, and at its longest fits the server's 8 KiB sealed`() {
+    fun `a Camp's state carries the song playing and the next 20 over an hour and at its longest fits the server's 8 KiB sealed`() {
         val hash = "audio:flac:" + "c3".repeat(32)
         // Ordinary tags: the next 20 of a longer queue, whole, so the Camp plays on an hour without its host.
         val queue = List(25) { CardSong("Lantern Song $it", "Ida Moss and the Harbour Choir", "Harbour Glass (Deluxe Edition)", 200_000) }
@@ -307,7 +307,7 @@ class CardsTest {
     }
 
     @Test
-    fun `Get a friend's copy asks with a signal of no Camp, 1 KiB, that 4_0 and 4_1 drop, and the answer not here comes back so`() {
+    fun `Get a friend's copy asks with a signal of no Camp 1 KiB that 4_0 and 4_1 drop and the answer not here comes back so`() {
         // Item 140: the song as the card names it, nothing else; the answer when the phone has none names it back.
         val want = Message.CampSignal("m1", 1, null, CampSignalType.WANT, song = lantern)
         val notHere = Message.CampSignal("m2", 2, null, CampSignalType.NOT_HERE, song = lantern)
@@ -329,7 +329,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a want or a not here opens only with its song, never of a Camp, and leaves out what another type takes`() {
+    fun `a want or a not here opens only with its song never of a Camp and leaves out what another type takes`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
         assertNull(Messages.decode(boxed(head + """{"y":"want"}}""")), "a want without its song")
         assertNull(Messages.decode(boxed(head + """{"y":"not_here"}}""")), "a not here without its song")
@@ -346,7 +346,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a song's file on request and the answers have it and need it read back, and an older card, answer or key read as before`() {
+    fun `a song's file on request and the answers have it and need it read back and an older card answer or key read as before`() {
         // u6: a 4.4 card whose file goes up only on request, "r" in its file; one without "r" is today's, uploaded as ever.
         val asked = file.copy(campId = null, onRequest = true)
         val share = Messages.encode(Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = asked)))
@@ -380,7 +380,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a signal without what its type takes, or of a type a newer KJB tells, does not open`() {
+    fun `a signal without what its type takes or of a type a newer KJB tells does not open`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"signal","q":"""
         assertNull(Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"invite","r":5}}""")), "an invite without its song")
         assertNull(Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"ask_skip"}}""")), "an ask to skip without the state it skips")
@@ -397,7 +397,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp's state from a newer KJB reads what this one knows, and one without its Camp or place does not open`() {
+    fun `a Camp's state from a newer KJB reads what this one knows and one without its Camp or place does not open`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":"""
         val newer = Messages.decode(boxed(head + """{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"y":"by_vote","m":[{"n":"Juniper","e":"dancing"},{"n":"Rook","e":"listening"}],"later":1}}""")) as Message.CampState
         assertEquals(CampControl.HOST, newer.control, "a control this KJB does not know: only the host")
@@ -409,7 +409,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp's members tell who each is, longest present first, and a host who leaves hands the Camp over with a signal`() {
+    fun `a Camp's members tell who each is longest present first and a host who leaves hands the Camp over with a signal`() {
         val members = listOf(
             CampMember("Juniper", CampMemberState.LISTENING, self = "AAECAwQFBgcICQoLDA0ODw"),
             CampMember("Rook", CampMemberState.STEPPED_OUT, self = "EBESExQVFhcYGRobHB0eHw"),
@@ -433,7 +433,7 @@ class CardsTest {
     )
 
     @Test
-    fun `a Camp's state carries the last moments' reactions with who sent each, and a member's own go to its host in 1 KiB`() {
+    fun `a Camp's state carries the last moments' reactions with who sent each and a member's own go to its host in 1 KiB`() {
         // 4.3's six first, in their order, then 4.4's twelve (rx2): pig face, pig, angry, guitar, dancing, loudly crying, a
         // tear, a drum (rp1, the owner: brighter than the music notes it replaced), mind blown, heart hands, sleepy and
         // cool. A message still carries the newest 12 at most (CAMP_REACTIONS_MAX), whatever the list's length.
@@ -466,7 +466,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a reaction that does not read is left out, never the state or the reactions around it`() {
+    fun `a reaction that does not read is left out never the state or the reactions around it`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","o":3,"r":1000,"p":0,"b":true,"x":"""
         val read = Messages.decode(
             boxed(
@@ -491,7 +491,7 @@ class CardsTest {
     }
 
     @Test
-    fun `music notes from a 4_4 test build before the drum still show, though no phone offers them now`() {
+    fun `music notes from a 4_4 test build before the drum still show though no phone offers them now`() {
         // rp1: the owner swapped 🎶 for 🥁 after 4.4 test builds that send 🎶 were on phones. A state or a member's reactions
         // with one still reads it, among the others; an emoji KJB never had is still left out.
         assertFalse("🎶" in Messages.CAMP_REACTIONS)
@@ -506,7 +506,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a phone on 4_3_0 keeps the six it knows from a state with the new twelve and leaves those out alone, never the state`() {
+    fun `a phone on 4_3_0 keeps the six it knows from a state with the new twelve and leaves those out alone never the state`() {
         // KJB 4.3.0's list (git show v4.3.0:app/src/main/java/app/lyrify/huddle/Cards.kt, line 345): 4.4 keeps it first, in
         // its order, and none of the new twelve is in it.
         val v430 = listOf("\u2764\uFE0F", "\uD83D\uDD25", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDC4F", "\uD83E\uDD18")
@@ -554,7 +554,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Camp queue's songs tell who added each and whether one of their favourites, and a member's add tells theirs (4_3)`() {
+    fun `a Camp queue's songs tell who added each and whether one of their favourites and a member's add tells theirs 4_3`() {
         val kit = "AAECAwQFBgcICQoLDA0ODw"
         val juniper = "EBESExQVFhcYGRobHB0eHw"
         val state = camp.copy(by = kit, favourite = true, next = listOf(CampSong(bell, "h2", by = juniper), CampSong(lantern, "h3", by = kit, favourite = true), CampSong(bell, "h4")))
@@ -575,7 +575,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a KJB 4_2_0 reads a 4_3 Camp state and add as it did, passing over who added each song (4_3)`() {
+    fun `a KJB 4_2_0 reads a 4_3 Camp state and add as it did passing over who added each song 4_3`() {
         // KJB 4.2.0 reads a state's, a next song's and an add's own keys only (v4.2.0 Cards.kt:337-367, 350-354 and 383)
         // and passes over any other (its own CardsTest:596, 616 and 623). Who added and their favourite are new keys
         // beside those, "w" and "f"; without them the message is the one a 4.2 phone sends, read the same.
@@ -594,7 +594,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's add of several songs goes in one 4,000-byte signal in their order, at most 10, a malformed one does not open (ma1)`() {
+    fun `a member's add of several songs goes in one 4000-byte signal in their order at most 10 a malformed one does not open ma1`() {
         val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
         val songs = listOf(CampSong(bell, "h1"), CampSong(lantern, "h2", favourite = true), CampSong(bell.copy(title = "Copper Moon"), "h3"))
         val add = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, songs = songs)
@@ -626,7 +626,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member getting the song says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
+    fun `a member getting the song says so in the Camp's state which a KJB 4_2 reads as the member it was cm1`() {
         val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, getting = true), CampMember("Rook", CampMemberState.STEPPED_OUT))
         val encoded = Messages.encode(camp.copy(members = members))
         assertEquals(members, (Messages.decode(encoded) as Message.CampState).members)
@@ -640,7 +640,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's here goes with the song it is getting or none, and only in its Camp (cm1)`() {
+    fun `a member's here goes with the song it is getting or none and only in its Camp cm1`() {
         for (here in listOf(Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE), Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32)))) {
             assertEquals(here, Messages.decode(Messages.encode(here)))
         }
@@ -649,7 +649,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a state's start goes as "st", "r" stays when it went, and a state without one reads as before (ss1)`() {
+    fun `a state's start goes as "st" "r" stays when it went and a state without one reads as before ss1`() {
         // Lead ruling (ss1): the start has its own key; "r" stays the send time, for a member's delivery and guess checks.
         val moving = camp.copy(startMs = 1_700_000_001_400)
         assertEquals(moving, Messages.decode(Messages.encode(moving)))
@@ -661,7 +661,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's here tells its lead as "l", a 4_4 host reads it, and a here without one reads as before (ss1)`() {
+    fun `a member's here tells its lead as "l" a 4_4 host reads it and a here without one reads as before ss1`() {
         val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = "audio-mp3:" + "a1".repeat(32), leadMs = 420)
         assertEquals(here, Messages.decode(Messages.encode(here)))
         assertTrue(Messages.encode(here).decodeToString().contains("\"l\":420"))
@@ -671,7 +671,7 @@ class CardsTest {
     }
 
     @Test
-    fun `who can join goes in the Camp's state and its invites, a Not now to an ask opens, and a KJB 4_2 reads them as before (cm1)`() {
+    fun `who can join goes in the Camp's state and its invites a Not now to an ask opens and a KJB 4_2 reads them as before cm1`() {
         for (join in CampJoin.entries) {
             assertEquals(join, (Messages.decode(Messages.encode(camp.copy(join = join))) as Message.CampState).join)
             val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, join = join)
@@ -691,14 +691,14 @@ class CardsTest {
     }
 
     @Test
-    fun `the invite back to an old host names the new host's seq, and an invite without one reads as before (fx3 item 9)`() {
+    fun `the invite back to an old host names the new host's seq and an invite without one reads as before fx3 item 9`() {
         val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, seq = 42)
         assertEquals(invite, Messages.decode(Messages.encode(invite)))
         assertNull((Messages.decode(Messages.encode(invite.copy(seq = null))) as Message.CampSignal).seq)
     }
 
     @Test
-    fun `a member who controls says so in the Camp's state, which a KJB 4_2 reads as the member it was (cm1)`() {
+    fun `a member who controls says so in the Camp's state which a KJB 4_2 reads as the member it was cm1`() {
         val members = listOf(CampMember("Juniper", CampMemberState.LISTENING, controls = true), CampMember("Rook", CampMemberState.LISTENING))
         assertEquals(members, (Messages.decode(Messages.encode(camp.copy(members = members))) as Message.CampState).members)
         // Only when it does: nothing more on the wire for the others.
@@ -710,7 +710,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's pick goes with the song's hash and how many of it come after it, and one missing either, or out of the queue's reach, does not open (pk1)`() {
+    fun `a member's pick goes with the song's hash and how many of it come after it and one missing either or out of the queue's reach does not open pk1`() {
         val hash = "audio-mp3:" + "a1".repeat(32)
         for (nth in listOf(0, 1, Messages.CAMP_NEXT_MAX - 1)) {
             val pick = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hash, nth = nth)
@@ -735,7 +735,7 @@ class CardsTest {
     private fun signal(type: CampSignalType, q: String) = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"Y2FtcC1vbmUtMTIzNDU2Nw","y":"${type.name.lowercase()}"$q}}""")) as Message.CampSignal?
 
     @Test
-    fun `a Timeline host's state names its song, start, rev and each next song's id, and tells each member its last answer (tl2a)`() {
+    fun `a Timeline host's state names its song start rev and each next song's id and tells each member its last answer tl2a`() {
         val state = camp.copy(c = 7, cn = 3, rev = 41, k = Timeline.Answer(5, Timeline.Outcome.HELD), next = listOf(CampSong(bell, hashed, id = 8), CampSong(lantern, hashed, id = 9)))
         assertEquals(state, Messages.decode(Messages.encode(state)))
         for (outcome in Timeline.Outcome.entries) {
@@ -751,7 +751,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's control, pick, here and remove carry its tap, the tap before it and its face (tl2a)`() {
+    fun `a member's control pick here and remove carry its tap the tap before it and its face tl2a`() {
         val control = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 61_000, seq = 12, t = 4, a = 3, face = Timeline.Start(7, 2))
         assertEquals(control, Messages.decode(Messages.encode(control)))
         val pick = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.PICK, hash = hashed, nth = 0, t = 5, a = 4, entry = 9)
@@ -771,7 +771,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's here tells its seek lead as "ls" next to "l", and a 4_4_0 here with "l" alone reads with none (sync441)`() {
+    fun `a member's here tells its seek lead as "ls" next to "l" and a 4_4_0 here with "l" alone reads with none sync441`() {
         val here = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.HERE, hash = hashed, leadMs = 420, seekLeadMs = 240)
         assertEquals(here, Messages.decode(Messages.encode(here)))
         assertEquals(setOf("c", "y", "h", "l", "ls"), qOf(here).keys)
@@ -783,7 +783,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a state, control, pick or here as 4_4 sends them before tl2a reads exactly as before, and a field that does not read is none (tl2a)`() {
+    fun `a state control pick or here as 4_4 sends them before tl2a reads exactly as before and a field that does not read is none tl2a`() {
         val today = listOf(
             camp,
             Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.CONTROL, action = CampAction.NEXT, positionMs = 3_000),
@@ -810,7 +810,7 @@ class CardsTest {
     }
 
     @Test
-    fun `each Camp message's keys stay distinct, every field its own (18_27 item 5)`() {
+    fun `each Camp message's keys stay distinct every field its own 18_27 item 5`() {
         val state = camp.copy(
             by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, membersAdd = true, autoSend = false, membersKeep = false, ended = true, join = CampJoin.FREE,
             reactions = listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1NA", Messages.CAMP_REACTIONS.first(), 5)), startMs = 1_700_000_001_400,
@@ -833,7 +833,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Timeline host's state at its longest, every id at its largest, still fits the server's 8 KiB sealed (tl2a)`() {
+    fun `a Timeline host's state at its longest every id at its largest still fits the server's 8 KiB sealed tl2a`() {
         val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
         val longest = CardSong(long, long, long, Long.MAX_VALUE)
         val full = camp.copy(
@@ -877,7 +877,7 @@ class CardsTest {
     )
 
     @Test
-    fun `a state, a member's reactions and each signal carry the Camp's cues, dedications, suggestions, goodbyes, closing line and drinks, each key its own (4_5)`() {
+    fun `a state a member's reactions and each signal carry the Camp's cues dedications suggestions goodbyes closing line and drinks each key its own 4_5`() {
         assertEquals(social, Messages.decode(Messages.encode(social)))
         assertEquals(setOf("dd", "xs", "gn", "cl", "sa"), qOf(social).keys - qOf(camp).keys - setOf("w", "i", "cn", "rv", "ka", "st"))
         assertEquals(setOf("t", "m"), (qOf(social)["dd"] as JsonObject).keys)
@@ -908,7 +908,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a cue, a goodbye, a closing line or an answer a KJB does not know reads as none, never the message around it (4_5)`() {
+    fun `a cue a goodbye a closing line or an answer a KJB does not know reads as none never the message around it 4_5`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
         fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
         val read = state(
@@ -935,7 +935,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a 4_4 phone reads a 4_5 state, add, leave, end and here as it did, passing over the social keys, and a suggestion as an add (4_5)`() {
+    fun `a 4_4 phone reads a 4_5 state add leave end and here as it did passing over the social keys and a suggestion as an add 4_5`() {
         // KJB 4.4 reads a state's, a member's, a next song's and a signal's own keys only and passes over any other (this
         // file's 4.4 tests above). The social keys are new beside those; without them each message is the one 4.4 sends.
         val socialKeys = setOf("dd", "xs", "gn", "cl", "sa", "sg", "by", "dk", "lc")
@@ -963,7 +963,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a dedication's note is one line of 60 characters at most, without the controls that reorder or hide text, never cutting an emoji (4_5)`() {
+    fun `a dedication's note is one line of 60 characters at most without the controls that reorder or hide text never cutting an emoji 4_5`() {
         val note = "  this solo\nis yours ‮too " + "🎸".repeat(40)
         val sent = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, dedication = CampDedication(auk, note))
         val read = (Messages.decode(Messages.encode(sent)) as Message.CampSignal).dedication!!
@@ -978,7 +978,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member's reactions with its most reactions and cues pad to 4 KiB, under the camp limit (4_5)`() {
+    fun `a member's reactions with its most reactions and cues pad to 4 KiB under the camp limit 4_5`() {
         val longestCue = Messages.CAMP_CUES.maxBy { it.length }
         val most = Message.CampReact(
             "m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw",
@@ -990,7 +990,7 @@ class CardsTest {
     }
 
     @Test
-    fun `the longest add, 10 songs of the longest tags and the longest note, fits 4,000 bytes, and only its first dedication goes (4_5)`() {
+    fun `the longest add 10 songs of the longest tags and the longest note fits 4000 bytes and only its first dedication goes 4_5`() {
         val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
         val worst = CampDedication(wren, "語".repeat(Messages.CAMP_NOTE_MAX))
         val songs = List(Messages.CAMP_ADD_MAX) { CampSong(CardSong(long, long, long, Long.MAX_VALUE), "x".repeat(127) + it, favourite = true, dedication = worst.takeIf { _ -> it < 2 }) }
@@ -1008,7 +1008,7 @@ class CardsTest {
     }
 
     @Test
-    fun `the fullest social state fits 8,000 bytes, the cues and reactions going first, then the next songs' notes, then tags, never the playing song's note or the gone list (4_5)`() {
+    fun `the fullest social state fits 8000 bytes the cues and reactions going first then the next songs' notes then tags never the playing song's note or the gone list 4_5`() {
         val long = "𝄞".repeat(Messages.TEXT_MAX / 2)
         val longest = CardSong(long, long, long, Long.MAX_VALUE)
         val note = "語".repeat(Messages.CAMP_NOTE_MAX)
@@ -1056,7 +1056,7 @@ class CardsTest {
     private val rendered = "[00:10.000]Paper boats at dawn\n[00:20.500]Harbour lights below\n[00:31.250]Rowing home again\n"
 
     @Test
-    fun `a song file's synced lyrics go beside its card, Samsung-safe, the AI's told as the AI's, and only with a file (4_3)`() {
+    fun `a song file's synced lyrics go beside its card Samsung-safe the AI's told as the AI's and only with a file 4_3`() {
         assertEquals(CardLyrics(rendered, LyricsStatus.SYNCED), Messages.lyrics(lrc, lantern.durationMs, LyricsStatus.SYNCED))
         for (status in listOf(LyricsStatus.SYNCED, LyricsStatus.AI_ALIGNED, LyricsStatus.AI_TRANSCRIBED)) {
             val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(rendered, status))
@@ -1072,7 +1072,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a friend's lyrics too long, timed past the song, or none Samsung shows are dropped, never the card or its file (4_3)`() {
+    fun `a friend's lyrics too long timed past the song or none Samsung shows are dropped never the card or its file 4_3`() {
         val card = Card(CardKind.SONG, listOf(lantern), file = file)
         fun read(lyrics: String) = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"share","c":${Messages.cardJson(card)},"l":$lyrics}""")) as Message.Share
         assertEquals(CardLyrics(rendered, LyricsStatus.AI_ALIGNED), read("""{"t":${JsonPrimitive(lrc)},"y":"ai_aligned"}""").lyrics)
@@ -1100,7 +1100,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a song's card with the longest lyrics, its longest tags and note still fits a message, within the server's 64 KiB card (4_3)`() {
+    fun `a song's card with the longest lyrics its longest tags and note still fits a message within the server's 64 KiB card 4_3`() {
         // Every character JSON writes as two, every tag and note character as six.
         val worst = "\"".repeat(Messages.LYRICS_MAX_BYTES)
         val tag = "\u0001".repeat(Messages.TEXT_MAX)
@@ -1121,7 +1121,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a song file named as no audio, an app or a page, reads as the song's card alone, never saved into Music`() {
+    fun `a song file named as no audio an app or a page reads as the song's card alone never saved into Music`() {
         val sent = Messages.cardJson(Card(CardKind.SONG, listOf(lantern), file = file))
         val fileJson = sent["f"] as JsonObject
         for (ext in listOf("flac", "m4a", "ogg", "opus", "MP3")) {
@@ -1133,7 +1133,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a 4_1 profile reads as a KJB before 4_2, a wake-up address not Firebase's reads as none, and a card's file a 4_1 KJB ignores`() {
+    fun `a 4_1 profile reads as a KJB before 4_2 a wake-up address not Firebase's reads as none and a card's file a 4_1 KJB ignores`() {
         assertEquals(Message.Profile("m1", 1, "Juniper", self = "AAECAwQFBgcICQoLDA0ODw"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","w":"AAECAwQFBgcICQoLDA0ODw"}""")))
         assertEquals(1, (Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper"}""")) as Message.Profile).level)
         for (bad in listOf("short", "x".repeat(99), push + " ", push.replace(':', '/'))) {
@@ -1149,7 +1149,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a profile with a photo brings it back in one size that seals within the server's 4 KiB, beside the longest name and a wake-up address (av1)`() {
+    fun `a profile with a photo brings it back in one size that seals within the server's 4 KiB beside the longest name and a wake-up address av1`() {
         val largest = Random(7).nextBytes(Messages.PHOTO_MAX_BYTES)
         // The longest name in a script of 3 bytes a character, every other field a profile holds.
         val profile = Message.Profile("m1", 1_700_000_000_000, "語".repeat(Invites.NAME_MAX), taken = true, self = "AAECAwQFBgcICQoLDA0ODw", push = push, level = Messages.LEVEL, photo = NowCover(largest))
@@ -1166,7 +1166,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a profile whose wake-up address leaves no room for the photo goes without it, and never past the server's 4 KiB (av1)`() {
+    fun `a profile whose wake-up address leaves no room for the photo goes without it and never past the server's 4 KiB av1`() {
         val photo = NowCover(Random(1).nextBytes(Messages.PHOTO_MAX_BYTES))
         val profile = Message.Profile("m1", 1, "Juniper", push = "A".repeat(1_500), level = Messages.LEVEL, photo = photo)
         val bytes = Messages.encode(profile)
@@ -1176,7 +1176,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a friend's photo too large or not base64url reads as none, and the profile still reads (av1)`() {
+    fun `a friend's photo too large or not base64url reads as none and the profile still reads av1`() {
         for (photo in listOf(HuddleCrypto.encode(ByteArray(Messages.PHOTO_MAX_BYTES + 1)), "not base64!", "")) {
             val read = Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Juniper","g":3,"ph":"$photo"}""")) as Message.Profile
             assertNull(read.photo, photo)
@@ -1186,7 +1186,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a KJB 4_2_0 reads a 4_3 profile with a photo as the profile it was, and a 4_2 profile reads with no photo (av1)`() {
+    fun `a KJB 4_2_0 reads a 4_3 profile with a photo as the profile it was and a 4_2 profile reads with no photo av1`() {
         // KJB 4.2.0 reads the whole box as any JSON object (v4.2.0 Cards.kt:312, SectionJson.jsonObject in v4.2.0
         // BackupSections.kt:426-430), and its PROFILE branch (v4.2.0 Cards.kt:320-326) reads "n", "x", "w", "u" and "g" by
         // name: any other key is passed over. The photo is one new key beside them, "ph"; without it the profile is the one

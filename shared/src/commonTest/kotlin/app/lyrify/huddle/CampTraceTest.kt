@@ -25,13 +25,13 @@ class CampTraceTest {
     private val bellCopy = SongRef("/Music/Brass Bell.mp3")
 
     @Test
-    fun `a member's follower takes the same steps as on the JVM, through a put-on, drift, a seek, a pause, a late speaker and a song's end`() {
+    fun `a member's follower takes the same steps as on the JVM through a put-on drift a seek a pause a late speaker and a song's end`() {
         assertEquals(followed(), followed())
         assertEquals("3c2260f34ed01cc69aabeb6dceee211112dee54ccec43dedc1b543fc485ef506", followed().encodeUtf8().sha256().hex())
     }
 
     @Test
-    fun `a Camp on two phones posts and plays the same as on the JVM, through joins, a skip, a pause, a play and a seek`() {
+    fun `a Camp on two phones posts and plays the same as on the JVM through joins a skip a pause a play and a seek`() {
         assertEquals(camped(), camped())
         assertEquals("5e16bf671cb8abdbed3ac33f75397243720818384c8f39de7e0e465cf270a0e9", camped().encodeUtf8().sha256().hex())
     }

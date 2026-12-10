@@ -25,7 +25,7 @@ class HuddleCryptoTest {
     }
 
     @Test
-    fun `HKDF-SHA256 gives RFC 5869's third test case, without salt or info`() {
+    fun `HKDF-SHA256 gives RFC 5869's third test case without salt or info`() {
         val okm = HuddleCrypto.hkdf(ByteArray(22) { 0x0b }, ByteArray(0), ByteArray(0), 42)
         assertContentEquals(hex("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"), okm)
     }
@@ -37,7 +37,7 @@ class HuddleCryptoTest {
     }
 
     @Test
-    fun `two phones agree on one secret, a third gets another`() {
+    fun `two phones agree on one secret a third gets another`() {
         val a = HuddleCrypto.keyPair(random)
         val b = HuddleCrypto.keyPair(random)
         val c = HuddleCrypto.keyPair(random)
@@ -62,7 +62,7 @@ class HuddleCryptoTest {
     }
 
     @Test
-    fun `a sealed box opens with its key and its associated data, and with nothing else`() {
+    fun `a sealed box opens with its key and its associated data and with nothing else`() {
         val key = ByteArray(32).also(random::nextBytes)
         val plain = "a made-up card".encodeToByteArray()
         val sealed = HuddleCrypto.seal(key, plain, "box-1".encodeToByteArray(), random)
@@ -79,7 +79,7 @@ class HuddleCryptoTest {
     }
 
     @Test
-    fun `each seal takes a fresh nonce, so one card sealed twice never looks the same`() {
+    fun `each seal takes a fresh nonce so one card sealed twice never looks the same`() {
         val key = ByteArray(32).also(random::nextBytes)
         val one = HuddleCrypto.seal(key, "same".encodeToByteArray(), ByteArray(0), random)
         val two = HuddleCrypto.seal(key, "same".encodeToByteArray(), ByteArray(0), random)
@@ -88,7 +88,7 @@ class HuddleCryptoTest {
     }
 
     @Test
-    fun `base64url goes both ways without padding, and refuses what is not base64url`() {
+    fun `base64url goes both ways without padding and refuses what is not base64url`() {
         val bytes = ByteArray(65) { (it * 7).toByte() }
         val text = HuddleCrypto.encode(bytes)
         assertTrue(text.all { it.isLetterOrDigit() || it == '-' || it == '_' })
@@ -103,7 +103,7 @@ class HuddleCryptoTest {
      * PKCS#8 has no public key): throwaway Wren and Auk keys, made for that file only.
      */
     @Test
-    fun `the i0 golden vectors made on the JVM agree, derive and open the same here`() {
+    fun `the i0 golden vectors made on the JVM agree derive and open the same here`() {
         fun bytes(text: String): ByteArray = HuddleCrypto.decode(text)!!
         val secret = bytes("NKL6A4C8Je2Cq9P8mRlVHZlG8vpW_f7nn6tA1Dg_O_0")
         assertContentEquals(secret, HuddleCrypto.agree(bytes("MEECAQAwEwYHKoZIzj0CAQYIKoZIzj0DAQcEJzAlAgEBBCD6lseE02cYWjcwQdKiObtRNpwb9Jf0WxH3NbCJK3iECw"), bytes("BGTiAx6Y5y6vUCzUSgEZo7lewjRNi0Vvk7z_BI19IXmKWX6YV7A2Qhzo60s2U4zRSlTI9nvxVQ05sqdMLyxLkrY")))
