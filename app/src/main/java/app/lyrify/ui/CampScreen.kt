@@ -494,10 +494,13 @@ fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.
 
 /**
  * Invite a friend's friends (cj1): those whose KJB can join ([campFriends]) and who are not in [view]'s Camp
- * ([campMemberIds]), then apart the ones its invite already went to ([CampView.invitedFriends]).
+ * ([campMemberIds]), then apart the ones its invite already went to ([CampView.invitedFriends]). A member's (F1): those
+ * it can name to its host, then apart the ones its host heard it ask for ([CampView.brought]).
  */
 fun campInvitable(view: CampView, huddle: HuddleState): Pair<List<Friend>, List<Friend>> =
-    campFriends(huddle).first.filterNot { it.id in campMemberIds(view, huddle) }.partition { it.id !in view.invitedFriends }
+    campFriends(huddle).first.filterNot { it.id in campMemberIds(view, huddle) }.let { friends ->
+        if (view.phase == CampPhase.HOSTING) friends.partition { it.id !in view.invitedFriends } else friends.filter { it.self != null }.partition { it.self !in view.brought }
+    }
 
 /**
  * The friends ticked at first: [friend] alone, from their "⋯" (fx16), while they can join; else all who can, up to
@@ -1999,8 +2002,8 @@ internal fun CampHost() {
                 // The host's skip banner and answer sheet show them.
                 is CampSaid.AsksToSkip -> null
                 is CampSaid.AsksToJoin -> null
-                is CampSaid.Brought -> null
-                is CampSaid.Asked -> null
+                is CampSaid.Brought -> resources.getString(R.string.camp_brought, said.by, said.name)
+                is CampSaid.Asked -> resources.getString(R.string.camp_bring_asked, said.host)
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
