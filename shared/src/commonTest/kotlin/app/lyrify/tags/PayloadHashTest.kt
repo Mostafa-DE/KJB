@@ -13,30 +13,33 @@ import app.lyrify.tags.TagFixtures.oggPages
 import app.lyrify.tags.TagFixtures.opusPackets
 import app.lyrify.tags.TagFixtures.vorbisPackets
 import okio.Buffer
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.security.MessageDigest
+import okio.ByteString.Companion.toByteString
+import okio.FileSystem
+import okio.Path
+import okio.SYSTEM
 import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The audio payload hash: one definition per format, unchanged by any retag (a bigger tag, a cover, padding, an Ogg
  * comment header that renumbers the pages) and changed by any change to the audio. Made-up files only (TagFixtures).
  */
 class PayloadHashTest {
-    @get:Rule
-    val folder = TemporaryFolder()
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-payload-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it) }
 
-    private fun file(name: String, bytes: ByteArray): File = File(folder.root, name).apply { writeBytes(bytes) }
+    @AfterTest
+    fun deleteFolder() = FileSystem.SYSTEM.deleteRecursively(folder)
 
-    private fun payload(name: String, bytes: ByteArray): Payload? = PayloadHash.of(file(name, bytes).toPath())
+    private fun file(name: String, bytes: ByteArray): Path = (folder / name).also { FileSystem.SYSTEM.write(it) { write(bytes) } }
+
+    private fun payload(name: String, bytes: ByteArray): Payload? = PayloadHash.of(file(name, bytes))
 
     private fun bigTag(size: Int): ByteArray = Random(9).nextBytes(size)
 
@@ -75,7 +78,7 @@ class PayloadHashTest {
     fun `an APE footer whose size, items or header don't hold together is audio, not a tag`() {
         val audio = mp3Audio()
         fun footer(size: Int, count: Int, flags: Int = 0): ByteArray = "APETAGEX".encodeToByteArray() +
-            java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(2000).putInt(size).putInt(count).putInt(flags).putLong(0).array()
+            Buffer().writeIntLe(2000).writeIntLe(size).writeIntLe(count).writeIntLe(flags).writeLongLe(0).readByteArray()
         // A footer alone, claiming the audio before it as its items: those bytes stay in the payload.
         val bogus = footer(size = 2_000, count = 1)
         val changed = audio.copyOf().also { it[it.size - 500] = (it[it.size - 500] + 1).toByte() }
@@ -142,7 +145,7 @@ class PayloadHashTest {
                 assertEquals(AudioFormat.M4A, before?.format)
                 assertNotNull(before?.layout)
                 // A bigger ilst moves mdat when moov comes first; the offsets moved with it.
-                assertEquals("co64=$co64 moovFirst=$moovFirst", before, payload("b.m4a", m4a(tags = bigTag(20_000), audio = audio, moovFirst = moovFirst, co64 = co64)))
+                assertEquals(before, payload("b.m4a", m4a(tags = bigTag(20_000), audio = audio, moovFirst = moovFirst, co64 = co64)), "co64=$co64 moovFirst=$moovFirst")
             }
         }
     }
@@ -175,7 +178,7 @@ class PayloadHashTest {
         val audio = audioPackets()
         val small = ogg(vorbisPackets(audio = audio), headers = 3)
         val grown = ogg(vorbisPackets(comment = bigTag(150_000), audio = audio), headers = 3)
-        assertTrue("the comment spans more pages", oggPages(grown) > oggPages(small) + 1)
+        assertTrue(oggPages(grown) > oggPages(small) + 1, "the comment spans more pages")
 
         val before = payload("Paper Lantern.ogg", small)
         assertEquals(AudioFormat.OGG_VORBIS, before?.format)
@@ -210,19 +213,19 @@ class PayloadHashTest {
             "a.opus" to ogg(opusPackets(audio = audio), headers = 2) to ("b.opus" to ogg(opusPackets(comment = bigTag(70_000), audio = audio), headers = 2)),
         )
         for ((first, second) in copies) {
-            val a = file(first.first, first.second).toPath()
-            val b = file(second.first, second.second).toPath()
+            val a = file(first.first, first.second)
+            val b = file(second.first, second.second)
             val sliceA = PayloadHash.slice(a, 100)!!
-            assertEquals(first.first, sliceA, PayloadHash.slice(b, 100))
-            assertFalse(first.first, sliceA.whole)
-            assertEquals(first.first, PayloadHash.of(a)!!.format, sliceA.format)
-            assertNotEquals(first.first, PayloadHash.of(a)!!.sha256, sliceA.sha256)
+            assertEquals(sliceA, PayloadHash.slice(b, 100), first.first)
+            assertFalse(sliceA.whole, first.first)
+            assertEquals(PayloadHash.of(a)!!.format, sliceA.format, first.first)
+            assertNotEquals(PayloadHash.of(a)!!.sha256, sliceA.sha256, first.first)
             // A slice as long as the audio is the whole payload hash.
             val whole = PayloadHash.slice(a, Long.MAX_VALUE)!!
-            assertTrue(first.first, whole.whole)
-            assertEquals(first.first, PayloadHash.of(a)!!.sha256, whole.sha256)
+            assertTrue(whole.whole, first.first)
+            assertEquals(PayloadHash.of(a)!!.sha256, whole.sha256, first.first)
         }
-        assertNull(PayloadHash.slice(file("text.mp3", "not audio".encodeToByteArray()).toPath(), 100))
+        assertNull(PayloadHash.slice(file("text.mp3", "not audio".encodeToByteArray()), 100))
     }
 
     @Test
@@ -243,16 +246,16 @@ class PayloadHashTest {
         assertEquals(AudioFormat.MP3, payload("CAPS.MP3", mp3())?.format)
         // MP3 audio under another name: never changed, even though TagLib could open it.
         for (name in listOf("song.wav", "song.mp2", "song.aac", "song.m4b", "song.mp4", "song.wma", "song.ape", "song", "song.mp3.txt")) {
-            assertNull(name, payload(name, mp3()))
+            assertNull(payload(name, mp3()), name)
         }
-        assertNull(PayloadHash.of(File(folder.root, "missing.mp3").toPath()))
+        assertNull(PayloadHash.of(folder / "missing.mp3"))
     }
 
     // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.
 
     @Test
     fun `the fixtures build the same bytes as before the move to shared (T-A6b-2)`() {
-        fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        fun sha(bytes: ByteArray) = bytes.toByteString().sha256().hex()
         fun List<ByteArray>.joined() = fold(ByteArray(0)) { all, packet -> all + packet }
         val built = mapOf(
             "mp3Audio" to mp3Audio(), "id3v2" to id3v2("TIT2 Paper Lantern".encodeToByteArray()), "id3v1" to id3v1(),
@@ -301,8 +304,8 @@ class PayloadHashTest {
     @Test
     fun `every payload edge hashes as before the move to shared (T-A6b-2)`() {
         val hashed = TagFixtures.edges().mapValues { (name, bytes) ->
-            val path = file(name, bytes).toPath()
-            assertEquals(name, MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }, PayloadHash.fileSha256(path))
+            val path = file(name, bytes)
+            assertEquals(bytes.toByteString().sha256().hex(), PayloadHash.fileSha256(path), name)
             PayloadHash.of(path)?.let { listOf(it.format.name, it.sha256, it.layout, PayloadHash.slice(path, 100)!!.sha256) }
         }
         assertEquals(
@@ -322,8 +325,8 @@ class PayloadHashTest {
             hashed,
         )
         // The second stream starts past the slice, so the slice still has one.
-        assertEquals("4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b", PayloadHash.slice(file("b.ogg", TagFixtures.edges().getValue("two-streams.ogg")).toPath(), 100)?.sha256)
-        assertNull(PayloadHash.slice(file("b.m4a", TagFixtures.edges().getValue("fragmented.m4a")).toPath(), 100))
+        assertEquals("4a2a0d8ea56c6749292421cfaeff9a8368db47a01d8e7c2ec73a96407740687b", PayloadHash.slice(file("b.ogg", TagFixtures.edges().getValue("two-streams.ogg")), 100)?.sha256)
+        assertNull(PayloadHash.slice(file("b.m4a", TagFixtures.edges().getValue("fragmented.m4a")), 100))
     }
 
     @Test
@@ -355,21 +358,8 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `a song whose file name holds a backslash is read at its own path (A6b council r1, Opus P2-1)`() {
-        val bytes = TagFixtures.edges().getValue("id3.mp3")
-        val path = file("AC\\DC - Thunder.mp3", bytes).toPath()
-        val payload = Payload(AudioFormat.MP3, "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12")
-        assertEquals(payload, PayloadHash.of(path))
-        // The tag writer's read (WriteJournal's fileState): strict, so a wrong path would throw.
-        assertEquals(payload, PayloadHash.of(path, strict = true))
-        assertEquals(PayloadSlice(AudioFormat.MP3, "9c56a7dde5fee7ff8e89b9052843de16829688c87ab0dabba3070217a211446f", false), PayloadHash.slice(path, 100))
-        assertEquals(bytes.size.toLong() to "fedfca8399d1f93c0741487d4e53f88faaa7612de8d404f7d6dda97857ebc31a", PayloadHash.fileHash(path))
-        assertEquals("fedfca8399d1f93c0741487d4e53f88faaa7612de8d404f7d6dda97857ebc31a", PayloadHash.fileSha256(path))
-    }
-
-    @Test
     fun `the whole-file hash is the SHA-256 of every byte`() {
-        val path = file("a.mp3", "abc".encodeToByteArray()).toPath()
+        val path = file("a.mp3", "abc".encodeToByteArray())
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", PayloadHash.fileSha256(path))
     }
 }

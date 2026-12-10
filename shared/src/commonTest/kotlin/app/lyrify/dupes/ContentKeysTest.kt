@@ -4,22 +4,24 @@ import app.lyrify.huddle.SongBytes
 import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import kotlinx.coroutines.test.runTest
-import okio.Path.Companion.toPath
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Rule
-import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
+import okio.FileSystem
+import okio.SYSTEM
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The keys friends match songs by (design 5.8), held to ContentHasherTest's goldens from before the move to shared
  * (T-A6b-2), so the iPhone makes the same ones. Made-up files only (TagFixtures).
  */
 class ContentKeysTest {
-    @get:Rule
-    val folder = TemporaryFolder()
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-keys-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it) }
+
+    @AfterTest
+    fun deleteFolder() = FileSystem.SYSTEM.deleteRecursively(folder)
 
     private val edges = TagFixtures.edges()
 
@@ -60,7 +62,7 @@ class ContentKeysTest {
     fun `a song with a payload keys by its audio as before the move to shared (T-A6b-2)`() {
         val keys = ContentKeys()
         val hashed = edges.mapValues { (name, bytes) ->
-            val path = File(folder.root, name).apply { writeBytes(bytes) }.path.toPath()
+            val path = (folder / name).also { FileSystem.SYSTEM.write(it) { write(bytes) } }
             listOf(PayloadHash.of(path)?.let { keys.audio(it.format, it.sha256) }, PayloadHash.slice(path, 1_000)?.let { keys.audio(it.format, it.sha256) })
         }
         assertEquals(

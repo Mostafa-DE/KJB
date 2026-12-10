@@ -301,7 +301,7 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     }
 
     /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
-    fun relevel(name: String, level: Int) = huddles.replaceAll { _, huddle -> huddle.copy(friends = huddle.friends.map { if (it.name == name) it.copy(level = level) else it }) }
+    fun relevel(name: String, level: Int) = huddles.entries.forEach { entry -> entry.setValue(entry.value.copy(friends = entry.value.friends.map { if (it.name == name) it.copy(level = level) else it })) }
 
     fun signals(type: CampSignalType, to: String? = null): List<Delivered> = sent.filter { (it.message as? Message.CampSignal)?.type == type && (to == null || it.to == to) }
 

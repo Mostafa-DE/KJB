@@ -1,9 +1,9 @@
 package app.lyrify
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** 5.7's map shim (lyrify-bench handoff/ios/design.md 13, T-A6-5): its two atomic members, and a pass a removal does not break. */
 class ConcurrentMapTest {
@@ -35,6 +35,6 @@ class ConcurrentMapTest {
             passed++
         }
         assertEquals(98, map.size)
-        assertTrue("$passed passed", passed in 98..100)
+        assertTrue(passed in 98..100, "$passed passed")
     }
 }

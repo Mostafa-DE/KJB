@@ -1,7 +1,7 @@
 package app.lyrify
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /** 5.7's list shim (lyrify-bench handoff/ios/design.md 13, T-A7-3): each pass sees the list as it was when the pass began. */
 class SnapshotListTest {

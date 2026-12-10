@@ -1,16 +1,18 @@
 package app.lyrify.huddle
 
+import app.lyrify.SecureRandom
 import app.lyrify.backup.ZipLimits
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.security.SecureRandom
-import java.util.zip.GZIPOutputStream
+import okio.Buffer
+import okio.GzipSink
+import okio.buffer
+import okio.use
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The backup's Huddle section as KJB writes it before its gzip moves to Okio (T-A6-4): sections today's writer made,
@@ -101,7 +103,7 @@ class HuddleBackupTest {
         assertEquals((cards + long).sortedByDescending { it.at }, back.cards)
         assertEquals(plays, back.plays)
         assertEquals(setOf("f1"), back.photos.keys)
-        assertArrayEquals(photo.jpeg, back.photos.getValue("f1").jpeg)
+        assertContentEquals(photo.jpeg, back.photos.getValue("f1").jpeg)
     }
 
     @Test
@@ -136,11 +138,11 @@ class HuddleBackupTest {
         assertEquals(full.friends, back.state.friends)
         assertEquals(full.inbox, back.cards)
         assertEquals(full.plays, back.plays)
-        assertTrue("the cards are the history's now", back.state.inbox.isEmpty())
+        assertTrue(back.state.inbox.isEmpty(), "the cards are the history's now")
     }
 
     @Test
-    fun `a section that unpacks past what a backup holds opens to nothing, plain or sealed`() = runBlocking {
+    fun `a section that unpacks past what a backup holds opens to nothing, plain or sealed`() = runBlocking<Unit> {
         // A few bytes in the zip can unpack to gigabytes: reading stops at the limit, as the play log's parts do.
         val key = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)
         val plain = HuddleBackup.seal(full.copy(backupKey = null), history(cards, plays), random)!!
@@ -154,22 +156,22 @@ class HuddleBackupTest {
     @Test
     fun `one line past what a backup entry holds stops the reading there, before it is read whole`() {
         // Made by hand: one endless line would fill the memory before its end was ever counted.
-        val packed = ByteArrayOutputStream()
-        GZIPOutputStream(packed).bufferedWriter().use { out ->
-            out.appendLine(HuddleJson.encode(HuddleState(name = "Wren")))
-            out.appendLine("x".repeat(4_096))
+        val packed = Buffer()
+        GzipSink(packed).buffer().use { out ->
+            out.writeUtf8(HuddleJson.encode(HuddleState(name = "Wren"))).writeByte('\n'.code)
+            out.writeUtf8("x".repeat(4_096)).writeByte('\n'.code)
         }
-        val section = """{"format":2,"lines":"${HuddleCrypto.encode(packed.toByteArray())}"}"""
-        assertEquals("a line it cannot read is left out", "Wren", HuddleBackup.open(section, CharArray(0))?.state?.name)
+        val section = """{"format":2,"lines":"${HuddleCrypto.encode(packed.readByteArray())}"}"""
+        assertEquals("Wren", HuddleBackup.open(section, CharArray(0))?.state?.name, "a line it cannot read is left out")
         assertNull(HuddleBackup.open(section, CharArray(0), ZipLimits(entryBytes = 1_024)))
     }
 
     @Test
     fun `a section with bytes after its gzip end opens to nothing, a second gzip member too`() {
         // No KJB writer adds them; the reader before Okio passed over them (design F-Z1).
-        val packed = ByteArrayOutputStream()
-        GZIPOutputStream(packed).bufferedWriter().use { it.appendLine(HuddleJson.encode(HuddleState(name = "Wren"))) }
-        val whole = packed.toByteArray()
+        val packed = Buffer()
+        GzipSink(packed).buffer().use { it.writeUtf8(HuddleJson.encode(HuddleState(name = "Wren"))).writeByte('\n'.code) }
+        val whole = packed.readByteArray()
         fun section(bytes: ByteArray) = """{"format":2,"lines":"${HuddleCrypto.encode(bytes)}"}"""
         assertEquals("Wren", HuddleBackup.open(section(whole), CharArray(0))?.state?.name)
         assertNull(HuddleBackup.open(section(whole + byteArrayOf(0)), CharArray(0)))

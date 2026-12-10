@@ -1,14 +1,14 @@
 package app.lyrify.huddle
 
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import java.security.SecureRandom
+import app.lyrify.SecureRandom
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Invite links on both of Huddle's hosts, pasted or opened, and the friendship both phones make from one. Made-up names only. */
 class InvitesTest {
@@ -28,11 +28,11 @@ class InvitesTest {
         val (_, made) = invite()
         hosts.forEach { host ->
             val link = Invites.link(host, made, random)
-            assertTrue(link, link.startsWith("https://$host/i#"))
+            assertTrue(link.startsWith("https://$host/i#"), link)
             val read = Invites.parse(link, hosts)
-            assertNotNull(link, read)
-            assertArrayEquals(made.publicKey, read!!.publicKey)
-            assertArrayEquals(made.token, read.token)
+            assertNotNull(read, link)
+            assertContentEquals(made.publicKey, read!!.publicKey)
+            assertContentEquals(made.token, read.token)
             assertEquals("Wren", read.name)
             assertEquals(made.card, read.card)
         }
@@ -78,7 +78,7 @@ class InvitesTest {
         assertEquals(43, id.length)
         assertEquals(id, Invites.joinId(one.token.copyOf(), one.publicKey.copyOf()))
         assertNotEquals(id, Invites.joinId(two.token, one.publicKey))
-        assertNotEquals("a link whose key was swapped names another slot", id, Invites.joinId(one.token, two.publicKey))
+        assertNotEquals(id, Invites.joinId(one.token, two.publicKey), "a link whose key was swapped names another slot")
         assertFalse(id.contains(HuddleCrypto.encode(one.token)))
     }
 
@@ -97,8 +97,8 @@ class InvitesTest {
         assertNull(Invites.joined(own, made.token, odd.publicKey, odd.hello)!!.self)
         assertEquals(joining.keys.outBox, joined.keys.inBox)
         assertEquals(joining.keys.inBox, joined.keys.outBox)
-        assertArrayEquals(joining.keys.outKey, joined.keys.inKey)
-        assertArrayEquals(joining.keys.inKey, joined.keys.outKey)
+        assertContentEquals(joining.keys.outKey, joined.keys.inKey)
+        assertContentEquals(joining.keys.inKey, joined.keys.outKey)
         assertNotEquals(joined.keys.outBox, joined.keys.inBox)
         assertFalse(joined.keys.outKey.contentEquals(joined.keys.inKey))
         assertEquals(43, joined.keys.outBox.length)
@@ -142,6 +142,6 @@ class InvitesTest {
         assertEquals(Messages.LEVEL, read.level)
         val joining = Invites.join(read, "Juniper", null, random)!!
         assertEquals(Messages.LEVEL, Invites.joined(own, made.token, joining.publicKey, joining.hello)!!.level)
-        assertEquals("a link from a KJB before 4.2", 1, Invites.parse(Invites.link(railway, made, random), hosts)!!.level)
+        assertEquals(1, Invites.parse(Invites.link(railway, made, random), hosts)!!.level, "a link from a KJB before 4.2")
     }
 }

@@ -1,9 +1,9 @@
 package app.lyrify.huddle
 
 import okio.ByteString.Companion.toByteString
-import org.junit.Assert.assertEquals
-import org.junit.Test
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Song file records and parts, held to SongFilesTest's goldens from before the move to shared (T-A6b-1), so an iPhone

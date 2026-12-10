@@ -7,12 +7,12 @@ import app.lyrify.huddle.Timeline.Outcome
 import app.lyrify.huddle.Timeline.Place
 import app.lyrify.huddle.Timeline.Start
 import app.lyrify.huddle.Timeline.Tapped
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * The Camp's one timeline (design v11, sections 2-7 and 17-18): its places and starts, the wire it sends ([Timeline.at]),
@@ -152,8 +152,8 @@ class TimelineTest {
         )
         for (camp in camps) for (from in 0L..60_000L step 2_500) for (t in from..from + 30_000 step 250) {
             val now = camp.wire(t).state
-            assertEquals("$camp from $from at $t", read(now, t), read(camp.wire(from).state.rebased(t), t))
-            assertEquals("$camp from $from at $t", read(now, t + 1_000), read(camp.wire(from).state, t + 1_000))
+            assertEquals(read(now, t), read(camp.wire(from).state.rebased(t), t), "$camp from $from at $t")
+            assertEquals(read(now, t + 1_000), read(camp.wire(from).state, t + 1_000), "$camp from $from at $t")
         }
     }
 
@@ -521,8 +521,8 @@ class TimelineTest {
         val removed = camp(cold = setOf(4)).pick(4, 5_000).remove(1, 5_100)
         assertEquals(Place(4, 2, 0, 5_000), removed.held)
         for (t in listOf(5_100L, 25_000L)) {
-            assertEquals("$t", emptyList<CampSong>(), removed.wire(t).state.next)
-            assertEquals("$t", emptyList<Long>(), removed.wire(t).ids)
+            assertEquals(emptyList<CampSong>(), removed.wire(t).state.next, "$t")
+            assertEquals(emptyList<Long>(), removed.wire(t).ids, "$t")
         }
         val read = removed.does(Command.Hashed(4, "h-4"), 26_000)
         assertEquals(listOf(5L), read.wire(26_450).ids)
@@ -638,11 +638,11 @@ class TimelineTest {
         assertEquals(0, later.rev)
         val first = camp().told(1, 30_000, 5_000)
         assertEquals(30_000, first.entries.first().card.durationMs)
-        assertEquals("a second member's", 30_000, first.told(1, 35_000, 5_100).entries.first().card.durationMs)
-        assertEquals("the host's", 25_000, first.does(Command.Length(1, 25_000), 5_200).entries.first().card.durationMs)
-        assertEquals("a member's after the host's", 25_000, camp().does(Command.Length(1, 25_000), 5_000).told(1, 30_000, 5_100).entries.first().card.durationMs)
-        assertEquals("the start waiting", 30_000, camp().tap(CampAction.NEXT, 5_000).told(2, 30_000, 5_100).entries[1].card.durationMs)
-        assertEquals("run out", SONG_MS, ranOut.told(5, 30_000, 10 * SONG_MS).entries.last().card.durationMs)
+        assertEquals(30_000, first.told(1, 35_000, 5_100).entries.first().card.durationMs, "a second member's")
+        assertEquals(25_000, first.does(Command.Length(1, 25_000), 5_200).entries.first().card.durationMs, "the host's")
+        assertEquals(25_000, camp().does(Command.Length(1, 25_000), 5_000).told(1, 30_000, 5_100).entries.first().card.durationMs, "a member's after the host's")
+        assertEquals(30_000, camp().tap(CampAction.NEXT, 5_000).told(2, 30_000, 5_100).entries[1].card.durationMs, "the start waiting")
+        assertEquals(SONG_MS, ranOut.told(5, 30_000, 10 * SONG_MS).entries.last().card.durationMs, "run out")
     }
 
     @Test
@@ -651,11 +651,11 @@ class TimelineTest {
         assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().told(1, 5_900, 5_000).pending)
         for (ms in listOf(12_000L, 1_000L)) {
             val refused = camp().told(1, ms, 5_000)
-            assertEquals("$ms", SONG_MS, refused.entries.first().card.durationMs)
-            assertNull("$ms", refused.pending)
+            assertEquals(SONG_MS, refused.entries.first().card.durationMs, "$ms")
+            assertNull(refused.pending, "$ms")
         }
-        assertEquals("an end after a length a member named", Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().told(1, 30_000, 1_000).told(1, 5_900, 5_000).pending)
-        assertEquals("the host's ends it anywhere", Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().does(Command.Length(1, 1_000), 5_000).pending)
+        assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().told(1, 30_000, 1_000).told(1, 5_900, 5_000).pending, "an end after a length a member named")
+        assertEquals(Place(2, 2, 0, 5_450, from = Start(1, 1)), camp().does(Command.Length(1, 1_000), 5_000).pending, "the host's ends it anywhere")
     }
 
     // The held-move slot and lazy hashes (section 4, 13.1, 14.3, 18.9)
@@ -664,9 +664,9 @@ class TimelineTest {
     fun `the hasher reads the held move's target first, else the first song not hashed from the one the room names on, at most CAMP_NEXT_MAX + 2 after it (section 4, tl2b)`() {
         assertNull(camp().unread)
         assertEquals(3L, camp(cold = setOf(3, 5)).unread?.id)
-        assertEquals("the held target", 5L, camp(cold = setOf(3, 5)).pick(5, 5_000).unread?.id)
-        assertEquals("the boundary wait", 2L, camp(cold = setOf(2)).rebased(19_500).unread?.id)
-        assertNull("ended", camp(cold = setOf(3)).does(Command.End, 1_000).unread)
+        assertEquals(5L, camp(cold = setOf(3, 5)).pick(5, 5_000).unread?.id, "the held target")
+        assertEquals(2L, camp(cold = setOf(2)).rebased(19_500).unread?.id, "the boundary wait")
+        assertNull(camp(cold = setOf(3)).does(Command.End, 1_000).unread, "ended")
         val many = (1L..30L).map { Entry(it, FERN, "h-$it") }
         fun far(cold: Long) = Timeline.started(ROOK, many.map { if (it.id == cold) it.copy(hash = null) else it }, playing = 0, positionMs = 0, serverNow = 0).unread?.id
         assertEquals(Messages.CAMP_NEXT_MAX + 3L, far(Messages.CAMP_NEXT_MAX + 3L))
@@ -691,7 +691,7 @@ class TimelineTest {
     fun `a hash of the song right after the one playing goes at once, a later one within HASH_BATCH_MS and never past the walk that makes it that song (14_4)`() {
         val cold = camp(cold = setOf(2, 3, 4))
         val birch = cold.does(Command.Hashed(2, "h-2"), 5_000)
-        assertEquals("Birch, after Alder", 0, birch.sendWithin(cold, 5_000, TEMPLATE))
+        assertEquals(0, birch.sendWithin(cold, 5_000, TEMPLATE), "Birch, after Alder")
         // Driftwood behind Cedar, still unread: nothing a phone reads changes yet.
         val driftwood = birch.does(Command.Hashed(4, "h-4"), 5_100)
         assertEquals(Timeline.HASH_BATCH_MS, driftwood.sendWithin(birch, 5_100, TEMPLATE))
@@ -1384,20 +1384,20 @@ class TimelineTest {
     fun `a member's PAUSE or PLAY CONTROL from an older KJB is NOT_ALLOWED even let in, answered, changes the wire at no time, is no P1 winner, and a tap chained on it is CHAIN (18_14, 18_16)`() {
         for (action in listOf(CampAction.PAUSE, CampAction.PLAY)) {
             val paused = camp().tap(action, 5_000, WREN, c = Start(1, 1), o = 0)
-            assertEquals("$action", listOf(Outcome.NOT_ALLOWED), paused.outcomes)
+            assertEquals(listOf(Outcome.NOT_ALLOWED), paused.outcomes, "$action")
             // Its answer goes out, so its guess snaps back and the Camp keeps going.
-            assertEquals("$action", Timeline.Answer(1, Outcome.NOT_ALLOWED), paused.wire(5_000).k[WREN])
-            for (t in listOf(5_000L, 5_450L, 25_000L, 60_000L)) assertEquals("$action at $t", camp().wire(t), paused.wire(t).copy(k = emptyMap()))
+            assertEquals(Timeline.Answer(1, Outcome.NOT_ALLOWED), paused.wire(5_000).k[WREN], "$action")
+            for (t in listOf(5_000L, 5_450L, 25_000L, 60_000L)) assertEquals(camp().wire(t), paused.wire(t).copy(k = emptyMap()), "$action at $t")
             val other = paused.tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
-            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
-            assertEquals("$action", Place(2, 2, 0, 5_550), other.pending)
+            assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes, "$action")
+            assertEquals(Place(2, 2, 0, 5_550), other.pending, "$action")
             val chained = paused.rebased(20_000).tap(CampAction.NEXT, 20_000, WREN, c = Start(2, 2), o = 0, a = 1)
-            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.CHAIN), chained.outcomes)
-            assertNull("$action", chained.pending)
+            assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.CHAIN), chained.outcomes, "$action")
+            assertNull(chained.pending, "$action")
             // The room still on its base: a chained Next goes on from there, a NOT_ALLOWED tap a no-op like any (18.20 items 1-2).
             val stayed = paused.tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
-            assertEquals("$action", listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), stayed.outcomes)
-            assertEquals("$action", Place(2, 2, 0, 5_550), stayed.pending)
+            assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), stayed.outcomes, "$action")
+            assertEquals(Place(2, 2, 0, 5_550), stayed.pending, "$action")
         }
     }
 

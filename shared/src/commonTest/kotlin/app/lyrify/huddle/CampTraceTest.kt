@@ -7,10 +7,10 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.ByteString.Companion.encodeUtf8
-import org.junit.Assert.assertEquals
-import org.junit.Test
 import kotlin.math.roundToLong
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * T-A10-1 (design.md 8.3 item 3): fixed Camp scenarios over CampFakes.kt, every decision written down and hashed. The

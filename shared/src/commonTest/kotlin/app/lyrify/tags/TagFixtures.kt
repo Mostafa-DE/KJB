@@ -1,7 +1,6 @@
 package app.lyrify.tags
 
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
+import okio.Buffer
 import kotlin.random.Random
 
 /**
@@ -17,18 +16,18 @@ object TagFixtures {
     /** [frames] MP3 frames of made-up audio, the same for the same [seed]. */
     fun mp3Audio(frames: Int = 12, seed: Int = 1): ByteArray {
         val random = Random(seed)
-        val out = ByteArrayOutputStream()
+        val out = Buffer()
         repeat(frames) {
             out.write(MP3_FRAME_HEADER)
             out.write(random.nextBytes(MP3_FRAME_BYTES - MP3_FRAME_HEADER.size))
         }
-        return out.toByteArray()
+        return out.readByteArray()
     }
 
     /** An ID3v2 tag ([version] 2.3 or 2.4) holding [body] (any bytes) and [padding] zeros. */
     fun id3v2(body: ByteArray, version: Int = 3, padding: Int = 0, footer: Boolean = false): ByteArray {
         val size = body.size + padding
-        val out = ByteArrayOutputStream()
+        val out = Buffer()
         out.write("ID3".encodeToByteArray())
         out.write(byteArrayOf(version.toByte(), 0, if (footer) 0x10 else 0))
         out.write(syncsafe(size))
@@ -39,7 +38,7 @@ object TagFixtures {
             out.write(byteArrayOf(version.toByte(), 0, 0x10))
             out.write(syncsafe(size))
         }
-        return out.toByteArray()
+        return out.readByteArray()
     }
 
     /** A 128-byte ID3v1 tag with [title]. */
@@ -48,19 +47,19 @@ object TagFixtures {
 
     /** An APEv2 tag (items, then a footer; with [header], a header first) holding text [items] and a binary cover. */
     fun ape(items: Map<String, String>, cover: ByteArray? = null, header: Boolean = false): ByteArray {
-        val out = ByteArrayOutputStream()
+        val out = Buffer()
         fun item(key: String, value: ByteArray, binary: Boolean) {
-            out.write(ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(value.size).putInt(if (binary) 2 else 0).array())
+            out.writeIntLe(value.size).writeIntLe(if (binary) 2 else 0)
             out.write(key.encodeToByteArray() + byteArrayOf(0) + value)
         }
         items.forEach { (key, value) -> item(key, value.encodeToByteArray(), binary = false) }
         cover?.let { item("Cover Art (Front)", byteArrayOf(0) + it, binary = true) }
         val count = items.size + if (cover != null) 1 else 0
-        val body = out.toByteArray()
+        val body = out.readByteArray()
         fun frame(isHeader: Boolean): ByteArray = "APETAGEX".encodeToByteArray() +
-            ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putInt(2000).putInt(body.size + 32).putInt(count)
-                .putInt((if (header) 1 shl 31 else 0) or (if (isHeader) 1 shl 29 else 0)).putLong(0).array()
+            Buffer()
+                .writeIntLe(2000).writeIntLe(body.size + 32).writeIntLe(count)
+                .writeIntLe((if (header) 1 shl 31 else 0) or (if (isHeader) 1 shl 29 else 0)).writeLongLe(0).readByteArray()
         return (if (header) frame(true) else ByteArray(0)) + body + frame(false)
     }
 
@@ -79,24 +78,25 @@ object TagFixtures {
             picture?.let { add(6 to it) }
             add(1 to ByteArray(padding))
         }
-        val out = ByteArrayOutputStream()
+        val out = Buffer()
         id3Prefix?.let(out::write)
         out.write("fLaC".encodeToByteArray())
         blocks.forEachIndexed { index, (type, body) ->
             val last = if (index == blocks.lastIndex) 0x80 else 0
-            out.write(type or last)
+            out.writeByte(type or last)
             out.write(byteArrayOf((body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()))
             out.write(body)
         }
         out.write(audio)
         v1?.let(out::write)
-        return out.toByteArray()
+        return out.readByteArray()
     }
 
     /** A box: its size, its type and [body]. */
     fun box(type: String, vararg body: ByteArray): ByteArray {
         val content = body.fold(ByteArray(0)) { all, part -> all + part }
-        return ByteBuffer.allocate(8 + content.size).putInt(8 + content.size).put(type.toByteArray(Charsets.ISO_8859_1)).put(content).array()
+        // Latin-1, for the ilst's "©nam".
+        return Buffer().writeInt(8 + content.size).write(ByteArray(type.length) { type[it].code.toByte() }).write(content).readByteArray()
     }
 
     private fun fullBox(type: String, body: ByteArray): ByteArray = box(type, ByteArray(4), body)
@@ -112,9 +112,9 @@ object TagFixtures {
         fun moov(mdatPayloadAt: Long): ByteArray {
             val offsets = (0 until chunks).map { mdatPayloadAt + it * chunkSize + offsetShift }
             val table = if (co64) {
-                fullBox("co64", ByteBuffer.allocate(4 + 8 * chunks).putInt(chunks).apply { offsets.forEach { putLong(it) } }.array())
+                fullBox("co64", Buffer().writeInt(chunks).apply { offsets.forEach { writeLong(it) } }.readByteArray())
             } else {
-                fullBox("stco", ByteBuffer.allocate(4 + 4 * chunks).putInt(chunks).apply { offsets.forEach { putInt(it.toInt()) } }.array())
+                fullBox("stco", Buffer().writeInt(chunks).apply { offsets.forEach { writeInt(it.toInt()) } }.readByteArray())
             }
             val trak = box("trak", box("mdia", box("minf", box("stbl", table))))
             val udta = box("udta", fullBox("meta", box("ilst", box("©nam", tags))))
@@ -151,7 +151,7 @@ object TagFixtures {
      * page carries its CRC, as a real stream does, so a bigger header renumbers every page after it.
      */
     fun ogg(packets: List<ByteArray>, headers: Int, serial: Int = 0x1A2B3C4D, secondSerialAt: Int? = null): ByteArray {
-        val out = ByteArrayOutputStream()
+        val out = Buffer()
         val groups = listOf(listOf(packets[0]), packets.subList(1, headers)) + packets.drop(headers).chunked(4)
         var sequence = 0
         groups.forEachIndexed { group, contents ->
@@ -167,17 +167,17 @@ object TagFixtures {
                     group < 2 -> 0L
                     else -> (group - 1) * 3_840L
                 }
-                val header = ByteBuffer.allocate(27 + page.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                header.put("OggS".encodeToByteArray()).put(0).put(flags.toByte()).putLong(granule)
-                header.putInt(if (secondSerialAt == group - 2) serial + 1 else serial).putInt(sequence++).putInt(0).put(page.size.toByte())
-                page.forEach { header.put(it.size.toByte()) }
-                val bytes = header.array() + page.fold(ByteArray(0)) { all, segment -> all + segment }
+                val header = Buffer()
+                header.write("OggS".encodeToByteArray()).writeByte(0).writeByte(flags).writeLongLe(granule)
+                header.writeIntLe(if (secondSerialAt == group - 2) serial + 1 else serial).writeIntLe(sequence++).writeIntLe(0).writeByte(page.size)
+                page.forEach { header.writeByte(it.size) }
+                val bytes = header.readByteArray() + page.fold(ByteArray(0)) { all, segment -> all + segment }
                 val crc = crc(bytes)
                 for (i in 0 until 4) bytes[22 + i] = (crc shr (8 * i)).toByte()
                 out.write(bytes)
             }
         }
-        return out.toByteArray()
+        return out.readByteArray()
     }
 
     /** The number of pages in Ogg [bytes]. */
