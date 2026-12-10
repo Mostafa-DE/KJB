@@ -26,7 +26,7 @@ class ShelfTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val db = ShelfDb(context, null)
     private val store = ShelfStore(db)
-    private val covers = File(context.cacheDir, "covers")
+    private val covers = db.covers
     private var now = T0
     private val clock = ShelfClock(PHONE, T0, { now })
 
@@ -203,6 +203,18 @@ class ShelfTest {
     }
 
     @Test
+    fun `Auk's m4b removed under its bytes key and put back by an Undo under its audio key after the re-key is made again, an older Undo is not`() {
+        val alias = mapOf("bytes:1" to KeyAlias("bytes:1", "audio:1", Stamp(T0, PHONE)))
+        val removed = Shelf(aliases = alias, tombstones = mapOf("bytes:1" to RecordTombstone("bytes:1", true, Stamp(T0 + 1_000, PHONE))))
+        val live = listOf(LiveBook("/Audiobooks/Auk", "Auk", listOf(LivePart("/Audiobooks/Auk/1.m4b", "audio:1", 600_000))))
+        assertEquals(emptyMap<String, ShelfId>(), removed.libraryRead(live, emptyMap(), SecureRandom(), clock).attached)
+
+        val undo = { at: Long -> removed.copy(tombstones = removed.tombstones + ("audio:1" to RecordTombstone("audio:1", false, Stamp(at, TABLET)))) }
+        assertEquals(listOf("/Audiobooks/Auk"), undo(T0 + 2_000).libraryRead(live, emptyMap(), SecureRandom(), clock).attached.keys.toList())
+        assertEquals(emptyMap<String, ShelfId>(), undo(T0).libraryRead(live, emptyMap(), SecureRandom(), clock).attached)
+    }
+
+    @Test
     fun `a diacritized Arabic highlight reads back unchanged with no file`() {
         val id = ShelfId("01".repeat(16))
         val quote = "قَالَ: «اقْرَأْ بِاسْمِ رَبِّكَ»"
@@ -217,11 +229,11 @@ class ShelfTest {
 
     @Test
     fun `a cover made here writes its cover_files row`() {
-        val sha = store.storeCover(covers, ART, null, T0)
+        val sha = store.storeCover(ART, null, T0)
 
         assertEquals(sha256(ART), sha)
         assertEquals(sha256(ART) to T0, store.coverFile(sha!!))
-        assertArrayEquals(ART, store.coverOf(covers, sha)?.readBytes())
+        assertArrayEquals(ART, store.coverOf(sha)?.readBytes())
     }
 
     @Test
@@ -229,15 +241,15 @@ class ShelfTest {
         val id = ShelfId("01".repeat(16))
         val received = "c0".repeat(32)
         val shelf = record(id, 1..2).let { it.copy(records = mapOf(id to it.records.getValue(id).edited("coverSha", JsonPrimitive(received), Stamp(T0, TABLET)))) }
-        assertEquals(received, store.storeCover(covers, ART, received, T0))
+        assertEquals(received, store.storeCover(ART, received, T0))
         assertTrue(store.save(shelf, clock))
 
         now = T0 + 2 * DAY_MS
         assertTrue(store.save(store.load()!!.libraryRead(listOf(book("/b", 1..2)), emptyMap(), SecureRandom(), clock).shelf, clock))
-        assertEquals(true, store.cleanCovers(covers, now, pulling = false))
+        assertEquals(true, store.cleanCovers(now, pulling = false))
 
-        assertEquals(File(covers, "${sha256(ART)}.jpg"), store.coverOf(covers, received))
-        assertArrayEquals(ART, store.coverOf(covers, received)?.readBytes())
+        assertEquals(File(covers, "${sha256(ART)}.jpg"), store.coverOf(received))
+        assertArrayEquals(ART, store.coverOf(received)?.readBytes())
     }
 
     @Test
@@ -245,23 +257,23 @@ class ShelfTest {
         val sha = "ab".repeat(32)
         val row = OpaqueRow("record", "1f".repeat(16), 2, """{"type":"record","format":2,"coverSha":"$sha"}""")
         assertTrue(store.save(Shelf(opaque = mapOf((row.type to row.id) to row)), clock))
-        store.storeCover(covers, ART, sha, T0)
+        store.storeCover(ART, sha, T0)
 
-        assertEquals(true, store.cleanCovers(covers, T0 + 2 * DAY_MS, pulling = false))
-        assertNotNull(store.coverOf(covers, sha))
+        assertEquals(true, store.cleanCovers(T0 + 2 * DAY_MS, pulling = false))
+        assertNotNull(store.coverOf(sha))
     }
 
     @Test
     fun `an unnamed cover_files row less than a day old survives clean-up, one over a day old is dropped, and no clean-up runs while a pull has pages left`() {
-        val young = store.storeCover(covers, ART, "01".repeat(32), T0 + DAY_MS)!!
-        val old = store.storeCover(covers, OTHER_ART, "02".repeat(32), T0)!!
+        val young = store.storeCover(ART, "01".repeat(32), T0 + DAY_MS)!!
+        val old = store.storeCover(OTHER_ART, "02".repeat(32), T0)!!
         val later = T0 + DAY_MS + 1
 
-        assertNull(store.cleanCovers(covers, later, pulling = true))
-        assertNotNull(store.coverOf(covers, old))
+        assertNull(store.cleanCovers(later, pulling = true))
+        assertNotNull(store.coverOf(old))
 
-        assertEquals(true, store.cleanCovers(covers, later, pulling = false))
-        assertNotNull(store.coverOf(covers, young))
+        assertEquals(true, store.cleanCovers(later, pulling = false))
+        assertNotNull(store.coverOf(young))
         assertNull(store.coverFile(old))
         assertEquals(listOf("${sha256(ART)}.jpg"), covers.list()?.toList())
     }

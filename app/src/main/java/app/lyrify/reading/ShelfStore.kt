@@ -83,12 +83,17 @@ object ShelfSchema {
 }
 
 /**
- * `shelf.db` ([name] null: in memory). A file SQLite can't read is moved aside ([keepShelfAside]) and a new one started,
- * never deleted; the new file gets a new device id (13.1). A newer KJB's file is never written: its open fails, so every
- * read and write of the store does, and its version stays.
+ * `shelf.db` ([name] null: in memory) and the [covers] beside it. A file SQLite can't read is moved aside ([keepShelfAside])
+ * and a new one started, never deleted; the new file gets a new device id (13.1). A newer KJB's file is never written: its
+ * open fails, so every read and write of the store does, and its version stays.
  */
-class ShelfDb(context: Context, name: String? = File(context.filesDir, "shelf/shelf.db").also { it.parentFile?.mkdirs() }.path, clock: () -> Long = System::currentTimeMillis, log: (String) -> Unit = {}) :
-    SQLiteOpenHelper(context, name, null, ShelfSchema.VERSION, KeepAside(clock, log, name?.let { StartedOver(context.filesDir, "shelf.db") })) {
+class ShelfDb(
+    context: Context,
+    name: String? = File(context.filesDir, "shelf/shelf.db").also { it.parentFile?.mkdirs() }.path,
+    clock: () -> Long = System::currentTimeMillis,
+    log: (String) -> Unit = {},
+    val covers: File = File(context.filesDir, "shelf/covers"),
+) : SQLiteOpenHelper(context, name, null, ShelfSchema.VERSION, KeepAside(clock, log, name?.let { StartedOver(context.filesDir, "shelf.db") })) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -247,36 +252,43 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         null
     }
 
-    /** A cover written to [dir] (`files/shelf/covers`) under its bytes' sha, with its row; [coverSha] the sha a received cover travels with, else the same (2.5). */
-    fun storeCover(dir: File, bytes: ByteArray, coverSha: String?, now: Long): String? = try {
+    /**
+     * A cover written to `files/shelf/covers` under its bytes' sha, with its row; [coverSha] the sha a received cover travels
+     * with, else the same (2.5). The row goes first, so a clean-up never finds the file without it, and the file is written
+     * aside and moved in, as auto/CoverUris.kt does, so it is never seen half written.
+     */
+    fun storeCover(bytes: ByteArray, coverSha: String?, now: Long): String? = try {
         val fileSha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        dir.mkdirs()
-        File(dir, "$fileSha.jpg").writeBytes(bytes)
-        (coverSha ?: fileSha).takeIf { putCover(it, fileSha, now) }
+        val sha = (coverSha ?: fileSha).takeIf { putCover(it, fileSha, now) } ?: return null
+        db.covers.mkdirs()
+        val file = File(db.covers, "$fileSha.jpg")
+        val next = File(db.covers, "$fileSha.jpg.new")
+        next.writeBytes(bytes)
+        if (!next.renameTo(file)) throw IOException("rename")
+        sha
     } catch (e: IOException) {
         log("shelf: cover not stored (${e.javaClass.simpleName})")
         null
     }
 
-    /** The file in [dir] that [coverSha] shows, always through its `cover_files` row. */
-    fun coverOf(dir: File, coverSha: String): File? = coverFile(coverSha)?.let { File(dir, "${it.first}.jpg") }?.takeIf(File::isFile)
+    /** The cover file that [coverSha] shows, always through its `cover_files` row. */
+    fun coverOf(coverSha: String): File? = coverFile(coverSha)?.let { File(db.covers, "${it.first}.jpg") }?.takeIf(File::isFile)
 
     /**
      * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
-     * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file in [dir] no row points at.
-     * Null when skipped, false when it failed.
+     * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file no row points at, in one
+     * transaction, so a cover stored meanwhile keeps its file. Null when skipped, false when it failed.
      */
-    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
-        val database = db.writableDatabase
-        val named = rows(database, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
-            rows(database, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
-        database.transaction {
+    fun cleanCovers(now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
+        db.writableDatabase.transaction {
+            val named = rows(this, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
+                rows(this, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
             rows(this, "SELECT cover_sha, at FROM cover_files") { it.text("cover_sha")!! to it.number("at")!! }
                 .filter { (sha, at) -> sha !in named && now - at > DAY_MS }
                 .forEach { (sha, _) -> execSQL("DELETE FROM cover_files WHERE cover_sha = ?", arrayOf<Any?>(sha)) }
+            val kept = rows(this, "SELECT file_sha FROM cover_files") { it.text("file_sha")!! }.toSet()
+            db.covers.listFiles().orEmpty().filter { it.isFile && it.name.substringBefore('.') !in kept }.forEach(File::delete)
         }
-        val kept = rows(database, "SELECT file_sha FROM cover_files") { it.text("file_sha")!! }.toSet()
-        dir.listFiles().orEmpty().filter { it.isFile && it.name.removeSuffix(".jpg") !in kept }.forEach(File::delete)
         true
     } catch (e: Exception) {
         log("shelf: covers not cleaned (${e.javaClass.simpleName})")

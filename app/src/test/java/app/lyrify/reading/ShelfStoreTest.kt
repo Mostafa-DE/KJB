@@ -129,6 +129,20 @@ class ShelfStoreTest {
     }
 
     @Test
+    fun `one place moved at 1,000 audiobooks with their parts is one read-modify-write in under two seconds`() {
+        val store = ShelfStore(memory())
+        val ids = (1..1000).map { ShelfId("%032x".format(it)) }
+        assertTrue(store.save(Shelf(records = ids.associateWith { record(it, "kind" to "AUDIOBOOK") }, parts = ids.flatMap { id -> (0 until 20).map { (id to "audio:$id-$it") to part(id, "audio:$id-$it", it, 600_000) } }.toMap()), clock))
+
+        val started = System.nanoTime()
+        val moved = store.update(clock) { it.moved(listOf(ids[500]), ids[500], Place.Audio("audio:${ids[500]}-3", 42_000), clock) }
+        val ms = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals(Place.Audio("audio:${ids[500]}-3", 42_000), moved?.groupPlace(listOf(ids[500]))?.place)
+        assertTrue("$ms ms", ms < 2_000)
+    }
+
+    @Test
     fun `a stored cover's row keeps the local ms it was written at`() {
         val store = ShelfStore(memory())
         assertTrue(store.putCover("c1", "f1", T0))
