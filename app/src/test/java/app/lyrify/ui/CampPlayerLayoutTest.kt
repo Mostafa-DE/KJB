@@ -725,8 +725,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aSongsStartFloatsAddedByOverTheCoversFootFor4SecondsItsTailOnTheFaceAndATapOnTheFaceShowsItAgain() {
-        // Design 1B: "added by Auk" over the cover as each song starts, then gone; a tap on the face brings it back.
+    fun aSongsStartFloatsAddedByJustAboveTheFaceFor4SecondsItsTailOnTheFaceAndATapOnTheFaceShowsItAgain() {
+        // Design 1B: "added by Auk" just above the face, between the cover and the title, as each song starts, then gone; a
+        // tap on the face brings it back.
         val activity = compose.activity
         val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Linnet", CampMemberState.LISTENING, "s-linnet"))
         val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
@@ -761,7 +762,7 @@ class CampPlayerLayoutTest {
             assertEquals("right to left $rtl: the tail at $tail, the face at $at", ((at.left + at.right) / 2).value, ((tail.left + tail.right) / 2).value, 1f)
             assertTrue("right to left $rtl: the tail at $tail under the bubble at $bubble", tail.top >= bubble.bottom - 1.dp && tail.bottom <= at.top)
             val cover = compose.onNodeWithTag(COVER).getBoundsInRoot()
-            assertTrue("right to left $rtl: the bubble at $bubble, over the foot of the cover at $cover", bubble.left >= 0.dp && bubble.right <= 360.dp && bubble.top >= cover.top && bubble.bottom <= cover.bottom + 12.dp)
+            assertTrue("right to left $rtl: the bubble at $bubble, just above the face at $at, under the cover's top at $cover", bubble.left >= 0.dp && bubble.right <= 360.dp && bubble.top >= cover.top && bubble.bottom <= at.top)
         }
         compose.mainClock.advanceTimeBy(2_800)
         assertEquals("still there at 3.9 s", 1, bubbles())
