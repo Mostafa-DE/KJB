@@ -265,6 +265,8 @@ class CampSimTest {
                 override fun hold(): Job = Job()
 
                 override suspend fun huddle(): HuddleState = me
+
+                override suspend fun sync(): Boolean = !down
             }
             private val files = object : CampFiles {
                 override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true

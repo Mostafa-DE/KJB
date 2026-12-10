@@ -200,6 +200,8 @@ object HuddleGraph {
                 override fun hold(): Job = made.syncWhileInFront()
 
                 override suspend fun huddle(): HuddleState = made.state.first()
+
+                override suspend fun sync(): Boolean = made.sync()
             }
             camp = Camp(campLink, songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.

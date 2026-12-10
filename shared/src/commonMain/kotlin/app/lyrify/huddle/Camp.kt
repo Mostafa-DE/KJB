@@ -1249,6 +1249,9 @@ interface CampLink {
 
     /** You and your friends now. */
     suspend fun huddle(): HuddleState
+
+    /** Every mailbox read now, each message handed to the Camp before it returns ([Huddle.sync]); false with no answer. */
+    suspend fun sync(): Boolean
 }
 
 /**
@@ -1393,6 +1396,13 @@ class Camp(
     private val log: (String) -> Unit = {},
     /** This phone's last answer to "Keep this Camp's songs on your phone?", for the songs that come before it answers (fx14). */
     private val keeps: suspend () -> Boolean = { true },
+    /**
+     * On iPhone, how far either clock may move past a tick's wait before the process counts as frozen ([resumed], state
+     * table F-26); null on Android, whose Camp process is never frozen.
+     */
+    private val resumeGapMs: Long? = null,
+    /** The platform drops the socket it had before a freeze ([resumed], F-10), so the gate never opens on its old buffer. */
+    private val dropSocket: () -> Unit = {},
 ) : HuddleFeatures {
     private val _view = MutableStateFlow(CampView())
     val view: StateFlow<CampView> = _view.asStateFlow()
@@ -2620,6 +2630,13 @@ class Camp(
         if (own) player?.control(CampAction.PAUSE, null)
         // Stopped where it is, no move: while the player waits for its song's data, at the timeline's place.
         changed(player = false)
+    }
+
+    /**
+     * Back from a freeze (state table F-26): the gap check runs it first on any tick or send path, and the platform on its
+     * way back to the front or to play. Again while its gate is closed, nothing more.
+     */
+    suspend fun resumed() {
     }
 
     /** The phone moved to another network (HuddleGraph): while live, the clock is sampled afresh as at a join (ck1). */

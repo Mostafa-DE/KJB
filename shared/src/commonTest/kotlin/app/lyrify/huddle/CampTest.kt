@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -2064,8 +2065,8 @@ class CampTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell"), CampSong(ferry, "h-ferry")))
 
     /** Wren hosts for [members] (each joined, its clock samples taking [rttMs] there and back), Kit and Auk listen; the clock samples taken. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, now: CampNow = playing, beforeJoins: (Net) -> Unit = {}): Net {
-        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43)
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit", "auk"), settings: CampSettings = CampSettings(), v43: Set<String> = emptySet(), rttMs: Long = 40, now: CampNow = playing, iphones: Set<String> = emptySet(), beforeJoins: (Net) -> Unit = {}): Net {
+        val net = Net(this, listOf("wren") + members + listOfNotNull("rook".takeIf { "rook" !in members }), v43 = v43, iphones = iphones)
         members.forEach { net[it].link.rttMs = rttMs }
         net["wren"].player.now = now
         net["wren"].player.mine = mapOf("h-lantern" to lanternCopy, "h-bell" to bellCopy, "h-ferry" to SongRef("/storage/emulated/0/Music/Night Ferry.mp3"))
@@ -5853,6 +5854,469 @@ class CampTest {
         assertEquals(lead, seek.startMs!! - at, "the members' seek leads, heard just now")
         assertEquals(listOf(CampMemberState.LISTENING, CampMemberState.LISTENING), seek.members.map { it.state })
         assertFalse(seek.members.any { it.lost })
+    }
+
+    // Back from a freeze (state table F-26, design row A11): the phones in iphones build their Camp with the iPhone's resumeGapMs
+
+    @Test
+    fun `a member frozen 4 minutes reads its live host's newer states by its own sync and is never ended T-A11-1`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(240_000)
+        kit.link.syncMs = 10_000
+        net.thaw("kit")
+        wait(9_000)
+        // The closed gate is checked on every tick meanwhile, and ends nothing before WAITING_MS of syncs with no answer.
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        wait(2_000)
+        assertEquals(net.states("kit").last().seq, kit.view.state!!.seq, "the host's newest state")
+        wait(Camp.GONE_MS)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
+    fun `a first member frozen 90 s never takes over its live host whose newer state the gate's sync brings first T-A11-2`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(90_000)
+        net.thaw("kit")
+        wait(Camp.HAND_OVER_MS)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
+        assertTrue(net.sent.none { it.from == "kit" && it.message is Message.CampState }, "kit never hosted")
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+    }
+
+    /** Wren, an iPhone host, frozen [ms] right after a state of its own, its members on Android; Kit hosts from 60 s on. */
+    private suspend fun TestScope.hostFrozen(ms: Long, awakeMs: Long? = null): Pair<Net, Int> {
+        val net = camped(iphones = setOf("wren"))
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(ms)
+        val before = net.sent.size
+        net.thaw("wren", awakeMs)
+        return net to before
+    }
+
+    @Test
+    fun `an old host whose Camp was taken over while frozen sends nothing and ends invited the invite read before a tick T-A11-3`() = runTest {
+        val (net, before) = hostFrozen(90_000)
+        val host = net["wren"]
+        host.camp.resumed()
+        runCurrent()
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertEquals("f-kit", host.view.invites.single().hostId)
+        wait(30_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertEquals("f-kit", net["auk"].view.hostId)
+    }
+
+    @Test
+    fun `an old host whose Camp was taken over while frozen sends nothing and ends invited the invite read after a tick T-A11-3`() = runTest {
+        val (net, before) = hostFrozen(90_000)
+        val host = net["wren"]
+        wait(2_000)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertEquals(listOf("drop", "sync"), host.link.thawCalls)
+        wait(30_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+    }
+
+    @Test
+    fun `an old host back before GONE_MS whose invite comes late waits for it up to WAITING_MS sending nothing T-A11-4`() = runTest {
+        val (net, before) = hostFrozen(50_000)
+        val host = net["wren"]
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase, "no invite yet")
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        wait(13_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase, "kit took over at 60 s")
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertEquals("f-kit", host.view.invites.single().hostId)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+    }
+
+    @Test
+    fun `the gap check runs resumed before the quiet checks so a member frozen past GONE_MS is not ended by its first tick T-A11-5`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        kit.link.syncMs = 2_000
+        net.freeze("kit")
+        wait(Camp.GONE_MS + 1_000)
+        net.thaw("kit")
+        wait(1_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+    }
+
+    @Test
+    fun `with no resumeGapMs a freeze changes nothing and the Camp never syncs T-A11-6`() = runTest {
+        val net = camped()
+        net.freeze("kit")
+        wait(Camp.GONE_MS + 1_000)
+        net.thaw("kit")
+        wait(1_000)
+        assertEquals(CampPhase.ENDED, net["kit"].view.phase, "its first tick finds its host gone, as on Android today")
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(Camp.WAITING_MS + 5_000)
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(1_000)
+        assertTrue(net.sent.drop(before).any { it.from == "wren" && it.to == "auk" && it.message is Message.CampState }, "its heartbeat at once")
+        assertTrue(net.phones.values.all { it.link.thawCalls.isEmpty() })
+    }
+
+    @Test
+    fun `a host asleep 10 minutes in a frozen process sends no state from a send path before its gate's sync reads the stored invite T-A11-7`() = runTest {
+        val (net, before) = hostFrozen(600_000, awakeMs = 0)
+        val host = net["wren"]
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        // A send path first: the awake clock stood, so no heartbeat is due on a tick.
+        host.camp.changed(player = false)
+        wait(1_000)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+    }
+
+    @Test
+    fun `a host asleep 10 minutes in a frozen process sends nothing while its first sync gets no answer and reads the invite on the next T-A11-7`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(600_000)
+        host.link.syncAnswers += false
+        val before = net.sent.size
+        net.thaw("wren", awakeMs = 0)
+        wait(1_000)
+        assertEquals(listOf("drop", "sync"), host.link.thawCalls)
+        assertEquals(CampPhase.HOSTING, host.view.phase, "the invite stored, not read yet")
+        host.camp.changed(player = false)
+        wait(1_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "a failed sync sends nothing")
+        wait(2_000)
+        assertEquals(listOf("drop", "sync", "sync"), host.link.thawCalls)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+    }
+
+    @Test
+    fun `a host frozen 61 s 5 of them awake its invite not in yet waits WAITING_MS for it then hosts on T-A11-8`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        // Its members frozen too: none takes over, and what goes to them is kept.
+        listOf("wren", "kit", "auk").forEach(net::freeze)
+        wait(61_000)
+        val before = net.sent.size
+        net.thaw("wren", awakeMs = 5_000)
+        wait(Camp.WAITING_MS - 2_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "it waits for a late invite")
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertTrue(net.sent.drop(before).any { it.from == "wren" && it.to == "kit" && it.message is Message.CampState }, "then hosts on")
+    }
+
+    @Test
+    fun `three members the first frozen the host silent the Camp ends at GONE_MS on the other two as on Android today T-A11-9`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"), iphones = setOf("kit"))
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net["wren"].link.online = false
+        net.freeze("kit")
+        wait(Camp.GONE_MS - 2_000)
+        assertEquals(listOf(CampPhase.LISTENING, CampPhase.LISTENING), listOf("auk", "rook").map { net[it].view.phase })
+        wait(4_000)
+        assertEquals(listOf(CampPhase.ENDED, CampPhase.ENDED), listOf("auk", "rook").map { net[it].view.phase })
+        assertTrue(net.phones.values.none { it.view.phase == CampPhase.HOSTING && it.name != "wren" }, "nobody took over")
+    }
+
+    @Test
+    fun `only resumed's own sync opens the gate not a held read from before it and a sync with no answer keeps the host silent T-A11-10`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(Camp.HAND_OVER_MS + 10_000)
+        // A held read from before the freeze, answered and empty after resumed(): the gate's sync queues behind it.
+        launch { host.link.fetching.withLock { delay(4_000) } }
+        runCurrent()
+        host.link.syncAnswers += false
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertEquals(listOf("drop", "sync"), host.link.thawCalls)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+        wait(3_000)
+        assertEquals(listOf("drop", "sync", "sync"), host.link.thawCalls)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+    }
+
+    @Test
+    fun `a new Camp an hour after the last sends its first state at once its gap baseline set as it goes live T-A11-11`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), iphones = setOf("wren", "kit"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        host.camp.end()
+        runCurrent()
+        net.asleepMs = 3_600_000
+        wait(60_000)
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(1_000)
+        assertTrue(net.states("kit").isNotEmpty(), "its first state at once")
+        wait(1_000)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue(net.phones.values.all { it.link.thawCalls.isEmpty() })
+    }
+
+    /** Kit, first of Wren's members on an iPhone, its host gone silent [quietMs] ago. */
+    private suspend fun TestScope.hostSilent(quietMs: Long): Net {
+        val net = camped(iphones = setOf("kit"))
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net["wren"].link.online = false
+        wait(quietMs - 1_000)
+        return net
+    }
+
+    @Test
+    fun `a doze on the clock since boot alone moves no quiet timer and the next awake time takes over once the gate's sync answered T-A11-12`() = runTest {
+        val net = hostSilent(50_000)
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(10_000)
+        net.thaw("kit", awakeMs = 1_000)
+        wait(1_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        wait(6_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet about 58 s")
+        wait(4_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
+    fun `a tick 6 s late on the awake clock moves its member's quiet on by 5 s not to now T-A11-12`() = runTest {
+        val net = hostSilent(50_000)
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(6_000)
+        net.thaw("kit")
+        wait(6_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet about 57 s, not 62 s")
+        wait(6_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    /** Wren hosts Kit (an iPhone, first), Auk and Rook; Wren goes silent and Kit freezes; [during] runs 20 s before Kit is back 10 minutes on. */
+    private suspend fun TestScope.firstFrozen(during: suspend (Net) -> Unit = {}): Pair<Net, Int> {
+        val net = camped(listOf("kit", "auk", "rook"), iphones = setOf("kit"))
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net["wren"].link.online = false
+        net.freeze("kit")
+        wait(580_000)
+        assertEquals(listOf(CampPhase.ENDED, CampPhase.ENDED), listOf("auk", "rook").map { net[it].view.phase })
+        during(net)
+        wait(20_000)
+        val before = net.sent.size
+        net.thaw("kit")
+        return net to before
+    }
+
+    @Test
+    fun `a first member back 10 minutes on with an empty answered sync ends where it is and posts nothing T-A11-13`() = runTest {
+        val (net, before) = firstFrozen()
+        wait(2_000)
+        assertEquals(CampPhase.ENDED, net["kit"].view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "kit" }, "no INVITE, no state")
+    }
+
+    @Test
+    fun `a first member back 10 minutes on whose mailbox holds a state 10 minutes old ends where it is T-A11-13`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"), iphones = setOf("kit"))
+        net.freeze("kit")
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net["wren"].link.online = false
+        wait(600_000)
+        val before = net.sent.size
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(CampPhase.ENDED, net["kit"].view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "kit" }, "no INVITE, no state")
+    }
+
+    @Test
+    fun `a first member back 10 minutes on whose mailbox holds its host's state 20 s old follows it T-A11-13`() = runTest {
+        val (net, before) = firstFrozen { net ->
+            net["wren"].link.online = true
+            net["wren"].camp.changed(player = false)
+        }
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertEquals(net.states("kit").last().seq, net["kit"].view.state!!.seq)
+        wait(Camp.HAND_OVER_MS)
+        assertEquals(CampPhase.LISTENING, net["kit"].view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "kit" && it.message is Message.CampState }, "kit never hosted")
+    }
+
+    @Test
+    fun `a first member back 10 minutes on with no network is not ended at 20 s and is once 45 s of syncs got no answer T-A11-13`() = runTest {
+        val (net, _) = firstFrozen()
+        val kit = net["kit"]
+        kit.link.online = false
+        wait(20_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        wait(Camp.WAITING_MS - 20_000 + 2_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertTrue(kit.link.thawCalls.count { it == "sync" } > 10, "one each 3 s")
+    }
+
+    @Test
+    fun `a HAND_OVER read after a freeze is taken only while its host's newest state is younger than HAND_OVER_MS T-A11-13`() = runTest {
+        for (frozenMs in listOf(20_000L, 600_000L)) {
+            val net = camped(listOf("kit", "auk", "rook"), iphones = setOf("kit"))
+            net["wren"].camp.changed(player = false)
+            wait(1_000)
+            net.freeze("kit")
+            assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+            wait(frozenMs)
+            val before = net.sent.size
+            net.thaw("kit")
+            wait(2_000)
+            if (frozenMs < Camp.HAND_OVER_MS) {
+                assertEquals(CampPhase.HOSTING, net["kit"].view.phase, "20 s on: taken")
+            } else {
+                // The GONE_MS check first: the held HAND_OVER is dropped with the Camp.
+                assertEquals(CampPhase.ENDED, net["kit"].view.phase, "10 minutes on: dropped")
+                assertTrue(net.sent.drop(before).none { it.from == "kit" }, "no INVITE, no state")
+            }
+        }
+    }
+
+    @Test
+    fun `a HAND_OVER followed in the same sync by its host's ended state is dropped and the member ends posting nothing T-A11-13`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(20_000)
+        val last = net.states("kit").last()
+        val wren = net.friend("kit", "wren")
+        kit.link.mailbox += { kit.camp.received(wren, Message.CampSignal("m-hand", 0, last.campId, CampSignalType.HAND_OVER)) }
+        kit.link.mailbox += { kit.camp.received(wren, last.copy(id = "m-end", seq = last.seq + 1_000, ended = true)) }
+        val before = net.sent.size
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "kit" }, "no INVITE, no state")
+    }
+
+    @Test
+    fun `a host back 10 minutes on with an empty answered sync ends where it is with no END and a member's later take-over is an invite card T-A11-14`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        listOf("wren", "kit", "auk").forEach(net::freeze)
+        wait(600_000)
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(2_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "no END, no state")
+        // Kit, an Android member that dozed past it, takes over and invites it: an ordinary invite card.
+        net.thaw("kit", awakeMs = 0)
+        wait(Camp.HAND_OVER_MS + 5_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertEquals("f-kit", host.view.invites.single().hostId)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" })
+    }
+
+    @Test
+    fun `a host back 10 minutes on with a member's invite in its mailbox ends invited T-A11-14`() = runTest {
+        val (net, before) = hostFrozen(600_000)
+        wait(2_000)
+        assertEquals(CampPhase.INVITED, net["wren"].view.phase)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" })
+    }
+
+    @Test
+    fun `a host back after 2 minutes with no network ends where it is once its last send is GONE_MS old T-A11-14`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        listOf("wren", "kit", "auk").forEach(net::freeze)
+        wait(120_000)
+        host.link.online = false
+        net.thaw("wren")
+        wait(Camp.WAITING_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase, "its last send 168 s old")
+        wait(15_000)
+        assertEquals(CampPhase.ENDED, host.view.phase)
+        assertTrue(net.signals(CampSignalType.END).isEmpty())
+    }
+
+    @Test
+    fun `the gate's sync with no answer goes again 3 s later and at once when the network is back T-A11-15`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(90_000)
+        kit.link.syncAnswers += false
+        net.thaw("kit")
+        wait(1_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        wait(3_000)
+        assertEquals(listOf("drop", "sync", "sync"), kit.link.thawCalls, "3 s on, not RETRY_MS's 30 s")
+        assertEquals(net.states("kit").last().seq, kit.view.state!!.seq)
+        kit.link.thawCalls.clear()
+        net.freeze("kit")
+        wait(90_000)
+        kit.link.syncAnswers += listOf(false, false)
+        net.thaw("kit")
+        wait(1_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        kit.camp.networkChanged()
+        runCurrent()
+        assertEquals(listOf("drop", "sync", "sync"), kit.link.thawCalls, "at once")
+    }
+
+    @Test
+    fun `a host whose clock since boot jumps 6 s sends on time with its last send 10 s old and is gated with it 50 s old T-A11-16`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(10_000)
+        net.freeze("wren")
+        wait(6_000)
+        net.thaw("wren", awakeMs = 0)
+        var before = net.sent.size
+        wait(6_000)
+        assertTrue(net.sent.drop(before).any { it.from == "wren" && it.message is Message.CampState }, "its heartbeat on time")
+        assertEquals(listOf("drop", "sync"), host.link.thawCalls)
+        host.camp.changed(player = false)
+        wait(10_000)
+        net.freeze("wren")
+        wait(40_000)
+        net.thaw("wren", awakeMs = 0)
+        before = net.sent.size
+        wait(6_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "gated: no heartbeat")
     }
 
     /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */

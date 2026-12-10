@@ -6,6 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -15,6 +17,9 @@ import kotlinx.coroutines.withContext
 
 /** The server's clock at the test's start: CampTest's SERVER. */
 internal const val SERVER_START_MS: Long = 1_764_000_000_000
+
+/** The iPhone graph's `resumeGapMs` (state table F-26, a draft). */
+internal const val RESUME_GAP_MS: Long = 5_000
 
 internal class Delivered(val from: String, val to: String, val wake: Boolean, val message: Message)
 
@@ -51,9 +56,27 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     /** The next posts to each friend (by id) whose answer, once made, is null: the friend's key read no more (Huddle.post). */
     val nullAnswers = HashMap<String, Int>()
 
+    /** The phone's process frozen ([Net.freeze]): what comes for it waits in [mailbox], which only a sync that answers reads. */
+    var frozen = false
+    val mailbox = mutableListOf<suspend () -> Unit>()
+
+    /** Each sync's answer in turn, then [online]'s; how long each takes; one fetch at a time, as Huddle's are ([fetching]). */
+    val syncAnswers = ArrayDeque<Boolean>()
+    var syncMs = 0L
+    val fetching = Mutex()
+
+    /** The Camp's calls after a freeze, in order: "drop" for the old socket dropped, "sync" for each sync. */
+    val thawCalls = mutableListOf<String>()
+
+    override suspend fun sync(): Boolean = fetching.withLock {
+        thawCalls += "sync"
+        delay(syncMs)
+        (syncAnswers.removeFirstOrNull() ?: online).also { answered -> if (answered) while (mailbox.isNotEmpty()) mailbox.removeAt(0)() }
+    }
+
     override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
         if (me().friends.none { it.id == friendId }) return null
-        if (!online) return PostAnswer.NO_ANSWER
+        if (!online || frozen) return PostAnswer.NO_ANSWER
         // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
         val at = server() + wallMs
         val gone = (nullAnswers[friendId] ?: 0) > 0
@@ -73,7 +96,7 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     override suspend fun serverClock(): ClockSample? {
         reads++
-        if (!online) return null
+        if (!online || frozen) return null
         val sent = ticks()
         return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
     }
@@ -259,9 +282,9 @@ internal fun friendOf(name: String, level: Int = Messages.LEVEL) =
 /**
  * Phones that are each other's friends, at this KJB's level ([Messages.LEVEL], 4.4) unless named in [old] (1) or
  * [levels] (a KJB before, as each one's friends know it); a phone not in [v43] never sends a HERE (cm1), as KJB 4.2.0
- * has none. [phoneOffsetMs] apart on their monotonic clocks.
+ * has none. [phoneOffsetMs] apart on their monotonic clocks. Those in [iphones] pass [RESUME_GAP_MS] (state table F-26).
  */
-internal class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap()) {
+internal class Net(private val scope: TestScope, names: List<String>, old: Set<String> = emptySet(), v43: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap(), iphones: Set<String> = emptySet()) {
     val sent = mutableListOf<Delivered>()
 
     /** Each phone's last answer to "Keep this Camp's songs on your phone?" (Keep unless set). */
@@ -270,22 +293,32 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     /** How long the phones slept: their clocks since boot and the server's ran on while their monotonic ones stood. */
     var asleepMs = 0L
 
+    /** Each phone frozen now ([freeze]), since when on the test's clock; how far each one's awake clock stood in its freezes. */
+    private val frozenAt = HashMap<String, Long>()
+    private val stood = HashMap<String, Long>()
+
     /** Each phone's Huddle: its friends as it knows them ([relevel]). */
     private val huddles = names.associateWithTo(HashMap()) { name -> HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, levels[it] ?: if (it in old) 1 else Messages.LEVEL) }) }
     val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
         val me = { huddles.getValue(name) }
-        val ticks = { (scope.currentTime + i * 7_000_000L) * 1_000_000 }
+        val at = { frozenAt[name] ?: scope.currentTime }
+        val ticks = { (at() - (stood[name] ?: 0) + i * 7_000_000L) * 1_000_000 }
         val files = FakeFiles()
-        val boot = { scope.currentTime + asleepMs }
+        val boot = { at() + asleepMs }
         lateinit var link: FakeLink
         // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
         link = FakeLink(me, { boot() * 1_000_000 }, { SERVER_START_MS + scope.currentTime + asleepMs }) { friendId, wake, message ->
             if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
             val to = friendId.removePrefix("f-")
             sent += Delivered(name, to, wake, message)
-            scope.launch { phones.getValue(to).let { phone -> if (phone.link.online) phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) } }
+            scope.launch {
+                phones.getValue(to).let { phone ->
+                    val read: suspend () -> Unit = { phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) }
+                    if (phone.link.frozen) phone.link.mailbox += read else if (phone.link.online) read()
+                }
+            }
         }
-        val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = boot, keeps = { keeps[name] ?: true })
+        val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = boot, keeps = { keeps[name] ?: true }, resumeGapMs = RESUME_GAP_MS.takeIf { name in iphones }, dropSocket = { link.thawCalls += "drop" })
         val player = FakePlayer({ scope.currentTime }, boot)
         camp.attach(player)
         name to Phone(name, me, camp, player, files, link).also { phone ->
@@ -298,6 +331,19 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     init {
         // Each phone's said is heard from the start.
         scope.runCurrent()
+    }
+
+    /** [name]'s process frozen: its clocks stand (its ticks see no time go by), nothing goes out, and what comes waits in its mailbox. */
+    fun freeze(name: String) {
+        frozenAt[name] = scope.currentTime
+        this[name].link.frozen = true
+    }
+
+    /** [name] runs again, its clock since boot on by the freeze and its awake clock by [awakeMs] of it (all: frozen awake; 0: asleep). */
+    fun thaw(name: String, awakeMs: Long? = null) {
+        val ms = scope.currentTime - frozenAt.remove(name)!!
+        stood[name] = (stood[name] ?: 0) + ms - (awakeMs ?: ms)
+        this[name].link.frozen = false
     }
 
     /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
