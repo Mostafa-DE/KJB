@@ -9,16 +9,17 @@ import org.robolectric.annotation.Config
 
 /**
  * 2.3's word levels (`bidiLevels` in ReadingText.kt, pure Kotlin so iOS shares it) against `android.icu.text.Bidi` on
- * every fixture line: at each strong letter and digit of a word, ICU's level is the word's.
+ * every fixture line: at each strong letter and digit of a word, and at every character of a word with neither, ICU's
+ * level is the word's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BidiParityTest {
     @Test
-    fun `word levels match ICU on every fixture line, in both paragraph directions`() {
+    fun `word levels match ICU on every fixture line and on neutral words, in both paragraph directions`() {
         val lines = listOf("lines-ar", "lines-en", "lines-col").flatMap { name ->
             checkNotNull(javaClass.getResource("/reading/$name.txt")).readText().lines().filter(String::isNotEmpty)
-        } + listOf("سعره 25% فقط", "من 1,500 إلى 2.5 كم", "Wren (وأوك) read 3-4 pages", "الفصل (الأول) [مقدمة]", "رقم ١٢٣ و 45")
+        } + listOf("سعره 25% فقط", "من 1,500 إلى 2.5 كم", "Wren (وأوك) read 3-4 pages", "الفصل (الأول) [مقدمة]", "رقم ١٢٣ و 45", "سعره 25 % فقط", "العدد 10 - 20 هنا")
         var checked = 0
         for (line in lines) {
             for (rtl in listOf(true, false)) {
@@ -27,8 +28,9 @@ class BidiParityTest {
                 val icu = Bidi(line, if (rtl) Bidi.DIRECTION_RIGHT_TO_LEFT else Bidi.DIRECTION_LEFT_TO_RIGHT)
                 var at = 0
                 words.forEachIndexed { i, word ->
+                    val neutral = bidiClass(word) in listOf(BidiClass.ON, BidiClass.ET, BidiClass.ES, BidiClass.CS)
                     word.forEachIndexed { k, c ->
-                        if (c.isLetterOrDigit()) {
+                        if (neutral || c.isLetterOrDigit()) {
                             assertEquals("$line ($rtl): $word", icu.getLevelAt(at + k).toInt(), levels[i])
                             checked++
                         }
