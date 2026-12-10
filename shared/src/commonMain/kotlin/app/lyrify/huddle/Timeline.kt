@@ -591,14 +591,16 @@ data class Timeline(
      * already coming with a dedication keeps it, moving up as it is, and a dedicated add goes in as its own entry right after
      * it. Else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but
      * a member's song always fits: the songs played go first, the oldest first, then the host's own still to come (its
-     * queue's and Autoplay's), the last first, never another member's; with none of them, it goes nowhere. With the id of
-     * the first song placed.
+     * queue's and Autoplay's), the last first, never another member's; with none of them, it goes past it up to
+     * CAMP_QUEUE_CEILING, and past that nowhere. With the id of the first song placed.
      */
     private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
         val coming = entries.drop(cursor + 1).filterNot { it.gone }
         var id = nextId
-        var room = CAMP_QUEUE_MAX - entries.count { !it.gone }
+        val size = entries.count { !it.gone }
+        var room = CAMP_QUEUE_MAX - size
+        var over = CAMP_QUEUE_CEILING - maxOf(size, CAMP_QUEUE_MAX)
         val standing = listOfNotNull(current, pending, held).map { it.entryId }
         val spare = (entries.take(cursor.coerceAtLeast(0)) + coming.filter { it.fed || it.by == host }.reversed())
             .filter { entry -> !entry.gone && entry.id !in standing && songs.none { it.hash != null && it.hash == entry.hash } }.iterator()
@@ -610,7 +612,7 @@ data class Timeline(
                 twin != null && !next -> null
                 twin != null && twin.dedication == null -> twin.copy(by = song.by, dedication = song.dedication, playNext = true) to null
                 twin != null && song.dedication == null -> twin.copy(playNext = true) to null
-                room-- > 0 || song.by != null && song.by != host && !song.fed && spare.hasNext() && dropped.add(spare.next().id) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
+                room-- > 0 || song.by != null && song.by != host && !song.fed && (spare.hasNext() && dropped.add(spare.next().id) || over-- > 0) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
                 else -> null
             }
         }
