@@ -289,6 +289,14 @@ class ShelfTest {
         assertEquals(listOf("${sha256(ART)}.jpg"), covers.list()?.toList())
     }
 
+    @Test
+    fun `a cover file a crash left half-written is cleaned up beside the kept cover`() {
+        store.storeCover(ART, null, T0)
+        File(covers, "${sha256(ART)}.jpg.new").writeBytes(ART)
+        assertEquals(true, store.cleanCovers(T0 + 1, pulling = false))
+        assertEquals(listOf("${sha256(ART)}.jpg"), covers.list()?.toList())
+    }
+
     private fun book(path: String, parts: Iterable<Int>, name: String = "part") =
         LiveBook(path, path.substringAfterLast('/'), parts.map { LivePart("$path/$name $it.m4a", "audio:$it", 600_000) })
 

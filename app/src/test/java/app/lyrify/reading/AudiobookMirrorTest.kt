@@ -160,6 +160,19 @@ class AudiobookMirrorTest {
     }
 
     @Test
+    fun `a pre-S1 day is one session whichever record its path's owner is after a merge`() {
+        val moved = "${VOLUME}Old/Salt Lattice/01.mp3"
+        val plays = listOf(LoggedPlay(SongRef(moved), T0 - 3 * 24 * 3_600_000L, 600_000, counted = true))
+        val wrens = ShelfId("0c".repeat(16))
+        val auks = ShelfId("0d".repeat(16))
+
+        val first = mirror(Shelf(), plays = plays, paths = mapOf((wrens to "audio:1") to listOf(moved)))!!.read.shelf
+        assertEquals(listOf(600_000L), first.sessions.values.map { it.activeMs })
+        val after = mirror(first, plays = plays, paths = mapOf((auks to "audio:1") to listOf(moved)))!!.read.shelf
+        assertEquals(listOf(600_000L), after.sessions.values.map { it.activeMs })
+    }
+
+    @Test
     fun `books_json's place and finished copy onto Wren's record, once each`() {
         val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0)
         val first = mirror(Shelf(), books = placed)!!.read.shelf

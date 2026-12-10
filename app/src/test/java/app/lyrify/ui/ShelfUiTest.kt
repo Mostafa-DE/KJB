@@ -93,6 +93,8 @@ class ShelfUiTest {
             places = mapOf(
                 (AWAY to PHONE) to DevicePlace(AWAY, PHONE, Place.Audio("audio:2", 65_000), Stamp(T0 + 3 * DAY, PHONE), false, T0 + 3 * DAY, Stamp(T0 + 3 * DAY, PHONE)),
                 (AWAY to TABLET) to DevicePlace(AWAY, TABLET, Place.Audio("audio:1", 30_000), Stamp(T0 + DAY, TABLET), true, T0 + DAY, Stamp(T0 + DAY, TABLET)),
+                // A key the group doesn't hold: no part number to show.
+                (AWAY to OTHER) to DevicePlace(AWAY, OTHER, Place.Audio("audio:9", 5_000), Stamp(T0 + 2 * DAY, OTHER), false, T0 + 2 * DAY, Stamp(T0 + 2 * DAY, OTHER)),
             ),
             sessions = listOf(
                 session(1, T0, 30 * MINUTE),
@@ -118,6 +120,8 @@ class ShelfUiTest {
         compose.onNodeWithText("Part 2 at 1:05").performScrollTo()
         compose.onNodeWithText("Auk's tablet").performScrollTo()
         compose.onNodeWithText("Part 1 at 0:30").performScrollTo()
+        compose.onNodeWithText("Another device").performScrollTo()
+        compose.onNodeWithText("Part 0 at 0:05").assertDoesNotExist()
     }
 
     @Test
@@ -219,6 +223,7 @@ class ShelfUiTest {
         const val DAY: Long = 24 * HOUR
         val PHONE = ShelfId("a1".repeat(16))
         val TABLET = ShelfId("b2".repeat(16))
+        val OTHER = ShelfId("c3".repeat(16))
         val AWAY = ShelfId("0a".repeat(16))
         val GONE = ShelfId("0b".repeat(16))
     }
