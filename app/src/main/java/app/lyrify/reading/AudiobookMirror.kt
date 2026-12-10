@@ -202,7 +202,7 @@ data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<St
 object ShelfGraph {
     private val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
     private var store: ShelfStore? = null
-    private var clock: ShelfClock? = null
+    @Volatile private var clock: ShelfClock? = null
 
     /** A pass and a person's change, one at a time, so the view never goes back to an older shelf. */
     private val writing = Mutex()
@@ -299,7 +299,7 @@ object ShelfGraph {
      * the name's extension (tags/PayloadHash.kt, frozen until S7), so it is read through a link named `.m4a`; when the link
      * can't be made, its bytes key (S1b's device test says which a phone gives).
      */
-    private suspend fun keyOf(app: Context, hasher: ContentHasher, song: Song): String? {
+    internal suspend fun keyOf(app: Context, hasher: ContentHasher, song: Song): String? {
         val file = AudioFile(song.ref.mediaStoreId ?: 0, song.path, displayName = song.fileName, title = song.title, durationMs = song.durationMs, size = song.sizeBytes)
         if (!song.path.endsWith(".m4b", ignoreCase = true)) return hasher.full(file)
         val link = File(app.cacheDir, "shelf-links/0.m4a")
@@ -322,15 +322,20 @@ object ShelfGraph {
         view.attached.forEach { (id, survivor) ->
             val members = view.identity.groupOf(survivor)
             if (members.first() !in view.here || view.shelf.groupField(members, "coverSha") != null || !coverTried.add(members.first())) return@forEach
-            val art = try {
-                MediaMetadataRetriever().use { it.setDataSource(books.getValue(id).parts.first().path); it.embeddedPicture }
-            } catch (e: RuntimeException) {
-                log("shelf: cover not read (${e.javaClass.simpleName})")
-                null
-            } ?: return@forEach
-            val sha = AndroidImageCodec.jpeg(art, COVER_PX, COVER_QUALITY)?.let { store(app).storeCover(it, null, System.currentTimeMillis()) } ?: return@forEach
+            val sha = coverCopy(store(app), books.getValue(id).parts.first().path) ?: return@forEach
             change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(sha), clock) }
         }
+    }
+
+    /** The art embedded in the file at [path], scaled as CoverPipeline does and kept in [store]; its sha, or null with none. */
+    internal fun coverCopy(store: ShelfStore, path: String): String? {
+        val art = try {
+            MediaMetadataRetriever().use { it.setDataSource(path); it.embeddedPicture }
+        } catch (e: RuntimeException) {
+            log("shelf: cover not read (${e.javaClass.simpleName})")
+            null
+        } ?: return null
+        return AndroidImageCodec.jpeg(art, COVER_PX, COVER_QUALITY)?.let { store.storeCover(it, null, System.currentTimeMillis()) }
     }
 
     /** How long the mirror waits after a change for the next, so a burst of them is one pass. */
