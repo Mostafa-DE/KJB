@@ -483,6 +483,8 @@ dependencies {
     // Huddle's wake-ups (huddle/HuddlePush.kt).
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    // The reader's PDF text, read in the :reading process (reading/PdfText.kt, reading/ReadingService.kt).
+    implementation(libs.pdfbox.android)
     // The rules that :baselineprofile records on the phone, saved in src/release/generated/baselineProfiles/.
     baselineProfile(project(":baselineprofile"))
 
