@@ -173,7 +173,7 @@ class ShelfUiTest {
     }
 
     @Test
-    fun twoCopiesOfOneBookNotTheSameOnOneLeavesTheOthersQuestionSameOnOneLeavesTheOtherToDuplicates() {
+    fun twoCopiesOfOneBookNotTheSameOnOneLeavesTheOthersQuestionSameOnOneLeavesTheOtherToDuplicatesWhileItIsHere() {
         val first = mirror(Shelf())
         val group = first.attached.getValue(book.id)
         val copy = (1..3).map { song("Audiobooks/Copies/Salt Lattice/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it) }
@@ -190,7 +190,7 @@ class ShelfUiTest {
         }
         compose.onAllNodesWithText("Not the same")[1].performScrollTo().performClick()
         compose.onAllNodesWithText("Same")[0].performScrollTo().performClick()
-        assertEquals(listOf(mapOf((other.id to group) to false), mapOf((kept.id to group) to true, (other.id to group) to false)), picked)
+        assertEquals(listOf(mapOf((other.id to group) to false), mapOf((kept.id to group) to true)), picked)
 
         val one = mirror(first.shelf, both, twins, picks = picked[0])
         assertEquals(emptyMap<String, ShelfId>() to listOf(Ask.Conflict(kept.id, listOf(group))), one.attached to one.asks)
@@ -200,6 +200,14 @@ class ShelfUiTest {
         val same = mirror(first.shelf, both, twins, picks = picked[1], books = played)
         assertEquals(mapOf(kept.id to group) to emptyList<Ask>(), same.attached to same.asks)
         assertEquals(Place.Audio("audio:2", 30_000), same.shelf.groupPlace(listOf(group))?.place)
+
+        // The chosen copy's files go: the other copy is the book now, and the place follows it.
+        val left = Library.of(other.parts, Settings())
+        assertEquals(listOf(other.id), left.books.map { it.id })
+        val after = mirror(same.shelf, left, twins - kept.parts.map { it.path }.toSet(), picks = picked[1], books = played)
+        assertEquals(mapOf(other.id to group) to emptyList<Ask>(), after.attached to after.asks)
+        assertEquals(Place.Audio("audio:1", 10_000), after.shelf.groupPlace(listOf(group))?.place)
+        assertTrue(group in after.here)
     }
 
     @Test

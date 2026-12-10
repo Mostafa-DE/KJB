@@ -148,6 +148,21 @@ class ShelfTest {
     }
 
     @Test
+    fun `two live copies match one group, Same on one leaves the other alone while the chosen one is here, and once it goes the other attaches`() {
+        val id = ShelfId("01".repeat(16))
+        val shelf = record(id, 1..4)
+        val copies = listOf(book("/Music/Salt Lattice", 1..4), book("/Download/Salt Lattice", 1..4))
+        val picks = mapOf(("/Music/Salt Lattice" to id) to true)
+
+        val both = shelf.libraryRead(copies, picks, SecureRandom(), clock)
+        assertEquals(mapOf("/Music/Salt Lattice" to id) to emptyList<Ask>(), both.attached to both.asks)
+        assertEquals(shelf, both.shelf)
+
+        val left = shelf.libraryRead(copies.drop(1), picks, SecureRandom(), clock)
+        assertEquals(mapOf("/Download/Salt Lattice" to id) to emptyList<Ask>(), left.attached to left.asks)
+    }
+
+    @Test
     fun `Wren's picks still answer after a manual link makes another record the group's survivor`() {
         val older = ShelfId("01".repeat(16))
         val id = ShelfId("02".repeat(16))
