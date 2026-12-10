@@ -780,14 +780,57 @@ class CampPlayerLayoutTest {
         assertEquals(1, bubbles())
         compose.mainClock.advanceTimeBy(3_500)
         assertEquals(0, bubbles())
+        // The same recording again on the host's own queue (no Timeline entry), Auk's this time: theirs as it starts. The
+        // same person's same recording twice stays quiet; its words would not change.
+        view = view.copy(state = view.state!!.copy(by = "s-auk"))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals("Auk's h-bell after Linnet's", 1, bubbles())
+    }
+
+    @Test
+    fun rightToLeftTooTheBubblePopsFromItsTailOnTheFace() {
+        // Opus r2 P3-1: mid-pop, the tail is the still point of the scale, so it stays over the face as the bubble grows.
+        val activity = compose.activity
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
+        val view = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk"), ownQueue = true)
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    Column(Modifier.width(360.dp)) {
+                        Box(Modifier.fillMaxWidth().height(240.dp))
+                        Box(Modifier.fillMaxWidth().padding(top = 12.dp)) { CampAddedFace(view, wren, Modifier) }
+                    }
+                }
+            }
+        }
+        val face = compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, "Auk"))
+        compose.mainClock.advanceTimeBy(5_000)
+        for (rtl in listOf(false, true)) {
+            direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            compose.waitForIdle()
+            face.performClick()
+            compose.mainClock.advanceTimeBy(100)
+            val tail = compose.onNodeWithTag(CAMP_BUBBLE_TAIL_TAG, useUnmergedTree = true).getBoundsInRoot()
+            val mid = compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot()
+            val at = face.getBoundsInRoot()
+            assertEquals("right to left $rtl, mid-pop: the tail at $tail, the face at $at", ((at.left + at.right) / 2).value, ((tail.left + tail.right) / 2).value, 1f)
+            compose.mainClock.advanceTimeBy(1_000)
+            val full = compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot()
+            assertTrue("right to left $rtl: still growing at $mid, grown at $full", mid.right - mid.left < full.right - full.left)
+            compose.mainClock.advanceTimeBy(4_000)
+        }
     }
 
     @Test
     fun aDedicatedSongShowsTheFaceAndItsChipButNoBubbleSoWhoAddedItIsNamedOnce() {
         // Design 1B: the dedication's chip ("Auk dedicates this to you") names who added it already.
         val activity = compose.activity
-        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend))
-        val view = CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk", dedication = CampDedication("s-wren")), ownQueue = true)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend, kit))
+        var view by mutableStateOf(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk", dedication = CampDedication("s-wren")), ownQueue = true))
         compose.mainClock.autoAdvance = false
         compose.setContent {
             Shell(1f) {
@@ -804,6 +847,13 @@ class CampPlayerLayoutTest {
         compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, "Auk")).assertHasNoClickAction()
         assertEquals(0, compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size)
         compose.onNodeWithText(activity.getString(R.string.camp_added_by, "Auk"), substring = true, useUnmergedTree = true).assertDoesNotExist()
+        // Opus r2 P3-2: Kit, a friend, dedicated it and left the Camp, so no chip names them; the bubble and the tap do.
+        view = view.copy(state = view.state!!.copy(by = "s-kit"))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText(activity.getString(R.string.camp_dedicates_you, "Kit")).assertDoesNotExist()
+        compose.onNodeWithContentDescription(activity.getString(R.string.camp_added_by, "Kit")).assertHasClickAction()
+        assertEquals(1, compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     @Test
