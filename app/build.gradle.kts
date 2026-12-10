@@ -114,6 +114,10 @@ android {
             // CPU library is here for the sound analysis (sound/); the AI's QNN libraries are in the AI add-on (ai-addon/).
             useLegacyPackaging = true
         }
+        resources {
+            // Bouncy Castle's post-quantum parameter tables (4.1 MB), which PdfBox-Android's PDF decryption never loads.
+            excludes += "org/bouncycastle/pqc/**"
+        }
     }
 
     signingConfigs {
