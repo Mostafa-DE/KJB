@@ -4,11 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +34,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -70,7 +74,6 @@ import app.lyrify.player.bookmarkTicks
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.withEnd
 import app.lyrify.player.withStart
-import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
 import kotlin.math.roundToInt
 
@@ -155,16 +158,20 @@ internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
 // The chips row
 
 /**
- * The chips row while something is on: the speed (not 1×, or a moved pitch), the part repeating, and the sleep timer
- * running. In a [camp] neither the speed nor the part: a live Camp plays at its own speed and never moves to or loops a part.
+ * The chips row while something is on: the song's suggestion ([SuggestedPill]; not in a [camp]) or Keep this mood, the
+ * speed (not 1×, or a moved pitch), the part repeating, and the sleep timer running. In a [camp] neither the speed nor the
+ * part: a live Camp plays at its own speed and never moves to or loops a part.
  */
 @Composable
 internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     val context = LocalContext.current
     val state = extras.extras.state.collectAsStateWithLifecycle().value
-    // Keep this mood (4.2): its chip stops it; the recovery chips show after early skips in a row.
+    // Keep this mood (4.2): one chip, "Not feeling it?" after early skips in a row; its words open its drawer, its cross stops it.
     val mood = ui.queue.mood != null
     val lost = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }?.chips == true
+    // Never beside the mood's chip (the owner on 4.5).
+    val pill = !camp && !mood && ui.song != null && ui.queue.suggests(ui.item)
+    var why by remember(ui.item.uid) { mutableStateOf(false) }
     val timer = extras.extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
     // A book's own speed (BooksScreen.kt).
@@ -175,26 +182,18 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     val kept = remember { Kept(timer) }
     if (timer != null) kept.value = timer
     // The row opens its room and each chip pops in and out on its own, so the title and the bar never jump.
-    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
+    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood || pill, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
+            SuggestedPill(ui, pill, lost, why) { why = it }
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                val stop = stringResource(R.string.suggest_keep_mood_stop)
-                LyrifyChip(
-                    selected = true,
-                    onClick = { PlayerGraph.connection(context).keepMood(false) },
-                    role = Role.Button,
-                    icon = R.drawable.ic_graphic_eq,
-                    modifier = Modifier.semantics { contentDescription = stop },
-                ) {
-                    Text(stringResource(R.string.suggest_keep_mood))
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                LyrifyChip(selected = true, onClick = { why = true }, role = Role.Button, icon = R.drawable.ic_graphic_eq) {
+                    Text(stringResource(if (lost) R.string.suggest_mood_lost else R.string.suggest_keep_mood))
+                    Icon(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.suggest_keep_mood_stop),
+                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { PlayerGraph.connection(context).keepMood(false) }.padding(4.dp).size(16.dp),
+                    )
                 }
-            }
-            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.FIRST_SONG) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_first)) }
-            }
-            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.CHANGE_IT_UP) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_change)) }
             }
             AnimatedVisibility(speed.shows && !camp, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
@@ -215,15 +214,15 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
 }
 
 /**
- * The chips row's room: the chips side by side in the middle; on a narrow phone or at a large font the ones that do not
- * fit go on a line under them, never squeezed and cut (three chips since the sleep timer's joined speed and A-B).
+ * The chips row's room: one line under the artist, the chips side by side in the middle; on a narrow phone or at a large
+ * font the ones that do not fit scroll sideways, never a second line taken from the cover (the owner on 4.5).
  */
 @Composable
-internal fun ChipsRow(content: @Composable FlowRowScope.() -> Unit) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+internal fun ChipsRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).wrapContentWidth().horizontalScroll(rememberScrollState()),
         content = content,
     )
 }

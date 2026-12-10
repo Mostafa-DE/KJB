@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
@@ -54,6 +54,7 @@ import app.lyrify.player.Undo
 import app.lyrify.player.sourceLabel
 import app.lyrify.settings.Adventure
 import app.lyrify.settings.Settings
+import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.NOT_NOW_MS
 import app.lyrify.suggestions.Reason
@@ -82,12 +83,11 @@ internal fun SuggestedMark(text: String, modifier: Modifier = Modifier) {
 
 /** A suggestion's reason, the short grey line under it. */
 @Composable
-internal fun ReasonLine(text: String, modifier: Modifier = Modifier, center: Boolean = false) {
+internal fun ReasonLine(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = if (center) TextAlign.Center else null,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.padding(top = 2.dp),
@@ -205,34 +205,55 @@ internal fun AdventureChoice(adventure: Adventure, modifier: Modifier = Modifier
 }
 
 /**
- * Why this? for [song], right [after] a song when it came after one, from [by] in a queue: what counted (and what counted
- * against it), the mix right now with Familiar, Mix and Discover, when it can come back, and Not now and Never, which
- * close it and go to [onHold] (the caller's, whose scope outlives the sheet: [hold]).
+ * Why this? for [song], right [after] a song when it came after one, from [by] in a queue (with Keep this mood's [reason]
+ * for its songs): what counted (and what counted against it), the mix right now with Familiar, Mix and Discover, when it
+ * can come back, and for a suggestion Not now and Never, which close it and go to [onHold] (the caller's, whose scope
+ * outlives the sheet: [hold]). From the player while the queue is [keeping] a mood, it is the mood's drawer (design 2C,
+ * the owner on 4.5): More like the first song and Change it up after Why this?, first when [lost], then Stop.
  */
 @Composable
-internal fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit) {
+internal fun WhySheet(
+    song: Song,
+    after: Song?,
+    by: Suggested?,
+    onDismiss: () -> Unit,
+    reason: String? = null,
+    keeping: Boolean = false,
+    lost: Boolean = false,
+    onHold: ((never: Boolean) -> Unit)?,
+) {
     val context = LocalContext.current
     val suggestions = rememberSuggestions()
     val adventure = rememberSettings().suggestions.adventure
     val now by produceState<WhyNow?>(null, song, after, adventure) { value = suggestions.why(song, after) }
     val hold = { never: Boolean ->
         onDismiss()
-        onHold(never)
+        onHold?.invoke(never)
+    }
+    val help = { chip: MoodChip ->
+        onDismiss()
+        MoodGraph.chip(chip)
     }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(
         onDismiss = onDismiss,
-        footer = {
+        footer = if (onHold == null) null else ({
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 LyrifyButton(stringResource(R.string.suggest_not_now), { hold(false) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_snooze)
                 LyrifyButton(stringResource(R.string.suggest_never), { hold(true) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_block)
             }
-        },
+        }),
     ) {
+        if (keeping) Text(stringResource(R.string.suggest_keep_mood), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        if (keeping && lost) {
+            ActionRow(R.drawable.ic_replay, stringResource(R.string.suggest_mood_first)) { help(MoodChip.FIRST_SONG) }
+            ActionRow(R.drawable.ic_shuffle, stringResource(R.string.suggest_mood_change)) { help(MoodChip.CHANGE_IT_UP) }
+        }
         Column {
-            Text(stringResource(R.string.suggest_why), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(stringResource(R.string.suggest_why), style = if (keeping) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             val from = byWords(by)
             Text(if (from != null) stringResource(R.string.suggest_why_from, song.title, from) else song.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            reason?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
         }
         SectionTitle(stringResource(R.string.suggest_why_counted))
         val why = now?.why
@@ -257,6 +278,16 @@ internal fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () ->
             now?.mix?.let { Text(stringResource(R.string.suggest_mix_share, it.oneIn), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         }
         Text(stringResource(R.string.suggest_why_fresh), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (keeping && !lost) {
+            ActionRow(R.drawable.ic_replay, stringResource(R.string.suggest_mood_first)) { help(MoodChip.FIRST_SONG) }
+            ActionRow(R.drawable.ic_shuffle, stringResource(R.string.suggest_mood_change)) { help(MoodChip.CHANGE_IT_UP) }
+        }
+        if (keeping) {
+            ActionRow(R.drawable.ic_close, stringResource(R.string.suggest_keep_mood_stop)) {
+                onDismiss()
+                PlayerGraph.connection(context).keepMood(false)
+            }
+        }
     }
 }
 
@@ -277,12 +308,13 @@ private fun reasonIcon(reason: Reason): Int = when (reason) {
 // The player and Up next
 
 /**
- * Under the player's title, for a suggestion ([Queue.suggests]: not a song the user added to a suggested list): its
- * reason in grey ([showReasons]; Keep this mood's own for its songs, [MoodGraph]) and the pill that opens Why this?
- * ("Suggested by Autoplay · Why this?").
+ * In the player's chips row ([ExtrasChips]): with [pill], a suggestion's pill ([Queue.suggests]: not a song the user added
+ * to a suggested list) that opens Why this? ("Suggested by Autoplay · Why this?"); while [open], Why this?, which is Keep
+ * this mood's drawer while the queue keeps one ([lost]: its help first), with the reason for the mood's songs
+ * ([MoodGraph]) the player has no room for (the owner on 4.5).
  */
 @Composable
-internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
+internal fun SuggestedPill(ui: PlayerUi, pill: Boolean, lost: Boolean, open: Boolean, onOpen: (Boolean) -> Unit) {
     val context = LocalContext.current
     val toasts = LocalToasts.current
     val suggestions = rememberSuggestions()
@@ -290,31 +322,14 @@ internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
     val scope = rememberCoroutineScope()
     val by = ui.item.suggested
     val song = ui.song ?: return
-    if (!ui.queue.suggests(ui.item)) return
-    val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
-    var why by remember(ui.item.uid) { mutableStateOf(false) }
-    val after = before?.let { ui.library?.resolver?.find(it.song) }
-    // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
-    val mood = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { by == Suggested.MOOD && it.queueId == ui.queue.id }?.reasons?.get(song.path)
-    val like = mood?.path?.let { ui.library?.song(it)?.title }
-    val reason = when {
-        !showReasons -> null
-        by != Suggested.MOOD -> rememberReason(song, after)
-        mood?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
-        mood?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
-        mood?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
-        mood?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
-        else -> null
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        if (reason != null) ReasonLine(reason, center = true)
+    if (pill) {
         val mark = when (by) {
             Suggested.AUTOPLAY -> stringResource(R.string.suggest_by_autoplay)
             Suggested.SMART_SHUFFLE -> stringResource(R.string.suggest_by_smart)
             Suggested.MOOD -> stringResource(R.string.suggest_by_mood)
             null -> stringResource(R.string.suggest_mark)
         }
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button) { why = true }) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.heightIn(min = TOUCH).clip(CircleShape).clickable(role = Role.Button) { onOpen(true) }) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -325,7 +340,29 @@ internal fun SuggestedLine(ui: PlayerUi, showReasons: Boolean) {
             }
         }
     }
-    if (why) WhySheet(song, after, by, onDismiss = { why = false }) { never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }
+    if (!open) return
+    val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
+    val after = before?.let { ui.library?.resolver?.find(it.song) }
+    // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
+    val mood = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { by == Suggested.MOOD && it.queueId == ui.queue.id }?.reasons?.get(song.path)
+    val like = mood?.path?.let { ui.library?.song(it)?.title }
+    val reason = when {
+        mood?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
+        mood?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
+        mood?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
+        mood?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
+        else -> null
+    }
+    WhySheet(
+        song,
+        after,
+        by,
+        onDismiss = { onOpen(false) },
+        reason = reason,
+        keeping = ui.queue.mood != null,
+        lost = lost,
+        onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,
+    )
 }
 
 /**

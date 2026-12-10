@@ -142,7 +142,7 @@ class PlayerExtrasRowTest {
     }
 
     @Test
-    fun keepThisMoodOpensWhyThisThenTheHelpThenStopAndItsCrossStopsTheMood() {
+    fun keepThisMoodOpensWhyThisThenTheHelpThenStopWhichStopsTheMood() {
         player(Suggested.MOOD)
         everything(on = false)
         compose.onNodeWithText(words(R.string.suggest_keep_mood)).performClick()
@@ -150,13 +150,24 @@ class PlayerExtrasRowTest {
         val order = listOf(R.string.suggest_why, R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_keep_mood_stop).map { compose.onNodeWithText(words(it)).getBoundsInRoot().top }
         assertEquals("Why this?, the help, then Stop", order.sorted(), order)
         compose.onNodeWithText(words(R.string.suggest_mood_started, seed.title)).assertExists()
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.waitForIdle()
-        compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
+        compose.onNodeWithText(words(R.string.suggest_keep_mood_stop)).performClick()
+        stopped()
+    }
+
+    @Test
+    fun theMoodChipsCrossStopsTheMood() {
+        player(Suggested.MOOD)
+        everything(on = false)
         compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop)).performClick()
+        stopped()
+    }
+
+    /** The mood stopped: its chip and its drawer gone. */
+    private fun stopped() {
         compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.mood == null }
         compose.waitForIdle()
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(0)
+        compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
     }
 
     @Test
