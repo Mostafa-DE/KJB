@@ -295,6 +295,27 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         false
     }
 
+    /** Each live file's [paths] entry, by its part (record and key), first in that part's `paths`: the last 20 known, newest first (2.2). */
+    fun notePaths(paths: Map<String, Pair<ShelfId, String>>): Boolean = false
+
+    /** Each stored part's last known paths on this device, newest first. Null when the file cannot be read. */
+    fun paths(): Map<Pair<ShelfId, String>, List<String>>? = null
+
+    /** This device's Conflict answers (3.1): by book path and a member's id, chosen or rejected. Null when not read. */
+    fun picks(): Map<Pair<String, ShelfId>, Boolean>? = null
+
+    /** Wren's answer to a Conflict: the copy at [path] is the book of [recordId]'s group ([chosen]), or not. */
+    fun pick(path: String, recordId: ShelfId, chosen: Boolean): Boolean = false
+
+    /** The content keys known for [files] (path to size and change time) while each is as it was keyed (`prints`). Null when not read. */
+    fun keys(files: Map<String, Pair<Long, Long>>): Map<String, String>? = null
+
+    /** A file's content [key], kept while it is [size] bytes changed at [mtime]. */
+    fun putKey(path: String, size: Long, mtime: Long, key: String, at: Long): Boolean = false
+
+    /** When the mirror first ran on this file (`meta`), [now] the first time; plays before it become a session a day. Null when not read. */
+    fun since(now: Long): Long? = null
+
     private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock) {
         shelf.records.values.forEach { putStamped(database, "records", "id", listOf("id" to it.id.hex), ShelfSchema.RECORD_COLUMNS, it.fields, it.stamps, it.format) }
         shelf.parts.values.forEach { putStamped(database, "parts", "record_id, key", listOf("record_id" to it.recordId.hex, "key" to it.key), ShelfSchema.PART_COLUMNS, it.fields, it.stamps, it.format) }

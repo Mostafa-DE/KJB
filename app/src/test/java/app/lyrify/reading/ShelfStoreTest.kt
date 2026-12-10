@@ -184,6 +184,40 @@ class ShelfStoreTest {
     }
 
     @Test
+    fun `a part keeps its last 20 known paths, newest first, through a save of the part`() {
+        val store = ShelfStore(memory())
+        val part = part(BOOK, "audio:1", 0, 600_000)
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to part)), clock))
+        (1..22).forEach { assertTrue(store.notePaths(mapOf("/b/$it/part 1.m4a" to (BOOK to "audio:1")))) }
+        assertTrue(store.notePaths(mapOf("/b/5/part 1.m4a" to (BOOK to "audio:1"))))
+        val expected = listOf("/b/5/part 1.m4a") + (22 downTo 3).filter { it != 5 }.map { "/b/$it/part 1.m4a" }
+        assertEquals(mapOf((BOOK to "audio:1") to expected), store.paths())
+
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to part.edited("title", JsonPrimitive("Part one"), Stamp(T0 + 1_000, PHONE)))), clock))
+        assertEquals(expected, store.paths()?.get(BOOK to "audio:1"))
+    }
+
+    @Test
+    fun `Wren's picks read back by book path and record, a later answer replacing an earlier one`() {
+        val store = ShelfStore(memory())
+        assertTrue(store.pick("/Music/Salt Lattice", BOOK, true))
+        assertTrue(store.pick("/Download/Salt Lattice", BOOK, false))
+        assertTrue(store.pick("/Download/Salt Lattice", BOOK, true))
+        assertEquals(mapOf(("/Music/Salt Lattice" to BOOK) to true, ("/Download/Salt Lattice" to BOOK) to true), store.picks())
+    }
+
+    @Test
+    fun `a file's key holds while its size and change time do, and the mirror's first run is written once`() {
+        val store = ShelfStore(memory())
+        assertTrue(store.putKey("/b/part 1.m4a", 100, 5, "audio:1", T0))
+        assertEquals(mapOf("/b/part 1.m4a" to "audio:1"), store.keys(mapOf("/b/part 1.m4a" to (100L to 5L), "/b/part 2.m4a" to (100L to 5L))))
+        assertEquals(emptyMap<String, String>(), store.keys(mapOf("/b/part 1.m4a" to (100L to 6L))))
+        assertEquals(emptyMap<String, String>(), store.keys(mapOf("/b/part 1.m4a" to (101L to 5L))))
+        assertEquals(T0, store.since(T0))
+        assertEquals(T0, store.since(T0 + 1_000))
+    }
+
+    @Test
     fun `two writers interleaved on one file keep the newer place, and hlc never goes back`() {
         val store = ShelfStore(memory())
         val player = ShelfClock(PHONE, T0 + 5_000, { T0 })
