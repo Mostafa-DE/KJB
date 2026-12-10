@@ -38,6 +38,12 @@ class FakeServer : HuddleServer {
     /** How long an accept's answer takes (virtual time): two joins of one link can run at once. */
     var acceptDelay: Long = 0
 
+    /** How long an invite's status or cancel takes (virtual time): a sync and a guarded accept can ask at once. */
+    var inviteDelay: Long = 0
+
+    /** False for a server from before `invites/cancel`: it answers its own not_found, as for any unknown path. */
+    var cancelRoute: Boolean = true
+
     /** By box, how long a send into it takes (virtual time) before it lands: one friend's slow network. */
     var sendDelays: Map<String, Long> = emptyMap()
 
@@ -50,6 +56,9 @@ class FakeServer : HuddleServer {
 
     /** Invite id to the accept's data, for an accepted invite its owner deleted. */
     val used = HashMap<String, String>()
+
+    /** The owners of the invites in [used]. */
+    private val usedOwners = HashSet<String>()
     val boxes = HashMap<String, MutableList<Posted>>()
     val kinds = LinkedHashMap<Long, Kind>()
     val requests = ArrayList<String>()
@@ -85,6 +94,7 @@ class FakeServer : HuddleServer {
 
     override suspend fun inviteStatus(owner: String): InviteStatus? {
         requests += "inviteStatus"
+        if (inviteDelay > 0) delay(inviteDelay)
         if (!online || "inviteStatus" in silent) return null
         val accepted = invites.values.firstOrNull { it.first == owner } ?: return InviteStatus.Gone
         return accepted.second?.let { InviteStatus.Accepted(it) } ?: InviteStatus.Waiting
@@ -93,9 +103,24 @@ class FakeServer : HuddleServer {
     override suspend fun deleteInvite(owner: String): Boolean {
         requests += "deleteInvite"
         if (!online || "deleteInvite" in silent) return false
-        invites.filterValues { it.first == owner }.forEach { (invite, slot) -> slot.second?.let { used[invite] = it } }
+        invites.filterValues { it.first == owner }.forEach { (invite, slot) ->
+            slot.second?.let {
+                used[invite] = it
+                usedOwners += owner
+            }
+        }
         invites.entries.removeAll { it.value.first == owner }
         return true
+    }
+
+    override suspend fun cancelInvite(owner: String): CancelAnswer? {
+        requests += "cancelInvite"
+        if (inviteDelay > 0) delay(inviteDelay)
+        if (!online || "cancelInvite" in silent) return null
+        if (!cancelRoute) return CancelAnswer.NoRoute
+        val (invite, slot) = invites.entries.firstOrNull { it.value.first == owner } ?: return if (owner in usedOwners) CancelAnswer.Used else CancelAnswer.Gone
+        val data = slot.second ?: return CancelAnswer.Cancelled.also { invites.remove(invite) }
+        return CancelAnswer.Accepted(data)
     }
 
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {

@@ -127,6 +127,8 @@ data class PendingJoin(
     val self: String? = null,
     val level: Int = 1,
     val madeAt: Long = 0,
+    val camp: Boolean = false,
+    val code: String? = null,
 )
 
 /**

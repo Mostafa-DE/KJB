@@ -104,6 +104,8 @@ class HuddleClient(
 
     override suspend fun deleteInvite(owner: String): Boolean = call("invites/delete", body(OWNER to JsonPrimitive(owner)))?.code == OK
 
+    override suspend fun cancelInvite(owner: String): CancelAnswer? = null
+
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         val answer = call(
             "messages/send",
