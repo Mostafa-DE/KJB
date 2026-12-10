@@ -1366,9 +1366,9 @@ internal fun CampAddedFace(view: CampView, huddle: HuddleState, modifier: Modifi
                 .clearAndSetSemantics { contentDescription = words },
             id = if (face.you) HuddlePhotos.OWN else face.key,
         )
-        // Each song as it starts, by its hash and its Timeline entry; a lane of no size, the bubble standing on it.
+        // Each song as it starts, by its hash, its Timeline entry and who added it; a lane of no size, the bubble standing on it.
         if (!named) {
-            key(playing.hash, playing.c, again) {
+            key(playing.hash, playing.c, playing.by, again) {
                 var shown by remember { mutableStateOf(true) }
                 if (shown) {
                     CampBubble(
