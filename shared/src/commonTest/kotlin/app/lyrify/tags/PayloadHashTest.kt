@@ -50,7 +50,7 @@ class PayloadHashTest {
         val audio = mp3Audio()
         val before = payload("Paper Lantern.mp3", mp3(id3v2("TIT2 Paper Lantern".encodeToByteArray(), version = 3), audio))
         assertNotNull(before)
-        assertEquals(AudioFormat.MP3, before!!.format)
+        assertEquals(AudioFormat.MP3, before.format)
         assertNull(before.layout)
 
         assertEquals(before, payload("v24.mp3", mp3(id3v2(bigTag(40_000), version = 4, padding = 1_024), audio)))

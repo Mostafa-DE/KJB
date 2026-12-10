@@ -31,7 +31,7 @@ class InvitesTest {
             assertTrue(link.startsWith("https://$host/i#"), link)
             val read = Invites.parse(link, hosts)
             assertNotNull(read, link)
-            assertContentEquals(made.publicKey, read!!.publicKey)
+            assertContentEquals(made.publicKey, read.publicKey)
             assertContentEquals(made.token, read.token)
             assertEquals("Wren", read.name)
             assertEquals(made.card, read.card)

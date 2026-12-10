@@ -99,7 +99,7 @@ class HuddleBackupTest {
     /** What a section holds back: the state without what was waiting to go, every card the newest first, every play. */
     private fun assertWhole(back: HuddleBackup.Opened?, backupKey: BackupKey?) {
         assertNotNull(back)
-        assertEquals(full.copy(inbox = emptyList(), outbox = emptyList(), backupKey = backupKey), back!!.state)
+        assertEquals(full.copy(inbox = emptyList(), outbox = emptyList(), backupKey = backupKey), back.state)
         assertEquals((cards + long).sortedByDescending { it.at }, back.cards)
         assertEquals(plays, back.plays)
         assertEquals(setOf("f1"), back.photos.keys)

@@ -3331,7 +3331,7 @@ class CampTest {
         assertEquals("h-tin", state.hash)
         assertEquals(0L, state.positionMs)
         assertNotNull(state.startMs, "its own player follows a start ahead")
-        assertTrue(state.startMs!! - tap >= Camp.COALESCE_MS, "at least the coalescing ahead: ${state.startMs!! - tap}")
+        assertTrue(state.startMs - tap >= Camp.COALESCE_MS, "at least the coalescing ahead: ${state.startMs - tap}")
         assertEquals(0L, campPlace(state, tap)?.positionMs, "its own player holds at the song's start till then")
     }
 
@@ -5264,7 +5264,7 @@ class CampTest {
         wait(1_000)
         val own = wren.camp.timeline!!.entries.first { it.hash == "h-tin" }.dedication!!
         assertEquals(net.states("auk").last().next.first { it.hash == "h-tin" }.dedication, own)
-        assertTrue(own.note!!.length <= Messages.CAMP_NOTE_MAX && '\n' !in own.note!! && '\u202E' !in own.note!!)
+        assertTrue(own.note!!.length <= Messages.CAMP_NOTE_MAX && '\n' !in own.note && '\u202E' !in own.note)
     }
 
     @Test
@@ -6396,7 +6396,7 @@ class CampTest {
         assertEquals(pickAt, pick.serverMs)
         // Each its lead ahead of its send: a member not heard yet waited for, this phone's own time to play a move at least
         // (2 x 120 ms till timed).
-        for (state in listOf(seek, next, pick)) assertTrue(state.startMs!! - state.serverMs >= 2 * 120, "${state.startMs!! - state.serverMs} ms ahead")
+        for (state in listOf(seek, next, pick)) assertTrue(state.startMs!! - state.serverMs >= 2 * 120, "${state.startMs - state.serverMs} ms ahead")
         // A song added after it: the ferry plays on, no start.
         wait(3_000)
         kit.player.songs = mapOf("/storage/emulated/0/Music/Tin Roof.mp3" to CampSong(ferry.copy(title = "Tin Roof"), "h-tin"))
@@ -6665,20 +6665,20 @@ class CampTest {
         kit.camp.control(CampAction.NEXT)
         runCurrent()
         val second = net.taps().last()
-        assertTrue(second.t!! > first.t!!)
+        assertTrue(second.t!! > first.t)
         assertEquals(first.t, second.a)
         assertEquals(2L, second.face!!.entryId)
         assertEquals(400L, second.positionMs)
         assertEquals(state.seq, second.seq, "the state it saw, never its guess's")
         // Answered, the tap before it is none again; the counter never starts over, a step out and back in too.
-        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(second.t!!, Timeline.Outcome.APPLIED)))
+        kit.camp.received(friendOf("wren"), net.timelined(2, Timeline.Answer(second.t, Timeline.Outcome.APPLIED)))
         kit.camp.stepOut(StepOut.PAUSED)
         kit.camp.rejoin()
         runCurrent()
         kit.camp.control(CampAction.SEEK, 30_000)
         runCurrent()
         val seek = net.taps().last()
-        assertTrue(seek.t!! > second.t!!)
+        assertTrue(seek.t!! > second.t)
         assertNull(seek.a)
         assertEquals(30_000L, seek.positionMs, "the dragged song's place")
     }
@@ -7634,7 +7634,7 @@ class CampTest {
         assertEquals(bell.durationMs, kit.view.state!!.next.first().song.durationMs)
         assertTrue(net["auk"].camp.stepOut(StepOut.PAUSED))
         wait(1_000)
-        told(shown.c!!, live().positionMs, 3)
+        told(shown.c, live().positionMs, 3)
         wait(1_000)
         assertEquals("h-lantern", live().hash)
         assertEquals(lantern.durationMs, kit.view.state!!.song!!.durationMs)
