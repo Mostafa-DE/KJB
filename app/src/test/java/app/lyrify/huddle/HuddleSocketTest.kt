@@ -290,6 +290,32 @@ class HuddleSocketTest {
     }
 
     @Test
+    fun `back from a freeze the network change drops the ready socket's stale news so a read that does not wait goes by HTTP till the new replay T-A11-20`() = runBlocking {
+        // The iPhone's resumed() hook (state table F-10): networkChanged() before the Camp's own sync, with no linger.
+        val peer = peer()
+        val moved = peer()
+        val socket = socket(times.copy(lingerMs = 0))
+        opened(socket, peer)
+        peer.say("""{"t":"synced"}""")
+        peer.say(msgs(box, 5))
+        delay(200)
+        socket.networkChanged()
+        assertNull("not the old socket's buffer", socket.inbox(listOf(box), emptyMap(), 0))
+        assertEquals("hello", moved.next().text("t"))
+        moved.say(ready)
+        moved.say(msgs(box, 5, 6))
+        delay(300)
+        assertNull("its replay not through", socket.inbox(listOf(box), emptyMap(), 0))
+        moved.say("""{"t":"synced"}""")
+        delay(300)
+        assertEquals("the new socket's replay", listOf(5L, 6L), socket.inbox(listOf(box), emptyMap(), 0)?.get(box)?.map { it.seq })
+        val at = System.nanoTime()
+        socket.close()
+        assertEquals(1000, moved.closes.poll(5, TimeUnit.SECONDS))
+        assertTrue("${elapsedMs(at)}", elapsedMs(at) < 1_000)
+    }
+
+    @Test
     fun `a deploy's close comes back at once, and one again before the socket stayed open a while is a drop as any`() = runBlocking {
         // Changed on purpose (council c2, Claude): a server that said ready and closed 1001 again and again was asked again at once each time.
         val first = peer()
