@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -20,12 +21,14 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.data.LedgerState
@@ -34,6 +37,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
+import app.lyrify.player.AbPart
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
@@ -41,6 +45,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
+import app.lyrify.player.sleepAfter
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.suggestions.MoodGraph
@@ -81,6 +86,7 @@ class PlayerExtrasRowTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var putBack: () -> Unit = {}
     private var fontScale by mutableStateOf(1f)
+    private var direction by mutableStateOf(LayoutDirection.Ltr)
     private val toasts = ToastState()
 
     private val seed = song("Music/Made up/Harbour Glass.mp3", title = "Harbour Glass", artist = "Wren Calloway", album = "Tide Lines")
@@ -90,7 +96,10 @@ class PlayerExtrasRowTest {
 
     @After
     fun putBackTheLibrary() {
-        compose.runOnUiThread { PlayerExtras.of(compose.activity).change { it.copy(usual = Speed()) } }
+        compose.runOnUiThread {
+            PlayerExtras.of(compose.activity).change { it.copy(usual = Speed(), part = null) }
+            PlayerExtras.of(compose.activity).sleep.value = null
+        }
         putBack()
         scope.cancel()
     }
@@ -103,35 +112,61 @@ class PlayerExtrasRowTest {
     fun everythingOnIsOneMoodChipOnOneLineUnderTheArtistAt320() = oneRow()
 
     /**
-     * Keep this mood's pick with its started-with reason, the help after early skips and the speed all on, at font 1 and
-     * 1.5: one mood chip ("Not feeling it?") beside the speed on one line under the artist; no reason line, no "Keep this
-     * mood" pill and no help chips on the player; and the cover and the artist where they are with the mood's chip alone.
+     * Keep this mood's pick with its started-with reason, the help after early skips, the speed, the part and a timer all
+     * on, at font 1.5 and 1: the cover's room, the cover and the artist where they are with the mood's and the part's chips; one mood
+     * chip ("Not feeling it?") on one line with the others under the artist; no reason line, no "Keep this mood" pill and
+     * no help chips on the player.
      */
     private fun oneRow() {
         player(Suggested.MOOD)
-        for (scale in listOf(1f, 1.5f)) {
+        for (scale in listOf(1.5f, 1f)) {
             fontScale = scale
             everything(on = false)
             compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(1)
             val alone = places()
             everything(on = true)
-            compose.onAllNodesWithText(words(R.string.suggest_mood_lost)).assertCountEquals(1)
-            compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
-            compose.onAllNodesWithText(words(R.string.suggest_mood_started, seed.title)).assertCountEquals(0)
-            for (help in listOf(R.string.suggest_mood_first, R.string.suggest_mood_change)) compose.onAllNodesWithText(words(help)).assertCountEquals(0)
-            val chips = listOf(words(R.string.suggest_mood_lost), words(R.string.speed_value, speedNumber(1.25f))).map { compose.onNodeWithText(it).getBoundsInRoot() }
-            val artist = compose.onNodeWithText(ARTIST_LINE).getBoundsInRoot()
-            for (chip in chips) {
-                assertTrue("a chip at font $scale starts above the artist line's end", chip.top >= artist.bottom)
-                assertEquals("a chip's top at font $scale", chips[0].top.value, chip.top.value, 1f)
-                assertEquals("a chip's height at font $scale", chips[0].bottom.value - chips[0].top.value, chip.bottom.value - chip.top.value, 1f)
-            }
             places().zip(alone).forEachIndexed { at, (now, before) ->
                 assertEquals("${PLACES[at]}'s top at font $scale", before.top.value, now.top.value, 0.5f)
                 assertEquals("${PLACES[at]}'s height at font $scale", before.bottom.value - before.top.value, now.bottom.value - now.top.value, 0.5f)
             }
+            compose.onAllNodesWithText(words(R.string.suggest_mood_lost)).assertCountEquals(1)
+            compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
+            compose.onAllNodesWithText(words(R.string.suggest_mood_started, seed.title)).assertCountEquals(0)
+            for (help in listOf(R.string.suggest_mood_first, R.string.suggest_mood_change)) compose.onAllNodesWithText(words(help)).assertCountEquals(0)
+            // Where each chip is laid out, scrolled out of sight or not: past the row's end it is clipped to nothing.
+            val chips = chipWords().map { compose.onNodeWithText(it).fetchSemanticsNode().let { node -> node.positionInRoot.y to node.size.height.toFloat() } }
+            val artist = with(compose.density) { compose.onNodeWithText(ARTIST_LINE).getBoundsInRoot().bottom.toPx() }
+            for ((at, chip) in chips.withIndex()) {
+                assertTrue("${chipWords()[at]} at font $scale starts under the artist line", chip.first >= artist - 0.5f)
+                assertEquals("${chipWords()[at]}'s top at font $scale", chips[0].first, chip.first, 2f)
+                assertEquals("${chipWords()[at]}'s height at font $scale", chips[0].second, chip.second, 2f)
+            }
         }
     }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun rightToLeftTheRowStartsInsideTheDetailsAndTheCrossIsWhole() {
+        direction = LayoutDirection.Rtl
+        fontScale = 1.5f
+        player(Suggested.MOOD)
+        everything(on = true)
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        // The details column keeps 24 dp each side (PlayerScreen.kt); laid out, not clipped by the row's scroll.
+        val side = with(compose.density) { 24.dp.toPx() }
+        val first = compose.onNodeWithText(words(R.string.suggest_mood_lost)).fetchSemanticsNode()
+        assertTrue("the first chip's start ${first.positionInRoot.x + first.size.width} is inside the details' ${width - side}", first.positionInRoot.x + first.size.width <= width - side + 0.5f)
+        val cross = compose.onNodeWithContentDescription(words(R.string.suggest_keep_mood_stop)).fetchSemanticsNode()
+        assertTrue("the cross ${cross.positionInRoot.x}..${cross.positionInRoot.x + cross.size.width} is inside the details", cross.positionInRoot.x >= side - 0.5f && cross.positionInRoot.x + cross.size.width <= width - side + 0.5f)
+    }
+
+    /** The words of each chip [everything] turns on. */
+    private fun chipWords(): List<String> = listOf(
+        words(R.string.suggest_mood_lost),
+        words(R.string.speed_value, speedNumber(1.25f)),
+        words(R.string.part_chip),
+        compose.activity.resources.getQuantityString(R.plurals.sleep_songs_chip, SONGS_LEFT, SONGS_LEFT),
+    )
 
     @Test
     fun notFeelingItOpensTheDrawerWithTheHelpFirstThenWhyThisWithTheStartedReason() {
@@ -208,16 +243,25 @@ class PlayerExtrasRowTest {
         compose.onAllNodesWithText(words(R.string.suggest_keep_mood_stop)).assertCountEquals(0)
     }
 
-    /** The cover and the artist line, where they are now. */
+    /** The cover's room, the cover and the artist line, where they are now. */
     private fun places(): List<DpRect> = listOf(
+        compose.onNodeWithTag(PLAYER_FLIP_TAG).getBoundsInRoot(),
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, playing.title)).getBoundsInRoot(),
         compose.onNodeWithText(ARTIST_LINE).getBoundsInRoot(),
     )
 
-    /** With [on], the speed at 1.25× and the mood's help after early skips; else only the mood's own chip (or [Suggested.AUTOPLAY]'s pill). */
+    /**
+     * With [on], the speed at 1.25×, a timer and the mood's help after early skips; else only the mood's own chip (or the
+     * pill). The part repeats either way: its handles above the bar (PlayerChips.kt PartHandles) take their room from the
+     * cover's whatever the row holds.
+     */
     private fun everything(on: Boolean) {
         val queue = PlayerGraph.core(compose.activity).book.value.current!!
-        compose.runOnUiThread { PlayerExtras.of(compose.activity).change { it.copy(usual = if (on) Speed(1.25f) else Speed()) } }
+        compose.runOnUiThread {
+            val extras = PlayerExtras.of(compose.activity)
+            extras.change { it.copy(usual = if (on) Speed(1.25f) else Speed(), part = AbPart(queue.items[queue.index].song.path, 10_000, 20_000)) }
+            extras.sleep.value = sleepAfter(SONGS_LEFT).takeIf { on }
+        }
         @Suppress("UNCHECKED_CAST")
         val shown = MoodKeeper::class.java.getDeclaredField("shown").apply { isAccessible = true }.get(MoodGraph.keeper(compose.activity)) as MutableStateFlow<MoodNow?>
         shown.value = MoodNow(queue.id, mapOf(playing.path to MoodReason(ReasonKind.STARTED, seed.path)), chips = on).takeIf { queue.mood != null }
@@ -283,13 +327,14 @@ class PlayerExtrasRowTest {
     private fun Shell(fontScale: Float, content: @Composable () -> Unit) {
         val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
-        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+        CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalDensity provides Density(LocalDensity.current.density, fontScale), LocalLayoutDirection provides direction) {
             LyrifyTheme(content = content)
         }
     }
 
     private companion object {
         const val ARTIST_LINE = "Auk Ellery · Lantern Weather"
-        val PLACES = listOf("the cover", "the artist line")
+        val PLACES = listOf("the cover's room", "the cover", "the artist line")
+        const val SONGS_LEFT = 3
     }
 }

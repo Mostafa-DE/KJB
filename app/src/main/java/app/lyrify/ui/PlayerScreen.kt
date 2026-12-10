@@ -118,6 +118,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -506,6 +507,9 @@ private val LINKS_GAP = 16.dp
 private val CHIPS_GAP = 16.dp
 internal val TOUCH = 48.dp
 
+/** The cover's and the lyrics' room, which the details under it take from, for the tests (PlayerExtrasRowTest). */
+const val PLAYER_FLIP_TAG: String = "player flip"
+
 fun linksToBarClearance(chips: Boolean): Dp = if (chips) minOf(LINKS_GAP, CHIPS_GAP) else LINKS_GAP
 
 /** What the lyrics panel shows. */
@@ -799,7 +803,7 @@ fun PlayerView(settings: Settings) {
                     Box(Modifier.weight(1f).onGloballyPositioned { details.value = it }) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
                             // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
-                            Box(Modifier.weight(1f)) {
+                            Box(Modifier.weight(1f).testTag(PLAYER_FLIP_TAG)) {
                                 // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
                                 // stays as the user left it.
                                 val lyricsShown = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS)
