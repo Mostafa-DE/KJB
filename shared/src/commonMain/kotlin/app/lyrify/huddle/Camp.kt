@@ -1060,7 +1060,38 @@ sealed interface CampSaid {
 
     /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
+
+    /** A member whose host passed its friend request on: "Request sent to <name>" (F2). */
+    data class RequestSent(val name: String) : CampSaid
+
+    /** Huddle's server did not answer a friend request in the Camp, or its host never passed it on (F2): `huddle_no_answer`. */
+    data object NoAnswer : CampSaid
+
+    /** "<name> is your friend now": a member's friend request accepted (F2). */
+    data class Friends(val name: String) : CampSaid
+
+    /** "Someone else took this request" (F2). */
+    data object RequestTaken : CampSaid
+
+    /** "<name> left the Camp": their friend request went with them (F2). */
+    data class RequestLeft(val name: String) : CampSaid
+
+    /** "This request ended": its member took it back or it ran out (F2). */
+    data object RequestEnded : CampSaid
+
+    /** "No more requests from <name>", its Undo taking [self] off the stop list again (F2). */
+    data class RequestsStopped(val self: String, val name: String) : CampSaid
 }
+
+/**
+ * A Camp member's friend request to this phone (F2, design 3.5): who sent it ([self], [name] as the Camp names them) and
+ * its invite [code]. [held] unseen while this phone's own request to them is open (R-CROSS); shown again as [also] asked
+ * once that one is taken back. [declined] waits behind its row's Accept, which opens it again.
+ */
+data class CampMeet(val self: String, val name: String, val code: String, val held: Boolean = false, val also: Boolean = false, val declined: Boolean = false)
+
+/** What a member's row offers for a friend request (F2, design 1.5): Add friend, Requested, or Accept. */
+enum class MeetState { ADD, REQUESTED, ACCEPT }
 
 /**
  * What happened in a Camp, as this phone saw it (4.5, social; [Camp.moments]): each of the Camp [campId], whoever it was
@@ -1123,7 +1154,8 @@ sealed interface CampMoment {
  * ahead of the host's answer, the host's last [real] state ([timeline]). The latest [answer] to this phone's own tap that
  * says why it did nothing (once per tap, 18.26 item 3). The friend this phone passed the mic to as it left, by name
  * ([micTo], 4.5), till its next Camp or no invite is left. The host's members' asks to invite a friend ([brings], F1);
- * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves.
+ * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves. A member's friend
+ * requests from other members ([meets], F2), one each, in memory only, for this stay.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1154,6 +1186,7 @@ data class CampView(
     val micTo: String? = null,
     val brings: List<CampBring> = emptyList(),
     val brought: Set<String> = emptySet(),
+    val meets: List<CampMeet> = emptyList(),
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1210,6 +1243,15 @@ fun campBrings(view: CampView, huddle: HuddleState): Boolean =
 /** How many more friends a member of [view]'s Camp asks its host to invite (F1): its acked asks and the room left, none at least. */
 fun campBringRoom(view: CampView): Int =
     minOf(Messages.CAMP_BRINGS_MAX - view.brought.size, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size).coerceAtLeast(0)
+
+/**
+ * What the row of [member] offers a member of [view]'s Camp (F2, design 1.5), first that applies: none for a friend, the
+ * host or this phone; Accept while [huddle]'s accept of theirs waits for the server with its code still here (a tap sends
+ * it again); Requested while that accept waits otherwise, or a request of this phone's to them is open; Accept for their
+ * request shown; Add friend when they take requests ([CampMember.meets]), the host is on 4.7 and this phone has fewer
+ * than [Camp.REQUESTS_MAX] open.
+ */
+fun campMeet(view: CampView, huddle: HuddleState, member: CampMember): MeetState? = null
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -1275,6 +1317,24 @@ interface CampLink {
 
     /** You and your friends now. */
     suspend fun huddle(): HuddleState
+
+    /** A friend request to the member [forSelf] of the Camp [campId] (F2, [Huddle.requestFriend]): its code; null for none. */
+    suspend fun requestFriend(forSelf: String, campId: String): String?
+
+    /** Your friend request to the member [forSelf] taken back ([Huddle.cancelRequest]). */
+    suspend fun cancelRequest(forSelf: String): Cancelled
+
+    /** Your friend requests ended but those of the Camp [keepCampId] ([Huddle.endRequests]). */
+    suspend fun endRequests(keepCampId: String?)
+
+    /** The invite in a member's friend request [code] ([Huddle.parse]); null for none. */
+    fun parse(code: String): Invite?
+
+    /** A member's friend request [code] accepted, as a Camp join ([Huddle.accept]). */
+    suspend fun accept(code: String): Accepted
+
+    /** Stop requests from the member [self], or its Undo ([on] false; [Huddle.stopRequests]). */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean
 }
 
 /**
@@ -2322,6 +2382,33 @@ class Camp(
         }
         return room && invite(friendId)
     }
+
+    /**
+     * This member asks the member [self] to be friends (F2, design 3.1) when its row offers Add friend ([campMeet]): the
+     * request is made ([CampLink.requestFriend]) and goes to the host, again with a new id while no ack came in
+     * [ASK_HEARD_MS], [ASK_TRIES] sends in all ([tick]). False when it could not: nothing to ask, or no answer
+     * ([CampSaid.NoAnswer]).
+     */
+    suspend fun addFriend(self: String): Boolean = false
+
+    /**
+     * The member [self]'s friend request accepted (F2, design 3.1 step 5), as a Camp join: friends ([CampSaid.Friends]),
+     * or gone and why: taken, its member left the Camp, or it ended; a friend already says nothing. With no answer it
+     * stays, its code with it, for another tap ([CampSaid.NoAnswer]).
+     */
+    suspend fun acceptRequest(self: String) = Unit
+
+    /** The member [self]'s friend request put away (Decline, or its sheet swiped away): nothing goes, and its row's Accept opens it again. */
+    fun declineRequest(self: String) = Unit
+
+    /**
+     * Stop requests from the member [self] (F2, design 3.6): on this phone's stop list, their request gone and later ones
+     * dropped ([CampSaid.RequestsStopped]); [on] false is its Undo, which takes them off and brings no request back.
+     */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean = false
+
+    /** This phone's friend requests ended but this stay's (F2, R-LIFE), in the background: after a backup's restore, whose union can bring old ones back. */
+    fun endRequests() = Unit
 
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
@@ -4360,6 +4447,14 @@ class Camp(
 
         /** A member asking to skip shows the host this long. */
         const val ASK_MS: Long = 10_000
+
+        /**
+         * A member's friend request its host did not ack in this long goes again, [ASK_TRIES] sends in all, then ends (F2,
+         * design 1.3); a member has [REQUESTS_MAX] open at most.
+         */
+        const val ASK_HEARD_MS: Long = 30_000
+        const val ASK_TRIES: Int = 3
+        const val REQUESTS_MAX: Int = 3
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000

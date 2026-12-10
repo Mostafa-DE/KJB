@@ -2070,7 +2070,7 @@ class CampTest {
 
     private class Sent(val from: String, val to: String, val wake: Boolean, val message: Message)
 
-    private class FakeLink(private val me: () -> HuddleState, private val ticks: () -> Long, private val server: () -> Long, private val deliver: (String, Boolean, Message) -> Unit) : CampLink {
+    private class FakeLink(private val me: () -> HuddleState, private val ticks: () -> Long, private val server: () -> Long, private val change: ((HuddleState) -> HuddleState) -> Unit, private val deliver: (String, Boolean, Message) -> Unit) : CampLink {
         var online = true
         var rttMs = 40L
 
@@ -2133,6 +2133,50 @@ class CampTest {
         override fun hold(): Job = Job().also { holds += it }
 
         override suspend fun huddle(): HuddleState = me()
+
+        /**
+         * Friend requests (F2), as Huddle answers them: each call in order ("request s-auk", "cancel s-auk", "end null",
+         * "accept <code>", "stop s-kit true"); a request makes its slot ([PendingInvite.forSelf]) and a code naming this
+         * phone ("iv-<self>.<n>"), none while [noCodes]; a take-back answers the next of [cancels] (Done when none left), and
+         * all but no answer let the slot go; an accept the next of [accepts] (no answer when none left). A code parses to an
+         * invite from the self it names, or as [parsed] says.
+         */
+        val calls = mutableListOf<String>()
+        var noCodes = false
+        val cancels = ArrayDeque<Cancelled>()
+        val accepts = ArrayDeque<Accepted>()
+        val parsed = HashMap<String, Invite?>()
+
+        override suspend fun requestFriend(forSelf: String, campId: String): String? {
+            calls += "request $forSelf"
+            if (noCodes) return null
+            change { it.copy(invites = it.invites + PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = campId)) }
+            return "iv-${me().self}.${calls.size}"
+        }
+
+        override suspend fun cancelRequest(forSelf: String): Cancelled {
+            calls += "cancel $forSelf"
+            val answer = cancels.removeFirstOrNull() ?: Cancelled.Done
+            change { it.copy(invites = it.invites.map { invite -> if (invite.forSelf == forSelf) invite.copy(ended = true) else invite }.filterNot { invite -> invite.forSelf == forSelf && answer != Cancelled.NoAnswer }) }
+            return answer
+        }
+
+        override suspend fun endRequests(keepCampId: String?) {
+            calls += "end $keepCampId"
+        }
+
+        override fun parse(code: String): Invite? = if (code in parsed) parsed[code] else Invite(ByteArray(32), ByteArray(16), "", null, self = code.removePrefix("iv-").substringBefore('.'))
+
+        override suspend fun accept(code: String): Accepted {
+            calls += "accept $code"
+            return accepts.removeFirstOrNull() ?: Accepted.NoAnswer
+        }
+
+        override suspend fun stopRequests(self: String, on: Boolean): Boolean {
+            calls += "stop $self $on"
+            change { it.copy(stopped = it.stopped - self + listOfNotNull(self.takeIf { on })) }
+            return true
+        }
     }
 
     /**
@@ -2331,7 +2375,7 @@ class CampTest {
             val boot = { scope.currentTime + asleepMs }
             lateinit var link: FakeLink
             // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
-            link = FakeLink(me, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }) { friendId, wake, message ->
+            link = FakeLink(me, { boot() * 1_000_000 }, { SERVER + scope.currentTime + asleepMs }, { change(name, it) }) { friendId, wake, message ->
                 if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
                 val to = friendId.removePrefix("f-")
                 sent += Sent(name, to, wake, message)
@@ -2350,6 +2394,11 @@ class CampTest {
         init {
             // Each phone's said is heard from the start.
             scope.runCurrent()
+        }
+
+        /** [name]'s Huddle as [how] changes it: a friend let go, a request of theirs kept, a stop list. */
+        fun change(name: String, how: (HuddleState) -> HuddleState) {
+            huddles[name] = how(huddles.getValue(name))
         }
 
         /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
@@ -3161,8 +3210,8 @@ class CampTest {
         advanceTimeBy(400)
         runCurrent()
         assertEquals(CampPhase.LISTENING, kit.view.phase)
-        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), net["wren"].view.state!!.members)
-        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), kit.view.state!!.members)
+        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true)), net["wren"].view.state!!.members)
+        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true)), kit.view.state!!.members)
         assertEquals("wren", kit.view.hostName)
         advanceTimeBy(2_000)
         // ck1: 16 in the first 2 s (8 before), each narrowing the clock.
@@ -3367,7 +3416,7 @@ class CampTest {
         wait(5_000)
         assertEquals("asked again at 10 s", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
         assertEquals(CampPhase.LISTENING, kit.view.phase)
-        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit")), host.view.state!!.members)
+        assertEquals(listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true)), host.view.state!!.members)
         wait(10_000)
         assertEquals("no more once in", 3, net.signals(CampSignalType.JOIN, to = "wren").size)
         assertEquals(CampPhase.LISTENING, kit.view.phase)
@@ -4473,7 +4522,7 @@ class CampTest {
         kit.camp.played()
         wait(1_000)
         assertEquals(CampPhase.LISTENING, kit.view.phase)
-        assertEquals(listOf(CampMember("rook", CampMemberState.LISTENING, "s-rook"), CampMember("kit", CampMemberState.LISTENING, "s-kit")), auk.view.state!!.members.map { it.copy(getting = false, controls = false) })
+        assertEquals(listOf(CampMember("rook", CampMemberState.LISTENING, "s-rook", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true)), auk.view.state!!.members.map { it.copy(getting = false, controls = false) })
         assertEquals(listOf("rook", "kit"), net.states("rook").last().members.map { it.name })
     }
 
@@ -8645,6 +8694,364 @@ class CampTest {
         wait(2_000)
         assertEquals(CampPhase.HOSTING, kit.view.phase)
         assertTrue(kit.view.state!!.membersInvite)
+    }
+
+    /** Wren hosts [members] (Kit and Auk unless said), none of them a friend of another (F2), the clock samples taken. */
+    private suspend fun TestScope.meeting(members: List<String> = listOf("kit", "auk")): Net {
+        val net = camped(members)
+        members.forEach { name -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name in members }) } }
+        return net
+    }
+
+    /** The host Wren passes [from]'s friend request with [code] on to [to] (F2), as its relay does. */
+    private suspend fun TestScope.meet(net: Net, to: String, from: String, code: String = "iv-s-$from.1") {
+        net[to].camp.received(net.friend(to, "wren"), Message.CampSignal("meet-$code", 1, net["wren"].view.campId, CampSignalType.MEET, who = "s-$from", code = code))
+        runCurrent()
+    }
+
+    private fun Phone.row(self: String): MeetState? = campMeet(view, state, view.state!!.members.single { it.self == self })
+
+    @Test
+    fun `a member's Add friend makes the request and asks the host, which passes it on byte for byte without a wake-up and acks it once the post is taken (F2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        assertEquals("every phone ends the requests left from before as it starts", "end null", kit.link.calls.firstOrNull())
+        assertEquals(MeetState.ADD, kit.row("s-auk"))
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        assertEquals(MeetState.REQUESTED, kit.row("s-auk"))
+        val ask = net.signals(CampSignalType.MEET_ASK).single()
+        val asked = ask.message as Message.CampSignal
+        assertEquals("wren", ask.to)
+        assertEquals("s-auk", asked.who)
+        val meet = net.signals(CampSignalType.MEET).single()
+        assertEquals("auk", meet.to)
+        assertFalse(meet.wake)
+        assertEquals("s-kit", (meet.message as Message.CampSignal).who)
+        assertEquals(asked.code, (meet.message as Message.CampSignal).code)
+        val heard = net.signals(CampSignalType.HEARD).single()
+        assertEquals("kit", heard.to)
+        assertEquals("s-auk", (heard.message as Message.CampSignal).who)
+        assertTrue("acked after the post was taken", net.sent.indexOf(heard) > net.sent.indexOf(meet))
+        assertEquals(listOf(CampSaid.RequestSent("auk")), kit.said.filterIsInstance<CampSaid.RequestSent>())
+        assertEquals(MeetState.ACCEPT, net["auk"].row("s-kit"))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 1_000)
+        assertEquals("acked: never sent again", 1, net.signals(CampSignalType.MEET_ASK).size)
+
+        // The same code again (its ack lost) is acked only; a new one from the pair is passed on.
+        val host = net["wren"]
+        host.camp.received(net.friend("wren", "kit"), asked.copy(id = "again"))
+        runCurrent()
+        assertEquals(1, net.signals(CampSignalType.MEET).size)
+        assertEquals(2, net.signals(CampSignalType.HEARD).size)
+        assertEquals("said once", 1, kit.said.count { it is CampSaid.RequestSent })
+        host.camp.received(net.friend("wren", "kit"), asked.copy(id = "new", code = "iv-s-kit.9"))
+        runCurrent()
+        assertEquals(listOf(asked.code, "iv-s-kit.9"), net.signals(CampSignalType.MEET).map { (it.message as Message.CampSignal).code })
+        assertEquals(3, net.signals(CampSignalType.HEARD).size)
+        // A post not taken is no relay: no ack, and the same code goes on next time.
+        host.link.nullAnswers["f-auk"] = 1
+        host.camp.received(net.friend("wren", "kit"), asked.copy(id = "lost", code = "iv-s-kit.10"))
+        runCurrent()
+        assertEquals(3, net.signals(CampSignalType.HEARD).size)
+        host.camp.received(net.friend("wren", "kit"), asked.copy(id = "lost again", code = "iv-s-kit.10"))
+        runCurrent()
+        assertEquals("iv-s-kit.10", (net.signals(CampSignalType.MEET).last().message as Message.CampSignal).code)
+        assertEquals(4, net.signals(CampSignalType.HEARD).size)
+    }
+
+    @Test
+    fun `the host passes on no friend request below 4-7, from or to one not in its Camp, to its sender, or without a code (F2)`() = runTest {
+        val net = camped(listOf("kit", "auk"), beforeJoins = { it.relevel("auk", 6) })
+        val host = net["wren"]
+        assertEquals("a member at 4.7 takes requests", listOf(true, false), host.view.state!!.members.map { it.meets })
+        val ask = Message.CampSignal("ask", 1, host.view.campId, CampSignalType.MEET_ASK, who = "s-auk", code = "iv-s-kit.1")
+        listOf(
+            "kit" to ask,
+            "kit" to ask.copy(id = "to rook", who = "s-rook"),
+            "kit" to ask.copy(id = "to kit", who = "s-kit"),
+            "kit" to ask.copy(id = "no code", code = null),
+            "rook" to ask.copy(id = "from rook"),
+        ).forEach { (from, signal) -> host.camp.received(net.friend("wren", from), signal) }
+        runCurrent()
+        assertEquals(emptyList<Sent>(), net.signals(CampSignalType.MEET))
+        assertEquals(emptyList<Sent>(), net.signals(CampSignalType.HEARD))
+        net.relevel("auk", Messages.MEET_LEVEL)
+        net.relevel("kit", 6)
+        host.camp.received(net.friend("wren", "kit"), ask.copy(id = "kit at 6"))
+        runCurrent()
+        assertEquals(emptyList<Sent>(), net.signals(CampSignalType.MEET))
+        net.relevel("kit", Messages.MEET_LEVEL)
+        host.camp.received(net.friend("wren", "kit"), ask.copy(id = "both at 7"))
+        runCurrent()
+        assertEquals(listOf("auk"), net.signals(CampSignalType.MEET).map { it.to })
+    }
+
+    @Test
+    fun `a member takes a friend request and its ack from its host only, none naming itself, and a host passes on none (F2, R-HOST)`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"))
+        listOf("kit" to "auk", "auk" to "kit").forEach { (name, other) -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name == other }) } }
+        val auk = net["auk"]
+        val campId = net["wren"].view.campId
+        val meet = Message.CampSignal("meet", 1, campId, CampSignalType.MEET, who = "s-kit", code = "iv-s-kit.1")
+        auk.camp.received(net.friend("auk", "rook"), meet)
+        auk.camp.received(net.friend("auk", "wren"), meet.copy(id = "self", who = "s-auk", code = "iv-s-auk.1"))
+        runCurrent()
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        auk.camp.received(net.friend("auk", "wren"), meet)
+        runCurrent()
+        assertEquals(listOf(CampMeet("s-kit", "kit", "iv-s-kit.1")), auk.view.meets)
+
+        // Kit's ack from Rook says nothing; the host's says it once.
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        val heard = Message.CampSignal("heard", 1, campId, CampSignalType.HEARD, who = "s-auk")
+        kit.camp.received(net.friend("kit", "rook"), heard)
+        runCurrent()
+        assertEquals(emptyList<CampSaid>(), kit.said.filterIsInstance<CampSaid.RequestSent>())
+        kit.camp.received(net.friend("kit", "wren"), heard)
+        runCurrent()
+        assertEquals(listOf(CampSaid.RequestSent("auk")), kit.said.filterIsInstance<CampSaid.RequestSent>())
+
+        // The host: a MEET is no ask, so nothing goes on and nothing shows.
+        net["wren"].link.online = true
+        val host = net["wren"]
+        host.camp.received(net.friend("wren", "kit"), meet.copy(id = "to host", who = "s-auk", code = "iv-s-kit.2"))
+        runCurrent()
+        assertEquals(emptyList<Sent>(), net.signals(CampSignalType.MEET))
+        assertEquals(emptyList<CampMeet>(), host.view.meets)
+    }
+
+    @Test
+    fun `a member is offered each member's friend request, the newest from one replacing its older, and none from a friend, of another's code or carrying a song (F2)`() = runTest {
+        val strangers = listOf("auk", "kit", "rook", "moss", "fern")
+        val net = meeting(strangers + "sage")
+        net.change("auk") { it.copy(friends = it.friends + friendOf("sage")) }
+        val auk = net["auk"]
+        listOf("kit", "rook", "moss", "fern").forEach { meet(net, "auk", it) }
+        assertEquals(listOf("s-kit", "s-rook", "s-moss", "s-fern"), auk.view.meets.map { it.self })
+        assertTrue(listOf("s-kit", "s-rook", "s-moss", "s-fern").all { auk.row(it) == MeetState.ACCEPT })
+        meet(net, "auk", "kit", "iv-s-kit.2")
+        assertEquals(listOf("iv-s-rook.1", "iv-s-moss.1", "iv-s-fern.1", "iv-s-kit.2"), auk.view.meets.map { it.code })
+        meet(net, "auk", "sage")
+        meet(net, "auk", "moss", "iv-s-rook.5")
+        auk.link.parsed["iv-s-kit.3"] = Invite(ByteArray(32), ByteArray(16), "", Card(CardKind.SONG, listOf(lantern)), self = "s-kit")
+        meet(net, "auk", "kit", "iv-s-kit.3")
+        auk.link.parsed["iv-s-kit.4"] = null
+        meet(net, "auk", "kit", "iv-s-kit.4")
+        assertEquals("a friend's, another's code, a song or no invite change nothing", listOf("iv-s-rook.1", "iv-s-moss.1", "iv-s-fern.1", "iv-s-kit.2"), auk.view.meets.map { it.code })
+        assertNull(auk.row("s-sage"))
+    }
+
+    @Test
+    fun `a friend request before the state listing its sender is offered with that state, else goes, and one whose sender leaves goes with them (F2)`() = runTest {
+        val net = meeting()
+        listOf("kit", "auk").forEach { name -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name == "rook" }) } }
+        val auk = net["auk"]
+        // Before a state that lists Rook, then one that does not: gone.
+        meet(net, "auk", "rook")
+        wait(Camp.HEARTBEAT_MS + 1_000)
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        // Before Rook's join, then the state with Rook: offered.
+        assertTrue(net["wren"].camp.invite("f-rook"))
+        runCurrent()
+        meet(net, "auk", "rook", "iv-s-rook.2")
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        assertTrue(net["rook"].camp.join(net["wren"].view.campId!!))
+        wait(2_000)
+        assertEquals(listOf(CampMeet("s-rook", "rook", "iv-s-rook.2")), auk.view.meets)
+        // Rook leaves: their request goes, and so does a request to them.
+        assertTrue(net["kit"].camp.addFriend("s-rook"))
+        runCurrent()
+        assertTrue(net["rook"].camp.leave())
+        wait(2_000)
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        assertEquals(listOf(CampSaid.RequestLeft("rook")), auk.said.filterIsInstance<CampSaid.RequestLeft>())
+        assertEquals(listOf("end null", "request s-rook", "cancel s-rook"), net["kit"].link.calls)
+        // A later request from one dropped is offered again.
+        meet(net, "auk", "kit")
+        assertEquals(listOf("s-kit"), auk.view.meets.map { it.self })
+    }
+
+    @Test
+    fun `friend requests go at every way out of a Camp stay, the phone's own ended, and none at its start (F2, R-LIFE)`() = runTest {
+        listOf("leave", "end", "hand-over to it", "other Camp").forEach { exit ->
+            val net = meeting()
+            val auk = net["auk"]
+            meet(net, "auk", "kit")
+            assertEquals(exit, listOf("end null"), auk.link.calls)
+            when (exit) {
+                "leave" -> assertTrue(auk.camp.leave())
+                "end" -> net["wren"].camp.end()
+                "hand-over to it" -> assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
+                else -> auk.camp.putView(auk.view.copy(campId = "other"))
+            }
+            wait(2_000)
+            assertEquals(exit, emptyList<CampMeet>(), auk.view.meets)
+            assertEquals(exit, listOf("end null", "end null"), auk.link.calls)
+        }
+        // A join that gives up (JOINING to INVITED), and one whose Camp ends meanwhile (JOINING to NONE).
+        listOf(CampPhase.INVITED, CampPhase.NONE).forEach { to ->
+            val net = Net(this, listOf("wren", "kit", "auk"))
+            net["wren"].player.now = playing
+            assertTrue(net["wren"].camp.start(listOf("f-kit", "f-auk"), CampSettings()))
+            runCurrent()
+            net["wren"].link.online = false
+            val auk = net["auk"]
+            assertTrue(auk.camp.join(net["wren"].view.campId!!))
+            runCurrent()
+            assertEquals(CampPhase.JOINING, auk.view.phase)
+            if (to == CampPhase.INVITED) wait(Camp.JOIN_WAIT_MS + 1_000) else {
+                net["wren"].link.online = true
+                net["wren"].camp.end()
+                runCurrent()
+            }
+            assertEquals(to, auk.view.phase)
+            assertEquals("$to", listOf("end null", "end null"), auk.link.calls)
+        }
+        // After a backup's restore: all but this stay's.
+        val net = meeting()
+        net["auk"].camp.endRequests()
+        runCurrent()
+        assertEquals(listOf("end null", "end ${net["wren"].view.campId}"), net["auk"].link.calls)
+    }
+
+    @Test
+    fun `a friend request its host does not ack goes again each 30 s with a new id, three in all, then is taken back with no answer said (F2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        kit.link.noCodes = true
+        assertFalse(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        assertEquals(listOf(CampSaid.NoAnswer), kit.said.filterIsInstance<CampSaid.NoAnswer>())
+        assertEquals(emptyList<Sent>(), net.signals(CampSignalType.MEET_ASK))
+        kit.link.noCodes = false
+        // The host passes on none to a member before 4.7 (whose row it listed at 4.7): no ack.
+        net.relevel("auk", 6)
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        assertEquals(1, net.signals(CampSignalType.MEET_ASK).size)
+        wait(Camp.ASK_HEARD_MS + 1_000)
+        assertEquals(2, net.signals(CampSignalType.MEET_ASK).size)
+        wait(Camp.ASK_HEARD_MS + 1_000)
+        val asks = net.signals(CampSignalType.MEET_ASK).map { it.message as Message.CampSignal }
+        assertEquals(3, asks.size)
+        assertEquals(3, asks.map { it.id }.toSet().size)
+        assertEquals(1, asks.map { it.code }.toSet().size)
+        assertEquals(MeetState.REQUESTED, kit.row("s-auk"))
+        assertEquals(listOf("end null", "request s-auk", "request s-auk"), kit.link.calls)
+        wait(Camp.ASK_HEARD_MS + 1_000)
+        assertEquals(listOf("end null", "request s-auk", "request s-auk", "cancel s-auk"), kit.link.calls)
+        assertEquals(2, kit.said.count { it == CampSaid.NoAnswer })
+        assertEquals(MeetState.ADD, kit.row("s-auk"))
+        wait(Camp.ASK_HEARD_MS * 2)
+        assertEquals(3, net.signals(CampSignalType.MEET_ASK).size)
+    }
+
+    @Test
+    fun `crossing requests - the higher self takes its own back and shows theirs as also asked, the lower holds theirs till it gives up (F2, R-CROSS)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        val auk = net["auk"]
+        // Kit (s-kit) is higher than Auk (s-auk). Its own request first, then Auk's: taken back, theirs shown.
+        net.change("kit") { it.copy(invites = listOf(PendingInvite("pk", "sk", "t", "o", 0, forSelf = "s-auk", campId = net["wren"].view.campId))) }
+        kit.link.cancels += Cancelled.NoAnswer
+        meet(net, "kit", "auk")
+        assertEquals(listOf("end null", "cancel s-auk"), kit.link.calls)
+        assertTrue(kit.view.meets.single().held)
+        assertEquals("held: never Accept", MeetState.REQUESTED, kit.row("s-auk"))
+        wait(Camp.HEARTBEAT_MS + 1_000)
+        assertEquals("tried again at the next state", listOf("end null", "cancel s-auk", "cancel s-auk"), kit.link.calls)
+        assertEquals(listOf(CampMeet("s-auk", "auk", "iv-s-auk.1", also = true)), kit.view.meets)
+        assertEquals(MeetState.ACCEPT, kit.row("s-auk"))
+        // Accepted meanwhile: friends, theirs goes.
+        net.change("kit") { it.copy(invites = listOf(PendingInvite("pk", "sk", "t", "o", 0, forSelf = "s-auk"))) }
+        kit.link.cancels += Cancelled.Joined(friendOf("auk"))
+        meet(net, "kit", "auk", "iv-s-auk.2")
+        assertEquals(emptyList<CampMeet>(), kit.view.meets)
+        // Stopped, still taken back first.
+        net.change("kit") { it.copy(invites = listOf(PendingInvite("pk", "sk", "t", "o", 0, forSelf = "s-auk")), stopped = listOf("s-auk")) }
+        meet(net, "kit", "auk", "iv-s-auk.3")
+        assertEquals(4, kit.link.calls.count { it == "cancel s-auk" })
+        assertEquals(emptyList<CampMeet>(), kit.view.meets)
+
+        // Auk is the lower: its own stays and Kit's is held, till its own gives up unacked; then Kit's shows.
+        net.relevel("kit", 6)
+        assertTrue(auk.camp.addFriend("s-kit"))
+        runCurrent()
+        meet(net, "auk", "kit")
+        assertEquals(listOf("end null", "request s-kit"), auk.link.calls)
+        assertEquals(MeetState.REQUESTED, auk.row("s-kit"))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 3_000)
+        assertEquals(listOf("end null", "request s-kit", "cancel s-kit"), auk.link.calls)
+        assertEquals(listOf(CampMeet("s-kit", "kit", "iv-s-kit.1", also = true)), auk.view.meets)
+        assertEquals(MeetState.ACCEPT, auk.row("s-kit"))
+    }
+
+    @Test
+    fun `Accept, Decline and Stop requests on a member's friend request (F2)`() = runTest {
+        val net = meeting()
+        val auk = net["auk"]
+        meet(net, "auk", "kit")
+        auk.camp.acceptRequest("s-kit")
+        assertEquals("no answer: kept for another tap", 1, auk.view.meets.size)
+        assertEquals(listOf(CampSaid.NoAnswer), auk.said.filterIsInstance<CampSaid.NoAnswer>())
+        auk.link.accepts += Accepted.Taken
+        auk.camp.acceptRequest("s-kit")
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        meet(net, "auk", "kit", "iv-s-kit.2")
+        auk.link.accepts += Accepted.Expired
+        auk.camp.acceptRequest("s-kit")
+        meet(net, "auk", "kit", "iv-s-kit.3")
+        auk.link.accepts += Accepted.Already(friendOf("kit"))
+        auk.camp.acceptRequest("s-kit")
+        meet(net, "auk", "kit", "iv-s-kit.4")
+        auk.camp.declineRequest("s-kit")
+        assertTrue(auk.view.meets.single().declined)
+        assertEquals("its row opens it again", MeetState.ACCEPT, auk.row("s-kit"))
+        auk.link.accepts += Accepted.Joined(friendOf("kit"))
+        auk.camp.acceptRequest("s-kit")
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        assertEquals(listOf("iv-s-kit.1", "iv-s-kit.1", "iv-s-kit.2", "iv-s-kit.3", "iv-s-kit.4"), auk.link.calls.filter { it.startsWith("accept") }.map { it.removePrefix("accept ") })
+        assertEquals(listOf(CampSaid.NoAnswer, CampSaid.RequestTaken, CampSaid.RequestEnded, CampSaid.Friends("kit")), auk.said.filter { it is CampSaid.NoAnswer || it == CampSaid.RequestTaken || it == CampSaid.RequestEnded || it is CampSaid.Friends })
+
+        meet(net, "auk", "kit", "iv-s-kit.5")
+        assertTrue(auk.camp.stopRequests("s-kit", on = true))
+        assertEquals(emptyList<CampMeet>(), auk.view.meets)
+        assertEquals(listOf(CampSaid.RequestsStopped("s-kit", "kit")), auk.said.filterIsInstance<CampSaid.RequestsStopped>())
+        meet(net, "auk", "kit", "iv-s-kit.6")
+        assertEquals("stopped", emptyList<CampMeet>(), auk.view.meets)
+        assertTrue(auk.camp.stopRequests("s-kit", on = false))
+        assertEquals("Undo opens nothing", emptyList<CampMeet>(), auk.view.meets)
+        meet(net, "auk", "kit", "iv-s-kit.7")
+        assertEquals(listOf("iv-s-kit.7"), auk.view.meets.map { it.code })
+        assertEquals(listOf("stop s-kit true", "stop s-kit false"), auk.link.calls.filter { it.startsWith("stop") })
+    }
+
+    @Test
+    fun `a member's row offers Add friend, Requested or Accept by design 1-5's order (F2)`() {
+        val kit = CampMember("Kit", CampMemberState.LISTENING, "s-kit", meets = true)
+        val view = CampView(CampPhase.LISTENING, "camp", hostId = "f-wren")
+        val huddle = HuddleState(self = "s-auk", friends = listOf(friendOf("wren")))
+        val slot = PendingInvite("pk", "sk", "t", "o", 0, forSelf = "s-kit")
+        val join = PendingJoin("j", "d", "o", "i", "ok", "ik", "Kit", self = "s-kit", camp = true, code = "iv-s-kit.1")
+        val asked = view.copy(meets = listOf(CampMeet("s-kit", "Kit", "iv-s-kit.1")))
+        assertEquals(MeetState.ADD, campMeet(view, huddle, kit))
+        assertNull("a friend", campMeet(asked, huddle.copy(friends = huddle.friends + friendOf("kit")), kit))
+        assertNull("the host", campMeet(view, huddle, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true)))
+        assertNull("this phone", campMeet(view, huddle, kit.copy(self = "s-auk")))
+        assertEquals("an accept in flight, its code here", MeetState.ACCEPT, campMeet(asked, huddle.copy(joins = listOf(join), invites = listOf(slot)), kit))
+        assertEquals("an accept in flight, its code gone", MeetState.REQUESTED, campMeet(view, huddle.copy(joins = listOf(join)), kit))
+        assertEquals("an accept in flight of another code", MeetState.REQUESTED, campMeet(asked, huddle.copy(joins = listOf(join.copy(code = "iv-s-kit.0"))), kit))
+        assertEquals("an own request", MeetState.REQUESTED, campMeet(asked, huddle.copy(invites = listOf(slot)), kit))
+        assertEquals("theirs", MeetState.ACCEPT, campMeet(asked, huddle, kit))
+        assertEquals("theirs held", MeetState.ADD, campMeet(view.copy(meets = listOf(CampMeet("s-kit", "Kit", "iv-s-kit.1", held = true))), huddle, kit))
+        assertNull("three open", campMeet(view, huddle.copy(invites = List(Camp.REQUESTS_MAX) { slot.copy(forSelf = "s-$it") }), kit))
+        assertNull("no requests on their KJB", campMeet(view, huddle, kit.copy(meets = false)))
+        assertNull("a host before 4.7", campMeet(view, huddle.copy(friends = listOf(friendOf("wren", 6))), kit))
+        assertNull("hosting", campMeet(view.copy(phase = CampPhase.HOSTING), huddle, kit))
     }
 
     private companion object {
