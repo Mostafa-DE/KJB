@@ -1663,8 +1663,8 @@ class Camp(
 
     /**
      * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
-     * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went: one
-     * none has had for [UNPLACED_MS] is let go, said not added.
+     * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went, or
+     * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go, said not added.
      */
     private val unplaced = ArrayList<Pair<CampSong, Long>>()
 
@@ -3962,6 +3962,8 @@ class Camp(
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
                     if (suggesting?.let { now - it.second >= SUGGEST_KEEP_MS } == true) suggesting = null
+                    // One whose file this phone still uploads waits for it however long: its time runs from the upload's end.
+                    for (at in unplaced.indices) if (files.uploading(unplaced[at].first.hash)) unplaced[at] = unplaced[at].first to now
                     // An add no state has had for a while, its file never here or no room for it, is let go and said.
                     unplaced.filter { now - it.second >= UNPLACED_MS }.forEach { lost ->
                         unplaced.remove(lost)
@@ -4261,7 +4263,10 @@ class Camp(
         /** The songs of a member's ADD wait at most this long for one before them still on its way (ma1). */
         const val ADD_ORDER_MS: Long = 120_000
 
-        /** How long a member's add waits for a host's state to have it, before it is let go and said not added. */
+        /**
+         * How long a member's add waits for a host's state to have it, from its ADD or the end of this phone's upload of its
+         * file (done or stalled), before it is let go and said not added.
+         */
         const val UNPLACED_MS: Long = 2 * ADD_ORDER_MS
 
         /** A host's state goes at least this often while live. */

@@ -629,6 +629,9 @@ class SongFiles(
     /** Files kept as they arrive, by id. */
     private val arrivals = ConcurrentHashMap<String, Arrival>()
 
+    /** When each upload last went on, by file id: made, or a part of it gone up ([uploading]). */
+    private val uploadedAt = ConcurrentHashMap<String, Long>()
+
     /** A full disk's Camp songs, by id, with their file: in memory only. */
     private val streams = ConcurrentHashMap<String, Pair<SongFile, Arrival>>()
 
@@ -761,7 +764,9 @@ class SongFiles(
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
-    override fun uploading(hash: String): Boolean = false
+    /** A Camp's member waits on it as the host's side does on a kept Camp song's: till [STALL_END_MS] with none of it going up. */
+    override fun uploading(hash: String): Boolean =
+        sentFiles.value.any { sent -> sent.hash == hash && sent.owner != null && !sent.done && uploadedAt[sent.fileId]?.let { clock() - it < STALL_END_MS } == true }
 
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
@@ -806,6 +811,7 @@ class SongFiles(
                         return SendAnswer.NO_ANSWER
                     }
                     links[made.file] = made.urls
+                    uploadedAt[made.file] = clock()
                     // A Camp's card goes now: the member streams while the host uploads; an asked friend's too (u6). One that could
                     // not go waits with the upload (c5), and its friend is not waited for.
                     val now = mine.filter { it.campId != null || it.friendId in asked }
@@ -945,7 +951,12 @@ class SongFiles(
                                 when (first) {
                                     // Not kept: not sent this run.
                                     null -> null
-                                    digest -> putPart(url, body).also { if (it == OK) progress(uploaded.incrementAndGet(), sent.parts) }
+                                    digest -> putPart(url, body).also {
+                                        if (it == OK) {
+                                            uploadedAt[fileId] = clock()
+                                            progress(uploaded.incrementAndGet(), sent.parts)
+                                        }
+                                    }
                                     else -> CHANGED
                                 }
                             }
