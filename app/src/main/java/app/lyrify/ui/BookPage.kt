@@ -72,7 +72,12 @@ fun BookPageView(view: FullScreen.BookPage) {
     val extras = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value
     var menu by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val shelf = shown ?: return@Box
+        if (shown == null) {
+            // Before the first pass (a page restored at start) or with no store: the way back still shows.
+            PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop) { nav.close(view) } }) {}
+            return@Box
+        }
+        val shelf = shown
         val members = shelf.identity.groupOf(ShelfId(view.recordId))
         LaunchedEffect(shelf) { if (members.none { it in shelf.shelf.records && !shelf.shelf.shownRemoved(it) }) nav.close(view) }
         val book = shelf.attached.entries.firstOrNull { it.value in members }?.let { books[it.key] }
@@ -121,8 +126,8 @@ internal fun BookPageScreen(
     val live = view.attached.entries.firstOrNull { it.value in members }?.let { books[it.key] }
     val parts = shelf.groupParts(members).sortedBy { it.index ?: Long.MAX_VALUE }
     val total = parts.sumOf { it.length }
-    // A spot's part number, and where it is in the whole book.
-    val spot = { at: Place.Audio -> parts.indexOfFirst { it.key == shelf.resolved(at.partKey) }.let { i -> i + 1 to parts.take(i.coerceAtLeast(0)).sumOf { it.length } + at.ms } }
+    // A spot's part number, and where it is in the whole book; null on a key the group doesn't hold.
+    val spot = { at: Place.Audio -> parts.indexOfFirst { it.key == shelf.resolved(at.partKey) }.takeIf { it >= 0 }?.let { i -> i + 1 to parts.take(i).sumOf { it.length } + at.ms } }
     val place = shelf.groupPlace(members)?.place as? Place.Audio
     val finishedAt = (shelf.groupField(members, "finishedAt") as? JsonPrimitive)?.longOrNull
     val readMs = shelf.readMs(members)
@@ -144,7 +149,7 @@ internal fun BookPageScreen(
                         finishedAt?.let { stringResource(R.string.shelf_finished_on, dayText(Instant.ofEpochMilli(it).atZone(zone).toLocalDate(), year = true)) },
                         stringResource(R.string.shelf_not_here).takeIf { members.first() !in view.here },
                     ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
-                    if (place != null && total > 0) ThinProgress(spot(place).second.toFloat() / total)
+                    if (place != null && total > 0) spot(place)?.let { ThinProgress(it.second.toFloat() / total) }
                 }
             }
             if (live != null && members.first() in view.here) {
@@ -176,7 +181,7 @@ internal fun BookPageScreen(
                 val at = line.place as Place.Audio
                 ShelfLine(
                     if (line.device == view.device) stringResource(R.string.shelf_this_device) else line.name,
-                    stringResource(R.string.shelf_part_at, spot(at).first, clock(at.ms)),
+                    spot(at)?.let { stringResource(R.string.shelf_part_at, it.first, clock(at.ms)) },
                     dayText(Instant.ofEpochMilli(line.savedAt.at).atZone(zone).toLocalDate()),
                 )
             }

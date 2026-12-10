@@ -586,4 +586,3 @@ private const val CHAPTER_LOOK_MS: Long = 500
 
 private const val TRACK_ALPHA = 0.16f
 private const val TICK_ALPHA = 0.7f
-

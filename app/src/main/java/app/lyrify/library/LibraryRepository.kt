@@ -137,7 +137,7 @@ object LibraryGraph {
         made.value = it
     }
 
-    /** [made] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
+    /** [next] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
     @Synchronized
     internal fun putRepository(next: LibraryRepository?): LibraryRepository? = repository.also {
         repository = next

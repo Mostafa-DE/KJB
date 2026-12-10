@@ -145,8 +145,9 @@ class AudiobookMirrorTest {
 
         val first = mirror(Shelf(), books = books, plays = plays, since = T0)!!.read.shelf
         val runs = first.sessions.values.sortedBy { it.start }
-        assertEquals(listOf(T0 - 3 * day to 900_000L, T0 - day to 120_000L, T0 + 1_000 to 240_000L), runs.map { it.start to it.activeMs })
-        assertEquals(listOf(T0 - 3 * day + 1_000_000, T0 - day + 120_000, T0 + 241_000), runs.map { it.end })
+        // One session a day per part file (S1b r1 P3-1): the old path's and part 2's on the same day.
+        assertEquals(listOf(T0 - 3 * day to 600_000L, T0 - 3 * day + 700_000 to 300_000L, T0 - day to 120_000L, T0 + 1_000 to 240_000L), runs.map { it.start to it.activeMs })
+        assertEquals(listOf(T0 - 3 * day + 600_000, T0 - 3 * day + 1_000_000, T0 - day + 120_000, T0 + 241_000), runs.map { it.end })
         assertEquals(setOf(PHONE), runs.map { it.device }.toSet())
         assertEquals(1_260_000L, first.readMs(first.records.keys))
 
@@ -156,7 +157,7 @@ class AudiobookMirrorTest {
         val longer = plays.dropLast(1) + LoggedPlay(SongRef(paths[2]), T0 + 1_000, 400_000, counted = true)
         val extended = mirror(first, books = books, plays = longer, since = T0)!!.read.shelf.sessions.values.single { it.start == T0 + 1_000 }
         assertEquals(400_000L to T0 + 401_000, extended.activeMs to extended.end)
-        assertEquals(3, mirror(first, books = books, plays = longer, since = T0)!!.read.shelf.sessions.size)
+        assertEquals(4, mirror(first, books = books, plays = longer, since = T0)!!.read.shelf.sessions.size)
     }
 
     @Test

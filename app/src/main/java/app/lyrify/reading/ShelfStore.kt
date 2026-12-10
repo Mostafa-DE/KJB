@@ -279,19 +279,21 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
 
     /**
      * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
-     * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file no row points at, in one
-     * transaction, so a cover stored meanwhile keeps its file. Null when skipped, false when it failed.
+     * and no `opaque` row's `coverSha` names once it is more than a day old in one transaction, so a cover stored meanwhile
+     * keeps its file; then, once that is committed, every cover file no row points at by its exact name (a `.new` a crash
+     * left too), so a rollback never leaves a row without its file. Null when skipped, false when it failed.
      */
     fun cleanCovers(now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
-        db.writableDatabase.transaction {
+        val dead = db.writableDatabase.transaction {
             val named = rows(this, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
                 rows(this, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
             rows(this, "SELECT cover_sha, at FROM cover_files") { it.text("cover_sha")!! to it.number("at")!! }
                 .filter { (sha, at) -> sha !in named && now - at > DAY_MS }
                 .forEach { (sha, _) -> execSQL("DELETE FROM cover_files WHERE cover_sha = ?", arrayOf<Any?>(sha)) }
-            val kept = rows(this, "SELECT file_sha FROM cover_files") { it.text("file_sha")!! }.toSet()
-            db.covers.listFiles().orEmpty().filter { it.isFile && it.name.substringBefore('.') !in kept }.forEach(File::delete)
+            val kept = rows(this, "SELECT file_sha FROM cover_files") { "${it.text("file_sha")!!}.jpg" }.toSet()
+            db.covers.listFiles().orEmpty().filter { it.isFile && it.name !in kept }
         }
+        dead.forEach(File::delete)
         true
     } catch (e: Exception) {
         log("shelf: covers not cleaned (${e.javaClass.simpleName})")

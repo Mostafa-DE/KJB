@@ -13,7 +13,6 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BooksGraph
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
-import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -61,7 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * What one pass reads: the [library], `books.json` and `song-state.json` once read (null until then, or when unreadable:
  * their part waits), each part path's content key as keyed so far ([keys]), each stored part's last known [paths], what
  * is [onDisk], this device's Conflict [picks], the book log's [plays] (null when unreadable), when S1 first ran here
- * ([since]: plays before it become one session a day) and the phone's [zone].
+ * ([since]: plays before it become one session a day per part file) and the phone's [zone].
  */
 data class MirrorInput(
     val library: LibraryState,
@@ -126,9 +125,13 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
             book.parts.forEach { owners[it.path] = read.paths[it.path]?.first ?: survivor }
         }
         val heard = plays.filter { !it.isShort && !it.imported && it.song.path in owners }
-        heard.filter { it.startedAt < input.since }.groupBy { owners.getValue(it.song.path) to dayOf(it, input.zone) }.forEach { (at, day) ->
-            val id = mirrorId("day", clock.device.hex, at.first.hex, at.second)
-            if (id !in shelf.sessions) shelf = shelf.ran(id, at.first, day.minOf { it.startedAt }, day.maxOf { it.startedAt + it.heardMs }, day.sumOf { it.heardMs }, null, null, clock)
+        // A day's id is its path's, never its owner's, which a merge can change: a day is written once (S1b r1 P3-1). The day is
+        // by the zone each play was logged in, else the phone's.
+        heard.filter { it.startedAt < input.since }.groupBy { play ->
+            play.song.path to Instant.ofEpochMilli(play.startedAt).atZone(play.zoneOffsetMinutes?.let { ZoneOffset.ofTotalSeconds(it * 60) } ?: input.zone).toLocalDate().toString()
+        }.forEach { (at, day) ->
+            val id = mirrorId("day", clock.device.hex, at.first, at.second)
+            if (id !in shelf.sessions) shelf = shelf.ran(id, owners.getValue(at.first), day.minOf { it.startedAt }, day.maxOf { it.startedAt + it.heardMs }, day.sumOf { it.heardMs }, null, null, clock)
         }
         heard.filter { it.startedAt >= input.since }.forEach { play ->
             val id = mirrorId("play", clock.device.hex, play.song.path, play.startedAt.toString())
@@ -184,10 +187,6 @@ private fun Shelf.bookmarked(songs: SongState, read: LibraryRead, parts: Map<Str
     return shelf.copy(annotations = shelf.annotations + changed.associateBy { it.id })
 }
 
-/** The day [play] started on, by the zone it was logged in, else the phone's. */
-private fun dayOf(play: LoggedPlay, zone: ZoneId): String =
-    Instant.ofEpochMilli(play.startedAt).atZone(play.zoneOffsetMinutes?.let { ZoneOffset.ofTotalSeconds(it * 60) } ?: zone).toLocalDate().toString()
-
 /** An id made from [words], so the mirror makes the same row from the same bookmark, day or play every pass. */
 private fun mirrorId(vararg words: String): ShelfId =
     ShelfId(MessageDigest.getInstance("SHA-256").digest(words.joinToString("\u0000").encodeToByteArray()).take(16).joinToString("") { "%02x".format(it) })
@@ -216,7 +215,7 @@ object ShelfGraph {
     /** A pass and a person's change, one at a time, so the view never goes back to an older shelf. */
     private val writing = Mutex()
 
-    /** Bumped when a pass should run again: a file keyed, a Conflict answered. */
+    /** Bumped when a pass should run again: a file keyed, a person's change or Conflict answer, so its question leaves at once. */
     private val again = MutableStateFlow(0)
     private var keying: Job? = null
     private val unkeyable: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -261,6 +260,7 @@ object ShelfGraph {
         writing.withLock {
             val shelf = store(context).update(clock) { change(it, clock) } ?: return@withLock false
             _view.update { it?.copy(shelf = shelf) }
+            again.update { it + 1 }
             true
         }
     }
@@ -288,7 +288,15 @@ object ShelfGraph {
             store.notePaths(done.read.paths)
             ShelfView(shelf, clock.device, done.read.attached, done.here, done.read.asks).also { _view.value = it }
         }
-        covers(app, library, view)
+        val byId = library.books.associateBy { it.id }
+        // A cover copy for each group here (4.1), tried once a process; one whose file went is made again.
+        view.attached.forEach { (id, survivor) ->
+            val members = view.identity.groupOf(survivor)
+            val sha = view.text(survivor, "coverSha")
+            if (members.first() !in view.here || !coverTried.add(members.first()) || sha != null && store.coverOf(sha) != null) return@forEach
+            val made = coverCopy(store, byId.getValue(id).parts.first().path) ?: return@forEach
+            change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(made), clock) }
+        }
         store.cleanCovers(System.currentTimeMillis(), pulling = false)
         val missing = parts.filter { it.path !in keys && it.path !in unkeyable }
         if (missing.isNotEmpty() && keying?.isActive != true) {
@@ -322,17 +330,6 @@ object ShelfGraph {
             hasher.full(file)
         } finally {
             link.delete()
-        }
-    }
-
-    /** A cover copy for each group here that has none (4.1): its first part's art, scaled as CoverPipeline does, tried once a process. */
-    private suspend fun covers(app: Context, library: Library, view: ShelfView) {
-        val books = library.books.associateBy { it.id }
-        view.attached.forEach { (id, survivor) ->
-            val members = view.identity.groupOf(survivor)
-            if (members.first() !in view.here || view.shelf.groupField(members, "coverSha") != null || !coverTried.add(members.first())) return@forEach
-            val sha = coverCopy(store(app), books.getValue(id).parts.first().path) ?: return@forEach
-            change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(sha), clock) }
         }
     }
 
