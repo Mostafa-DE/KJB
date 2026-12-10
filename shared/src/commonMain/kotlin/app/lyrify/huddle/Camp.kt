@@ -3962,7 +3962,8 @@ class Camp(
                     // An add no state has had for a while, its file never here or no room for it, is let go and said.
                     unplaced.filter { now - it.second >= UNPLACED_MS }.forEach { lost ->
                         unplaced.remove(lost)
-                        _said.tryEmit(CampSaid.NotAdded(lost.first.song))
+                        // Past a full window of next songs it may be in all the same, unseen: let go unsaid.
+                        if (v.state?.next.orEmpty().size < Messages.CAMP_NEXT_MAX) _said.tryEmit(CampSaid.NotAdded(lost.first.song))
                     }
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
