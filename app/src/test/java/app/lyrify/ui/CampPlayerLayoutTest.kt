@@ -829,7 +829,7 @@ class CampPlayerLayoutTest {
     fun aDedicatedSongShowsTheFaceAndItsChipButNoBubbleSoWhoAddedItIsNamedOnce() {
         // Design 1B: the dedication's chip ("Auk dedicates this to you") names who added it already.
         val activity = compose.activity
-        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.LEVEL)
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
         val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend, kit))
         var view by mutableStateOf(CampView(CampPhase.HOSTING, "camp-1", null, "Wren", state.copy(playing = false, by = "s-auk", dedication = CampDedication("s-wren")), ownQueue = true))
         compose.mainClock.autoAdvance = false
