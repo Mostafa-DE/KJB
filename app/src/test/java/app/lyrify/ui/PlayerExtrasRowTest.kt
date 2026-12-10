@@ -162,11 +162,11 @@ class PlayerExtrasRowTest {
         stopped()
     }
 
-    /** The mood stopped: its chip and its drawer gone. */
+    /** The mood stopped: its chip and its drawer gone, and its pick no longer says "Keep this mood". */
     private fun stopped() {
         compose.waitUntil(10_000) { PlayerGraph.core(compose.activity).book.value.current?.mood == null }
         compose.waitForIdle()
-        compose.onAllNodesWithText(words(R.string.suggest_keep_mood)).assertCountEquals(0)
+        compose.onAllNodesWithText(words(R.string.suggest_keep_mood), substring = true).assertCountEquals(0)
         compose.onAllNodesWithText(words(R.string.suggest_why)).assertCountEquals(0)
     }
 
