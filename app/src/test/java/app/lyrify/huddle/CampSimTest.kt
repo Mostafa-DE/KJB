@@ -130,7 +130,7 @@ class CampSimTest {
      * ([loads]) and sounds in its own time once it plays ([resumes], its audio output starting); the server's clock is
      * [SERVER] plus the virtual time.
      */
-    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>, resumes: Map<String, Long>) {
+    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>, resumes: Map<String, Long>, private val levels: Map<String, Int> = emptyMap()) {
         private val random = Random(41)
         val phones: Map<String, Phone> = lines.keys.associateWith { name -> Phone(name, lines.getValue(name), bootOffsets.getValue(name), loads.getValue(name), resumes.getValue(name)) }
 
@@ -177,7 +177,7 @@ class CampSimTest {
                     field = value
                     slots.forEach { it.warmNextMs = value }
                 }
-            private val friends = lines.keys.filter { it != name }.map { friendOf(it) }
+            private val friends = lines.keys.filter { it != name }.map { friendOf(it, levels[it] ?: Messages.LEVEL) }
             private val me = HuddleState(name = name, self = "s-$name", friends = friends)
             private var posts = 0
 
@@ -702,16 +702,16 @@ class CampSimTest {
         }
     }
 
-    private fun friendOf(name: String) = Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = Messages.LEVEL)
+    private fun friendOf(name: String, level: Int) = Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
     /**
      * Wren hosts for Kit and Auk, playing [queue] from [startMs] into its first song; Kit's and Auk's networks a little
      * uneven each way (the clock's own error: (up - down) / 2), their clocks far from Wren's and the server's, each loading a
      * song in its own time ([loads]). Joined, the clock sampled, and [settleMs] run so every phone follows. Only [members]
-     * join then (the others later, [joins]).
+     * join then (the others later, [joins]). Each phone's KJB as its friends know it at its [levels] (this KJB's unless named).
      */
-    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, lateMs: Map<String, Long> = emptyMap(), members: List<String> = listOf("kit", "auk"), loads: Map<String, Long> = LOADS, unreadable: Set<String> = emptySet(), joined: (Sim) -> Unit = {}): Sim {
-        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), loads, RESUMES)
+    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, lateMs: Map<String, Long> = emptyMap(), members: List<String> = listOf("kit", "auk"), loads: Map<String, Long> = LOADS, unreadable: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap(), joined: (Sim) -> Unit = {}): Sim {
+        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L, "rook" to 33_333_333L), loads, RESUMES, levels)
         lateMs.forEach { (name, ms) -> sim[name].lateMs = ms }
         val host = sim["wren"]
         host.unreadable += unreadable
@@ -1225,6 +1225,28 @@ class CampSimTest {
             assertEquals("$name: the bell's place heard once", emptyList<Long>(), replays(sim[name], next, next + 10_000))
         }
         sim.assertSecondStart()
+    }
+
+    @Test
+    fun `a member's ask brings a friend on KJB 4_4 into a Camp of mixed KJBs, in step with the others, and a 4_5 member's ask is never acked (F1)`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lines = LINES + ("rook" to Line(60, 40, jitterMs = 20)), levels = mapOf("auk" to Messages.SOCIAL_LEVEL, "rook" to Messages.CAMP_LEVEL))
+        val host = sim["wren"]
+        backgroundScope.launch { sim["kit"].camp.bring(listOf("f-rook")) }
+        backgroundScope.launch { sim["auk"].camp.bring(listOf("f-rook")) }
+        sim.run(1_000)
+        assertEquals(setOf("s-rook"), sim["kit"].camp.view.value.brought)
+        assertEquals("Auk's KJB, as its host knows it, is 4.5", emptySet<String>(), sim["auk"].camp.view.value.brought)
+        assertEquals(listOf(CampBring("f-kit", "kit", "f-rook", "rook")), host.camp.view.value.brings)
+        backgroundScope.launch { assertTrue(host.camp.answerBring("f-rook", true)) }
+        sim.run(1_000)
+        assertEquals("wren", sim["rook"].camp.view.value.invites.single().hostName)
+        joins(sim, "rook")
+        sim.run(12_000)
+        assertEquals(CampPhase.LISTENING, sim["rook"].camp.view.value.phase)
+        val settled = sim.now
+        sim.run(8_000)
+        assertTrue("rook in step: ${offMs(sim["rook"], host, settled, sim.now)} ms", offMs(sim["rook"], host, settled, sim.now) <= IN_STEP_MS)
+        assertTrue(sim["rook"].span(settled, sim.now).any { it.hash != null })
     }
 
     @Test
@@ -2360,8 +2382,8 @@ class CampSimTest {
          * Each phone's time to load a song, and how long after it begins to play its audio starts (an AudioTrack starting;
          * council round 3, fx2 7b): phones unlike each other (council round 4, fx6 item 5).
          */
-        val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L)
-        val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L)
+        val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L, "rook" to 300L)
+        val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L, "rook" to 60L)
 
         /**
          * How far the host's first start in its Camp may be before its members (lead ruling, fx7): its START lead is untimed

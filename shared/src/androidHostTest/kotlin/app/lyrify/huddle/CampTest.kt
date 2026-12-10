@@ -8267,6 +8267,281 @@ class CampTest {
         assertEquals(emptyList<Pair<String, Int>>(), kit.player.picks)
     }
 
+    // A member asks the host to invite a friend (F1, level 6)
+
+    /** Wren hosts an Invite only Camp with [settings] for Kit; Auk and Rook, everyone's friends, are not in it; each at its [levels] (F1). */
+    private suspend fun TestScope.bringing(settings: CampSettings = CampSettings(), levels: Map<String, Int> = emptyMap()): Net {
+        val net = Net(this, listOf("wren", "kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"), levels = levels)
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), settings))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(2_000)
+        return net
+    }
+
+    /** [from]'s ask to Wren to invite [who], as any phone could send it, whatever [from]'s own Camp says (F1). */
+    private suspend fun Net.bring(from: String, who: String) {
+        val campId = this["wren"].view.campId
+        this[from].link.post("f-wren") { id, at -> Message.CampSignal(id, at, campId, CampSignalType.BRING, who = who) }
+    }
+
+    @Test
+    fun `a member asks the host to invite a friend, the host acks it naming them and asks its owner, and Invite sends the host's own invite, the member told nothing more (F1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        val kit = net["kit"]
+        val before = net.sent.size
+        assertTrue(campBrings(kit.view, kit.state))
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        val ask = net.signals(CampSignalType.BRING).single()
+        assertEquals("wren", ask.to)
+        assertEquals("s-auk", (ask.message as Message.CampSignal).who)
+        assertEquals("s-auk", (net.signals(CampSignalType.HEARD, to = "kit").single().message as Message.CampSignal).who)
+        assertEquals(setOf("s-auk"), kit.view.brought)
+        assertEquals(listOf<CampSaid>(CampSaid.Asked("wren")), kit.said.filterIsInstance<CampSaid.Asked>())
+        assertEquals(listOf(CampBring("f-kit", "kit", "f-auk", "auk")), host.view.brings)
+        assertTrue("nothing goes to Auk before the host's Invite", net.sent.none { it.to == "auk" })
+        // Auk asked for already: no second ask goes.
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(1, net.signals(CampSignalType.BRING).size)
+        assertTrue(host.camp.answerBring("f-auk", true))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        assertTrue(net.signals(CampSignalType.INVITE, to = "auk").single().wake)
+        assertEquals("the host's own invite, naming no one else", "f-wren", net["auk"].view.invites.single().hostId)
+        assertTrue(net["auk"].camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(listOf("kit", "auk"), host.view.state!!.members.map { it.name })
+        // Kit heard only the ack and the Camp's states.
+        assertEquals(listOf(CampSignalType.HEARD), net.sent.drop(before).filter { it.to == "kit" }.mapNotNull { (it.message as? Message.CampSignal)?.type })
+    }
+
+    @Test
+    fun `Friends can invite sends the host's invite at once and says who invited whom, nothing with no song playing, and off Not now sends nothing (F1)`() = runTest {
+        val on = bringing(CampSettings(membersInvite = true))
+        assertTrue(on["wren"].view.state!!.membersInvite)
+        assertTrue(on.states("kit").last().membersInvite)
+        on["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(1, on.signals(CampSignalType.INVITE, to = "auk").size)
+        assertTrue(CampSaid.Brought("kit", "auk") in on["wren"].said)
+        assertTrue(on["wren"].view.brings.isEmpty())
+        // A book plays: an invite carries the Camp's song, so none goes, nothing is said, and the ask is spent.
+        val book = bringing(CampSettings(membersInvite = true))
+        book["wren"].camp.putView(book["wren"].view.copy(state = book["wren"].view.state!!.copy(song = null)))
+        book["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(setOf("s-auk"), book["kit"].view.brought)
+        assertTrue(book.signals(CampSignalType.INVITE, to = "auk").isEmpty())
+        assertTrue(book["wren"].said.none { it is CampSaid.Brought })
+        assertTrue(book["wren"].view.brings.isEmpty())
+        // Off: Not now sends nothing, and the ask is gone.
+        val off = bringing()
+        off["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(1, off["wren"].view.brings.size)
+        assertTrue(off["wren"].camp.answerBring("f-auk", false))
+        runCurrent()
+        assertTrue(off["wren"].view.brings.isEmpty())
+        assertTrue(off.signals(CampSignalType.INVITE, to = "auk").isEmpty())
+    }
+
+    @Test
+    fun `the host acks an ask before it looks at its own friends, and every refusal after is silent, for no friend of its, a KJB before 4_4, one in the Camp or invited (F1)`() = runTest {
+        val net = bringing(levels = mapOf("rook" to Messages.LYRICS_LEVEL))
+        val host = net["wren"]
+        net.bring("kit", "AAECAwQFBgcICQoLDA0ODw")
+        net.bring("kit", "s-rook")
+        net.bring("kit", "s-kit")
+        host.camp.invite("f-auk")
+        runCurrent()
+        net.bring("kit", "s-auk")
+        runCurrent()
+        assertEquals(listOf("AAECAwQFBgcICQoLDA0ODw", "s-rook", "s-kit", "s-auk"), net.signals(CampSignalType.HEARD, to = "kit").map { (it.message as Message.CampSignal).who })
+        assertTrue(host.view.brings.isEmpty())
+        assertEquals("the host's own invite only", 1, net.signals(CampSignalType.INVITE, to = "auk").size)
+        assertTrue(net.signals(CampSignalType.INVITE, to = "rook").isEmpty())
+        // An ask with no one in it reads as one (a hostile one holds no mailbox): no ack, nothing.
+        net["kit"].link.post("f-wren") { id, at -> Message.CampSignal(id, at, camp(net), CampSignalType.BRING) }
+        runCurrent()
+        assertEquals(4, net.signals(CampSignalType.HEARD, to = "kit").size)
+    }
+
+    @Test
+    fun `a full Camp acks and counts no ask, a member asks no one in it, and an Invite it has no room for by then sends nothing and says so (F1)`() = runTest {
+        val members = listOf("kit", "rook", "juniper", "bramble", "fennel", "quill", "sable", "thistle", "moss")
+        val net = Net(this, listOf("wren") + members + "auk")
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(members.map { "f-$it" }, CampSettings()))
+        runCurrent()
+        members.dropLast(1).forEach { net[it].camp.join(camp(net)) }
+        wait(2_000)
+        net["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(1, host.view.brings.size)
+        net["moss"].camp.join(camp(net))
+        wait(2_000)
+        assertEquals(9, host.view.state!!.members.size)
+        assertFalse("full", host.camp.answerBring("f-auk", true))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        assertTrue(net.signals(CampSignalType.INVITE, to = "auk").isEmpty())
+        // Full: a member asks no one, and an ask that comes anyway is neither acked nor counted.
+        net["juniper"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals("Kit's only", 1, net.signals(CampSignalType.BRING).size)
+        listOf("s-one", "s-two", "s-three", "s-four", "s-five").forEach { net.bring("juniper", it.padEnd(22, 'x')) }
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.HEARD, to = "juniper").isEmpty())
+        assertTrue(net["moss"].camp.leave())
+        wait(2_000)
+        listOf("s-one", "s-two", "s-three", "s-four", "s-five").forEach { net.bring("juniper", it.padEnd(22, 'x')) }
+        runCurrent()
+        assertEquals("none of the five counted while full", 5, net.signals(CampSignalType.HEARD, to = "juniper").size)
+    }
+
+    @Test
+    fun `five asks a member in a Camp, one a friend, counted once acked, a lost one costing nothing, a repeat acked again and never twice, and a mode switch keeps the count (F1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        val kit = net["kit"]
+        // The host's phone is away: sent, never acked, so Auk is still to ask for.
+        host.link.online = false
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertTrue(kit.view.brought.isEmpty())
+        assertTrue(kit.said.none { it is CampSaid.Asked })
+        host.link.online = true
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(setOf("s-auk"), kit.view.brought)
+        // Four more acked; a sixth none; Auk again acked again, listed once, and still one of the five.
+        val more = listOf("s-one", "s-two", "s-three", "s-four").map { it.padEnd(22, 'x') }
+        more.forEach { net.bring("kit", it) }
+        net.bring("kit", "s-six".padEnd(22, 'x'))
+        net.bring("kit", "s-auk")
+        runCurrent()
+        assertEquals(listOf("s-auk") + more + "s-auk", net.signals(CampSignalType.HEARD, to = "kit").map { (it.message as Message.CampSignal).who })
+        assertEquals(setOf("s-auk") + more, kit.view.brought)
+        assertEquals("Asked once each, never for a repeat", 5, kit.said.count { it is CampSaid.Asked })
+        assertEquals(0, campBringRoom(kit.view))
+        assertEquals(1, host.view.brings.size)
+        // Kit asks no more.
+        kit.camp.bring(listOf("f-rook"))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.BRING).none { (it.message as Message.CampSignal).who == "s-rook" })
+        // Ask to join refuses an ask with no ack; back to Invite only, the listed ask is gone and the count stays.
+        host.camp.changeRules(CampSettings(join = CampJoin.ASK))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        net.bring("kit", "s-one".padEnd(22, 'x'))
+        runCurrent()
+        assertEquals(6, net.signals(CampSignalType.HEARD, to = "kit").size)
+        host.camp.changeRules(CampSettings())
+        runCurrent()
+        net.bring("kit", "s-seven".padEnd(22, 'x'))
+        net.bring("kit", "s-one".padEnd(22, 'x'))
+        runCurrent()
+        assertEquals("s-one".padEnd(22, 'x'), (net.signals(CampSignalType.HEARD, to = "kit").drop(6).single().message as Message.CampSignal).who)
+    }
+
+    @Test
+    fun `a member asks only a host on 4_6 in an Invite only Camp, and a host acks no KJB before 4_6, so a 4_5 phone never gets either signal (F1)`() = runTest {
+        val old = bringing(levels = mapOf("wren" to Messages.SOCIAL_LEVEL))
+        assertFalse(campBrings(old["kit"].view, old["kit"].state))
+        old["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertTrue(old.signals(CampSignalType.BRING).isEmpty())
+        // A 4.5 member's ask, as a newer phone could send it: no ack, nothing listed.
+        val net = bringing(levels = mapOf("kit" to Messages.SOCIAL_LEVEL))
+        net.bring("kit", "s-auk")
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.HEARD).isEmpty())
+        assertTrue(net["wren"].view.brings.isEmpty())
+        // An open Camp invited every friend who can join: no ask goes, and one that comes is neither acked nor listed.
+        val open = bringing()
+        open["wren"].camp.changeRules(CampSettings(join = CampJoin.ASK))
+        wait(1_000)
+        assertFalse(campBrings(open["kit"].view, open["kit"].state))
+        open["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertTrue(open.signals(CampSignalType.BRING).isEmpty())
+        open.bring("kit", "s-auk")
+        runCurrent()
+        assertTrue(open.signals(CampSignalType.HEARD).isEmpty())
+        assertTrue(open["wren"].view.brings.isEmpty())
+        assertEquals("Auk's open invite only", 1, open.signals(CampSignalType.INVITE, to = "auk").size)
+    }
+
+    @Test
+    fun `asks end as the member leaves or the Camp ends, on both phones, the host counts a member's asks for the whole Camp, a rejoin too, and a new Camp counts afresh (F1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        val kit = net["kit"]
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(setOf("s-auk"), kit.view.brought)
+        assertEquals(1, host.view.brings.size)
+        kit.camp.leave()
+        runCurrent()
+        assertTrue(kit.view.brought.isEmpty())
+        assertTrue(host.view.brings.isEmpty())
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.view.brought.isEmpty())
+        // Auk asked for again this Camp is acked again, never listed again; Rook is new.
+        kit.camp.bring(listOf("f-auk", "f-rook"))
+        runCurrent()
+        assertEquals(setOf("s-auk", "s-rook"), kit.view.brought)
+        assertEquals(listOf("f-rook"), host.view.brings.map { it.friendId })
+        host.camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertTrue(kit.view.brought.isEmpty())
+        assertTrue(host.view.brings.isEmpty())
+        // Wren's next Camp: Kit's asks count from none.
+        assertTrue(host.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(listOf("f-auk"), host.view.brings.map { it.friendId })
+    }
+
+    @Test
+    fun `only the host's ack counts and only a member's ask is heard, and a member who takes the Camp over hosts with no asks (F1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        val kit = net["kit"]
+        // Auk is in no Camp of Wren's: no ack.
+        net.bring("auk", "s-rook")
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.HEARD).isEmpty())
+        // An ack from Auk, no host of Kit's, is dropped; the host's counts.
+        net["auk"].link.post("f-kit") { id, at -> Message.CampSignal(id, at, camp(net), CampSignalType.HEARD, who = "s-auk") }
+        runCurrent()
+        assertTrue(kit.view.brought.isEmpty())
+        assertTrue(kit.said.none { it is CampSaid.Asked })
+        host.link.post("f-kit") { id, at -> Message.CampSignal(id, at, camp(net), CampSignalType.HEARD, who = "s-auk") }
+        runCurrent()
+        assertEquals(setOf("s-auk"), kit.view.brought)
+        // An ask to a phone that only listens is no host's: nothing.
+        net["auk"].link.post("f-kit") { id, at -> Message.CampSignal(id, at, camp(net), CampSignalType.BRING, who = "s-rook") }
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.HEARD, to = "auk").isEmpty())
+        assertTrue(host.camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertTrue(kit.view.brought.isEmpty())
+        assertTrue(kit.view.brings.isEmpty())
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000

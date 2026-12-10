@@ -149,6 +149,7 @@ import androidx.compose.ui.test.performTextReplacement
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampKnock
+import app.lyrify.huddle.CampBring
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -177,6 +178,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -193,6 +195,7 @@ import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.HuddlePhotos
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 
@@ -1298,6 +1301,156 @@ class CampPlayerLayoutTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_members))).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(activity.getString(R.string.camp_invite_friend)).assertDoesNotExist()
         camp(CampView())
+    }
+
+    @Test
+    fun aMemberAsksAHostOn46ToInviteFriendsFromWhoIsInTheCampOnlyInAnInviteOnlyCamp() {
+        // F1: a member's Invite a friend asks the host; a host before 4.6 or an open Camp shows none.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.BRING_LEVEL)
+        // A self as the wire carries it: a BRING names one.
+        val moss = friend.copy(id = "f-moss", name = "Moss", self = "bW9zcy1zZWxmLTEyMzQ1Ng", level = Messages.CAMP_LEVEL)
+        val rook = friend.copy(id = "f-rook", name = "Rook", self = "s-rook", level = Messages.LYRICS_LEVEL)
+        var sheet by mutableStateOf<CampSheet?>(CampSheet.Members)
+        inTheAppsCamp(listOf(kit, friend, moss, rook)) {
+            val now = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())
+            camp(member.copy(campId = CAMP_ID, state = now))
+            compose.setContent { Shell(1f) { CampSheetsHost(sheet) { sheet = it } } }
+            val invite = hasText(activity.getString(R.string.camp_invite_friend)) and hasClickAction()
+            compose.waitUntil(10_000) { compose.onAllNodes(invite).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(invite).performClick()
+            compose.runOnIdle { assertEquals(CampSheet.Invite, sheet) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_ask_invite_title, "Kit"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.camp_ask_invite_text, "Kit")).assertExists()
+            // Auk is in the Camp and Rook's KJB cannot join: Moss alone.
+            compose.onNodeWithText("Auk").assertDoesNotExist()
+            compose.onNodeWithText("Rook").assertDoesNotExist()
+            compose.onNodeWithText("Moss").performClick()
+            compose.onNode(hasText(activity.getString(R.string.camp_ask_invite_button)) and hasClickAction()).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sentTo(kit).any { it is Message.CampSignal && it.type == CampSignalType.BRING && it.who == moss.self }
+            }
+            // Asked shows once the host acks it, never on the send alone.
+            compose.runOnIdle { assertNotEquals(activity.getString(R.string.camp_bring_asked, "Kit"), toasts.current?.toast?.text) }
+            for (view in listOf(member.copy(campId = CAMP_ID, state = now.copy(join = CampJoin.ASK)), member.copy(campId = CAMP_ID, state = now, hostId = "f-moss", hostName = "Moss"))) {
+                camp(view)
+                sheet = CampSheet.Members
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_members))).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithText(activity.getString(R.string.camp_invite_friend)).assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun theMembersInviteSheetAsksTheHostWholeAt320AndFont15BothWays() {
+        // F1: its own words, the friends asked for apart as Asked, the room left ticked at most.
+        val moss = friend.copy(id = "f-moss", name = "Moss", self = "s-moss")
+        val juniper = friend.copy(id = "f-juniper", name = "Juniper Bramblewood-Ashcombe", self = "s-juniper")
+        val linnet = friend.copy(id = "f-linnet", name = "Linnet", self = "s-linnet")
+        var asked: List<String>? = null
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        val activity = compose.activity
+        compose.setContent {
+            Shell(1.5f) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    InviteCampSheet(
+                        listOf(moss, juniper),
+                        listOf(linnet),
+                        room = 1,
+                        title = stringResource(R.string.camp_ask_invite_title, "Kit"),
+                        text = stringResource(R.string.camp_ask_invite_text, "Kit"),
+                        everyone = stringResource(R.string.camp_ask_invite_everyone),
+                        full = stringResource(R.string.camp_ask_invite_full),
+                        group = stringResource(R.string.camp_ask_invite_group),
+                        button = stringResource(R.string.camp_ask_invite_button),
+                        onDismiss = {},
+                    ) { asked = it }
+                }
+            }
+        }
+        val title = activity.getString(R.string.camp_ask_invite_title, "Kit")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        val width = 320.dp
+        for (rtl in listOf(false, true)) {
+            direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            compose.waitForIdle()
+            for (words in listOf(title, activity.getString(R.string.camp_ask_invite_text, "Kit"), activity.getString(R.string.camp_ask_invite_group), activity.getString(R.string.camp_ask_invite_button), juniper.name)) {
+                val at = compose.onNodeWithText(words, useUnmergedTree = true).getBoundsInRoot()
+                assertTrue("right to left $rtl: $words at $at", at.left >= 0.dp && at.right <= width)
+                val results = mutableListOf<TextLayoutResult>()
+                compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+                assertTrue("right to left $rtl: $words whole at font 1.5", (0 until results.single().lineCount).none { results.single().isLineEllipsized(it) })
+            }
+            val heading = compose.onNodeWithText(title).getBoundsInRoot()
+            assertTrue("right to left $rtl: the title starts at its side, $heading", if (rtl) heading.right > width / 2 else heading.left < width / 2)
+        }
+        compose.onNode(hasText("Linnet") and hasClickAction()).assertDoesNotExist()
+        compose.onNodeWithText("Moss").performClick()
+        compose.onNodeWithText(juniper.name).performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_ask_invite_button)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(listOf("f-moss"), asked) }
+    }
+
+    @Test
+    fun aMembersAskToInviteAsksTheHostToInviteOrNotNowAfterTheKnocks() {
+        // F1: Friends can invite off, the host chooses; a friend asking to join comes first.
+        val activity = compose.activity
+        val bring = CampBring("f-kit", "Kit", "f-moss", "Moss")
+        camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-auk", "Auk")), brings = listOf(bring)))
+        compose.setContent { Shell(1.5f) { CampAnswerSheets(rememberCampView()) } }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_asks_join, "Auk"))).fetchSemanticsNodes().isNotEmpty() }
+        camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", brings = listOf(bring)))
+        val title = activity.getString(R.string.camp_wants_invite, "Kit", "Moss")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.camp_asks_join_text)).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_invite)) and hasClickAction()).assertExists()
+        compose.onNode(hasText(activity.getString(R.string.camp_not_now)) and hasClickAction()).assertExists()
+        // A member's phone answers none.
+        camp(member.copy(brings = listOf(bring)))
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isEmpty() }
+        camp(CampView())
+    }
+
+    @Test
+    fun friendsCanInviteIsTheHostsSwitchOnlyWhileTheCampIsInviteOnly() {
+        // F1: after who can join, whoever controls, at the start and while the Camp runs; an open Camp invites everyone already.
+        val activity = compose.activity
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val row = activity.getString(R.string.camp_members_invite)
+        var started: CampSettings? = null
+        var start by mutableStateOf(true)
+        var rules by mutableStateOf(CampSettings())
+        compose.setContent {
+            Shell(1f) {
+                if (start) {
+                    StartCampSheet(listOf(kit), emptyList(), "Paper Lantern", CampSettings(), null, onDismiss = {}) { _, picked -> started = picked }
+                } else {
+                    CampSettingsSheet(true, who = activity.getString(R.string.camp_control_you), rules = rules, lateMs = 0, keep = true, hostName = "", cleanWords = false, onRules = { rules = it }, onKeep = {}, onLate = {}, onCleanWords = {}, onLeave = {}, onEnd = {}, onDismiss = {})
+                }
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(row)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(activity.getString(R.string.camp_members_invite_text)).assertExists()
+        val above = { compose.onNodeWithText(row).fetchSemanticsNode().boundsInRoot.top < compose.onNodeWithText(activity.getString(R.string.camp_who_controls)).fetchSemanticsNode().boundsInRoot.top }
+        assertTrue(above())
+        compose.onNodeWithText(row).performScrollTo().performClick()
+        compose.onNode(hasText(activity.getString(R.string.camp_start)) and hasClickAction()).performClick()
+        compose.runOnIdle { assertEquals(CampSettings(membersInvite = true), started) }
+        compose.onNodeWithText(activity.getString(R.string.camp_join_ask)).performScrollTo().performClick()
+        compose.onNodeWithText(row).assertDoesNotExist()
+        start = false
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(row)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(above())
+        compose.onNodeWithText(row).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(CampSettings(membersInvite = true), rules) }
+        rules = rules.copy(control = CampControl.EVERYONE)
+        compose.waitForIdle()
+        compose.onNodeWithText(row).assertExists()
+        rules = rules.copy(join = CampJoin.FREE)
+        compose.waitForIdle()
+        compose.onNodeWithText(row).assertDoesNotExist()
     }
 
     @Test
