@@ -332,9 +332,11 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         null
     }
 
-    /** Wren's answer to a Conflict: the copy at [path] is the book of [recordId]'s group ([chosen]), or not. */
-    fun pick(path: String, recordId: ShelfId, chosen: Boolean): Boolean = try {
-        db.writableDatabase.execSQL("INSERT OR REPLACE INTO picks (path, record_id, chosen) VALUES (?, ?, ?)", arrayOf<Any?>(path, recordId.hex, if (chosen) 1 else 0))
+    /** Wren's answer to a Conflict, in one transaction: the copy at each path is the book of that record's group, or not. */
+    fun pick(answers: Map<Pair<String, ShelfId>, Boolean>): Boolean = try {
+        db.writableDatabase.transaction {
+            answers.forEach { (at, chosen) -> execSQL("INSERT OR REPLACE INTO picks (path, record_id, chosen) VALUES (?, ?, ?)", arrayOf<Any?>(at.first, at.second.hex, if (chosen) 1 else 0)) }
+        }
         true
     } catch (e: Exception) {
         log("shelf: pick not written (${e.javaClass.simpleName})")

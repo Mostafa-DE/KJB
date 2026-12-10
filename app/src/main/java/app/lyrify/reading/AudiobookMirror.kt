@@ -267,9 +267,9 @@ object ShelfGraph {
         }
     }
 
-    /** Wren's answers to Conflicts: the copy at each path is the group's book (by its id), or not; the next pass reads them. */
+    /** Wren's answer to a Conflict: the copy at each path is the group's book (by its id), or not; written whole, one answer at a time, and read by the next pass. */
     suspend fun pick(context: Context, answers: Map<Pair<String, ShelfId>, Boolean>): Boolean = withContext(Dispatchers.IO) {
-        answers.all { (at, chosen) -> store(context).pick(at.first, at.second, chosen) }.also { again.update { n -> n + 1 } }
+        writing.withLock { store(context).pick(answers) }.also { again.update { n -> n + 1 } }
     }
 
     private suspend fun pass(app: Context, store: ShelfStore, clock: ShelfClock, since: Long) {

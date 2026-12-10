@@ -200,9 +200,8 @@ class ShelfStoreTest {
     @Test
     fun `Wren's picks read back by book path and record, a later answer replacing an earlier one`() {
         val store = ShelfStore(memory())
-        assertTrue(store.pick("/Music/Salt Lattice", BOOK, true))
-        assertTrue(store.pick("/Download/Salt Lattice", BOOK, false))
-        assertTrue(store.pick("/Download/Salt Lattice", BOOK, true))
+        assertTrue(store.pick(mapOf(("/Music/Salt Lattice" to BOOK) to true, ("/Download/Salt Lattice" to BOOK) to false)))
+        assertTrue(store.pick(mapOf(("/Download/Salt Lattice" to BOOK) to true)))
         assertEquals(mapOf(("/Music/Salt Lattice" to BOOK) to true, ("/Download/Salt Lattice" to BOOK) to true), store.picks())
     }
 
