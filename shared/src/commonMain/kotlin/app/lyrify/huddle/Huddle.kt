@@ -329,14 +329,20 @@ class Huddle(
 
     /**
      * Your friend request to the Camp member [forSelf] in the Camp [campId] (F2): its code, the link's part after `#`.
-     * None to a friend, while your accept of theirs waits for the server, or while one of yours to them is still open,
-     * ended or not (R-CROSS); none either without a name or an answer. Asking takes them off your stop list.
+     * None to a friend, while your accept of theirs waits for the server, while one of yours to them is still open, ended
+     * or not (R-CROSS), or while [Camp.REQUESTS_MAX] are; none either without a name or an answer. One made takes them off
+     * your stop list.
      */
     suspend fun requestFriend(forSelf: String, campId: String): String? = requests.withLock {
-        if (forSelf in now().stopped) stopRequests(forSelf, on = false)
         val state = now()
-        if (state.friends.any { it.self == forSelf } || state.joins.any { it.self == forSelf } || state.invites.any { it.forSelf == forSelf }) return@withLock null
-        (invite(null, forSelf, campId) as? Invited.Link)?.text?.substringAfter('#')
+        if (state.friends.any { it.self == forSelf } || state.joins.any { it.self == forSelf } || state.invites.any { it.forSelf == forSelf } ||
+            state.invites.count { it.forSelf != null } >= Camp.REQUESTS_MAX
+        ) {
+            return@withLock null
+        }
+        val code = (invite(null, forSelf, campId) as? Invited.Link)?.text?.substringAfter('#') ?: return@withLock null
+        if (forSelf in now().stopped) stopRequests(forSelf, on = false)
+        code
     }
 
     /**
@@ -703,7 +709,10 @@ class Huddle(
      * done too), Joined when they had (added now, or a friend already), NoAnswer while it does not answer: ended, it is
      * asked again at each sync.
      */
-    suspend fun cancelRequest(forSelf: String): Cancelled = requests.withLock { one.withLock { cancelRequestNow { it.forSelf == forSelf } } }
+    suspend fun cancelRequest(forSelf: String): Cancelled = requests.withLock {
+        val answer = one.withLock { cancelRequestNow { it.forSelf == forSelf } }
+        now().friends.firstOrNull { it.self == forSelf }?.takeIf { answer == Cancelled.Done }?.let { Cancelled.Joined(it) } ?: answer
+    }
 
     /** Stop requests: the member [self] ([Friend.self]) sends you no friend request in a Camp any more; [on] false is its Undo. */
     suspend fun stopRequests(self: String, on: Boolean): Boolean = withContext(NonCancellable) {
@@ -1010,7 +1019,8 @@ class Huddle(
         val ending = now().invites.filter { it.forSelf != null && ends(it) }
         if (ending.isEmpty()) return Cancelled.Done
         val tokens = ending.map { it.token }.toSet()
-        storage.change { state -> state.copy(invites = state.invites.map { if (it.token in tokens) it.copy(ended = true) else it }) }
+        // Not written: a later NoAnswer would leave it unended, never taken back at a sync.
+        if (!storage.change { state -> state.copy(invites = state.invites.map { if (it.token in tokens) it.copy(ended = true) else it }) }) return Cancelled.NoAnswer
         val answers = ending.map { takeBack(it) }
         return answers.firstOrNull { it is Cancelled.Joined } ?: answers.firstOrNull { it == Cancelled.NoAnswer } ?: Cancelled.Done
     }

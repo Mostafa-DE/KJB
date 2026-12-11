@@ -3358,11 +3358,11 @@ class Camp(
             (signal.type == CampSignalType.STEP_OUT || signal.type == CampSignalType.REJOIN) && friend.id == v.hostId && v.phase in MEMBER ->
                 _view.update { it.copy(hostAway = signal.type == CampSignalType.STEP_OUT) }
             signal.type == CampSignalType.NEED && friend.id == v.hostId -> lock.withLock { mine[signal.hash] }?.let { files.send(it, listOf(friend.id), v.campId) }
-            // The host's ack: marked, of this member's friend request (F2), said once and only while it is open; else of its ask to
-            // invite (F1).
+            // The host's ack: with a code, of this member's friend request with that code (F2), said once and only while it is
+            // open; else of its ask to invite (F1).
             signal.type == CampSignalType.HEARD && friend.id == v.hostId && v.phase in MEMBER -> signal.who?.let { who ->
-                if (signal.meet) {
-                    if (lock.withLock { asks[who]?.also { asks[who] = it.copy(heard = true) } }?.heard == false) {
+                if (signal.code != null) {
+                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true) } }?.heard == false) {
                         v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
                     }
                 } else if (who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
@@ -3632,7 +3632,7 @@ class Camp(
                     if (link.post(target.friendId) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.MEET, who = from, code = code) } != PostAnswer.POSTED) return
                     lock.withLock { if (joined.any { it.friendId == friend.id } && joined.any { it.self == who }) relays[friend.id to who] = hash }
                 }
-                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, meet = true) }
+                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, code = code) }
             }
             // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
             // three at most, one more answered Not now at once; none within the wait after its last answer (2.7).
@@ -4472,7 +4472,8 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        gaveUp.forEach { who -> scope.launch { if (endRequest(who) !is Cancelled.Joined) _said.tryEmit(CampSaid.NoAnswer) } }
+        // Null: a take-back already under way says how it ended.
+        gaveUp.forEach { who -> scope.launch { endRequest(who)?.let { if (it !is Cancelled.Joined) _said.tryEmit(CampSaid.NoAnswer) } } }
         (listOfNotNull(here, rejoin, joinAgain) + meetAsks).forEach { signal ->
             val answer = link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) }
             // A length that may never have reached the server goes in the next HERE.
