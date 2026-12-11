@@ -15,6 +15,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -2707,7 +2710,8 @@ class Camp(
             }
             this.gate = gate
             log("camp: back from a freeze")
-            scope.launch {
+            // In its job's context, so what its sync hands on is known as this gate's ([heard]).
+            scope.launch(gate) {
                 while (!link.sync()) {
                     withTimeoutOrNull(GATE_RETRY_MS) { gate.retry.receive() }
                     if (lock.withLock { this@Camp.gate !== gate }) return@launch
@@ -2917,8 +2921,12 @@ class Camp(
                 state.closing?.let { _moments.tryEmit(CampMoment.Closed(state.campId, it)) }
                 return
             }
-            lastHeard = nowMs()
-            lastHeardBoot = bootMs()
+            // A replaced gate's sync that hands this on late brings no news of now (F-26): only the newest gate's dating moves
+            // the quiet clocks; its state may still be the newest.
+            if (currentCoroutineContext()[Gate].let { it == null || it === gate }) {
+                lastHeard = nowMs()
+                lastHeardBoot = bootMs()
+            }
             gate?.let { it.newest = maxOf(it.newest ?: state.serverMs, state.serverMs) }
             // Its time to come (ss1), the server's clock from the host's stamp as it went to now, kept with the others of the
             // last HERE period ([deliveries], ruling 12). Only from a state that names no start, whose time is only its own;
@@ -4361,8 +4369,11 @@ class Camp(
      * Closed from [resumed] ([since], on [bootMs]) till its own sync answers (F-26): it [holds] a host's sends, or a member's
      * take-over, meanwhile. The newest state of this Camp heard since (the server's clock), a HAND_OVER held (its sender and
      * goodbye), and how long a host whose sync answered waits for a late invite ([until]); [retry] wakes the sync at once.
+     * Its job runs with it in its context.
      */
-    private class Gate(val since: Long, val holds: Boolean) {
+    private class Gate(val since: Long, val holds: Boolean) : AbstractCoroutineContextElement(Gate) {
+        companion object : CoroutineContext.Key<Gate>
+
         val retry = Channel<Unit>(Channel.CONFLATED)
         var newest: Long? = null
         var handOver: Pair<String, String?>? = null
