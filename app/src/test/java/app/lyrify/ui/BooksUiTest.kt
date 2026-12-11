@@ -55,7 +55,7 @@ class BooksUiTest {
         val lines = setOf(
             "book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics",
             "shelf_not_here", "shelf_audiobook", "shelf_listened", "shelf_finished_on", "shelf_part_at",
-            "reader_page_of", "reader_still_reading", "reader_no_hits",
+            "reader_page_of", "reader_no_hits",
         )
         val sentences = setOf(
             "speed_book_sentence", "book_looks_like", "book_cover", "shelf_mixed", "shelf_conflict",

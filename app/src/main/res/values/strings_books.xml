@@ -86,7 +86,10 @@
     <string name="reader_copied">Copied</string>
     <string name="reader_search">Search</string>
     <string name="reader_search_hint">Search this PDF</string>
-    <string name="reader_still_reading">Still reading %1$d of %2$d pages</string>
+    <plurals name="reader_still_reading">
+        <item quantity="one">Still reading %1$d of %2$d page</item>
+        <item quantity="other">Still reading %1$d of %2$d pages</item>
+    </plurals>
     <string name="reader_no_hits">Not in this PDF</string>
     <string name="reader_share">Share</string>
     <string name="reader_remove">Remove</string>

@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -75,6 +76,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,6 +87,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -320,7 +324,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         val opened = withContext(RENDER) {
             marks.rendering(key)
             try {
-                PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(context.resources.displayMetrics.widthPixels, PAGE_PX), marks, key)
+                PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(resources.displayMetrics.widthPixels, PAGE_PX), marks, key)
             } catch (e: IOException) {
                 Log.w(LOG_TAG, "reader: PDF not opened (${e.javaClass.simpleName})")
                 null
@@ -512,7 +516,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                 }
             }
             if (count > 1) {
-                val shown = list.firstVisibleItemIndex
+                val shown by remember(list) { derivedStateOf { list.firstVisibleItemIndex } }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = padding.calculateBottomPadding()).navigationBarsPadding().padding(horizontal = ScreenPadding)) {
                     Text(stringResource(R.string.reader_page_of, shown + 1, count), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
                     CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -581,7 +585,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         }.value
         LyrifySheet(onDismiss = { searching = null }) {
             LyrifyField(query, { searching = it }, Modifier.fillMaxWidth(), placeholder = stringResource(R.string.reader_search_hint))
-            if (reading && texts.size < count) Text(stringResource(R.string.reader_still_reading, texts.size, count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (reading && texts.size < count) Text(pluralStringResource(R.plurals.reader_still_reading, count, texts.size, count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (query.isNotBlank() && hits.isEmpty() && !reading) Text(stringResource(R.string.reader_no_hits), style = MaterialTheme.typography.bodyMedium)
             hits.forEach { hit ->
                 val all = texts[hit.page]?.words.orEmpty()
@@ -880,7 +884,7 @@ private class PdfPages(file: File, memoryClass: Int, val width: Int, private val
         try {
             return renderer.openPage(page).use { open ->
                 val tall = height ?: (width.toLong() * open.height / open.width.coerceAtLeast(1)).toInt().coerceIn(1, width * 5)
-                val bitmap = Bitmap.createBitmap(((box.right - box.left) * width).roundToInt().coerceAtLeast(1), ((box.bottom - box.top) * tall).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val bitmap = createBitmap(((box.right - box.left) * width).roundToInt().coerceAtLeast(1), ((box.bottom - box.top) * tall).roundToInt().coerceAtLeast(1))
                 bitmap.eraseColor(android.graphics.Color.WHITE)
                 val matrix = Matrix().apply {
                     setScale(width.toFloat() / open.width, tall.toFloat() / open.height)
@@ -889,7 +893,7 @@ private class PdfPages(file: File, memoryClass: Int, val width: Int, private val
                 open.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 if (box == WHOLE && width == this.width) {
                     cache.put(page, bitmap)
-                    val small = Bitmap.createScaledBitmap(bitmap, (width / INK_STEP).coerceAtLeast(1), (tall / INK_STEP).coerceAtLeast(1), true)
+                    val small = bitmap.scale((width / INK_STEP).coerceAtLeast(1), (tall / INK_STEP).coerceAtLeast(1))
                     val pixels = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
                     inkBounds(pixels, small.width, small.height)?.let { inks[page] = it }
                 }
