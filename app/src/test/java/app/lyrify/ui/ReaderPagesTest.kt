@@ -114,6 +114,10 @@ class ReaderPagesTest {
         assertEquals(4, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put)").findAll(reader).count())
         assertTrue(reader.substringAfter("LifecycleResumeEffect(Unit) {").substringBefore("onPauseOrDispose").contains("save()"))
         assertFalse(reader.substringAfter("val save by rememberUpdatedState {").substringBefore("\n    }\n").contains("if (ms > 0)"))
+        // 4.8: one session per open, so the turn's new reader goes on with the same one, its time and its pages.
+        listOf("val time = rememberSaveable(saver = ReadTime.Saver)", "val seen = rememberSaveable", "val session = ShelfId(rememberSaveable", "val opened = rememberSaveable").forEach {
+            assertTrue(it, reader.contains(it))
+        }
     }
 
     /** Where the page's point ([u], [v], shares of the upright page) shows when the page is turned [turns] quarters clockwise in a place [w] by [h]. */

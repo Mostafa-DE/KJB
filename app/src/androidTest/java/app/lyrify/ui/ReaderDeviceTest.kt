@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
@@ -101,9 +102,12 @@ class ReaderDeviceTest {
         compose.waitUntil("the place", TIMEOUT_MS) { ShelfGraph.shelf.value!!.groupPlace(members)?.place is Place.Page }
         compose.onNodeWithContentDescription(context.getString(R.string.reader_view)).performClick()
         compose.onNodeWithText(context.getString(R.string.reader_night)).performClick()
+        val turned = System.currentTimeMillis()
         compose.activityRule.scenario.recreate()
         compose.waitUntil("Night kept", TIMEOUT_MS) { runBlocking { ReaderSettingsStore.of(context).state.first() }.records[members.first().hex]?.night == true }
-        compose.waitUntil("the session kept", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members } }
+        compose.waitUntil("the session saved after the turn", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members && it.end >= turned } }
+        // 4.8: one session per open; the turned reader goes on with it.
+        assertEquals(1, ShelfGraph.shelf.value!!.sessions.values.count { it.recordId in members })
     }
 
     private companion object {

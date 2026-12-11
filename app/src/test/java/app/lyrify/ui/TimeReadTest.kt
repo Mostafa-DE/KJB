@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -35,6 +36,20 @@ class TimeReadTest {
         time.shown(500_000)
         time.touch(500_000)
         assertEquals(40_000L, time.activeMs(510_000))
+    }
+
+    @Test
+    fun `a turn of the phone keeps the time already read, and the reader goes on counting from it`() {
+        val time = ReadTime()
+        time.shown(0)
+        time.touch(0)
+        time.hidden(30_000)
+        val saved = with(ReadTime.Saver) { SaverScope { true }.save(time) }!!
+        val back = ReadTime.Saver.restore(saved)!!
+        assertEquals(30_000L, back.activeMs(100_000))
+        back.shown(100_000)
+        back.touch(100_000)
+        assertEquals(40_000L, back.activeMs(110_000))
     }
 
     @Test

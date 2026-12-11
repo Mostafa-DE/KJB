@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -255,8 +256,7 @@ internal class RenderMarks(private val dir: File, private val process: String) {
  * 4.8's time read: counted while the reader is shown with the screen on and a touch, scroll or turn came in the last
  * [idleMs]; idle beyond it counts [idleMs], then stops.
  */
-internal class ReadTime(private val idleMs: Long = IDLE_MS) {
-    private var banked = 0L
+internal class ReadTime(private val idleMs: Long = IDLE_MS, private var banked: Long = 0L) {
     private var from: Long? = null
     private var touched = Long.MIN_VALUE / 2
 
@@ -284,6 +284,9 @@ internal class ReadTime(private val idleMs: Long = IDLE_MS) {
 
     companion object {
         const val IDLE_MS: Long = 2 * 60 * 1000L
+
+        /** The time read so far, so a turn of the phone goes on counting from it. */
+        val Saver: Saver<ReadTime, Long> = Saver(save = { it.activeMs(System.currentTimeMillis()) }, restore = { ReadTime(banked = it) })
     }
 }
 
@@ -418,10 +421,11 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         loaded = next
         Lyrify.background.launch { settings.put(record, next) }
     }
-    val time = remember { ReadTime() }
-    val seen = remember { sortedSetOf<Int>() }
-    val session = remember { ShelfId.random(SecureRandom()) }
-    val opened = remember { System.currentTimeMillis() }
+    // 4.8: one session per open; a turn of the phone goes on with it, its time and its pages.
+    val time = rememberSaveable(saver = ReadTime.Saver) { ReadTime() }
+    val seen = rememberSaveable { sortedSetOf<Int>() }
+    val session = ShelfId(rememberSaveable { ShelfId.random(SecureRandom()).hex })
+    val opened = rememberSaveable { System.currentTimeMillis() }
     val client = remember(context) { ReadingClient(context.applicationContext) }
     DisposableEffect(client) { onDispose { client.close() } }
     val cover = produceState<File?>(null, coverSha) { value = coverSha?.let { withContext(Dispatchers.IO) { ShelfGraph.store(context).coverOf(it) } } }.value
