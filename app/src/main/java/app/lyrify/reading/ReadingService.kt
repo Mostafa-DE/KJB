@@ -123,8 +123,9 @@ class ReadingService : Service() {
                         val page = try {
                             PdfText.read(document, index, { layerOk }, override)
                         } catch (e: Throwable) {
-                            // PdfText leaves a page PdfBox fails on to OCR; this is for its page tree and the layout after.
-                            if (e !is Exception && e !is LinkageError) throw e
+                            // PdfText leaves a page PdfBox fails on to OCR; this is for its page tree and the layout after. A
+                            // stack overflow (deep nesting, a looping page tree) ends only its page; out of memory ends :reading.
+                            if (e !is Exception && e !is LinkageError && e !is StackOverflowError) throw e
                             Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
                             PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
                         }

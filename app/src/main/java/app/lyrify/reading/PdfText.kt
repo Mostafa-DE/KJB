@@ -85,6 +85,8 @@ internal object PdfText {
             return null
         } catch (_: LinkageError) {
             return null
+        } catch (_: StackOverflowError) {
+            return null
         }
         val biggest = glyphs.images.maxByOrNull { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) }
         val cover = biggest?.let { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) / (crop.width * crop.height) } ?: 0f
