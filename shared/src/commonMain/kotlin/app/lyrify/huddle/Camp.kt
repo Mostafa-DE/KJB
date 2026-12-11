@@ -2669,75 +2669,22 @@ class Camp(
     }
 
     /**
-     * Back from a freeze (state table F-26): the gap check runs it first on any tick or send path, and the platform on its
-     * way back to the front or to play. Again while its gate is closed, nothing more.
+     * Back from a freeze (state table F-26), from the platform on its way back to the front or to play: the gap check, its
+     * clocks' baseline moved on so the next tick does not count the same freeze again, and a gate closed if none is. Again
+     * with no new gap while its gate is closed, nothing more.
      */
-    suspend fun resumed() = lock.withLock { if (gate == null) freezeOver() }
+    suspend fun resumed() = gapCheck(thawed = true)
 
     /**
-     * [resumed] under [lock], while live: the socket from before the freeze dropped, then the gate closed and its own sync
-     * started, again each [GATE_RETRY_MS] and at once on a network change till one answers. A freeze while a gate is still
+     * F-26's gap check, first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
+     * [resumeGapMs] past a tick's wait since the last check, so this process was frozen. Frozen with the phone awake,
+     * [lastHeard] moves on by the time frozen, so a member's quiet counts only the time it ran; a gap on the clock since boot
+     * alone (a doze) moves no timer. Then the socket from before the freeze is dropped, and the gate closed with its own
+     * sync, again each [GATE_RETRY_MS] and at once on a network change till one answers. A freeze while a gate is still
      * closed replaces it, so only the newest gate's own sync opens it. A host's gate holds its sends only once its last send
      * is [WAITING_MS] old; younger, no member can have taken over yet.
      */
-    private fun freezeOver() {
-        if (live == null) return
-        dropSocket()
-        val boot = bootMs()
-        val gate = Gate(boot, _view.value.phase != CampPhase.HOSTING || boot - lastSentBoot >= WAITING_MS).also { new ->
-            // What the gate it replaces heard is dated by the server's clock all the same.
-            this.gate?.let { old ->
-                new.newest = old.newest
-                new.handOver = old.handOver
-            }
-        }
-        this.gate = gate
-        log("camp: back from a freeze")
-        scope.launch {
-            while (!link.sync()) {
-                withTimeoutOrNull(GATE_RETRY_MS) { gate.retry.receive() }
-                if (lock.withLock { this@Camp.gate !== gate }) return@launch
-            }
-            // Frozen while it was out, a newer gate is closed and this answer is not its own.
-            gapCheck()
-            // Answered, what it read handed over first. A held host ends here at GONE_MS ([end] tells no one while held),
-            // else waits for a late invite ([tick]); a member dates the newest state by the server's clock.
-            val handOver = lock.withLock {
-                if (this@Camp.gate !== gate) return@launch
-                val boot = bootMs()
-                val v = _view.value
-                if (v.phase == CampPhase.HOSTING) {
-                    when {
-                        !gate.holds -> this@Camp.gate = null
-                        boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
-                        else -> gate.until = boot + WAITING_MS
-                    }
-                    return@launch
-                }
-                this@Camp.gate = null
-                gate.newest?.let { serverMs -> serverNow()?.let { (it - serverMs).coerceAtLeast(0) } }?.let { age ->
-                    lastHeard = nowMs() - age
-                    lastHeardBoot = boot - age
-                }
-                if (v.phase in MEMBER && boot - lastHeardBoot >= GONE_MS) {
-                    stop()
-                    files.ended()
-                    _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
-                    log("camp: host gone while frozen")
-                    return@launch
-                }
-                gate.handOver?.takeIf { (from, _) -> from == v.hostId && boot - lastHeardBoot < HAND_OVER_MS }
-            }
-            handOver?.let { (_, bye) -> takeOver(handedOver = true, bye = bye) }
-        }
-    }
-
-    /**
-     * F-26's gap check, first on every tick and send path while live: either clock moved [resumeGapMs] past a tick's wait
-     * since the last check, so this process was frozen. Frozen with the phone awake, [lastHeard] moves on by the time frozen,
-     * so a member's quiet counts only the time it ran; a gap on the clock since boot alone (a doze) moves no timer.
-     */
-    private suspend fun gapCheck() {
+    private suspend fun gapCheck(thawed: Boolean = false) {
         val gap = resumeGapMs ?: return
         lock.withLock {
             if (live == null) return
@@ -2745,10 +2692,57 @@ class Camp(
             val boot = bootMs()
             val frozen = now - checkedTicks - TICK_MS
             if (frozen >= gap) lastHeard += frozen
-            val thawed = frozen >= gap || boot - checkedBoot >= gap
+            val moved = frozen >= gap || boot - checkedBoot >= gap
             checkedTicks = now
             checkedBoot = boot
-            if (thawed) freezeOver()
+            if (!moved && !(thawed && gate == null)) return
+            dropSocket()
+            val gate = Gate(boot, _view.value.phase != CampPhase.HOSTING || boot - lastSentBoot >= WAITING_MS).also { new ->
+                // What the gate it replaces heard is dated by the server's clock all the same.
+                this.gate?.let { old ->
+                    new.newest = old.newest
+                    new.handOver = old.handOver
+                }
+            }
+            this.gate = gate
+            log("camp: back from a freeze")
+            scope.launch {
+                while (!link.sync()) {
+                    withTimeoutOrNull(GATE_RETRY_MS) { gate.retry.receive() }
+                    if (lock.withLock { this@Camp.gate !== gate }) return@launch
+                }
+                // Frozen while it was out, a newer gate is closed and this answer is not its own.
+                gapCheck()
+                // Answered, what it read handed over first. A held host ends here at GONE_MS ([end] tells no one while
+                // held), else waits for a late invite ([tick]); a member dates the newest state by the server's clock.
+                val handOver = lock.withLock {
+                    if (this@Camp.gate !== gate) return@launch
+                    val boot = bootMs()
+                    val v = _view.value
+                    if (v.phase == CampPhase.HOSTING) {
+                        when {
+                            !gate.holds -> this@Camp.gate = null
+                            boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
+                            else -> gate.until = boot + WAITING_MS
+                        }
+                        return@launch
+                    }
+                    this@Camp.gate = null
+                    gate.newest?.let { serverMs -> serverNow()?.let { (it - serverMs).coerceAtLeast(0) } }?.let { age ->
+                        lastHeard = nowMs() - age
+                        lastHeardBoot = boot - age
+                    }
+                    if (v.phase in MEMBER && boot - lastHeardBoot >= GONE_MS) {
+                        stop()
+                        files.ended()
+                        _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
+                        log("camp: host gone while frozen")
+                        return@launch
+                    }
+                    gate.handOver?.takeIf { (from, _) -> from == v.hostId && boot - lastHeardBoot < HAND_OVER_MS }
+                }
+                handOver?.let { (_, bye) -> takeOver(handedOver = true, bye = bye) }
+            }
         }
     }
 
