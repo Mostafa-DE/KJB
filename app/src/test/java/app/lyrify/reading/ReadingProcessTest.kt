@@ -3,8 +3,12 @@ package app.lyrify.reading
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Binder
 import android.os.Bundle
+import android.os.DeadObjectException
 import android.os.Handler
+import android.os.IBinder
+import android.os.IInterface
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
@@ -27,13 +31,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowApplication
 import java.io.File
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 
 /**
  * 5.4's `:reading` process: KJB's start-up stops right after the crash log there (no recovery, no DataStore, no
- * WorkManager follows), and its service reads a book in 5.4's order, replies each page (in parts no longer than a
- * oneway message carries) and writes text that decodes; a page PdfBox fails on goes to OCR
- * (broken-scan.pdf: the same broken page before a scan), a failed write fails.
+ * WorkManager follows), and its service reads a book in 5.4's order, replies each page (one too long for a oneway
+ * message is pulled in parts, as AiService's results) and writes text that decodes; a page PdfBox fails on goes to OCR
+ * (broken-scan.pdf: the same broken page before a scan; loop-scan.pdf: a page whose box lookup overflows the stack), a
+ * failed write fails, and a reply that fails while KJB lives fails the book, to try again.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -81,14 +89,39 @@ class ReadingProcessTest {
     }
 
     @Test
-    fun `a page longer than one oneway message arrives whole, in parts`() {
+    fun `a page whose box lookup overflows the stack goes to OCR and a scan after it keeps its layer`() {
+        val replies = read("loop-scan", File(context.filesDir, "shelf/text/0458-${PdfText.LAYER}.json.gz"), 0)
+        assertEquals(listOf(ReadingService.PAGE to 0, ReadingService.PAGE to 1, ReadingService.DONE to 0), replies.map { it.what to it.arg1 })
+        val scan = Json.decodeFromString(PageText.serializer(), checkNotNull(replies[1].text))
+        assertEquals(PageSource.SCAN_LAYER to listOf("Kit read the scan.".split(' ')), scan.source to scan.lines.map { line -> line.words.map { it.text } })
+    }
+
+    @Test
+    fun `a page longer than one oneway message is pulled whole, part by part`() {
         val replies = read("dense", File(context.filesDir, "shelf/text/0789-${PdfText.LAYER}.json.gz"), 0)
-        val parts = replies.filter { it.what == ReadingService.PAGE }
+        assertEquals(listOf(null), replies.filter { it.what == ReadingService.PAGE }.map { it.text })
+        val parts = replies.filter { it.what == ReadingService.PART }
         assertTrue(parts.size > 1 && parts.all { it.arg1 == 0 && checkNotNull(it.text).length <= Wire.RESULT_PART_CHARS })
         assertEquals(parts.indices.toList(), parts.map { it.arg2 })
         val page = Json.decodeFromString(PageText.serializer(), checkNotNull(Wire.joined { part -> parts.getOrNull(part)?.text }))
         assertEquals(3_000, page.lines.sumOf { it.words.size })
-        assertEquals(ReadingService.DONE, replies.last().what)
+        assertTrue(ReadingService.DONE in replies.map { it.what })
+    }
+
+    @Test
+    fun `a reply that fails while KJB lives fails the book, to try again, and the service stays`() {
+        val service = Robolectric.buildService(ReadingService::class.java).create().get()
+        val replies = read("ar-amiri", File(context.filesDir, "shelf/text/0124-${PdfText.LAYER}.json.gz"), 0, Kjb(failAt = 2), service)
+        assertEquals(ReadingService.FAILED to PdfText.Refusal.RETRY.ordinal, replies.last().what to replies.last().arg1)
+        assertEquals(false, shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun `the death link to KJB is let go when the book ends`() {
+        val kjb = Kjb()
+        read("ar-amiri", File(context.filesDir, "shelf/text/0125-${PdfText.LAYER}.json.gz"), 0, kjb)
+        assertEquals(1, kjb.linked.size)
+        assertEquals(kjb.linked, kjb.unlinked)
     }
 
     @Test
@@ -108,15 +141,59 @@ class ReadingProcessTest {
 
     private class Reply(val what: Int, val arg1: Int, val arg2: Int, val text: String?)
 
-    /** The service's replies to one READ of the fixture [name] from page [first], written to [out], up to DONE or FAILED. */
-    private fun read(name: String, out: File, first: Int): List<Reply> {
-        val service = Robolectric.buildService(ReadingService::class.java).create().get()
-        val pdf = File(context.cacheDir, "$name.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/$name.pdf")).readBytes()) }
+    /**
+     * KJB's side: it keeps the replies and pulls a page sent with no text part by part, as it reads a long AiService
+     * result (Wire.joined). Its reply binder is local: it keeps the death links, and its send number [failAt] throws
+     * DeadObjectException, as a full oneway buffer does while KJB lives.
+     */
+    private class Kjb(private val failAt: Int = 0) : Binder() {
+        lateinit var service: Messenger
         val replies = mutableListOf<Reply>()
-        val replyTo = Messenger(Handler(Looper.getMainLooper()) { replies += Reply(it.what, it.arg1, it.arg2, it.data.getString(ReadingService.TEXT)); true })
-        Messenger(service.onBind(Intent())).send(
+        var pulling = 0
+        val linked = CopyOnWriteArrayList<IBinder.DeathRecipient>()
+        val unlinked = CopyOnWriteArrayList<IBinder.DeathRecipient>()
+        private val sent = AtomicInteger()
+        private val inbox = Messenger(
+            Handler(Looper.getMainLooper()) { message ->
+                val text = message.data.getString(ReadingService.TEXT)
+                replies += Reply(message.what, message.arg1, message.arg2, text)
+                if (message.what == ReadingService.PART) pulling--
+                if (message.what == ReadingService.PAGE && text == null || message.what == ReadingService.PART && text?.length == Wire.RESULT_PART_CHARS) {
+                    pulling++
+                    service.send(Message.obtain(null, ReadingService.PART, message.arg1, if (message.what == ReadingService.PAGE) 0 else message.arg2 + 1))
+                }
+                true
+            },
+        )
+        val messenger = Messenger(this)
+
+        override fun linkToDeath(recipient: IBinder.DeathRecipient, flags: Int) {
+            linked += recipient
+        }
+
+        override fun unlinkToDeath(recipient: IBinder.DeathRecipient, flags: Int): Boolean = unlinked.add(recipient)
+
+        override fun queryLocalInterface(descriptor: String): IInterface = Class.forName("android.os.IMessenger").let { type ->
+            Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+                when (method.name) {
+                    "asBinder" -> this
+                    "send" -> if (sent.incrementAndGet() == failAt) throw DeadObjectException() else inbox.send(args[0] as Message)
+                    else -> error("not in the fake: ${method.name}")
+                }
+            } as IInterface
+        }
+    }
+
+    /**
+     * The service's replies to one READ of the fixture [name] from page [first], written to [out], up to DONE or FAILED,
+     * the last part pulled and the death link let go.
+     */
+    private fun read(name: String, out: File, first: Int, kjb: Kjb = Kjb(), service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get()): List<Reply> {
+        val pdf = File(context.cacheDir, "$name.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/$name.pdf")).readBytes()) }
+        kjb.service = Messenger(service.onBind(Intent()))
+        kjb.service.send(
             Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply {
-                this.replyTo = replyTo
+                replyTo = kjb.messenger
                 data = Bundle().apply {
                     putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY))
                     putString(ReadingService.OUT, out.path)
@@ -124,11 +201,11 @@ class ReadingProcessTest {
             },
         )
         val until = System.currentTimeMillis() + 60_000
-        while (replies.none { it.what == ReadingService.DONE || it.what == ReadingService.FAILED } && System.currentTimeMillis() < until) {
+        while ((kjb.replies.none { it.what == ReadingService.DONE || it.what == ReadingService.FAILED } || kjb.pulling > 0 || kjb.unlinked.isEmpty()) && System.currentTimeMillis() < until) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(20)
         }
-        return replies
+        return kjb.replies
     }
 
     /** How many jobs a fresh [LyrifyApplication.onCreate] leaves on [Lyrify.background] in the process [name]. */

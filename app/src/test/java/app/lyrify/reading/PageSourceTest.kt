@@ -21,7 +21,8 @@ import java.io.InputStream
  * 5.3's page source: kinds.pdf (reportlab, the lane's own) holds a scan with an invisible layer under a whole-page
  * image, a picture page with a caption, and a text page with a small picture; garbled.pdf maps its letters to private
  * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD), nospace.pdf none for its
- * spaces; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third; forms.pdf is
+ * spaces, cid-space.pdf none for the blank space glyph of its composite font, cjk-partial.pdf maps one letter of a
+ * predefined CMap's font; spaceline.pdf has a row of space glyphs above its words; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third; forms.pdf is
  * a scan whose layer is in presentation forms, outlined.pdf a page of filled paths with no glyphs. Then the book page's
  * override, the layer check (the lead's rulings on P3-3 and P3-4), and r295 2d's locks.
  */
@@ -55,6 +56,25 @@ class PageSourceTest {
     fun `a space the ToUnicode map leaves out is still a space`() {
         val page = load("nospace").use { PdfText.read(it, 0, { true }) }
         assertEquals(PageSource.TEXT to List(3) { "KIT READ THE PAGE".split(' ') }, page.source to page.lines.map { line -> line.words.map { it.text } })
+    }
+
+    @Test
+    fun `a composite font's blank glyph the ToUnicode map leaves out is a space`() {
+        val page = load("cid-space").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.TEXT to List(3) { "KIT READ THE PAGE".split(' ') }, page.source to page.lines.map { line -> line.words.map { it.text } })
+    }
+
+    @Test
+    fun `letters a predefined CMap reads keep their text when the ToUnicode map leaves them out`() {
+        val page = load("cjk-partial").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.TEXT to listOf(listOf("あいうえお")), page.source to page.lines.map { line -> line.words.map { it.text } })
+    }
+
+    @Test
+    fun `a row of only spaces is no line, and the words under it keep their page`() {
+        val page = load("spaceline").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.TEXT to listOf("KIT READ THE PAGE".split(' ')), page.source to page.lines.map { line -> line.words.map { it.text } })
+        assertEquals(595f to 842f, page.width to page.height)
     }
 
     @Test
