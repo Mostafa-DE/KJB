@@ -417,7 +417,7 @@ internal object PdfText {
             }
             val chars = when {
                 text.unicode == null -> "\uFFFD"
-                map != null && text.characterCodes.all { map.toUnicode(it) == null } -> when {
+                font is PDSimpleFont && map != null && text.characterCodes.all { map.toUnicode(it) == null } -> when {
                     // Producers often leave the space out of ToUnicode; the font's encoding still names it.
                     text.unicode.isBlank() -> " "
                     text.widthDirAdj > 0.1f * size -> "\uFFFD"
