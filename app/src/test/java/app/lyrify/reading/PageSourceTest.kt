@@ -20,9 +20,9 @@ import java.io.InputStream
 /**
  * 5.3's page source: kinds.pdf (reportlab, the lane's own) holds a scan with an invisible layer under a whole-page
  * image, a picture page with a caption, and a text page with a small picture; garbled.pdf maps its letters to private
- * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD); broken.pdf has a font that cannot
- * load on its second page and a JPEG 2000 image on its third. Then the book page's override, the layer check, and r295
- * 2d's locks.
+ * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD), nospace.pdf none for its
+ * spaces; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third. Then the book
+ * page's override, the layer check, and r295 2d's locks.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -48,6 +48,12 @@ class PageSourceTest {
             val page = load(name).use { PdfText.read(it, 0, { true }) }
             assertEquals(name, PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
         }
+    }
+
+    @Test
+    fun `a space the ToUnicode map leaves out is still a space`() {
+        val page = load("nospace").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.TEXT to List(3) { "KIT READ THE PAGE".split(' ') }, page.source to page.lines.map { line -> line.words.map { it.text } })
     }
 
     @Test

@@ -51,9 +51,10 @@ class PdfWordsTest {
     }
 
     @Test
-    fun `parentheses and guillemets read in logical order whether the file maps the glyph's shape or the character`() {
+    fun `brackets read in logical order whether the file maps the glyph's shape or the character, across lines too`() {
+        val lines = listOf("قال كيت (نعم) ثم كتب «الصبر» هنا", "وكتب أوك (سطرا طويلا", "يكمل هنا) ثم سكت", "كتب ورين سطرا بلا أقواس")
         for (name in listOf("mirror-amiri", "mirror-lo")) {
-            assertEquals(name, listOf("قال كيت (نعم) ثم كتب «الصبر» هنا".split(' ')), pages(name)[0].lines.map(::words))
+            assertEquals(name, lines.map { it.split(' ') }, pages(name)[0].lines.map(::words))
         }
     }
 
