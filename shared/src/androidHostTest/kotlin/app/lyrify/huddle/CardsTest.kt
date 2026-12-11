@@ -1124,10 +1124,10 @@ class CardsTest {
 
     @Test
     fun `a member who takes friend requests goes in the state as "mt", absent reads off, and this KJB speaks level 7 (F2)`() {
-        val meets = camp.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, self = auk, meets = true)))
+        val meets = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk, meets = true)))
         assertEquals(meets, Messages.decode(Messages.encode(meets)))
         assertEquals(setOf("n", "e", "w", "mt"), ((qOf(meets)["m"] as JsonArray).single() as JsonObject).keys)
-        val without = camp.copy(members = listOf(CampMember("Juniper", CampMemberState.LISTENING, self = auk)))
+        val without = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk)))
         assertFalse((Messages.decode(Messages.encode(without)) as Message.CampState).members.single().meets)
         assertEquals(7, Messages.LEVEL)
         assertEquals(Messages.LEVEL, Messages.MEET_LEVEL)
