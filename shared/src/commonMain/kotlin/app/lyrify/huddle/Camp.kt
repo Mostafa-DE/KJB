@@ -2865,9 +2865,17 @@ class Camp(
             letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
+                // A host keeps one dedication of a member's at a time (design 2.3): the newest, the one this member means, goes
+                // on, the others plain, as the new host would place them. Each still waited on has its time again with it.
+                val newest = unplaced.lastOrNull { it.first.dedication != null }?.first ?: letGo.lastOrNull { it.dedication != null }
+                fun kept(song: CampSong) = if (song.dedication == null || song === newest) song else song.copy(dedication = null)
+                val waiting = unplaced.map { kept(it.first) to nowMs() }.distinctBy { it.first.hash to it.first.dedication }
+                val stillGone = letGo.map(::kept).distinctBy { it.hash to it.dedication }.filter { song -> waiting.none { it.first.hash == song.hash && it.first.dedication == song.dedication } }
+                unplaced.clear()
+                unplaced += waiting
+                letGo.clear()
+                letGo += stillGone
                 resend = letGo + unplaced.map { it.first }
-                // Each still waited on has its time again with the new host.
-                for (at in unplaced.indices) unplaced[at] = unplaced[at].first to nowMs()
                 // A new host's first members' list is the baseline; its answers are to no suggestion of this member's.
                 baseline = null
                 suggesting = null
@@ -2888,7 +2896,10 @@ class Camp(
         floats.forEach(_reactions::tryEmit)
         lateHere?.let { signal -> link.post(friend.id) { id, at -> signal.copy(id = id, at = at) } }
         // Several in one ADD only to a host on 4.3, as [campAddsMany] says of the member this phone was as it heard it.
-        resend.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
+        // The dedicated one last in an ADD of its own, as every KJB reads one.
+        val (dedicated, plain) = resend.partition { it.dedication != null }
+        plain.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
+        dedicated.forEach { sendAdd(friend.id, state.campId, listOf(it)) }
         resolve()
     }
 
