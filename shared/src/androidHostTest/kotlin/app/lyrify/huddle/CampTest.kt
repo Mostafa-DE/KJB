@@ -5407,6 +5407,54 @@ class CampTest {
     }
 
     @Test
+    fun `a member's dedicated song placed past the window of next songs and let go still goes to a new host as it hands over, with its dedication and who added it`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val kit = net["kit"]
+        val refs = List(Messages.CAMP_NEXT_MAX + 5) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") }
+        val theirs = refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref }
+        net["wren"].player.mine = net["wren"].player.mine + theirs
+        kit.player.mine = kit.player.mine + theirs
+        refs.dropLast(1).chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(auk.camp.add(songs))
+            wait(1_000)
+        }
+        assertTrue(auk.camp.add(refs.takeLast(1), CampDedication("s-kit")))
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val entries = kit.camp.timeline!!.entries
+        assertTrue("the songs past the window too", (Messages.CAMP_NEXT_MAX until refs.size).all { at -> entries.any { it.hash == "h-mine-$at" } })
+        val deep = entries.firstOrNull { it.hash == "h-mine-${refs.size - 1}" }
+        assertEquals("s-auk" to CampDedication("s-kit"), deep?.by to deep?.dedication)
+    }
+
+    @Test
+    fun `a member's add whose ADD is not sent while its file still uploads waits no more, so it frees a dedication at once and is never said not added`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
+        // An earlier upload of the tin roof still goes on as this ADD hangs, then gets no answer.
+        auk.files.uploading += "h-tin"
+        auk.link.slowTo["f-wren"] = 10_000
+        auk.link.nullAnswers["f-wren"] = 1
+        val first = async { auk.camp.add(listOf(tinRoof), CampDedication("s-wren")) }
+        runCurrent()
+        auk.link.slowTo.clear()
+        wait(10_000)
+        assertFalse(first.await())
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+        auk.files.uploading.clear()
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertFalse(CampSaid.NotAdded(tin) in auk.said)
+    }
+
+    @Test
     fun `a member's add to a Camp at its ceiling goes nowhere, said nothing, and frees a dedication after a while`() = runTest {
         val net = camped(listOf("kit", "auk"), CampSettings(membersAdd = true))
         val wren = net["wren"]

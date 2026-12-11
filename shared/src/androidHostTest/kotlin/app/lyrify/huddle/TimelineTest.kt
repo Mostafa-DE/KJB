@@ -437,8 +437,30 @@ class TimelineTest {
             assertEquals(WREN, moved.by)
             assertEquals(dedication, moved.dedication)
             assertEquals(twin.favourite, moved.favourite)
+            assertFalse("the member's now, not Autoplay's: $twin", moved.fed)
             assertTrue(moved.playNext)
         }
+    }
+
+    @Test
+    fun `a member's Play next of Autoplay's song already coming makes it theirs, so a full Camp never drops it for a later add`() {
+        val dedication = CampDedication(ROOK, "for you")
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0 || it == 499) ROOK else AUK, fed = it == 499) }, playing = 0, positionMs = 0, serverNow = 0)
+        val taken = full.does(Command.Add(listOf(Entry(0, FERN, "h-499", by = WREN, dedication = dedication)), next = true), 5_000)
+        val later = taken.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = AUK)), next = true), 5_100)
+        val kept = later.entries.firstOrNull { it.id == 500L }
+        assertEquals(WREN to dedication, kept?.by to kept?.dedication)
+    }
+
+    @Test
+    fun `the host's plain Play next or Play now of a member's song already coming moves it as it is, the member's credit kept`() {
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK)), next = false), 5_000)
+        val next = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = ROOK)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), next.ids)
+        assertEquals(AUK, next.entries[1].by)
+        val now = coming.does(Command.PlayNow(Tapped(ROOK, 1), null, listOf(Entry(0, FERN, "h-f", by = ROOK))), 5_100)
+        assertEquals(6L, now.current?.entryId)
+        assertEquals(AUK, now.entries.single { it.id == 6L }.by)
     }
 
     @Test
@@ -463,19 +485,23 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's add always fits a full Camp, the oldest played song goes first, then the host's own last song to come, never another member's add`() {
-        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it in 400..498) AUK else ROOK) }, playing = 2, positionMs = 0, serverNow = 0)
+    fun `a member's add to a full Camp drops the oldest played song first, then Autoplay's last song to come, never a song someone picked, and with none of them goes past it`() {
+        val dedication = CampDedication(AUK, "for you")
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it in 400..489) AUK else ROOK, fed = it in 490..491, dedication = if (it == 492) dedication else null) }, playing = 2, positionMs = 0, serverNow = 0)
         fun Timeline.added(hash: String, by: String = WREN, fed: Boolean = false) = does(Command.Add(listOf(Entry(0, GORSE, hash, by = by, fed = fed)), next = !fed), 5_000)
         val played = full.added("h-a").added("h-b")
         assertEquals(Timeline.CAMP_QUEUE_MAX, played.entries.size)
         assertEquals("the two played first", listOf(3L, 501L, 502L), played.ids.take(3))
-        val own = played.added("h-c")
-        assertEquals(Timeline.CAMP_QUEUE_MAX, own.entries.size)
-        assertFalse("then the host's own last", 500L in own.ids)
-        assertTrue(400L in own.ids)
-        assertTrue("never a member's", (401L..499L).all { it in own.ids })
-        assertEquals("the host's own add keeps what fits", own.ids, own.added("h-d", by = ROOK).ids)
-        assertEquals("and Autoplay's", own.ids, own.added("h-e", fed = true).ids)
+        assertEquals("the host's own add keeps what fits", played.ids, played.added("h-x", by = ROOK).ids)
+        assertEquals("and Autoplay's", played.ids, played.added("h-y", fed = true).ids)
+        val one = played.added("h-c")
+        assertEquals(Timeline.CAMP_QUEUE_MAX, one.entries.size)
+        assertTrue("then Autoplay's last", 492L !in one.ids && 491L in one.ids)
+        val both = one.added("h-d")
+        assertFalse(491L in both.ids)
+        val over = both.added("h-e")
+        assertEquals("then past it", Timeline.CAMP_QUEUE_MAX + 1, over.entries.size)
+        assertTrue("never a song someone picked", ((3L..490L) + (493L..500L)).all { it in over.ids })
     }
 
     @Test
