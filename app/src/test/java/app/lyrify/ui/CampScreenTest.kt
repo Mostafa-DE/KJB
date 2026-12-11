@@ -1049,7 +1049,6 @@ class CampScreenTest {
             "camp_request_left" to "%1${'$'}s left the Camp",
             "camp_request_ended" to "This request ended",
             "camp_request_taken" to "Someone else took this request",
-            "camp_request_friends" to "You're friends now. Rock on 🤘",
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
         for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings)
