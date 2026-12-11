@@ -21,8 +21,9 @@ import java.io.InputStream
  * 5.3's page source: kinds.pdf (reportlab, the lane's own) holds a scan with an invisible layer under a whole-page
  * image, a picture page with a caption, and a text page with a small picture; garbled.pdf maps its letters to private
  * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD), nospace.pdf none for its
- * spaces; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third. Then the book
- * page's override, the layer check, and r295 2d's locks.
+ * spaces; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third; forms.pdf is
+ * a scan whose layer is in presentation forms, outlined.pdf a page of filled paths with no glyphs. Then the book page's
+ * override, the layer check (the lead's rulings on P3-3 and P3-4), and r295 2d's locks.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -57,6 +58,18 @@ class PageSourceTest {
     }
 
     @Test
+    fun `a scan whose layer is written in presentation forms passes the layer check`() {
+        val page = load("forms").use { forms -> PdfText.read(forms, 0, { PdfText.layerOk(listOfNotNull(PdfText.scanText(forms, 0))) }) }
+        assertEquals(PageSource.SCAN_LAYER, page.source)
+    }
+
+    @Test
+    fun `a page of outlined text, paths and no glyphs, is a picture page for OCR`() {
+        val page = load("outlined").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
+    }
+
+    @Test
     fun `a page with a JPEG 2000 image is read without decoding it`() {
         val page = load("broken").use { PdfText.read(it, 2, { true }) }
         assertEquals(PageSource.TEXT to listOf("Kit read the last page.".split(' ')), page.source to page.lines.map { line -> line.words.map { it.text } })
@@ -76,13 +89,13 @@ class PageSourceTest {
     }
 
     @Test
-    fun `the layer check fails on private use, a script the page does not hold, and presentation forms`() {
+    fun `the layer check fails on private use; a script under a fifth of the letters and folded presentation forms pass`() {
         val arabic = "كان الصباح هادئا في المدينة القديمة قرأت الكتاب كله في ليلة واحدة ".repeat(4)
         assertTrue(PdfText.layerOk(listOf(arabic, arabic + "PDF")))
         assertTrue(PdfText.layerOk(emptyList()))
         assertFalse(PdfText.layerOk(listOf(arabic + "")))
-        assertFalse(PdfText.layerOk(listOf(arabic + "Ελληνικά κείμενα εδώ")))
-        assertFalse(PdfText.layerOk(listOf(arabic + "ﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪ")))
+        assertTrue(PdfText.layerOk(listOf(arabic + "Ελληνικά κείμενα εδώ", "كتب ورين رسالة طويلة إلى صديقه عن الكتاب الذي قرأه أمس في المكتبة الكبيرة مع أصدقائه Wren Auk")))
+        assertTrue(PdfText.layerOk(listOf(arabic + "ﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪ")))
         assertTrue(PdfText.layerOk(listOf(arabic, arabic, arabic, "".repeat(10))))
     }
 
