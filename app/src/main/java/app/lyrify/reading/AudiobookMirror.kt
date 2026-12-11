@@ -443,7 +443,7 @@ object ShelfGraph {
     }
 
     /** MediaStore's PDFs on every volume of one of [sizes] bytes: path and size. */
-    /** The PDFs MediaStore lists of [sizes] on [volumes], every one by default: each path and size. */
+    /** The PDFs MediaStore lists of [sizes] on [volumes], every one by default: each path ([sharedPath]) and size. */
     internal fun pdfsOf(context: Context, sizes: Set<Long>, volumes: Set<String> = MediaStore.getExternalVolumeNames(context)): List<Pair<String, Long>> = volumes.flatMap { volume ->
         sizes.chunked(SIZES_A_QUERY).flatMap { some ->
             try {
@@ -453,7 +453,7 @@ object ShelfGraph {
                     "${MediaStore.MediaColumns.SIZE} IN (${some.joinToString { "?" }}) AND (${MediaStore.MediaColumns.MIME_TYPE} = ? OR ${MediaStore.MediaColumns.DATA} LIKE ?)",
                     (some.map(Long::toString) + listOf(PDF_TYPE, "%.pdf")).toTypedArray(),
                     null,
-                )?.use { rows -> buildList { while (rows.moveToNext()) if (!rows.isNull(0)) add(rows.getString(0) to rows.getLong(1)) } }.orEmpty()
+                )?.use { rows -> buildList { while (rows.moveToNext()) if (!rows.isNull(0)) sharedPath(context, rows.getString(0))?.let { add(it to rows.getLong(1)) } } }.orEmpty()
             } catch (e: RuntimeException) {
                 log("shelf: PDFs not listed (${e.javaClass.simpleName})")
                 emptyList()
