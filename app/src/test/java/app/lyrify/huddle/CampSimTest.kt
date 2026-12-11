@@ -2769,6 +2769,22 @@ class CampSimTest {
     }
 
     @Test
+    fun `F2 sim 11, the higher stopped the lower, then both ask, and neither is left on a Requested that never ends`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        assertTrue(wren.camp.stopRequests(auk.self, on = true))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(500)
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 5_000)
+        assertFalse(auk.self in wren.storage.now.stopped)
+        val rows = listOf(wren.row(auk), auk.row(wren))
+        assertTrue("one of them can accept: $rows", MeetState.ACCEPT in rows)
+        listOf(wren to auk, auk to wren).filter { (from, to) -> from.row(to) == MeetState.ACCEPT }.forEach { (from, to) -> from.camp.acceptRequest(to.self) }
+        wait(2 * Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
     fun `F2 sim, a sync that makes them friends while the lower holds the other's request, as its own take-back waits, drops it unseen (Grok P2)`() = runTest(timeout = 60.seconds) {
         val (wren, auk, kit) = camped()
         // Auk's request is never acked: Auk, the lower, gives up on it after ASK_TRIES, holding Wren's.
