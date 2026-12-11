@@ -296,12 +296,12 @@ internal class ReadingClient(private val context: Context, private val silenceMs
             fd.use { post(Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply { data = Bundle().apply { putParcelable(ReadingService.FD, it); putString(ReadingService.OUT, into.path); putBoolean(ReadingService.WITH_CONTENTS, true); putBoolean(ReadingService.NO_PAGES, !pages) } }) }
         }
 
-        fun post(message: Message) {
+        fun post(request: Message) {
             try {
-                service?.send(message.apply { replyTo = replies }) ?: return end(PdfText.Refusal.RETRY)
+                service?.send(request.apply { replyTo = replies }) ?: return end(PdfText.Refusal.RETRY)
                 arm()
             } catch (e: RemoteException) {
-                Log.w(LOG_TAG, "reading: ${message.what} not sent (${e.javaClass.simpleName})")
+                Log.w(LOG_TAG, "reading: ${request.what} not sent (${e.javaClass.simpleName})")
                 end(PdfText.Refusal.RETRY)
             }
         }

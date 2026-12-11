@@ -930,7 +930,12 @@ private fun colourName(resources: android.content.res.Resources, name: String): 
 private val RENDER = Dispatchers.IO.limitedParallelism(1)
 
 /** 4.4's four highlight colours, by their stored names. */
-private val HIGHLIGHTS = listOf("yellow" to Color(0xFFFFD54F), "green" to Color(0xFF81C784), "blue" to Color(0xFF64B5F6), "pink" to Color(0xFFF48FB1))
+/** 4.4's highlight colours, the same on a page in either theme: marks on the paper, not the app's ink. */
+private val MarkYellow = Color(0xFFFFD54F)
+private val MarkGreen = Color(0xFF81C784)
+private val MarkBlue = Color(0xFF64B5F6)
+private val MarkPink = Color(0xFFF48FB1)
+private val HIGHLIGHTS = listOf("yellow" to MarkYellow, "green" to MarkGreen, "blue" to MarkBlue, "pink" to MarkPink)
 
 /** Night: the page's colours turned over, so white paper is black. */
 private val NIGHT = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)))
