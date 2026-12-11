@@ -5,6 +5,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,10 +59,13 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     val nullAnswers = HashMap<String, Int>()
 
     /** The phone's process frozen ([Net.freeze]): what comes for it waits in [mailbox], which only a sync that answers reads. */
-    var frozen = false
+    val frozen = MutableStateFlow(false)
     val mailbox = mutableListOf<suspend () -> Unit>()
 
-    /** Each sync's answer in turn, then [online]'s; how long each takes; one fetch at a time, as Huddle's are ([fetching]). */
+    /**
+     * Each sync's answer in turn, then [online]'s; how long each takes; one fetch at a time, as Huddle's are ([fetching]). A
+     * frozen process starts none; one out across a freeze is read once thawed, with what came before its answer only.
+     */
     val syncAnswers = ArrayDeque<Boolean>()
     var syncMs = 0L
     val fetching = Mutex()
@@ -69,14 +74,19 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     val thawCalls = mutableListOf<String>()
 
     override suspend fun sync(): Boolean = fetching.withLock {
+        frozen.first { !it }
         thawCalls += "sync"
         delay(syncMs)
-        (syncAnswers.removeFirstOrNull() ?: online).also { answered -> if (answered) while (mailbox.isNotEmpty()) mailbox.removeAt(0)() }
+        val answered = syncAnswers.removeFirstOrNull() ?: online
+        val read = if (answered) mailbox.toList().also { mailbox.clear() } else emptyList()
+        frozen.first { !it }
+        read.forEach { it() }
+        answered
     }
 
     override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
         if (me().friends.none { it.id == friendId }) return null
-        if (!online || frozen) return PostAnswer.NO_ANSWER
+        if (!online || frozen.value) return PostAnswer.NO_ANSWER
         // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
         val at = server() + wallMs
         val gone = (nullAnswers[friendId] ?: 0) > 0
@@ -96,7 +106,7 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     override suspend fun serverClock(): ClockSample? {
         reads++
-        if (!online || frozen) return null
+        if (!online || frozen.value) return null
         val sent = ticks()
         return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
     }
@@ -314,7 +324,7 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
             scope.launch {
                 phones.getValue(to).let { phone ->
                     val read: suspend () -> Unit = { phone.camp.received(phone.state.friends.first { it.id == "f-$name" }, message) }
-                    if (phone.link.frozen) phone.link.mailbox += read else if (phone.link.online) read()
+                    if (phone.link.frozen.value) phone.link.mailbox += read else if (phone.link.online) read()
                 }
             }
         }
@@ -336,14 +346,14 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     /** [name]'s process frozen: its clocks stand (its ticks see no time go by), nothing goes out, and what comes waits in its mailbox. */
     fun freeze(name: String) {
         frozenAt[name] = scope.currentTime
-        this[name].link.frozen = true
+        this[name].link.frozen.value = true
     }
 
     /** [name] runs again, its clock since boot on by the freeze and its awake clock by [awakeMs] of it (all: frozen awake; 0: asleep). */
     fun thaw(name: String, awakeMs: Long? = null) {
         val ms = scope.currentTime - frozenAt.remove(name)!!
         stood[name] = (stood[name] ?: 0) + ms - (awakeMs ?: ms)
-        this[name].link.frozen = false
+        this[name].link.frozen.value = false
     }
 
     /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */
