@@ -10,7 +10,6 @@ import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -84,7 +83,8 @@ internal object PdfText {
 
     /**
      * r295 2d's locks and caps for the file at [input], [size] bytes: an empty user password opens; any other password,
-     * DRM (a security handler PdfBox does not have, such as EBX_HANDLER or LCP), over 300 MB or 3,000 pages refuse.
+     * DRM (a security handler PdfBox does not have, such as EBX_HANDLER or LCP), over 300 MB or 3,000 pages refuse; a
+     * file PdfBox fails on in any other way is unreadable.
      */
     fun open(input: InputStream, size: Long): PDDocument {
         if (size > MAX_BYTES) throw Refused(Refusal.TOO_BIG)
@@ -94,6 +94,11 @@ internal object PdfText {
             throw Refused(Refusal.LOCKED)
         } catch (e: IOException) {
             throw Refused(if (e.message.orEmpty().startsWith("No security handler")) Refusal.DRM else Refusal.UNREADABLE)
+        } catch (_: RuntimeException) {
+            throw Refused(Refusal.UNREADABLE)
+        } catch (_: LinkageError) {
+            // Release keeps no Bouncy Castle rules, so a certificate-locked file can reach a class R8 removed.
+            throw Refused(Refusal.UNREADABLE)
         }
         if (document.numberOfPages > MAX_PAGES) {
             document.close()
@@ -102,6 +107,7 @@ internal object PdfText {
         return document
     }
 
+    /** Why a book was not read: r295 2d's refusals, or [RETRY] when its text or a reply could not be sent on, for later. */
     enum class Refusal { LOCKED, DRM, TOO_BIG, UNREADABLE, RETRY }
 
     class Refused(val reason: Refusal) : Exception(reason.name)
@@ -351,7 +357,8 @@ internal object PdfText {
         override fun processOperator(operator: Operator, operands: List<COSBase>) {
             if (System.nanoTime() > deadline) throw TooSlow()
             val name = operands.firstOrNull() as? COSName
-            if (operator.name == "Do" && name != null && resources?.getXObject(name) is PDImageXObject) {
+            // By its dictionary, as PdfBox's own DrawObject does: loading a JPEG 2000 image with no /ColorSpace decodes it.
+            if (operator.name == "Do" && name != null && resources?.isImageXObject(name) == true) {
                 val m = graphicsState.currentTransformationMatrix
                 val xs = floatArrayOf(m.translateX, m.translateX + m.scaleX, m.translateX + m.shearX, m.translateX + m.scaleX + m.shearX)
                 val ys = floatArrayOf(m.translateY, m.translateY + m.shearY, m.translateY + m.scaleY, m.translateY + m.shearY + m.scaleY)

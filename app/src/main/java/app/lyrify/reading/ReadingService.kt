@@ -59,7 +59,7 @@ class ReadingService : Service() {
                 val next = Book(fd, File(data.getString(OUT).orEmpty()), message.arg1, PdfText.Override.entries[message.arg2], replyTo)
                 book = next
                 try {
-                    replyTo.binder.linkToDeath({ next.stop = true; next.orphaned = true }, 0)
+                    replyTo.binder.linkToDeath(next.death, 0)
                 } catch (_: RemoteException) {
                     return fd.close()
                 }
@@ -79,6 +79,12 @@ class ReadingService : Service() {
         @Volatile var stop = false
 
         @Volatile var orphaned = false
+
+        /** KJB's process dying: linked before the book is posted, let go when it ends (as AiService's runs). */
+        val death = IBinder.DeathRecipient {
+            stop = true
+            orphaned = true
+        }
         private val queue = ArrayDeque<Int>()
         private val pages = sortedMapOf<Int, PageText>()
 
@@ -87,33 +93,44 @@ class ReadingService : Service() {
         }
 
         fun read() {
-            val started = SystemClock.elapsedRealtime()
-            val document = try {
-                ParcelFileDescriptor.AutoCloseInputStream(fd).use { PdfText.open(it, fd.statSize) }
-            } catch (e: PdfText.Refused) {
-                return reply(FAILED, e.reason.ordinal)
-            }
-            document.use {
-                synchronized(queue) { queue += order(document.numberOfPages, first) }
-                val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
-                var characters = 0
-                while (!stop) {
-                    val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
-                    val page = PdfText.read(document, index, { layerOk }, override)
-                    pages[index] = page
-                    characters += page.lines.sumOf { line -> line.words.sumOf { it.text.length + 1 } }
-                    reply(PAGE, index, Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), page)) })
-                    if (characters > MAX_CHARACTERS) {
-                        write()
-                        return reply(FAILED, PdfText.Refusal.TOO_BIG.ordinal)
-                    }
-                    if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
+            try {
+                val started = SystemClock.elapsedRealtime()
+                val document = try {
+                    ParcelFileDescriptor.AutoCloseInputStream(fd).use { PdfText.open(it, fd.statSize) }
+                } catch (e: PdfText.Refused) {
+                    return reply(FAILED, e.reason.ordinal)
                 }
-                write()
-                Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
-                if (queue.isEmpty()) reply(DONE)
+                document.use {
+                    synchronized(queue) { queue += order(document.numberOfPages, first) }
+                    val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
+                    var characters = 0
+                    while (!stop) {
+                        val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
+                        val page = try {
+                            PdfText.read(document, index, { layerOk }, override)
+                        } catch (e: Throwable) {
+                            // A page PdfBox fails on (a damaged font or stream, a class R8 removed) is left to KJB's OCR (S3).
+                            if (e !is Exception && e !is LinkageError) throw e
+                            Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
+                            PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
+                        }
+                        pages[index] = page
+                        characters += page.lines.sumOf { line -> line.words.sumOf { it.text.length + 1 } }
+                        reply(PAGE, index, Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), page)) })
+                        if (characters > MAX_CHARACTERS) {
+                            write()
+                            return reply(FAILED, PdfText.Refusal.TOO_BIG.ordinal)
+                        }
+                        if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
+                    }
+                    write()
+                    Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
+                    if (queue.isEmpty()) reply(DONE)
+                }
+            } finally {
+                replyTo.binder.unlinkToDeath(death, 0)
+                if (orphaned) stopSelf()
             }
-            if (orphaned) stopSelf()
         }
 
         /** The pages so far, written beside [out] and swapped in once they decode. */
