@@ -277,9 +277,15 @@ internal object PdfText {
         val levels = bidiLevels(visual.map { it?.let { unit -> bidiClass(unit.text) } ?: BidiClass.WS }, rtl)
         val words = mutableListOf<MutableList<Pair<Piece, Int>>>(mutableListOf())
         visualOrder(levels).forEach { i -> visual[i]?.let { words.last() += it to levels[i] } ?: words.add(mutableListOf()) }
+        // XeTeX and Skia map a mirrored bracket glyph by its shape, LibreOffice by its character (S2a r2): the line's
+        // right-to-left brackets are mirrored only when the first of them closes.
+        val shapes = words.flatten().firstNotNullOfOrNull { (piece, level) -> piece.text.firstOrNull { level % 2 == 1 && it in BRACKETS } }
+            ?.let { BRACKETS.indexOf(it) % 2 == 1 } == true
         return words.filter { it.isNotEmpty() }.map { word ->
             Placed(
-                word.joinToString("") { (piece, level) -> if (level % 2 == 1) piece.text.map { MIRROR[it] ?: it }.joinToString("") else piece.text },
+                word.joinToString("") { (piece, level) ->
+                    if (shapes && level % 2 == 1) piece.text.map { c -> BRACKETS.indexOf(c).let { if (it < 0) c else BRACKETS[it xor 1] } }.joinToString("") else piece.text
+                },
                 TextBox(word.minOf { it.first.left }, word.minOf { it.first.top }, word.maxOf { it.first.right }, word.maxOf { it.first.bottom }),
             )
         }
@@ -320,7 +326,8 @@ internal object PdfText {
 
     private fun area(r: FloatArray, x0: Float, y0: Float, x1: Float, y1: Float): Float = max(0f, min(r[2], x1) - max(r[0], x0)) * max(0f, min(r[3], y1) - max(r[1], y0))
 
-    private val MIRROR = mapOf('(' to ')', ')' to '(', '[' to ']', ']' to '[', '{' to '}', '}' to '{', '<' to '>', '>' to '<', '«' to '»', '»' to '«')
+    /** Bracket pairs, the opening one first. */
+    private const val BRACKETS = "()[]{}<>«»"
 
     private class TooSlow : RuntimeException()
 
