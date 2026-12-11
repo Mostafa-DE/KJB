@@ -236,6 +236,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
 
         override fun onServiceDisconnected(name: ComponentName) {
             service = null
+            current?.end(PdfText.Refusal.RETRY)
         }
 
         override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
@@ -267,7 +268,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
 
     private inner class Read(private val file: File, private val into: File, private val first: Int, private val pages: Boolean, private val reader: Reader) {
         private val replies = Messenger(Handler(Looper.getMainLooper()) { message ->
-            handle(message)
+            if (current === this) handle(message)
             true
         })
 
@@ -323,7 +324,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
                     post(Message.obtain(null, ReadingService.PART, message.arg1, 0))
                 }
                 ReadingService.PART -> {
-                    val (next, parts) = pulls[message.arg1] ?: (1 to StringBuilder())
+                    val (next, parts) = pulls[message.arg1]?.takeIf { it.first == message.arg2 + 1 } ?: return
                     if (text == null) {
                         pulls -= message.arg1
                         lost = true
@@ -356,6 +357,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
         /** The silence clock, again from now while the service owes something. */
         private fun arm() {
             main.removeCallbacks(silence)
+            if (!ended && (!done || pulls.isNotEmpty())) main.postDelayed(silence, silenceMs)
         }
 
         fun end(failed: PdfText.Refusal?) {

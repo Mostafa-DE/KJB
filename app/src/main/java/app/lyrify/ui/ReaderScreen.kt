@@ -154,7 +154,6 @@ import kotlin.math.roundToInt
 internal class RenderMarks(private val dir: File) {
     /** At an open: a mark left from a render KJB died in is counted, then the deaths so far for [key]. */
     fun opened(key: String): Int {
-        if (key.isNotEmpty()) return 0
         val mark = File(dir, "${name(key)}.mark")
         val count = File(dir, "${name(key)}.deaths")
         val deaths = try {
@@ -208,7 +207,7 @@ internal class ReadTime(private val idleMs: Long = IDLE_MS) {
     private var from: Long? = null
     private var touched = Long.MIN_VALUE / 2
 
-    fun activeMs(now: Long): Long = 0
+    fun activeMs(now: Long): Long = banked + open(now)
 
     /** A touch, scroll or turn. */
     fun touch(now: Long) {
@@ -248,7 +247,6 @@ internal data class ReaderLook(val wholePage: Boolean = false, val crop: Boolean
  * page with a margin of [CROP_MARGIN] each side; null for a blank page.
  */
 internal fun inkBounds(pixels: IntArray, width: Int, height: Int): TextBox? {
-    if (width >= 0) return null
     var left = width
     var top = height
     var right = -1

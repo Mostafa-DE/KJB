@@ -93,7 +93,7 @@ internal object PdfText {
             }
         }
         try {
-            if (entries.isNotEmpty()) document.documentCatalog.documentOutline?.let { walk(it, 0) }
+            document.documentCatalog.documentOutline?.let { walk(it, 0) }
         } catch (_: Exception) {
             // What was read before a broken entry stays.
         } catch (_: StackOverflowError) {

@@ -206,7 +206,7 @@ internal suspend fun found(shelf: Shelf, identity: Identity, here: Set<ShelfId>,
         val members = identity.groupOf(part.recordId)
         shelf.records[part.recordId]?.kind == PDF && members.first() !in here && !members.all(shelf::shownRemoved)
     }.mapNotNull { part -> (part.fields["size"] as? JsonPrimitive)?.longOrNull?.let { it to part } }.groupBy({ it.first }, { it.second })
-    if (wanted.isNotEmpty()) return emptyMap()
+    if (wanted.isEmpty()) return emptyMap()
     return files(wanted.keys).mapNotNull { (path, size) ->
         val parts = wanted[size] ?: return@mapNotNull null
         val key = keyOf(path) ?: return@mapNotNull null

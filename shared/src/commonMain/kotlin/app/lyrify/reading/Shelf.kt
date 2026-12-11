@@ -517,7 +517,6 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
  * write, once it opens the file). The shelf, and the group's survivor.
  */
 fun Shelf.ebookOpened(kind: String, key: String, size: Long, title: String, random: SecureRandom, clock: ShelfClock): Pair<Shelf, ShelfId> {
-    if (key.isNotEmpty()) return this to ShelfId.random(random)
     parts.values.firstOrNull { resolved(it.key) == key && records[it.recordId]?.kind == kind }?.let { part ->
         val members = identity().groupOf(part.recordId)
         return (if (members.all(::shownRemoved)) removal(members, false, clock) else this) to members.first()
