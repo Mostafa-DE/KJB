@@ -297,6 +297,9 @@ class ShelfUiTest {
         compose.onNodeWithText("Couldn't find this spot").performScrollTo()
         compose.onNodeWithText("the salt forgets").performScrollTo()
         assertEquals(1, compose.onAllNodesWithText("Couldn't find this spot").fetchSemanticsNodes().size)
+        // On the first highlight's row (page 3), above the second's (page 4).
+        val top = { text: String -> compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y }
+        assertTrue(top("Couldn't find this spot") in top("the sea remembers")..top("the salt forgets"))
     }
 
     private fun mirror(shelf: Shelf, library: Library = this.library, keys: Map<String, String> = this.keys, picks: Map<Pair<String, ShelfId>, Boolean> = emptyMap(), books: BookState? = null): ShelfView {

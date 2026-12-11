@@ -23,6 +23,14 @@ class SessionTest {
         }
     }
 
+    @Test
+    fun `an e-book run keeps the pages shown in it when a later save names none`() {
+        val phone = ShelfClock(PHONE, T0, { T0 })
+        val read = Shelf().ran(RUN, LOW, T0, T0 + 60_000, 60_000, null, null, phone, listOf(4, 5))
+        assertEquals(listOf(4, 5), read.ran(RUN, LOW, T0, T0 + 90_000, 90_000, null, null, phone).sessions.getValue(RUN).pages)
+        assertEquals(listOf(4, 5, 6), read.ran(RUN, LOW, T0, T0 + 90_000, 90_000, null, null, phone, listOf(4, 5, 6)).sessions.getValue(RUN).pages)
+    }
+
     private companion object {
         const val T0: Long = 1_800_000_000_000L
         val PHONE = ShelfId("a1".repeat(16))
