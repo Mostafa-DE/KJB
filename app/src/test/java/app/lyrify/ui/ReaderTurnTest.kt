@@ -75,9 +75,23 @@ class ReaderTurnTest {
     fun `a View with no type keeps its file on the intent until the type is known, so a turn of the phone asks again`() {
         // MainActivity is not made on this host, so its source: the ask runs on every make of the activity, a turn's too.
         val open = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("private fun open(intent: Intent").substringBefore("\n    }\n")
-        val asking = open.substringAfter("intent.getStringExtra(EXTRA_UNTYPED)?.let", "")
-        assertTrue(open.substringBefore("intent.getStringExtra(EXTRA_UNTYPED)?.let").contains("intent.putExtra(EXTRA_UNTYPED, single)"))
+        // Only a content address is asked about, as launchOf takes only those (Launches.kt).
+        val asking = open.substringAfter("intent.getStringExtra(EXTRA_UNTYPED)?.takeIf(::openable)?.let", "")
+        assertTrue(open.substringBefore("intent.getStringExtra(EXTRA_UNTYPED)?.takeIf(::openable)?.let").contains("intent.putExtra(EXTRA_UNTYPED, single)"))
         assertTrue(asking.indexOf("intent.removeExtra(EXTRA_UNTYPED)") > asking.indexOf("contentResolver.getType("))
+        // Another app's intent never carries KJB's own pending opens: they are taken off a fresh one before anything reads them.
+        val strip = open.indexOf("if (fresh) {\n            intent.removeExtra(EXTRA_UNTYPED)\n            intent.removeExtra(EXTRA_READ)\n        }")
+        assertTrue(strip in 0 until open.indexOf("when (val asked"))
+    }
+
+    @Test
+    fun `a PDF being copied stays on the intent until it opens, so a turn of the phone during the copy opens it again`() {
+        val main = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
+        val read = main.substringAfter("private fun read(uri: String) {").substringBefore("\n    }\n")
+        assertTrue(read.indexOf("intent.putExtra(EXTRA_READ, uri)") in 0 until read.indexOf("ShelfGraph.openPdf("))
+        assertTrue(read.indexOf("intent.removeExtra(EXTRA_READ)") > read.indexOf("ShelfGraph.openPdf("))
+        val open = main.substringAfter("private fun open(intent: Intent").substringBefore("\n    }\n")
+        assertTrue(open.contains("if (!fresh) intent.getStringExtra(EXTRA_READ)?.takeIf(::openable)?.let(::read)"))
     }
 
     /** [fixture] opened with KJB, then its file made unreadable, so the reader's own open fails: the record and its members. */

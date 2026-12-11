@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -130,14 +131,17 @@ class ReaderDeviceTest {
         // The shelf's writes held, so the turned reader shows before the old one's last place lands.
         val holding = CountDownLatch(1)
         val held = CountDownLatch(1)
-        Lyrify.background.launch { ShelfGraph.change(context, rerun = false) { stored, _ -> stored.also { holding.countDown(); held.await() } } }
-        holding.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        // Wren moves to page 2 and turns the phone within the second.
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
-        compose.activityRule.scenario.recreate()
-        compose.activityRule.scenario.onActivity { it.setContent { Reader(id.hex) } }
-        compose.waitForIdle()
-        held.countDown()
+        Lyrify.background.launch { ShelfGraph.change(context, rerun = false) { stored, _ -> stored.also { holding.countDown(); held.await(TIMEOUT_MS, TimeUnit.MILLISECONDS) } } }
+        try {
+            assertTrue(holding.await(TIMEOUT_MS, TimeUnit.MILLISECONDS))
+            // Wren moves to page 2 and turns the phone within the second.
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+            compose.activityRule.scenario.recreate()
+            compose.activityRule.scenario.onActivity { it.setContent { Reader(id.hex) } }
+            compose.waitForIdle()
+        } finally {
+            held.countDown()
+        }
         compose.waitUntil("page 2 kept", TIMEOUT_MS) { (ShelfGraph.shelf.value!!.groupPlace(members)?.place as? Place.Page)?.page == 1L }
         // Past the turned reader's own settle: it wrote page 2 too, not the shelf's page 1.
         Thread.sleep(3_000)

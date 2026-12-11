@@ -122,6 +122,8 @@ class ReaderPagesTest {
         // Kept in a plain holder, not a state read in composition, so a scroll never recomposes the reader.
         assertTrue(reader.contains("val here = rememberSaveable(key, saver = "))
         assertTrue(reader.contains("val place = remember(key) { here.get() ?: shelf.groupPlace(members)"))
+        // 5.1's count is read on RENDER, behind a calm close's reset still queued there, never beside it.
+        assertTrue(File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText().contains("withContext(RENDER) { marks.opened(key) }"))
         assertTrue(reader.substringAfter("LifecycleResumeEffect(Unit) {").substringBefore("onPauseOrDispose").contains("save()"))
         assertFalse(reader.substringAfter("val save by rememberUpdatedState {").substringBefore("\n    }\n").contains("if (ms > 0)"))
         // 4.8: one session per open, so the turn's new reader goes on with the same one, its time and its pages.
