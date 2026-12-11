@@ -902,7 +902,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     if (passphrase) PassphraseDialog(onDismiss = { passphrase = false })
-    if (privacy) HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), onDismiss = { privacy = false })
+    if (privacy) HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })
     pasted?.let {
         AcceptInviteSheet(it, onDismiss = { pasted = null }) { received ->
             playNow = true
