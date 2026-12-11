@@ -2866,10 +2866,14 @@ class Camp(
             // This member's songs the Camp has now are placed, a dedicated one only with its dedication; the others go again
             // to a new host (cf2).
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
-            // A dedication its host added plain (design 2.3) shows as the song by this member in its next songs. Not on a new
-            // host's first state, from before the dedication went to it, nor the song playing, maybe an earlier add of theirs.
+            // A dedication its host added plain (design 2.3) shows as the song by this member in its next songs, or playing
+            // once newly placed (a Camp that ran out plays it at once). Not on a new host's first state, from before the
+            // dedication went to it, nor a song playing from before, maybe an earlier add of theirs.
+            val old = v.real ?: v.state
+            val landed = state.next.map { it.hash to it.by } +
+                listOfNotNull(state.hash?.takeIf { hash -> old?.hash != hash && old?.next.orEmpty().none { it.hash == hash } }?.let { it to state.by })
             fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) } ||
-                v.hostId == friend.id && own != null && state.next.any { it.hash == song.hash && it.by == own }
+                v.hostId == friend.id && own != null && landed.any { (hash, by) -> hash == song.hash && by == own }
             unplaced.removeAll { placed(it.first) }
             letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
