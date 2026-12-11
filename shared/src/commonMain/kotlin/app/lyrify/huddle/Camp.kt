@@ -2404,15 +2404,16 @@ class Camp(
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
         val going = songs.map { it to nowMs() }
-        val (older, olderGone) = lock.withLock {
+        var older = emptyList<Pair<CampSong, Long>>()
+        var olderGone = emptyList<CampSong>()
+        lock.withLock {
             added.forEach { (song, camp) -> mine[camp.hash] = song }
             // Added again, the same song with the same dedication waits once: a new host gets one.
-            val again = unplaced.filter { (song, _) -> songs.any { it.hash == song.hash && it.dedication == song.dedication } } to
-                letGo.filter { song -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
-            unplaced.removeAll(again.first)
-            letGo.removeAll(again.second)
+            older = unplaced.filter { (song, _) -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
+            olderGone = letGo.filter { song -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
+            unplaced.removeAll(older)
+            letGo.removeAll(olderGone)
             unplaced += going
-            again
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
         // These very songs, however restamped or let go meanwhile; the same song added again on its way stays. The rows
