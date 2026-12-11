@@ -49,6 +49,24 @@ class OpenedPdfTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
     }
 
+    /** MediaStore's files listing: one row per path in [rows], all of one size. */
+    class Listing : ContentProvider() {
+        var rows: List<String> = emptyList()
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
+            MatrixCursor(projection.orEmpty()).apply { rows.forEach { path -> addRow(listOf(path, selectionArgs?.first()?.toLong())) } }
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+        override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    }
+
     private val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     private val store = ShelfStore(ShelfDb(app, null))
     private val streamed = "%PDF-1.4 Wren's notebook".toByteArray()
@@ -74,11 +92,25 @@ class OpenedPdfTest {
         assertCopied(open(MediaStore.AUTHORITY, own.path), own)
         val storage = Environment.getExternalStorageDirectory().canonicalFile
         assertCopied(open(MediaStore.AUTHORITY, File(storage, "Download/../${own.canonicalFile.relativeTo(storage).path}").path), own)
-        val outside = File(Environment.getExternalStorageDirectory(), "Android/data/${app.packageName}/files/notes.pdf").apply { parentFile?.mkdirs(); writeBytes(own.readBytes()) }
-        assertCopied(open(MediaStore.AUTHORITY, outside.path), outside)
         val link = File(Environment.getExternalStorageDirectory(), "Download/Kit's link.pdf")
         Files.createSymbolicLink(link.toPath(), own.toPath())
         assertCopied(open(MediaStore.AUTHORITY, link.path), own)
+    }
+
+    @Test
+    fun `MediaStore's address of a file under Android data or obb is copied, never used`() {
+        for (folder in listOf("Android/data/${app.packageName}/files", "android/DATA/org.example.notes/files", "Android/obb/${app.packageName}")) {
+            val outside = File(Environment.getExternalStorageDirectory(), "$folder/notes.pdf").apply { parentFile?.mkdirs(); writeBytes("%PDF-1.4 Kit's own".toByteArray()) }
+            assertCopied(open(MediaStore.AUTHORITY, outside.path), outside)
+        }
+    }
+
+    @Test
+    fun `the find takes MediaStore's rows only in shared storage outside KJB's own folders`() {
+        val own = File(app.filesDir, "shelf/private.pdf").apply { parentFile?.mkdirs(); writeBytes(shared.readBytes()) }
+        val outside = File(Environment.getExternalStorageDirectory(), "Android/data/${app.packageName}/files/notes.pdf").apply { parentFile?.mkdirs(); writeBytes(shared.readBytes()) }
+        Robolectric.setupContentProvider(Listing::class.java, MediaStore.AUTHORITY).rows = listOf(shared.path, own.path, outside.path, "/storage/emulated/0/Download/Gone.pdf")
+        assertEquals(listOf(shared.canonicalPath to shared.length()), ShelfGraph.pdfsOf(app, setOf(shared.length()), setOf(MediaStore.VOLUME_EXTERNAL_PRIMARY)))
     }
 
     @Test

@@ -205,22 +205,11 @@ private fun mirrorId(vararg words: String): ShelfId =
 /**
  * The file of a PDF another app opened with KJB ([uri]): its path, or a copy read through the opener's grant into
  * files/shelf/files/<sha>.pdf, keyed in [store]. Null when it could not be read. The opener's provider writes `_data`,
- * so a path is taken only from MediaStore, with links and `..` resolved, in shared storage and outside KJB's own folders
- * (its data, Android/data, Android/obb, its Android/media): else an opener could make KJB open its own files.
+ * so a path is taken only from MediaStore and only as [sharedPath] allows: else an opener could make KJB open its own
+ * files.
  */
 internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, hasher: ContentHasher, log: (String) -> Unit): String? =
-    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { uri.authority == MediaStore.AUTHORITY }?.let { data ->
-        try {
-            val file = File(data).canonicalFile
-            val storage = Environment.getExternalStorageDirectory().canonicalFile
-            val names = file.relativeTo(storage).invariantSeparatorsPath.split('/')
-            val own = names.size > 1 && names[0].equals("Android", true) &&
-                (names[1].equals("data", true) || names[1].equals("obb", true) || (names[1].equals("media", true) && names.getOrNull(2) == context.packageName))
-            file.path.takeIf { file.startsWith(storage) && !own && !file.startsWith(File(context.applicationInfo.dataDir).canonicalFile) && file.isFile && file.canRead() }
-        } catch (e: IOException) {
-            null
-        }
-    } ?: try {
+    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { uri.authority == MediaStore.AUTHORITY }?.let { sharedPath(context, it) } ?: try {
         val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
         val next = File(own, "opened.pdf.new")
         context.contentResolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return null
@@ -236,6 +225,21 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
         log("shelf: opened PDF not readable (${e.javaClass.simpleName})")
         null
     }
+
+/**
+ * [path] with links and `..` resolved, when it is a readable file in shared storage and outside KJB's own folders (its
+ * data, Android/data, Android/obb, its Android/media); else null.
+ */
+internal fun sharedPath(context: Context, path: String): String? = try {
+    val file = File(path).canonicalFile
+    val storage = Environment.getExternalStorageDirectory().canonicalFile
+    val names = file.relativeTo(storage).invariantSeparatorsPath.split('/')
+    val own = names.size > 1 && names[0].equals("Android", true) &&
+        (names[1].equals("data", true) || names[1].equals("obb", true) || (names[1].equals("media", true) && names.getOrNull(2) == context.packageName))
+    file.path.takeIf { file.startsWith(storage) && !own && !file.startsWith(File(context.applicationInfo.dataDir).canonicalFile) && file.isFile && file.canRead() }
+} catch (e: IOException) {
+    null
+}
 
 /** [uri]'s [name] column, asked alone: a provider that has no `_data` refuses the whole query. */
 private fun column(context: Context, uri: Uri, name: String): String? = try {
@@ -439,7 +443,8 @@ object ShelfGraph {
     }
 
     /** MediaStore's PDFs on every volume of one of [sizes] bytes: path and size. */
-    private fun pdfsOf(context: Context, sizes: Set<Long>): List<Pair<String, Long>> = MediaStore.getExternalVolumeNames(context).flatMap { volume ->
+    /** The PDFs MediaStore lists of [sizes] on [volumes], every one by default: each path and size. */
+    internal fun pdfsOf(context: Context, sizes: Set<Long>, volumes: Set<String> = MediaStore.getExternalVolumeNames(context)): List<Pair<String, Long>> = volumes.flatMap { volume ->
         sizes.chunked(SIZES_A_QUERY).flatMap { some ->
             try {
                 context.contentResolver.query(
