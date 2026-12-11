@@ -349,7 +349,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
                 onInvite = if (view.phase == CampPhase.HOSTING || campBrings(view, huddle)) { { onSheet(CampSheet.Invite) } } else null,
                 onDrink = if (view.phase != CampPhase.HOSTING && campSocial(view, huddle)) { on -> scope.launch { if (camp.drink(on)) drinking = on } } else null,
-                // On the activity's scope: the sheet put away meanwhile never leaves a request made but not sent.
+                // Camp.addFriend runs on the Camp's own scope: the request is kept and sent even if this screen goes.
                 onAddFriend = { face -> if (face.meet == MeetState.ACCEPT) onSheet(CampSheet.Request(face.key, face.name)) else lifecycle.launch { camp.addFriend(face.key) } },
                 onDismiss = close,
             )
