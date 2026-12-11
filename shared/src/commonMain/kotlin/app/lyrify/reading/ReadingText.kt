@@ -4,6 +4,10 @@ import app.lyrify.NormalForm
 import app.lyrify.normalize
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlin.math.abs
 
 /** Folded text (3.2) and, for each of its chars, the offset in the source text of the char it came from. */
 data class Folded(val text: String, val sources: List<Int>)
@@ -244,49 +248,299 @@ fun visualOrder(levels: IntArray): IntArray {
 /** A page's words in reading order, the order [PageWords] counts them in. */
 val PageText.words: List<Word> get() = lines.flatMap { it.words }
 
-/** A selection, or a highlight's spot on a PDF (2.2's `Spot.PageWords`). Stub (S2b red). */
+/**
+ * A selection, or a highlight's spot on a PDF (2.2's `Spot.PageWords`): from word [startWord] of page [startPage] to
+ * word [endWord] of page [endPage], both in it, each word by its place in its page's [words].
+ */
 data class PageWords(val startPage: Int, val startWord: Int, val endPage: Int, val endWord: Int) {
-    fun holds(page: Int, word: Int): Boolean = false
+    /** Whether word [word] of page [page] is in it. */
+    fun holds(page: Int, word: Int): Boolean =
+        (page > startPage || page == startPage && word >= startWord) && (page < endPage || page == endPage && word <= endWord)
 
-    fun toJson(): JsonObject = JsonObject(emptyMap())
+    fun toJson(): JsonObject = JsonObject(
+        mapOf("type" to JsonPrimitive(SPOT_TYPE), "startPage" to JsonPrimitive(startPage), "startWord" to JsonPrimitive(startWord), "endPage" to JsonPrimitive(endPage), "endWord" to JsonPrimitive(endWord)),
+    )
 
     companion object {
-        fun between(a: Pair<Int, Int>, b: Pair<Int, Int>): PageWords = PageWords(a.first, a.second, b.first, b.second)
+        /** The words from [a] to [b] (each a page and a word), whichever comes first in reading order. */
+        fun between(a: Pair<Int, Int>, b: Pair<Int, Int>): PageWords =
+            if (a.first < b.first || a.first == b.first && a.second <= b.second) PageWords(a.first, a.second, b.first, b.second) else PageWords(b.first, b.second, a.first, a.second)
 
-        fun of(json: JsonObject): PageWords? = null
+        /** A stored spot of this kind; null for another kind, which stays as it came. */
+        fun of(json: JsonObject): PageWords? {
+            if ((json["type"] as? JsonPrimitive)?.contentOrNull != SPOT_TYPE) return null
+            val n = listOf("startPage", "startWord", "endPage", "endWord").map { (json[it] as? JsonPrimitive)?.intOrNull ?: return null }
+            return PageWords(n[0], n[1], n[2], n[3])
+        }
     }
 }
 
-/** 2.2's quote, as shown. Stub (S2b red). */
+/** 2.2's quote, as shown (logical order, marks, case and punctuation kept): the words, and up to 32 chars either side. */
 data class TextQuote(val exact: String, val prefix: String, val suffix: String) {
-    fun toJson(): JsonObject = JsonObject(emptyMap())
+    fun toJson(): JsonObject = JsonObject(mapOf("exact" to JsonPrimitive(exact), "prefix" to JsonPrimitive(prefix), "suffix" to JsonPrimitive(suffix)))
 
     companion object {
-        fun of(json: JsonObject): TextQuote? = null
+        fun of(json: JsonObject): TextQuote? = (json["exact"] as? JsonPrimitive)?.contentOrNull?.let { exact ->
+            TextQuote(exact, (json["prefix"] as? JsonPrimitive)?.contentOrNull.orEmpty(), (json["suffix"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+        }
     }
 }
 
-fun selectedText(pages: Map<Int, PageText>, range: PageWords): String = ""
+/** [range]'s words on [pages] (by page number) as shown, in logical order, a space between: 4.4's Copy and Share. */
+fun selectedText(pages: Map<Int, PageText>, range: PageWords): String =
+    (range.startPage..range.endPage).flatMap { n -> pages[n]?.words.orEmpty().filterIndexed { i, _ -> range.holds(n, i) } }.joinToString(" ") { it.text }
 
-fun textQuote(pages: Map<Int, PageText>, range: PageWords): TextQuote = TextQuote("", "", "")
+/** 2.2's quote of [range] on [pages]: its words as shown, at most [QUOTE_CHARS], and up to 32 chars of the words before and after. */
+fun textQuote(pages: Map<Int, PageText>, range: PageWords): TextQuote {
+    val near = (range.startPage - 1..range.endPage + 1).flatMap { n -> pages[n]?.words.orEmpty().mapIndexed { i, word -> Triple(n, i, word.text) } }
+    val before = near.filter { (n, i) -> n < range.startPage || n == range.startPage && i < range.startWord }
+    val after = near.filter { (n, i) -> n > range.endPage || n == range.endPage && i > range.endWord }
+    return TextQuote(selectedText(pages, range).take(QUOTE_CHARS), before.joinToString(" ") { it.third }.takeLast(CONTEXT_CHARS), after.joinToString(" ") { it.third }.take(CONTEXT_CHARS))
+}
 
-fun selectionBoxes(page: PageText, range: PageWords): List<TextBox> = emptyList()
+/** 4.4's paint of [range] on [page]: per line, one box over each visual run of its selected words. */
+fun selectionBoxes(page: PageText, range: PageWords): List<TextBox> {
+    var first = 0
+    return page.lines.flatMap { line ->
+        val at = first.also { first += line.words.size }
+        visualRuns(line) { range.holds(page.page, at + it) }.map { run -> run.map { line.words[it].box }.reduce(::joined) }
+    }
+}
 
+/** A selection handle (4.4): on page [page] at [x], beside its run from [top] to [bottom], shares of the page. */
 data class Handle(val page: Int, val x: Float, val top: Float, val bottom: Float)
 
-fun handlesOf(pages: Map<Int, PageText>, range: PageWords): Pair<Handle?, Handle?> = null to null
+/**
+ * [range]'s two handles on [pages] (4.4): each at the outer edge of its word's visual run of selected words on its line,
+ * the start on the line's leading side and the end on its trailing side, so "Hello مرحبا" and "مرحبا Hello" put both on
+ * the run's ends. Null for a word not read.
+ */
+fun handlesOf(pages: Map<Int, PageText>, range: PageWords): Pair<Handle?, Handle?> {
+    fun handle(page: Int, word: Int, start: Boolean): Handle? {
+        val text = pages[page] ?: return null
+        var first = 0
+        for (line in text.lines) {
+            val at = first.also { first += line.words.size }
+            if (word - at !in line.words.indices) continue
+            val box = visualRuns(line) { range.holds(page, at + it) }.firstOrNull { word - at in it }?.map { line.words[it].box }?.reduce(::joined) ?: return null
+            val left = start == (line.paragraphDir == TextDir.LTR)
+            return Handle(page, if (left) box.left else box.right, box.top, box.bottom)
+        }
+        return null
+    }
+    return handle(range.startPage, range.startWord, true) to handle(range.endPage, range.endWord, false)
+}
 
-fun wordAt(page: PageText, x: Float, y: Float): Int? = null
+/** The word at ([x], [y]), shares of [page]: on the line nearest the point (a column's own first), the nearest word; null with no words. */
+fun wordAt(page: PageText, x: Float, y: Float): Int? {
+    var first = 0
+    val starts = page.lines.map { line -> first.also { first += line.words.size } }
+    val line = page.lines.indices.filter { page.lines[it].words.isNotEmpty() }
+        .minByOrNull { page.lines[it].box.let { box -> gap(y, box.top, box.bottom) + gap(x, box.left, box.right) } } ?: return null
+    val words = page.lines[line].words
+    return starts[line] + words.indices.minBy { gap(x, words[it].box.left, words[it].box.right) }
+}
 
+/** A search hit (4.5): words [startWord] to [endWord] of page [page]. */
 data class SearchHit(val page: Int, val startWord: Int, val endWord: Int)
 
-fun searched(pages: Collection<PageText>, query: String): List<SearchHit> = emptyList()
+/** 4.5: each place [query] is on [pages], folded both sides, so "اسلام" finds "إسلام" and its vocalized forms; in page order. */
+fun searched(pages: Collection<PageText>, query: String): List<SearchHit> {
+    val wanted = foldText(query).text.trim()
+    if (wanted.isEmpty()) return emptyList()
+    return pages.sortedBy { it.page }.flatMap { page ->
+        val book = BookIndex(listOf(page))
+        book.hits(wanted).map { book.spot(it, it + wanted.length - 1).let { spot -> SearchHit(page.page, spot.startWord, spot.endWord) } }
+    }
+}
 
+/** 3.3's outcome: where the highlight is in this text and by which step, 1 (kept), 2 (found) or 3 (fuzzy). */
 data class ReAnchored(val spot: PageWords, val step: Int)
 
-fun reanchored(quote: TextQuote, spot: PageWords, pages: Map<Int, PageText>): ReAnchored? = null
+/**
+ * 3.3 on [pages], compared on folded text both sides: 1. the words at [spot] fold to [quote]'s; 2. its exact text is in
+ * the text once, or several times and the best folded prefix and suffix match wins, then the nearest to [spot]; 3. within
+ * 3 pages of [spot], its first and last 32 folded chars each match with at most 8 edits (Sellers' approximate match, the
+ * DP Bitap computes in bits, which also gives where a match starts) and the whole by banded edit distance with at most
+ * one edit in 4 chars. Null is step 4: not found, kept and readable as shown.
+ */
+fun reanchored(quote: TextQuote, spot: PageWords, pages: Map<Int, PageText>): ReAnchored? {
+    val exact = foldText(quote.exact).text.trim()
+    if (exact.isEmpty()) return null
+    if (foldText(selectedText(pages, spot)).text.trim() == exact) return ReAnchored(spot, 1)
+    val book = BookIndex(pages.values.sortedBy { it.page })
+    val hits = book.hits(exact)
+    if (hits.isNotEmpty()) {
+        val prefix = foldText(quote.prefix).text.trim()
+        val suffix = foldText(quote.suffix).text.trim()
+        val text = book.folded.text
+        // How many folded chars of the prefix end just before a hit, and of the suffix start just after it.
+        val before = { at: Int ->
+            var i = at - 1
+            while (i >= 0 && text[i] == ' ') i--
+            var n = 0
+            while (n < prefix.length && i - n >= 0 && text[i - n] == prefix[prefix.length - 1 - n]) n++
+            n
+        }
+        val after = { at: Int ->
+            var i = at + exact.length
+            while (i < text.length && text[i] == ' ') i++
+            var n = 0
+            while (n < suffix.length && i + n < text.length && text[i + n] == suffix[n]) n++
+            n
+        }
+        val best = hits.maxWith(compareBy<Int> { before(it) + after(it) }.thenByDescending { distance(book.spot(it, it), spot) })
+        return ReAnchored(book.spot(best, best + exact.length - 1), 2)
+    }
+    val from = book.at(spot.startPage - FUZZY_PAGES)
+    val to = book.at(spot.endPage + FUZZY_PAGES + 1)
+    val near = book.at(spot.startPage)
+    val head = exact.take(FUZZY_CHARS)
+    val tail = exact.takeLast(FUZZY_CHARS)
+    val start = approx(head, book.folded.text, from, to, FUZZY_EDITS, near) ?: return null
+    val end = if (exact.length <= FUZZY_CHARS) start else approx(tail, book.folded.text, start.first, minOf(to, start.first + exact.length + exact.length / 4 + FUZZY_EDITS), FUZZY_EDITS, start.first + exact.length - tail.length) ?: return null
+    if (banded(exact, book.folded.text.substring(start.first, end.last + 1), exact.length / 4) > exact.length / 4) return null
+    return ReAnchored(book.spot(start.first, end.last), 3)
+}
 
+/** How far apart two spots' starts are, pages first, for 3.3's "the nearest". */
+private fun distance(a: PageWords, b: PageWords): Long = abs(a.startPage - b.startPage) * 1_000_000L + abs(a.startWord - b.startWord)
+
+/** [pages]' words joined by spaces and folded once, each folded char traced back to its page and word. */
+private class BookIndex(private val pages: List<PageText>) {
+    private val owners = ArrayList<Pair<Int, Int>>()
+    private val pageStarts = HashMap<Int, Int>()
+    val folded: Folded
+    private val sourceWords: List<Int>
+
+    init {
+        val text = StringBuilder()
+        // Each source char's word: its own, or for the space after it, the same word.
+        val wordOf = ArrayList<Int>()
+        pages.forEach { page ->
+            pageStarts[page.page] = text.length
+            page.words.forEachIndexed { i, word ->
+                if (text.isNotEmpty()) {
+                    text.append(' ')
+                    wordOf += owners.size - 1
+                }
+                owners += page.page to i
+                text.append(word.text)
+                repeat(word.text.length) { wordOf += owners.size - 1 }
+            }
+        }
+        folded = foldText(text.toString())
+        sourceWords = folded.sources.map { wordOf[it] }
+    }
+
+    /** Every start of [wanted] in the folded text, not overlapping. */
+    fun hits(wanted: String): List<Int> = buildList {
+        var at = folded.text.indexOf(wanted)
+        while (at >= 0) {
+            add(at)
+            at = folded.text.indexOf(wanted, at + wanted.length)
+        }
+    }
+
+    /** The words from folded char [from] to [to], both in, past any space at either end. */
+    fun spot(from: Int, to: Int): PageWords {
+        var a = from
+        var b = to
+        while (a < b && folded.text[a] == ' ') a++
+        while (b > a && folded.text[b] == ' ') b--
+        val first = owners[sourceWords[a]]
+        val last = owners[sourceWords[b]]
+        return PageWords(first.first, first.second, last.first, last.second)
+    }
+
+    /** The first folded char of the first page numbered [page] or later; the end when none is. */
+    fun at(page: Int): Int {
+        val source = pages.firstOrNull { it.page >= page }?.let { pageStarts.getValue(it.page) } ?: return folded.text.length
+        return folded.sources.indexOfFirst { it >= source }.let { if (it < 0) folded.text.length else it }
+    }
+}
+
+/**
+ * Sellers' approximate match of [pattern] in [text] from [from] until [to]: the span (both ends in) matching with the
+ * fewest edits, at most [k], ties nearest [near]; null with none.
+ */
+private fun approx(pattern: String, text: String, from: Int, to: Int, k: Int, near: Int): IntRange? {
+    val m = pattern.length
+    var cost = IntArray(m + 1) { it }
+    var start = IntArray(m + 1) { from }
+    var best: IntRange? = null
+    var bestCost = k + 1
+    for (j in from until to) {
+        val nextCost = IntArray(m + 1)
+        val nextStart = IntArray(m + 1)
+        nextStart[0] = j + 1
+        for (i in 1..m) {
+            val sub = cost[i - 1] + if (pattern[i - 1] == text[j]) 0 else 1
+            val skip = nextCost[i - 1] + 1
+            val extra = cost[i] + 1
+            when {
+                sub <= skip && sub <= extra -> { nextCost[i] = sub; nextStart[i] = start[i - 1] }
+                skip <= extra -> { nextCost[i] = skip; nextStart[i] = nextStart[i - 1] }
+                else -> { nextCost[i] = extra; nextStart[i] = start[i] }
+            }
+        }
+        cost = nextCost
+        start = nextStart
+        val found = start[m]..j
+        if (cost[m] < bestCost || cost[m] == bestCost && best != null && abs(found.first - near) < abs(best.first - near)) {
+            best = found
+            bestCost = cost[m]
+        }
+    }
+    return best
+}
+
+/** The edit distance of [a] and [b] when it is at most [band], else [band] + 1: only the cells within [band] of the diagonal. */
+private fun banded(a: String, b: String, band: Int): Int {
+    if (abs(a.length - b.length) > band) return band + 1
+    val far = band + 1
+    var row = IntArray(b.length + 1) { if (it <= band) it else far }
+    for (i in 1..a.length) {
+        val next = IntArray(b.length + 1) { far }
+        if (i <= band) next[0] = i
+        for (j in maxOf(1, i - band)..minOf(b.length, i + band)) {
+            next[j] = minOf(row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1, row[j] + 1, next[j - 1] + 1).coerceAtMost(far)
+        }
+        row = next
+    }
+    return row[b.length]
+}
+
+/** The visual runs of [line]'s words that [selected] holds (by index in the line), each run's indexes in visual order. */
+private fun visualRuns(line: TextLine, selected: (Int) -> Boolean): List<List<Int>> {
+    val runs = ArrayList<MutableList<Int>>()
+    var open = false
+    for (i in visualOrder(IntArray(line.words.size) { line.words[it].level })) {
+        if (!selected(i)) {
+            open = false
+            continue
+        }
+        if (!open) runs += ArrayList<Int>()
+        runs.last() += i
+        open = true
+    }
+    return runs
+}
+
+private fun joined(a: TextBox, b: TextBox): TextBox = TextBox(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom))
+
+/** How far [value] is outside [low] to [high]. */
+private fun gap(value: Float, low: Float, high: Float): Float = if (value < low) low - value else if (value > high) value - high else 0f
+
+/** 2.2's caps on a quote: the words, and the context either side. */
 const val QUOTE_CHARS: Int = 2_000
+private const val CONTEXT_CHARS = 32
+private const val SPOT_TYPE = "pageWords"
+
+/** 3.3 step 3: within this many pages of the old spot, the first and last this many folded chars, at most this many edits each. */
+private const val FUZZY_PAGES = 3
+private const val FUZZY_CHARS = 32
+private const val FUZZY_EDITS = 8
 
 /** One code point's bidi class: UnicodeData's for the Arabic block's exceptions, KJB's table for marks and letters. */
 private fun charBidiClass(cp: Int): BidiClass = when {
