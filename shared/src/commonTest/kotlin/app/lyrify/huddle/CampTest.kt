@@ -6393,7 +6393,12 @@ class CampTest {
         wait(Camp.HAND_OVER_MS + 5_000)
         assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
         val before = net.sent.size
+        // Between two ticks, so the old sync's answer runs the gap check before any tick does.
+        advanceTimeBy(500)
         net.thaw("wren")
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, host.view.phase, "the old answer opened nothing")
+        assertEquals(listOf("drop", "sync", "drop"), host.link.thawCalls)
         wait(5_000)
         assertEquals(CampPhase.INVITED, host.view.phase)
         assertEquals("f-kit", host.view.invites.single().hostId)
