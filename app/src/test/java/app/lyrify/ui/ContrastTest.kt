@@ -369,8 +369,9 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
-        // A PDF page's paper under its picture: white, or black at Night, where the page's colours are turned over.
-        "ReaderScreen.kt" to Regex("\\.background\\(if \\(look\\.night\\) Color\\.Black else Color\\.White\\)"),
+        // A PDF page's paper under its picture: white, or black at Night, where the page's colours are turned over; and the
+        // words of a page that couldn't be drawn, on that paper.
+        "ReaderScreen.kt" to Regex("\\.background\\(if \\(look\\.night\\) Color\\.Black else Color\\.White\\)|color = if \\(look\\.night\\) Color\\.White else Color\\.Black\\)"),
     )
 
     private fun source(name: String): String = File("src/main/java/app/lyrify/ui/$name").readText()
