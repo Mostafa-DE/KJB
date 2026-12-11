@@ -119,8 +119,9 @@ class ReaderPagesTest {
         // A place still settling is written when the reader goes, a turn of the phone too.
         assertTrue(reader.contains("onDispose { writePlace() }"))
         // A turn comes back to the reader's own last place, written yet or not, before the shelf's, which may not have it yet.
-        assertTrue(reader.contains("var here by rememberSaveable(key, stateSaver = "))
-        assertTrue(reader.contains("val place = remember(key) { here ?: shelf.groupPlace(members)"))
+        // Kept in a plain holder, not a state read in composition, so a scroll never recomposes the reader.
+        assertTrue(reader.contains("val here = rememberSaveable(key, saver = "))
+        assertTrue(reader.contains("val place = remember(key) { here.get() ?: shelf.groupPlace(members)"))
         assertTrue(reader.substringAfter("LifecycleResumeEffect(Unit) {").substringBefore("onPauseOrDispose").contains("save()"))
         assertFalse(reader.substringAfter("val save by rememberUpdatedState {").substringBefore("\n    }\n").contains("if (ms > 0)"))
         // 4.8: one session per open, so the turn's new reader goes on with the same one, its time and its pages.
