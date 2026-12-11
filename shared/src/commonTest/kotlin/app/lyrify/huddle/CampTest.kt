@@ -6460,6 +6460,15 @@ class CampTest {
     }
 
     @Test
+    fun `a Camp that ended while its rules sheet was open still keeps the rules picked for the next Camp T-A11-4`() = runTest {
+        val net = camped(listOf("kit"))
+        val host = net["wren"]
+        host.camp.end()
+        runCurrent()
+        assertTrue(host.camp.changeRules(CampSettings(join = CampJoin.FREE)), "only a gate that holds keeps the old rules, as on Android")
+    }
+
+    @Test
     fun `an old host held by its gate ticks once a second while it waits and not each ms for a heartbeat it may not send T-A11-4`() = runTest {
         val (net, _) = hostFrozen(50_000)
         val host = net["wren"]
