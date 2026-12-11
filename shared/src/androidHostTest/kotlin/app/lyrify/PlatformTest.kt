@@ -6,7 +6,7 @@ import org.junit.Test
 /**
  * [normalize]'s four Unicode normal forms, as java.text.Normalizer gave them before it (lyrify-bench handoff/ios/design.md
  * 13, T-A2-2): ligatures, fullwidth and superscript forms, accents both ways, Arabic presentation forms, "ß", Roman
- * numerals and Hangul. The iPhone's actual must give the same.
+ * numerals and Hangul. The iPhone's actual must give the same. And the iPhone's table of the Latin script (T-A12-2).
  */
 class PlatformTest {
     @Test
@@ -14,6 +14,12 @@ class PlatformTest {
         GOLDENS.forEach { (text, forms) ->
             NormalForm.entries.forEach { form -> assertEquals("$form of $text", forms.getValue(form.name), normalize(text, form)) }
         }
+    }
+
+    @Test
+    fun `the Latin table holds every code point the JDK calls Latin and no other`() {
+        val wrong = (0..0x10FFFF).filter { inLatinScript(it) != (Character.UnicodeScript.of(it) == Character.UnicodeScript.LATIN) }
+        assertEquals("the first of ${wrong.size} code points the table gets wrong", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
     }
 
     private companion object {

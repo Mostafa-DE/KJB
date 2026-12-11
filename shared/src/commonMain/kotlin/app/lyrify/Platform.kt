@@ -41,3 +41,9 @@ expect class SnapshotList<T>() : Iterable<T> {
     override fun iterator(): Iterator<T>
     operator fun plusAssign(element: T)
 }
+
+/**
+ * Whether [codePoint] is in Unicode's Latin script by [LATIN_SCRIPT], for the iPhone's [isLatin]: neither Foundation nor
+ * common Kotlin looks a script up. PlatformTest holds it to the JDK's for every code point.
+ */
+internal fun inLatinScript(codePoint: Int): Boolean = false
