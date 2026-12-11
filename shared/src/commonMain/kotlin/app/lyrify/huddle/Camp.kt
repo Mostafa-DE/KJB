@@ -2409,8 +2409,11 @@ class Camp(
             unplaced += going
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
-        // One of each, so the same song added again on its way stays.
-        if (!sent) lock.withLock { going.forEach { unplaced.remove(it) } }
+        // These very songs, however restamped or let go meanwhile; the same song added again on its way stays.
+        if (!sent) lock.withLock {
+            unplaced.removeAll { (song, _) -> songs.any { it === song } }
+            letGo.removeAll { song -> songs.any { it === song } }
+        }
         return sent
     }
 
