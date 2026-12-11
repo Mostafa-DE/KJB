@@ -271,12 +271,8 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                     sheet.value = summary.copy(restoring = false, wrong = true)
                     return@launch
                 }
-                // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away, and the old
-                // friend requests its union brought back end (F2).
-                if (friends != null) {
-                    StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
-                    HuddleGraph.camp(app).endRequests()
-                }
+                // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away.
+                if (friends != null) StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
                 val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen, huddleBack = friends != null) }
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true

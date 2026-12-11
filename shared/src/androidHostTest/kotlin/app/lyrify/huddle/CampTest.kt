@@ -9571,11 +9571,6 @@ class CampTest {
             assertEquals(to, auk.view.phase)
             assertEquals("$to", listOf("end null", "end null"), auk.link.calls)
         }
-        // After a backup's restore: all but this stay's.
-        val net = meeting()
-        net["auk"].camp.endRequests()
-        runCurrent()
-        assertEquals(listOf("end null", "end ${net["wren"].view.campId}"), net["auk"].link.calls)
     }
 
     @Test

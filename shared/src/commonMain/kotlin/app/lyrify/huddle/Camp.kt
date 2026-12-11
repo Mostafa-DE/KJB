@@ -2512,12 +2512,6 @@ class Camp(
         return true
     }
 
-    /** This phone's friend requests ended but this stay's (F2, R-LIFE), in the background: after a backup's restore, whose union can bring old ones back. */
-    fun endRequests() {
-        val v = _view.value
-        scope.launch { link.endRequests(v.campId.takeIf { v.phase in MEMBER }) }
-    }
-
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
         val v = _view.value
