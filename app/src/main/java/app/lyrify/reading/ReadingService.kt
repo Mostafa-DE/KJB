@@ -42,6 +42,8 @@ class ReadingService : Service() {
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
+        // PdfBox's scratch files (setupTempFileOnly, in java.io.tmpdir, the cache) outlive a `:reading` that was killed.
+        cacheDir.listFiles { file -> file.name.startsWith("PDFBox") && file.name.endsWith(".tmp") }?.forEach { it.delete() }
     }
 
     override fun onBind(intent: Intent): IBinder = messenger.binder
