@@ -32,7 +32,8 @@ import java.util.zip.GZIPInputStream
 /**
  * 5.4's `:reading` process: KJB's start-up stops right after the crash log there (no recovery, no DataStore, no
  * WorkManager follows), and its service reads a book in 5.4's order, replies each page (in parts no longer than a
- * oneway message carries) and writes text that decodes; a page PdfBox fails on goes to OCR, a failed write fails.
+ * oneway message carries) and writes text that decodes; a page PdfBox fails on goes to OCR
+ * (broken-scan.pdf: the same broken page before a scan), a failed write fails.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -70,6 +71,13 @@ class ReadingProcessTest {
         assertEquals(listOf(ReadingService.PAGE to 0, ReadingService.PAGE to 1, ReadingService.PAGE to 2, ReadingService.DONE to 0), replies.map { it.what to it.arg1 })
         val broken = Json.decodeFromString(PageText.serializer(), checkNotNull(replies[1].text))
         assertEquals(PageSource.OCR to emptyList<TextLine>(), broken.source to broken.lines)
+    }
+
+    @Test
+    fun `a page PdfBox fails on before a scan does not fail the scan's layer check`() {
+        val replies = read("broken-scan", File(context.filesDir, "shelf/text/0457-${PdfText.LAYER}.json.gz"), 0)
+        val scan = Json.decodeFromString(PageText.serializer(), checkNotNull(replies[1].text))
+        assertEquals(PageSource.SCAN_LAYER to listOf("Kit read the scan.".split(' ')), scan.source to scan.lines.map { line -> line.words.map { it.text } })
     }
 
     @Test
