@@ -172,10 +172,13 @@ class MainActivity : ComponentActivity() {
         PlayerGraph.flush()
     }
 
-    /** A PDF from another app: on the shelf, then its reader. */
+    /** A PDF from another app: on the shelf, then its reader. On the intent until then, so a turn of the phone during the copy opens it again. */
     private fun read(uri: String) {
+        intent.putExtra(EXTRA_READ, uri)
         lifecycleScope.launch(logFailures) {
-            ShelfGraph.openPdf(applicationContext, uri.toUri())?.let { view.value = FullScreen.Reader(it.hex) } ?: Toast.makeText(this@MainActivity, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
+            val id = ShelfGraph.openPdf(applicationContext, uri.toUri())
+            intent.removeExtra(EXTRA_READ)
+            id?.let { view.value = FullScreen.Reader(it.hex) } ?: Toast.makeText(this@MainActivity, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -190,6 +193,11 @@ class MainActivity : ComponentActivity() {
      * turn of the phone does not open it again; a relaunch from Recents opens where the user left instead.
      */
     private fun open(intent: Intent, fresh: Boolean = true) {
+        // KJB's own pending opens: never taken from another app's intent, kept across a turn.
+        if (fresh) {
+            intent.removeExtra(EXTRA_UNTYPED)
+            intent.removeExtra(EXTRA_READ)
+        }
         // Audio files from another app, or a launcher shortcut (Launches.kt): read once too.
         when (val asked = takeLaunch(intent)?.takeIf { fresh }) {
             null -> Unit
@@ -207,7 +215,7 @@ class MainActivity : ComponentActivity() {
         }
         // The opener's provider is asked off the main thread: a slow one never holds the open, and one that can't say
         // leaves it to the audio path, as before.
-        intent.getStringExtra(EXTRA_UNTYPED)?.let { uri ->
+        intent.getStringExtra(EXTRA_UNTYPED)?.takeIf(::openable)?.let { uri ->
             lifecycleScope.launch(logFailures) {
                 val type = withContext(Dispatchers.IO) {
                     try {
@@ -221,6 +229,7 @@ class MainActivity : ComponentActivity() {
                 if (type == PDF_TYPE) read(uri) else launch.value = Launch.Open(listOf(uri))
             }
         }
+        if (!fresh) intent.getStringExtra(EXTRA_READ)?.takeIf(::openable)?.let(::read)
         // A Camp invite's Join (huddle/HuddlePush.kt): its notification goes, the Camp is joined and the player shows.
         intent.getStringExtra(HuddlePush.EXTRA_CAMP)?.let { campId ->
             intent.removeExtra(HuddlePush.EXTRA_CAMP)
@@ -620,3 +629,6 @@ private const val RUN_LOG_LINES = 300
 
 /** A View's file with no type from its opener, on the intent while KJB asks the opener for it. */
 private const val EXTRA_UNTYPED = "app.lyrify.untyped"
+
+/** A PDF from another app, on the intent while KJB copies it to the shelf. */
+private const val EXTRA_READ = "app.lyrify.read"

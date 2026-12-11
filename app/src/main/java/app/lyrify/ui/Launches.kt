@@ -102,7 +102,7 @@ fun launchOf(intent: LaunchIntent, inviteHosts: Collection<String> = HuddleGraph
     else -> Shortcut.entries.firstOrNull { it.action == intent.action }?.launch
 }
 
-private fun openable(uri: String): Boolean = uri.startsWith("content://", ignoreCase = true)
+internal fun openable(uri: String): Boolean = uri.startsWith("content://", ignoreCase = true)
 
 /** A Huddle invite link: https, its host, Huddle's path and a code after the `#` (huddle/Invites.kt). */
 private val INVITE_LINK = Regex("""https://([A-Za-z0-9.-]+)(?::443)?/i/?#[A-Za-z0-9_.-]+""")

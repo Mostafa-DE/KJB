@@ -348,7 +348,7 @@ fun ReaderView(view: FullScreen.Reader) {
     // Not here (gone, or another file at its path): 3.2's find looks for it now.
     LaunchedEffect(file) { if (file != null && file.first == null) ShelfGraph.find(context, members.first()) }
     val marks = remember(context) { RenderMarks(File(context.filesDir, "shelf/render"), "${Process.myPid()}:${Process.getStartUptimeMillis()}") }
-    val deaths = produceState<Int?>(null, key) { if (key != null) value = withContext(Dispatchers.IO) { marks.opened(key) } }.value
+    val deaths = produceState<Int?>(null, key) { if (key != null) value = withContext(RENDER) { marks.opened(key) } }.value
     var anyway by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val path = file?.first
