@@ -20,6 +20,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.StringWriter
 import java.text.Normalizer
+import java.util.TreeMap
+import java.util.TreeSet
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -336,6 +338,9 @@ internal object PdfText {
         val images = mutableListOf<Image>()
         private val maps = HashMap<COSDictionary, CMap?>()
 
+        /** PDFTextStripper's duplicate-overlap suppression, which this class's processTextPosition replaces: x and y by text. */
+        private val taken = HashMap<String, TreeMap<Float, TreeSet<Float>>>()
+
         /** PdfBox drops a composite font's glyph that has no Unicode; it is passed on here with none, as PdfBox places it. */
         override fun showGlyph(textRenderingMatrix: Matrix, font: PDFont, code: Int, unicode: String?, displacement: Vector) {
             if (font is PDSimpleFont || font.toUnicode(code) != null) return super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
@@ -381,6 +386,11 @@ internal object PdfText {
             ) {
                 return
             }
+            // PdfBox's tolerance, a third of the advance, at least a tenth of the size: marks and narrow joined letters have next to none.
+            val tolerance = max(text.width / chars.length / 3, 0.1f * size)
+            val seen = taken.getOrPut(chars) { TreeMap() }
+            if (seen.subMap(text.x - tolerance, text.x + tolerance).values.any { !it.subSet(text.y - tolerance, text.y + tolerance).isEmpty() }) return
+            seen.getOrPut(text.x) { TreeSet() } += text.y
             val mode = graphicsState.textState.renderingMode
             glyphs += Glyph(chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj, ascent, descent, size, !mode.isFill && !mode.isStroke)
         }
