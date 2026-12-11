@@ -3,7 +3,6 @@ package app.lyrify.reading
 import android.app.Service
 import android.content.Intent
 import android.os.Bundle
-import android.os.DeadObjectException
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -156,10 +155,8 @@ class ReadingService : Service() {
         private fun reply(what: Int, arg1: Int = 0, arg2: Int = 0, data: Bundle? = null) {
             try {
                 replyTo.send(Message.obtain(null, what, arg1, arg2).apply { data?.let(::setData) })
-            } catch (_: DeadObjectException) {
-                stop = true
-                orphaned = true
             } catch (e: RemoteException) {
+                // DeadObjectException too: a full oneway buffer throws it while KJB lives. Only [death] says KJB is gone.
                 Log.w(LOG_TAG, "reading: reply $what not sent (${e.javaClass.simpleName})")
                 stop = true
                 unsent = true
