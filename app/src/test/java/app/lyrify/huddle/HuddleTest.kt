@@ -1013,6 +1013,35 @@ class HuddleTest {
     }
 
     @Test
+    fun `a friend request lifts your stop on its member only once made, three are open at most, one taken back once its member is a friend is friends, and one whose end is not written asks the server nothing`() = runTest {
+        val (wren, wrenState) = member("Wren")
+        val (auk, aukState) = member("Auk")
+        val (_, kitState) = member("Kit")
+        val aukSelf = aukState.now.self!!
+        val kitSelf = kitState.now.self!!
+        assertTrue(wren.stopRequests(aukSelf, true))
+        server.online = false
+        assertNull(wren.requestFriend(aukSelf, "camp-1"))
+        assertEquals("no request made: still stopped", listOf(aukSelf), wrenState.now.stopped)
+        server.online = true
+        val toAuk = wren.requestFriend(aukSelf, "camp-1")!!
+        assertTrue(wrenState.now.stopped.isEmpty())
+        assertNotNull(wren.requestFriend(kitSelf, "camp-1"))
+        assertNotNull(wren.requestFriend("s-three".padEnd(22, 'x'), "camp-1"))
+        assertNull("three open at most", wren.requestFriend("s-four".padEnd(22, 'x'), "camp-1"))
+        assertEquals(3, wrenState.now.invites.size)
+        server.requests.clear()
+        wrenState.writable = false
+        assertEquals(Cancelled.NoAnswer, wren.cancelRequest(kitSelf))
+        wrenState.writable = true
+        assertFalse("cancelInvite" in server.requests)
+        assertTrue(auk.accept(auk.parse(toAuk)!!) is Accepted.Joined)
+        assertTrue(wren.sync())
+        assertTrue(wrenState.now.invites.none { it.forSelf == aukSelf })
+        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), wren.cancelRequest(aukSelf))
+    }
+
+    @Test
     fun `accepting a member's request first takes back your own to them - kept and nothing sent with no answer or a server before the route, gone goes on, theirs accepted is friends already`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
