@@ -18,13 +18,11 @@ sealed interface InviteStatus {
 }
 
 /**
- * How taking an invite back on the server went (`invites/cancel`): [Cancelled] nobody had accepted it, and now nobody
- * can; [Accepted] a friend did first, with [Accepted.data] as a status gives it; [Used] its maker's KJB read that accept
- * already; [Gone] it expired or was never made. [NoRoute]: a server from before the route answered its own not_found.
+ * How taking an invite back on the server went (`invites/cancel`): [Gone] nobody had accepted it, and now nobody can
+ * (taken back here, expired or never made); [Accepted] a friend did first, with [Accepted.data] as a status gives it;
+ * [Used] its maker's KJB read that accept already. [NoRoute]: a server from before the route answered its own not_found.
  */
 sealed interface CancelAnswer {
-    data object Cancelled : CancelAnswer
-
     data class Accepted(val data: String) : CancelAnswer
 
     data object Used : CancelAnswer

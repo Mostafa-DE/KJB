@@ -126,7 +126,7 @@ class FakeServer : HuddleServer {
         if (!online || "cancelInvite" in silent) return null
         if (!cancelRoute) return CancelAnswer.NoRoute
         val (invite, slot) = invites.entries.firstOrNull { it.value.first == owner } ?: return if (owner in usedOwners) CancelAnswer.Used else CancelAnswer.Gone
-        val data = slot.second ?: return CancelAnswer.Cancelled.also { invites.remove(invite) }
+        val data = slot.second ?: return CancelAnswer.Gone.also { invites.remove(invite) }
         return CancelAnswer.Accepted(data)
     }
 

@@ -189,7 +189,7 @@ class HuddleClientTest {
             Answer(404, "<html>Not Found</html>"),
             Answer(200, """{"state":"later"}"""),
         )
-        assertEquals(CancelAnswer.Cancelled, huddle.cancelInvite("o".repeat(43)))
+        assertEquals(CancelAnswer.Gone, huddle.cancelInvite("o".repeat(43)))
         assertEquals(CancelAnswer.Accepted("ZGF0YQ"), huddle.cancelInvite("o".repeat(43)))
         assertEquals(CancelAnswer.Used, huddle.cancelInvite("o".repeat(43)))
         assertEquals(CancelAnswer.Gone, huddle.cancelInvite("o".repeat(43)))
