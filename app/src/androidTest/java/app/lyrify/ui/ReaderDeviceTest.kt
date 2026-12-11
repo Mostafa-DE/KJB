@@ -1,0 +1,81 @@
+package app.lyrify.ui
+
+import android.net.Uri
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.lyrify.R
+import app.lyrify.reading.PdfText
+import app.lyrify.reading.ReadingService
+import app.lyrify.reading.ShelfGraph
+import app.lyrify.reading.identity
+import app.lyrify.reading.words
+import app.lyrify.settings.DockTab
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.zip.GZIPInputStream
+
+/**
+ * The PDF reader on a phone (reader S2b, design 11's device line): ar-amiri.pdf opened with KJB, its first word selected
+ * by a long press once `:reading` has read page 1, and a yellow highlight from the bar lands on the record. Every wait
+ * is bounded.
+ */
+@RunWith(AndroidJUnit4::class)
+class ReaderDeviceTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val assets = InstrumentationRegistry.getInstrumentation().context.assets
+    private val pdf = File(context.cacheDir, "reader-device-test.pdf")
+
+    @After
+    fun cleanUp() {
+        pdf.delete()
+    }
+
+    @Test
+    fun aPdfOpensAndAWordHeldThenHighlightedLandsOnTheRecord() {
+        assets.open("reading/ar-amiri.pdf").use { input -> pdf.outputStream().use { input.copyTo(it) } }
+        val id = runBlocking { ShelfGraph.openPdf(context, Uri.fromFile(pdf)) }
+        assertNotNull(id)
+        val members = ShelfGraph.shelf.value!!.identity().groupOf(id!!)
+        val key = ShelfGraph.shelf.value!!.parts.values.first { it.recordId in members }.key
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme { ReaderView(FullScreen.Reader(id.hex)) }
+            }
+        }
+        val text = File(context.filesDir, "shelf/text/${key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
+        compose.waitUntil("page 1's text", TIMEOUT_MS) { text.isFile }
+        val first = GZIPInputStream(text.inputStream()).bufferedReader().use { ReadingService.JSON.decodeFromString(ReadingService.PAGES, it.readText()) }.first { it.page == 0 }.words.first()
+        val page = context.getString(R.string.reader_page, 1)
+        compose.waitUntil("page 1 drawn", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(page).performTouchInput {
+            longClick(Offset((first.box.left + first.box.right) / 2 * width, (first.box.top + first.box.bottom) / 2 * height))
+        }
+        val yellow = context.getString(R.string.reader_highlight_in, context.getString(R.string.reader_yellow))
+        compose.waitUntil("the selection's bar", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(yellow).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(yellow).performClick()
+        compose.waitUntil("the highlight on the record", TIMEOUT_MS) {
+            ShelfGraph.shelf.value!!.annotationsOf(members).any { kindOf(it) == "HIGHLIGHT" && anchorOf(it)?.first?.exact == first.text }
+        }
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 60_000L
+    }
+}

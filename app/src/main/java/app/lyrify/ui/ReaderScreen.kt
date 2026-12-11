@@ -653,6 +653,7 @@ private fun ReaderPages(
     onMark: (Annotation) -> Unit,
 ) {
     val accent = LocalBrandColors.current.highlight
+    val resources = LocalResources.current
     val chosen by rememberUpdatedState(selection)
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableFloatStateOf(0f) }
@@ -762,6 +763,7 @@ private fun ReaderPages(
                             layout(constraints.maxWidth, constraints.maxHeight) { whole.place(-(cut.left * whole.width).roundToInt(), -(cut.top * whole.height).roundToInt()) }
                         }
                         .onPlaced { placed[page] = it }
+                        .semantics { contentDescription = resources.getString(R.string.reader_page, page + 1) }
                         .background(if (look.night) Color.Black else Color.White)
                         .pointerInput(page, text) {
                             detectTapGestures(
