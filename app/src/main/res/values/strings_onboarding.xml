@@ -135,6 +135,17 @@
     <string name="whats_new_recap_text">When a Camp ends, you get a recap: the song of the night, the dedications, the loudest cheers and who showed up. Save the setlist as a playlist, and find past shows in Insights. Only the recap is kept, on your phone.</string>
     <string name="whats_new_social_title">Best with everyone on 4.5</string>
     <string name="whats_new_social_text">Friends on KJB 4.4 still join your Camp and stay in step, without the new Camp fun. If the host is on KJB 4.4, the fun waits until they update.</string>
+    <!-- KJB 4.6's cards. -->
+    <string name="whats_new_added_by_title">Who brought that song?</string>
+    <string name="whats_new_added_by_text">In a Camp, a friend\'s face shows by the title when their song starts. Tap it to see who added it.</string>
+    <string name="whats_new_stage_title">Your songs make the stage</string>
+    <string name="whats_new_stage_text">A song you dedicate in a Camp now keeps your name and message, even when the host changes.</string>
+    <string name="whats_new_crew_title">Bring your crew</string>
+    <string name="whats_new_crew_text">Listening in a friend\'s Camp? Invite another friend in, and the host lets them join with one tap.</string>
+    <string name="whats_new_pit_title">Make new friends in the pit</string>
+    <string name="whats_new_pit_text">Met someone great in a Camp? Tap Add friend on their row in Who\'s in the Camp.</string>
+    <string name="whats_new_one_row_title">One row, more music</string>
+    <string name="whats_new_one_row_text">The player shows one row under the title. Help slides in when you need it, and Mood sits up top.</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->
     <string name="ask_progress_title">Show progress</string>
