@@ -46,6 +46,7 @@ import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSuggestAnswer
 import app.lyrify.huddle.CampSuggestion
 import app.lyrify.huddle.CampVisit
+import app.lyrify.huddle.CancelAnswer
 import app.lyrify.huddle.ClockSample
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
@@ -1591,6 +1592,25 @@ class CampPlayerLayoutTest {
             compose.onNode(hasText(activity.getString(R.string.camp_request_accept)) and hasClickAction()).assertExists()
             compose.onNode(hasText(activity.getString(R.string.camp_decline)) and hasClickAction()).assertExists()
             compose.onNode(hasText(activity.getString(R.string.camp_stop_requests, "Auk")) and hasClickAction()).assertExists()
+        }
+    }
+
+    @Test
+    fun aMembersAddFriendTapMakesTheRequestThroughTheAppsCampAndTheRowReadsRequested() {
+        // F2 (design 3.1 steps 1 to 3): the tap goes to Camp.addFriend, which asks campMeet again; the row reads the request made.
+        val activity = compose.activity
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.MEET_LEVEL)
+        val members = state.copy(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true)))
+        inTheAppsCamp(listOf(kit)) {
+            camp(member.copy(state = members))
+            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Members) {} } }
+            val add = hasText(activity.getString(R.string.camp_add_friend)) and hasClickAction()
+            compose.waitUntil(10_000) { compose.onAllNodes(add).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(add).performClick()
+            val requested = activity.getString(R.string.camp_requested)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(requested)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(requested).assertIsNotEnabled()
+            assertEquals(listOf("s-auk" to "camp-1"), runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.map { it.forSelf to it.campId })
         }
     }
 
@@ -4444,6 +4464,11 @@ class CampPlayerLayoutTest {
                         sent += box to data
                         return answer
                     }
+
+                    // A friend request's slot (F2) is made and taken back here, never on the network.
+                    override suspend fun createInvite(invite: String, owner: String): Boolean = true
+
+                    override suspend fun cancelInvite(owner: String): CancelAnswer = CancelAnswer.Gone
                 },
             )
             runBlocking { withTimeout(30.seconds) { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) } }
