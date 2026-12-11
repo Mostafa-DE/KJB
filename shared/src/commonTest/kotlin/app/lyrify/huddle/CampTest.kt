@@ -6460,7 +6460,7 @@ class CampTest {
     }
 
     @Test
-    fun `an old host held by its gate ticks once a second while it waits, not each ms for its heartbeat it may not send T-A11-4`() = runTest {
+    fun `an old host held by its gate ticks once a second while it waits and not each ms for a heartbeat it may not send T-A11-4`() = runTest {
         val (net, _) = hostFrozen(50_000)
         val host = net["wren"]
         wait(2_000)
