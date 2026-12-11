@@ -1210,9 +1210,9 @@ fun campBrings(view: CampView, huddle: HuddleState): Boolean =
     (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && view.state?.join == CampJoin.INVITE &&
         huddle.friends.any { it.id == view.hostId && it.level >= Messages.BRING_LEVEL }
 
-/** How many more friends a member of [view]'s Camp asks its host to invite (F1): its acked asks and the room left. */
+/** How many more friends a member of [view]'s Camp asks its host to invite (F1): its acked asks and the room left, none at least. */
 fun campBringRoom(view: CampView): Int =
-    minOf(Messages.CAMP_BRINGS_MAX - view.brought.size, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size)
+    minOf(Messages.CAMP_BRINGS_MAX - view.brought.size, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size).coerceAtLeast(0)
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -2313,20 +2313,21 @@ class Camp(
         val huddle = link.huddle()
         if (!campBrings(v, huddle)) return
         val members = v.state?.members.orEmpty().mapNotNullTo(HashSet()) { it.self }
-        val asked = huddle.friends.filter { it.id in friendIds && it.id != host && it.level >= Messages.CAMP_LEVEL && it.self != null && it.self !in members && it.self !in v.brought }
-        asked.take(campBringRoom(v)).forEach { friend -> link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.BRING, who = friend.self) } }
+        huddle.friends.filter { it.id in friendIds && it.id != host && it.level >= Messages.CAMP_LEVEL && it.self != null && it.self !in members && it.self !in v.brought }
+            .take(campBringRoom(v)).forEach { friend -> link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.BRING, who = friend.self) } }
     }
 
     /**
      * The host's answer to a member's ask to invite [friendId] ([CampView.brings], F1): Invite sends the host's own invite
-     * ([invite]) while there is room; false only for a Camp full by then. One invited meanwhile left the list already.
+     * ([invite]) while there is room, and none to one invited or in the Camp by then. False when nothing went: no longer
+     * hosting, the ask gone, a Camp full by then or the invite not sent.
      */
     suspend fun answerBring(friendId: String, yes: Boolean): Boolean {
         val room = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || v.brings.none { it.friendId == friendId }) return false
             _view.update { it.copy(brings = it.brings.filterNot { bring -> bring.friendId == friendId }) }
-            if (!yes) return true
+            if (!yes || friendId in invited || friendId in opened || friendId in knockUntil || joined.any { it.friendId == friendId }) return true
             joined.size < Messages.CAMP_MEMBERS_MAX
         }
         return room && invite(friendId)
@@ -3341,6 +3342,8 @@ class Camp(
                     val v = _view.value
                     if (v.phase != CampPhase.HOSTING || v.campId != signal.campId || rules.join != CampJoin.INVITE || joined.size >= Messages.CAMP_MEMBERS_MAX) return
                     if (target.id in invited || target.id in opened || target.id in knockUntil || joined.any { it.friendId == target.id }) return
+                    // Its asker left while the ack went: counted, never listed or invited.
+                    if (joined.none { it.friendId == friend.id }) return
                     val bring = CampBring(friend.id, member!!.name, target.id, target.shownName)
                     if (!rules.membersInvite) {
                         if (v.brings.none { it.friendId == target.id }) _view.update { it.copy(brings = it.brings + bring) }

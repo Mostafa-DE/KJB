@@ -347,7 +347,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         }
         CampSheet.Invite -> {
             val (able, invited) = campInvitable(view, huddle)
-            // A member asks the host (F1), and hears nothing back.
+            // A member asks the host (F1), told only that the host heard it.
             if (view.phase != CampPhase.HOSTING) {
                 InviteCampSheet(
                     able,
@@ -356,7 +356,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                     title = stringResource(R.string.camp_ask_invite_title, host),
                     text = stringResource(R.string.camp_ask_invite_text, host),
                     everyone = stringResource(R.string.camp_ask_invite_everyone),
-                    full = stringResource(R.string.camp_ask_invite_full),
+                    full = if (view.state?.members.orEmpty().size >= Messages.CAMP_MEMBERS_MAX) stringResource(R.string.camp_ask_invite_full) else stringResource(R.string.camp_ask_invite_used, Messages.CAMP_BRINGS_MAX),
                     group = stringResource(R.string.camp_ask_invite_group),
                     button = stringResource(R.string.camp_ask_invite_button),
                     onDismiss = close,
