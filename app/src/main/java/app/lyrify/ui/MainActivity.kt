@@ -11,6 +11,7 @@ import android.view.Window
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.BuildConfig
+import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerRepository
@@ -197,8 +199,19 @@ class MainActivity : ComponentActivity() {
             is Launch.Plays -> {
                 val single = (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null }
                 if (single == null) launch.value = asked
-                // The opener's provider is asked off the main thread: a slow one never holds the open.
-                else lifecycleScope.launch(logFailures) { if (withContext(Dispatchers.IO) { contentResolver.getType(single.toUri()) } == PDF_TYPE) read(single) else launch.value = asked }
+                // The opener's provider is asked off the main thread: a slow one never holds the open, and one that can't say
+                // leaves it to the audio path, as before.
+                else lifecycleScope.launch(logFailures) {
+                    val type = withContext(Dispatchers.IO) {
+                        try {
+                            contentResolver.getType(single.toUri())
+                        } catch (e: RuntimeException) {
+                            Log.w(LOG_TAG, "open: no type (${e.javaClass.simpleName})")
+                            null
+                        }
+                    }
+                    if (type == PDF_TYPE) read(single) else launch.value = asked
+                }
             }
             is Launch.Invite -> invite.value = asked.link
             is Launch.Read -> read(asked.uri)
