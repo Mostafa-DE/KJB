@@ -2116,14 +2116,17 @@ class Camp(
             leave()
             return
         }
-        val tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
+        var tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
         val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
         if (tell) sendState(ended = true, closing = line)
+        // Frozen in those posts, a gate that holds now keeps the ENDs in too.
+        gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         val (campId, told) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
+            if (gate?.holds == true) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
             stop()
@@ -3962,6 +3965,10 @@ class Camp(
             }
         }
         if (ended) posts.joinAll()
+        if (out.isEmpty()) return
+        // Frozen in those posts, a gate that holds now keeps the ENDs in (F-26).
+        gapCheck()
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
         out.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) } }
     }
 
