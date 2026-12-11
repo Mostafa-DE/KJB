@@ -6393,16 +6393,35 @@ class CampTest {
         wait(Camp.HAND_OVER_MS + 5_000)
         assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
         val before = net.sent.size
-        // Between two ticks, so the old sync's answer runs the gap check before any tick does.
-        advanceTimeBy(500)
         net.thaw("wren")
-        runCurrent()
-        assertEquals(CampPhase.HOSTING, host.view.phase, "the old answer opened nothing")
         wait(5_000)
         assertEquals(CampPhase.INVITED, host.view.phase)
         assertEquals("f-kit", host.view.invites.single().hostId)
         assertEquals(listOf("drop", "sync", "drop", "sync"), host.link.thawCalls)
         assertTrue(net.sent.drop(before).none { it.from == "wren" })
+    }
+
+    @Test
+    fun `a member's sync answered across a second freeze runs the gap check before any tick and its old read dates nothing T-A11-5`() = runTest {
+        val net = camped(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(200_000)
+        kit.link.syncMs = 2_000
+        net.thaw("kit")
+        kit.camp.resumed()
+        runCurrent()
+        wait(1_000)
+        net.freeze("kit")
+        wait(200_000)
+        // Between two of its ticks (a member's come each second), so the old sync's answer is the first to run.
+        advanceTimeBy(500)
+        net.thaw("kit")
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "not dated by the read from before the second freeze")
+        wait(5_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(net.states("kit").last().seq, kit.view.state!!.seq, "the host's newest state")
     }
 
     @Test
