@@ -6,6 +6,7 @@ import com.tom_roush.pdfbox.contentstream.operator.Operator
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSNumber
 import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -85,7 +86,8 @@ internal object PdfText {
         }
         val biggest = glyphs.images.maxByOrNull { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) }
         val cover = biggest?.let { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) / (crop.width * crop.height) } ?: 0f
-        return Walk(glyphs.glyphs, kind(glyphs.glyphs, cover, biggest?.after ?: 0))
+        val ink = glyphs.paths.sumOf { area(it, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY).toDouble() }.toFloat() / (crop.width * crop.height)
+        return Walk(glyphs.glyphs, kind(glyphs.glyphs, cover, biggest?.after ?: 0, ink))
     }
 
     /**
@@ -128,12 +130,13 @@ internal object PdfText {
     /**
      * 5.3: a scan with a layer when one image covers at least 80% of the page and its text is invisible or drawn before
      * it ([under]: how many glyphs came before that image); garbled when private-use or U+FFFD letters pass 5%; a picture
-     * page under 50 glyphs with an image over most of it; else a text page.
+     * page under 50 glyphs with an image over most of it, or with no glyphs and painted paths over a tenth of it ([ink]:
+     * text set as outlines, the lead's ruling on P3-15); else a text page.
      */
-    private fun kind(glyphs: List<Glyph>, cover: Float, under: Int): Kind = when {
+    private fun kind(glyphs: List<Glyph>, cover: Float, under: Int, ink: Float): Kind = when {
         cover >= 0.8f && glyphs.isNotEmpty() && glyphs.withIndex().all { (i, g) -> g.invisible || i < under } -> Kind.SCAN
         unreadable(glyphs.joinToString("") { it.text }) > 0.05f -> Kind.GARBLED
-        glyphs.size < 50 && cover > 0.5f -> Kind.PICTURE
+        glyphs.size < 50 && cover > 0.5f || glyphs.isEmpty() && ink >= 0.1f -> Kind.PICTURE
         else -> Kind.TEXT
     }
 
@@ -368,6 +371,10 @@ internal object PdfText {
     private class Glyphs(private val deadline: Long) : PDFTextStripper() {
         val glyphs = mutableListOf<Glyph>()
         val images = mutableListOf<Image>()
+
+        /** Each painted path's bounds in user space, and those of the path being built. */
+        val paths = mutableListOf<FloatArray>()
+        private var path: FloatArray? = null
         private val maps = HashMap<COSDictionary, CMap?>()
 
         /** PDFTextStripper's duplicate-overlap suppression, which this class's processTextPosition replaces: x and y by text. */
@@ -441,6 +448,23 @@ internal object PdfText {
                 val xs = floatArrayOf(m.translateX, m.translateX + m.scaleX, m.translateX + m.shearX, m.translateX + m.scaleX + m.shearX)
                 val ys = floatArrayOf(m.translateY, m.translateY + m.shearY, m.translateY + m.scaleY, m.translateY + m.shearY + m.scaleY)
                 images += Image(floatArrayOf(xs.min(), ys.min(), xs.max(), ys.max()), glyphs.size)
+            }
+            when (operator.name) {
+                "m", "l", "c", "v", "y", "re" -> {
+                    val n = operands.map { (it as? COSNumber)?.floatValue() ?: 0f }
+                    val points = if (operator.name == "re" && n.size == 4) listOf(n[0], n[1], n[0] + n[2], n[1], n[0], n[1] + n[3], n[0] + n[2], n[1] + n[3]) else n
+                    val m = graphicsState.currentTransformationMatrix
+                    for (i in 0 until points.size - 1 step 2) {
+                        val x = m.scaleX * points[i] + m.shearX * points[i + 1] + m.translateX
+                        val y = m.shearY * points[i] + m.scaleY * points[i + 1] + m.translateY
+                        path = path?.let { floatArrayOf(min(it[0], x), min(it[1], y), max(it[2], x), max(it[3], y)) } ?: floatArrayOf(x, y, x, y)
+                    }
+                }
+                "f", "F", "f*", "B", "B*", "b", "b*", "S", "s" -> {
+                    path?.let { paths += it }
+                    path = null
+                }
+                "n" -> path = null
             }
             super.processOperator(operator, operands)
         }
