@@ -122,7 +122,9 @@ it is used, and only the SHA-256 of `data` stays, until then. Errors: `400`, `40
 cancelled before anyone accepted), `409 already_accepted` (accepted with other data, not read by the owner yet), `409
 used` (accepted with other data and read by the owner), `413 too_large`, `429` (60 per hour per IP; `data` counts in the
 IP's data per hour and day and, 1,024 bytes at least, in its 9 MiB of cards a day, none of it when refused with `404`,
-`409` or `503`, or when it is the same accept again, which is not one of the 60 either), `503 storage_full`.
+`409` or `503`, or when it is the same accept again), `503 storage_full`.
+
+The same accept again (same invite, same `data`) gives its try back: it is never one of the 60 accepts an hour.
 
 ### `POST /api/v1/invites/status`
 
