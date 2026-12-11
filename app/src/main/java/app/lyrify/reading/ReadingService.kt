@@ -109,7 +109,6 @@ class ReadingService : Service() {
                 document.use {
                     synchronized(queue) { queue += order(document.numberOfPages, first) }
                     val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
-                    var characters = 0
                     while (!stop) {
                         val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
                         val page = try {
@@ -121,14 +120,9 @@ class ReadingService : Service() {
                             PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
                         }
                         pages[index] = page
-                        characters += page.lines.sumOf { line -> line.words.sumOf { it.text.length + 1 } }
                         val json = JSON.encodeToString(PageText.serializer(), page)
                         // As AiService's results: no oneway call carries more than Wire.RESULT_PART_CHARS; KJB joins them (Wire.joined).
                         for (part in 0..json.length / Wire.RESULT_PART_CHARS) reply(PAGE, index, part, Bundle().apply { putString(TEXT, Wire.part(json, part)) })
-                        if (characters > MAX_CHARACTERS) {
-                            write()
-                            return reply(FAILED, PdfText.Refusal.TOO_BIG.ordinal)
-                        }
                         if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
                     }
                     val written = write()
@@ -185,7 +179,6 @@ class ReadingService : Service() {
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         private const val WRITE_EVERY = 25
-        private const val MAX_CHARACTERS = 3_000_000
         private val JSON = Json { ignoreUnknownKeys = true }
         private val PAGES = ListSerializer(PageText.serializer())
     }
