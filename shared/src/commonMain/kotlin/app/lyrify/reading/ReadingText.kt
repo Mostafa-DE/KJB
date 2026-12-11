@@ -3,6 +3,7 @@ package app.lyrify.reading
 import app.lyrify.NormalForm
 import app.lyrify.normalize
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** Folded text (3.2) and, for each of its chars, the offset in the source text of the char it came from. */
 data class Folded(val text: String, val sources: List<Int>)
@@ -239,6 +240,53 @@ fun visualOrder(levels: IntArray): IntArray {
     }
     return order
 }
+
+/** A page's words in reading order, the order [PageWords] counts them in. */
+val PageText.words: List<Word> get() = lines.flatMap { it.words }
+
+/** A selection, or a highlight's spot on a PDF (2.2's `Spot.PageWords`). Stub (S2b red). */
+data class PageWords(val startPage: Int, val startWord: Int, val endPage: Int, val endWord: Int) {
+    fun holds(page: Int, word: Int): Boolean = false
+
+    fun toJson(): JsonObject = JsonObject(emptyMap())
+
+    companion object {
+        fun between(a: Pair<Int, Int>, b: Pair<Int, Int>): PageWords = PageWords(a.first, a.second, b.first, b.second)
+
+        fun of(json: JsonObject): PageWords? = null
+    }
+}
+
+/** 2.2's quote, as shown. Stub (S2b red). */
+data class TextQuote(val exact: String, val prefix: String, val suffix: String) {
+    fun toJson(): JsonObject = JsonObject(emptyMap())
+
+    companion object {
+        fun of(json: JsonObject): TextQuote? = null
+    }
+}
+
+fun selectedText(pages: Map<Int, PageText>, range: PageWords): String = ""
+
+fun textQuote(pages: Map<Int, PageText>, range: PageWords): TextQuote = TextQuote("", "", "")
+
+fun selectionBoxes(page: PageText, range: PageWords): List<TextBox> = emptyList()
+
+data class Handle(val page: Int, val x: Float, val top: Float, val bottom: Float)
+
+fun handlesOf(pages: Map<Int, PageText>, range: PageWords): Pair<Handle?, Handle?> = null to null
+
+fun wordAt(page: PageText, x: Float, y: Float): Int? = null
+
+data class SearchHit(val page: Int, val startWord: Int, val endWord: Int)
+
+fun searched(pages: Collection<PageText>, query: String): List<SearchHit> = emptyList()
+
+data class ReAnchored(val spot: PageWords, val step: Int)
+
+fun reanchored(quote: TextQuote, spot: PageWords, pages: Map<Int, PageText>): ReAnchored? = null
+
+const val QUOTE_CHARS: Int = 2_000
 
 /** One code point's bidi class: UnicodeData's for the Arabic block's exceptions, KJB's table for marks and letters. */
 private fun charBidiClass(cp: Int): BidiClass = when {
