@@ -160,8 +160,8 @@ internal object PdfText {
             letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
     }
 
-    /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, the font's ascent and descent. */
-    private class Glyph(val text: String, val x: Float, val y: Float, val width: Float, val ascent: Float, val descent: Float, val size: Float, val invisible: Boolean)
+    /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, its font and the font's ascent and descent. */
+    private class Glyph(val text: String, val x: Float, val y: Float, val width: Float, val ascent: Float, val descent: Float, val size: Float, val invisible: Boolean, val font: COSDictionary)
 
     /** A word in logical order and its box in the unrotated CropBox, y down. */
     private class Placed(val text: String, val box: TextBox)
@@ -197,12 +197,45 @@ internal object PdfText {
             }
         }
         flush()
-        return ordered.map { row ->
+        val logical = ordered.map { row ->
             val (r, l) = strong(row)
             val lineRtl = if ((if (rtl) r else l) > 0 || r + l == 0) rtl else !rtl
-            Line(lineRtl, words(row, lineRtl))
+            lineRtl to words(row, lineRtl)
+        }
+        // XeTeX and Skia map a mirrored bracket glyph by its shape, LibreOffice by its character (S2a r2), the same in all
+        // of a font's lines: its right-to-left brackets are mirrored when more lines nest only mirrored than only as drawn.
+        val votes = HashMap<COSDictionary, Int>()
+        for ((_, words) in logical) {
+            words.flatten().filter { (_, level) -> level % 2 == 1 }.groupBy({ it.first.font }, { it.first.text.filter { c -> c in BRACKETS } }).forEach { (font, texts) ->
+                val brackets = texts.joinToString("")
+                if (nests(brackets) != nests(mirrored(brackets))) votes[font] = (votes[font] ?: 0) + if (nests(brackets)) -1 else 1
+            }
+        }
+        return logical.map { (lineRtl, words) ->
+            Line(
+                lineRtl,
+                words.map { word ->
+                    Placed(
+                        word.joinToString("") { (piece, level) -> if (level % 2 == 1 && (votes[piece.font] ?: 0) > 0) mirrored(piece.text) else piece.text },
+                        TextBox(word.minOf { it.first.left }, word.minOf { it.first.top }, word.maxOf { it.first.right }, word.maxOf { it.first.bottom }),
+                    )
+                },
+            )
         }
     }
+
+    /** Whether [brackets], characters of [BRACKETS], open and close in matching pairs. */
+    private fun nests(brackets: String): Boolean {
+        val open = ArrayDeque<Char>()
+        for (c in brackets) {
+            val i = BRACKETS.indexOf(c)
+            if (i % 2 == 0) open.addLast(c) else if (open.removeLastOrNull() != BRACKETS[i - 1]) return false
+        }
+        return open.isEmpty()
+    }
+
+    /** [text] with each bracket turned to its pair. */
+    private fun mirrored(text: String): String = text.map { c -> BRACKETS.indexOf(c).let { if (it < 0) c else BRACKETS[it xor 1] } }.joinToString("")
 
     /** Glyphs grouped by baseline (within half a size), each row sorted by x. */
     private fun rows(glyphs: List<Glyph>): List<List<Glyph>> {
@@ -258,13 +291,14 @@ internal object PdfText {
     /**
      * One row's glyphs, sorted by x, as words in logical order: presentation forms become letters (NFKC, as
      * PDFTextStripper's own normalizeWord), a mark joins the base under its centre, words part at space glyphs and gaps
-     * over 0.2 of the size (T2), and the visual run is put back in logical order by its levels.
+     * over 0.2 of the size (T2), and the visual run is put back in logical order by its levels: each word's pieces with
+     * their levels.
      */
-    private fun words(row: List<Glyph>, rtl: Boolean): List<Placed> {
+    private fun words(row: List<Glyph>, rtl: Boolean): List<List<Pair<Piece, Int>>> {
         val (marks, bases) = row.partition { isMark(it.text) }
         val units = bases.map { g ->
             val text = g.text.map { c -> if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString() }.joinToString("")
-            Piece(text, g.x, g.x + g.width, g.y - g.ascent, g.y + g.descent, g.size)
+            Piece(text, g.x, g.x + g.width, g.y - g.ascent, g.y + g.descent, g.size, g.font)
         }
         for (mark in marks) {
             val centre = mark.x + mark.width / 2
@@ -279,21 +313,10 @@ internal object PdfText {
         val levels = bidiLevels(visual.map { it?.let { unit -> bidiClass(unit.text) } ?: BidiClass.WS }, rtl)
         val words = mutableListOf<MutableList<Pair<Piece, Int>>>(mutableListOf())
         visualOrder(levels).forEach { i -> visual[i]?.let { words.last() += it to levels[i] } ?: words.add(mutableListOf()) }
-        // XeTeX and Skia map a mirrored bracket glyph by its shape, LibreOffice by its character (S2a r2): the line's
-        // right-to-left brackets are mirrored only when the first of them closes.
-        val shapes = words.flatten().firstNotNullOfOrNull { (piece, level) -> piece.text.firstOrNull { level % 2 == 1 && it in BRACKETS } }
-            ?.let { BRACKETS.indexOf(it) % 2 == 1 } == true
-        return words.filter { it.isNotEmpty() }.map { word ->
-            Placed(
-                word.joinToString("") { (piece, level) ->
-                    if (shapes && level % 2 == 1) piece.text.map { c -> BRACKETS.indexOf(c).let { if (it < 0) c else BRACKETS[it xor 1] } }.joinToString("") else piece.text
-                },
-                TextBox(word.minOf { it.first.left }, word.minOf { it.first.top }, word.maxOf { it.first.right }, word.maxOf { it.first.bottom }),
-            )
-        }
+        return words.filter { it.isNotEmpty() }
     }
 
-    private class Piece(var text: String, val left: Float, val right: Float, val top: Float, val bottom: Float, val size: Float) {
+    private class Piece(var text: String, val left: Float, val right: Float, val top: Float, val bottom: Float, val size: Float, val font: COSDictionary) {
         val space: Boolean get() = text.isBlank()
     }
 
@@ -401,7 +424,7 @@ internal object PdfText {
             if (seen.subMap(text.x - tolerance, text.x + tolerance).values.any { !it.subSet(text.y - tolerance, text.y + tolerance).isEmpty() }) return
             seen.getOrPut(text.x) { TreeSet() } += text.y
             val mode = graphicsState.textState.renderingMode
-            glyphs += Glyph(chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj, ascent, descent, size, !mode.isFill && !mode.isStroke)
+            glyphs += Glyph(chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj, ascent, descent, size, !mode.isFill && !mode.isStroke, font.cosObject)
         }
 
         override fun processOperator(operator: Operator, operands: List<COSBase>) {
