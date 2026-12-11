@@ -2871,9 +2871,15 @@ class Camp(
                 // A host keeps one dedication of a member's at a time (design 2.3): the newest, the one this member means, goes
                 // on, the others plain, as the new host would place them. Each still waited on has its time again with it.
                 val newest = unplaced.lastOrNull { it.first.dedication != null }?.first ?: letGo.lastOrNull { it.dedication != null }
-                fun kept(song: CampSong) = if (song.dedication == null || song === newest) song else song.copy(dedication = null)
-                val waiting = unplaced.map { kept(it.first) to nowMs() }.distinctBy { it.first.hash to it.first.dedication }
-                val stillGone = letGo.map(::kept).distinctBy { it.hash to it.dedication }.filter { song -> waiting.none { it.first.hash == song.hash && it.first.dedication == song.dedication } }
+                // One row a song: another of the newest's song would be a second entry when both wait for its file.
+                fun kept(song: CampSong) = when {
+                    song === newest -> song
+                    song.hash == newest?.hash -> null
+                    song.dedication == null -> song
+                    else -> song.copy(dedication = null)
+                }
+                val waiting = unplaced.mapNotNull { (song, _) -> kept(song)?.let { it to nowMs() } }.distinctBy { it.first.hash to it.first.dedication }
+                val stillGone = letGo.mapNotNull(::kept).distinctBy { it.hash to it.dedication }.filter { song -> waiting.none { it.first.hash == song.hash && it.first.dedication == song.dedication } }
                 unplaced.clear()
                 unplaced += waiting
                 letGo.clear()
