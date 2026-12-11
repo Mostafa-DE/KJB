@@ -303,8 +303,8 @@ sealed interface Message {
      * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. From 4.6 (F1): a BRING's [who], the friend asked for
      * (their [HuddleState.self]), and the HEARD that acks it names them too; it reads as none when it does not read,
      * never the signal. From 4.7 (F2): a MEET_ASK's or a MEET's [who], the member the request is for or from, and its
-     * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way. Any other without the extras its
-     * type takes does not open.
+     * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way; the HEARD that acks a MEET_ASK is
+     * marked [meet], so a member never takes it for a BRING's. Any other without the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -336,6 +336,7 @@ sealed interface Message {
         val drink: Boolean = false,
         val who: String? = null,
         val code: String? = null,
+        val meet: Boolean = false,
     ) : Message
 }
 
