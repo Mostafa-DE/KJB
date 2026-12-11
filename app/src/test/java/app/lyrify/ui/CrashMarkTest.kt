@@ -91,6 +91,16 @@ class CrashMarkTest {
     }
 
     @Test
+    fun `a reading with a death keeps the count when it closes, and a later reading closed with no death starts it over`() {
+        marks(NOW).drawn<Unit>(key, 300, whole = false) { throw OutOfMemoryError() }
+        marks(NOW).closed(key)
+        assertEquals(1, marks(LATER).opened(key))
+        // Auk reads the book again, days later in the same process, and closes it with no death.
+        marks(NOW).closed(key)
+        assertEquals(0, marks(LATER).opened(key))
+    }
+
+    @Test
     fun `a PDF that died twice asks before it opens, and another PDF opens`() {
         repeat(2) { marks().drawn<Unit>(key, 9, whole = true) { throw OutOfMemoryError() } }
         assertEquals(RenderMarks.MAX_DEATHS, marks(LATER).opened(key))

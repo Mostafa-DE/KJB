@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.reading.ShelfGraph
@@ -17,8 +18,11 @@ import app.lyrify.reading.ShelfId
 import app.lyrify.reading.filesOf
 import app.lyrify.reading.identity
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,10 +45,11 @@ class ReaderTurnTest {
     @Test
     fun `a PDF that does not open writes no session`() {
         val (id, members) = unreadable("ten.pdf")
+        val before = Lyrify.background.coroutineContext.job.children.toSet()
         compose.setContent { Reader(id) }
         compose.waitUntil("the open failed", TIMEOUT_MS) { compose.onAllNodesWithText(app.getString(R.string.reader_open_failed)).fetchSemanticsNodes().isNotEmpty() }
-        // After the writes the reader queued.
-        runBlocking { ShelfGraph.change(app, rerun = false) { stored, _ -> stored } }
+        // After every write the reader queued on Lyrify.background since it showed.
+        runBlocking { withTimeout(TIMEOUT_MS) { (Lyrify.background.coroutineContext.job.children.toSet() - before).forEach { it.join() } } }
         assertEquals(0, ShelfGraph.shelf.value!!.sessions.values.count { it.recordId in members })
     }
 
@@ -64,6 +69,15 @@ class ReaderTurnTest {
         compose.waitUntil("the turned reader's open failed", TIMEOUT_MS) { compose.onAllNodesWithText(failed).fetchSemanticsNodes().isNotEmpty() }
         mark.writeText("earlier:1\n50")
         assertEquals(RenderMarks.MAX_DEATHS, RenderMarks(mark.parentFile!!, "next:1").opened(key))
+    }
+
+    @Test
+    fun `a View with no type keeps its file on the intent until the type is known, so a turn of the phone asks again`() {
+        // MainActivity is not made on this host, so its source: the ask runs on every make of the activity, a turn's too.
+        val open = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("private fun open(intent: Intent").substringBefore("\n    }\n")
+        val asking = open.substringAfter("intent.getStringExtra(EXTRA_UNTYPED)?.let", "")
+        assertTrue(open.substringBefore("intent.getStringExtra(EXTRA_UNTYPED)?.let").contains("intent.putExtra(EXTRA_UNTYPED, single)"))
+        assertTrue(asking.indexOf("intent.removeExtra(EXTRA_UNTYPED)") > asking.indexOf("contentResolver.getType("))
     }
 
     /** [fixture] opened with KJB, then its file made unreadable, so the reader's own open fails: the record and its members. */
