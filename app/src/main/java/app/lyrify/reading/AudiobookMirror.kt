@@ -6,6 +6,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.Environment
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
@@ -203,10 +204,23 @@ private fun mirrorId(vararg words: String): ShelfId =
  */
 /**
  * The file of a PDF another app opened with KJB ([uri]): its path, or a copy read through the opener's grant into
- * files/shelf/files/<sha>.pdf, keyed in [store]. Null when it could not be read.
+ * files/shelf/files/<sha>.pdf, keyed in [store]. Null when it could not be read. The opener's provider writes `_data`,
+ * so a path is taken only from MediaStore, with links and `..` resolved, in shared storage and outside KJB's own folders
+ * (its data, Android/data, Android/obb, its Android/media): else an opener could make KJB open its own files.
  */
 internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, hasher: ContentHasher, log: (String) -> Unit): String? =
-    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { File(it).canRead() } ?: try {
+    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { uri.authority == MediaStore.AUTHORITY }?.let { data ->
+        try {
+            val file = File(data).canonicalFile
+            val storage = Environment.getExternalStorageDirectory().canonicalFile
+            val names = file.relativeTo(storage).invariantSeparatorsPath.split('/')
+            val own = names.size > 1 && names[0].equals("Android", true) &&
+                (names[1].equals("data", true) || names[1].equals("obb", true) || (names[1].equals("media", true) && names.getOrNull(2) == context.packageName))
+            file.path.takeIf { file.startsWith(storage) && !own && !file.startsWith(File(context.applicationInfo.dataDir).canonicalFile) && file.isFile && file.canRead() }
+        } catch (e: IOException) {
+            null
+        }
+    } ?: try {
         val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
         val next = File(own, "opened.pdf.new")
         context.contentResolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return null
