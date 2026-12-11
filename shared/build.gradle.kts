@@ -61,6 +61,7 @@ kotlin {
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
+            implementation(libs.sqlite.jdbc)
         }
     }
 }
