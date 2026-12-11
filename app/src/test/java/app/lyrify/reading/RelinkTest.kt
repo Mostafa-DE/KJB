@@ -12,10 +12,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.ZoneOffset
 
 /** 3.2's find of a re-downloaded PDF anywhere, and Open with KJB's record by the file's key (4.1). Made-up names. */
@@ -75,6 +77,20 @@ class RelinkTest {
         assertEquals(emptyMap<String, Pair<ShelfId, String>>(), found(shelf, shelf.identity(), emptySet(), { listOf(again to size) }) { "bytes:" + "77".repeat(32) })
     }
 
+    @Test
+    fun `the find runs after a library pass and when KJB comes to the front, at most once an hour between them`() {
+        // Far past any find another test ran in this process.
+        val now = 4_000_000_000_000L
+        assertTrue(ShelfGraph.findDue(now))
+        assertFalse(ShelfGraph.findDue(now + 59 * MINUTE))
+        assertTrue(ShelfGraph.findDue(now + 60 * MINUTE))
+        assertFalse(ShelfGraph.findDue(now + 61 * MINUTE))
+        val mirror = File("src/main/java/app/lyrify/reading/AudiobookMirror.kt").readText()
+        assertTrue(mirror.substringAfter("private suspend fun pass(").substringBefore("\n    }\n").contains("if (findDue(System.currentTimeMillis())) find(app)"))
+        assertTrue(mirror.substringAfter("fun front(context: Context) {").substringBefore("\n    }\n").contains("findDue(System.currentTimeMillis())) Lyrify.background.launch { find("))
+        assertTrue(File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("override fun onStart() {").substringBefore("\n    }\n").contains("ShelfGraph.front(this)"))
+    }
+
     private fun mirror(shelf: Shelf, paths: Map<Pair<ShelfId, String>, List<String>>, onDisk: Set<String>): Mirrored =
         shelf.mirrored(MirrorInput(LibraryState.Ready(Library.of(emptyList(), Settings())), BookState(), SongState(), emptyMap(), paths, onDisk::contains, emptyMap(), emptyList(), T0, ZoneOffset.UTC), SecureRandom(), clock)!!
 
@@ -90,5 +106,6 @@ class RelinkTest {
         const val T0: Long = 1_800_000_000_000L
         val PHONE = ShelfId("a1".repeat(16))
         val MARK = ShelfId("c3".repeat(16))
+        const val MINUTE: Long = 60_000
     }
 }

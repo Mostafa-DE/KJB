@@ -184,6 +184,28 @@ class ShelfStoreTest {
     }
 
     @Test
+    fun `a reading run's pages are kept, and a later save of the run with none keeps them`() {
+        val store = ShelfStore(memory())
+        val run = ShelfId("31".repeat(16))
+        assertTrue(store.update(clock) { it.ran(run, BOOK, T0, T0 + 60_000, 60_000, null, null, clock, listOf(2, 3, 5)) } != null)
+        assertEquals(listOf(2, 3, 5), store.load()!!.sessions.getValue(run).pages)
+        assertTrue(store.update(clock) { it.ran(run, BOOK, T0, T0 + 90_000, 90_000, null, null, clock) } != null)
+        assertEquals(listOf(2, 3, 5) to T0 + 90_000, store.load()!!.sessions.getValue(run).let { it.pages to it.end })
+    }
+
+    @Test
+    fun `this device's re-anchor results say which highlights were not found, by layer`() {
+        val store = ShelfStore(memory())
+        val found = ShelfId("41".repeat(16))
+        val lost = ShelfId("42".repeat(16))
+        assertTrue(store.anchorsHere(mapOf(found to PageWords(2, 4, 2, 6), lost to null), "text:a"))
+        assertEquals(setOf(lost), store.unplaced("text:a"))
+        assertEquals(emptySet<ShelfId>(), store.unplaced("text:b"))
+        assertTrue(store.anchorsHere(mapOf(lost to PageWords(3, 0, 3, 1)), "text:a"))
+        assertEquals(emptySet<ShelfId>(), store.unplaced("text:a"))
+    }
+
+    @Test
     fun `a part keeps its last 20 known paths, newest first, through a save of the part`() {
         val store = ShelfStore(memory())
         val part = part(BOOK, "audio:1", 0, 600_000)

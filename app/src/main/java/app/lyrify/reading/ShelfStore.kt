@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -229,7 +230,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
                 InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
             }.associateBy { it.id },
             sessions = rows(database, "SELECT * FROM sessions") {
-                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it), it.text("pages")?.let(::pagesOf))
             }.associateBy { it.id },
             tombstones = rows(database, "SELECT * FROM tombstones") { RecordTombstone(it.text("key")!!, it.number("removed") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.key },
             aliases = rows(database, "SELECT * FROM key_aliases") { KeyAlias(it.text("old_key")!!, it.text("new_key")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
@@ -316,6 +317,25 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         false
     }
 
+    /** 3.3's re-anchor results on this device in [layer]'s text (`anchors_here`, never synced): each annotation's spot, null where it was not found. */
+    fun anchorsHere(found: Map<ShelfId, PageWords?>, layer: String): Boolean = try {
+        db.writableDatabase.transaction {
+            found.forEach { (id, spot) -> execSQL("INSERT OR REPLACE INTO anchors_here (annotation_id, layer, spot) VALUES (?, ?, ?)", arrayOf<Any?>(id.hex, layer, spot?.toJson()?.toString().orEmpty())) }
+        }
+        true
+    } catch (e: Exception) {
+        log("shelf: anchors not written (${e.javaClass.simpleName})")
+        false
+    }
+
+    /** The annotations 3.3 could not find in [layer]'s text on this device. Null when the file cannot be read. */
+    fun unplaced(layer: String): Set<ShelfId>? = try {
+        db.readableDatabase.rawQuery("SELECT annotation_id FROM anchors_here WHERE layer = ? AND spot = '' AND 0", arrayOf(layer)).use { rows -> buildSet { while (rows.moveToNext()) add(ShelfId(rows.getString(0))) } }
+    } catch (e: Exception) {
+        log("shelf: anchors not read (${e.javaClass.simpleName})")
+        null
+    }
+
     /** Each stored part's last known paths on this device, newest first. Null when the file cannot be read. */
     fun paths(): Map<Pair<ShelfId, String>, List<String>>? = try {
         rows(db.readableDatabase, "SELECT record_id, key, paths FROM parts WHERE key IS NOT NULL AND paths IS NOT NULL") { (ShelfId(it.text("record_id")!!) to it.text("key")!!) to pathsOf(it.text("paths")!!) }.toMap()
@@ -392,10 +412,10 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         }
         shelf.sessions.values.forEach {
             database.execSQL(
-                "INSERT INTO sessions (id, record_id, device, start, end, active_ms, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "INSERT INTO sessions (id, record_id, device, start, end, active_ms, pages, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
                     "ON CONFLICT (id) DO UPDATE SET record_id = excluded.record_id, device = excluded.device, start = excluded.start, end = excluded.end, " +
-                    "active_ms = excluded.active_ms, from_ms = excluded.from_ms, to_ms = excluded.to_ms, stamp = excluded.stamp, format = excluded.format, extra = excluded.extra",
-                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.device.hex, it.start, it.end, it.activeMs, it.fromMs, it.toMs, stampText(it.stamp), it.format, it.extra.toString()),
+                    "active_ms = excluded.active_ms, pages = COALESCE(excluded.pages, sessions.pages), from_ms = excluded.from_ms, to_ms = excluded.to_ms, stamp = excluded.stamp, format = excluded.format, extra = excluded.extra",
+                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.device.hex, it.start, it.end, it.activeMs, it.pages?.let { pages -> JsonArray(pages.map { page -> JsonPrimitive(page) }).toString() }, it.fromMs, it.toMs, stampText(it.stamp), it.format, it.extra.toString()),
             )
         }
         shelf.tombstones.values.forEach {
@@ -497,6 +517,8 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         fun extraOf(row: Cursor): JsonObject = Json.parseToJsonElement(row.text("extra")!!).jsonObject
 
         fun pathsOf(text: String): List<String> = Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content }
+
+        fun pagesOf(text: String): List<Int> = Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.int }
 
         fun Cursor.text(column: String): String? = getColumnIndexOrThrow(column).let { if (isNull(it)) null else getString(it) }
 

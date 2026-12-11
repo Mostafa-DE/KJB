@@ -19,6 +19,11 @@ import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.LyrifyApplication
 import app.lyrify.ai.api.Wire
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import kotlinx.coroutines.job
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -32,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowApplication
+import java.io.ByteArrayOutputStream
 import java.time.Duration
 import java.io.File
 import java.lang.reflect.Proxy
@@ -210,6 +216,39 @@ class ReadingProcessTest {
     }
 
     @Test
+    fun `a reopen reads only the pages the text lacks, and the text never shrinks`() {
+        val out = File(context.filesDir, "shelf/text/0a10-${PdfText.LAYER}.json.gz")
+        val all = (0 until 10).toSet()
+        // Wren reads the first pages, then the reply fails: the pages read stay.
+        read("ten", out, 0, Kjb(failAt = 4))
+        val first = pagesIn(out)
+        assertTrue("$first", first.isNotEmpty() && first != all)
+        // Auk opens at page 9 and leaves after one more: Wren's pages are kept with them.
+        read("ten", out, 8, Kjb(failAt = 2))
+        val second = pagesIn(out)
+        assertTrue("$second", second.containsAll(first + setOf(8, 9)))
+        // Kit reads to the end: only the pages not yet in the text are read, and then it holds every page.
+        val read = read("ten", out, 0)
+        assertEquals(all - second, read.filter { it.what == ReadingService.PAGE }.map { it.arg1 }.toSet())
+        assertEquals(ReadingService.DONE, read.last().what)
+        assertEquals(all, pagesIn(out))
+    }
+
+    @Test
+    fun `a password-locked PDF is refused as locked`() {
+        PDFBoxResourceLoader.init(context)
+        val locked = ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                document.addPage(PDPage())
+                document.protect(StandardProtectionPolicy("kit-owner", "wren-reader", AccessPermission()))
+                document.save(bytes)
+            }
+        }.toByteArray()
+        val replies = read("locked", File(context.filesDir, "shelf/text/0a11-${PdfText.LAYER}.json.gz"), 0, bytes = locked)
+        assertEquals(listOf(ReadingService.FAILED to PdfText.Refusal.LOCKED.ordinal), replies.map { it.what to it.arg1 })
+    }
+
+    @Test
     fun `the order is the page shown, then forward, then the pages before it`() {
         assertEquals(listOf(2, 3, 4, 0, 1), ReadingService.order(5, 2))
         assertEquals(listOf(0, 1, 2), ReadingService.order(3, 0))
@@ -251,6 +290,8 @@ class ReadingProcessTest {
     private fun book(): File = File(context.cacheDir, "book.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/ar-amiri.pdf")).readBytes()) }
 
     private fun pageJson(page: Int): String = ReadingService.JSON.encodeToString(PageText.serializer(), PageText(page, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = emptyList()))
+
+    private fun pagesIn(out: File): Set<Int> = GZIPInputStream(out.inputStream()).bufferedReader().use { Json.decodeFromString(ListSerializer(PageText.serializer()), it.readText()) }.map { it.page }.toSet()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -300,8 +341,8 @@ class ReadingProcessTest {
     }
 
     /**
-     * The service's replies to one READ of the fixture [name] from page [first], written to [out], up to DONE or FAILED,
-     * the last part pulled and the death link let go.
+     * The service's replies to one READ of the fixture [name] (or [bytes]) from page [first], written to [out], up to DONE
+     * or FAILED, the last part pulled and the death link let go.
      */
     private fun read(
         name: String,
@@ -311,8 +352,9 @@ class ReadingProcessTest {
         service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get(),
         withContents: Boolean = false,
         noPages: Boolean = false,
+        bytes: ByteArray? = null,
     ): List<Reply> {
-        val pdf = File(context.cacheDir, "$name.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/$name.pdf")).readBytes()) }
+        val pdf = File(context.cacheDir, "$name.pdf").also { it.writeBytes(bytes ?: checkNotNull(javaClass.getResource("/reading/$name.pdf")).readBytes()) }
         kjb.service = Messenger(service.onBind(Intent()))
         kjb.service.send(
             Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply {

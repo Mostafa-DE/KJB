@@ -45,7 +45,9 @@ internal object PdfText {
     /** r295 2d: a page that takes longer is read as unreadable, and KJB's OCR reads it (S3). */
     const val PAGE_NANOS: Long = 10_000_000_000L
 
-    private const val MAX_BYTES = 300L * 1024 * 1024
+    /** The largest PDF read, and the most Open with KJB copies of one. */
+    const val MAX_BYTES: Long = 300L * 1024 * 1024
+
     private const val MAX_PAGES = 3_000
     private const val MAX_CONTENTS = 2_000
     private const val CONTENTS_DEPTH = 6

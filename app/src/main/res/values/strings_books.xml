@@ -68,11 +68,17 @@
     <string name="reader_pdf">PDF</string>
     <string name="reader_read">Read</string>
     <string name="reader_not_here">This PDF isn\'t on this device right now.</string>
-    <string name="reader_crashed">This PDF closed KJB twice while its pages were drawn.</string>
+    <string name="reader_crashed">This PDF\'s pages failed to draw more than once.</string>
+    <string name="reader_locked">This PDF is locked</string>
+    <string name="reader_open_failed">KJB couldn\'t open this PDF</string>
+    <string name="reader_page_failed">This page couldn\'t be drawn</string>
+    <string name="reader_try_again">Try again</string>
     <string name="reader_open_anyway">Open anyway</string>
     <string name="reader_text_failed">Couldn\'t read this PDF\'s words. Try again later.</string>
     <string name="reader_page">p. %1$d</string>
     <string name="reader_page_of">p. %1$d of %2$d</string>
+    <string name="reader_page_spoken">Page %1$d of %2$d</string>
+    <string name="reader_page_in">Page %1$d of %2$d, %3$s</string>
     <string name="reader_highlight">Highlight</string>
     <string name="reader_highlight_in">Highlight in %1$s</string>
     <string name="reader_yellow">yellow</string>
@@ -94,6 +100,8 @@
     <string name="reader_share">Share</string>
     <string name="reader_remove">Remove</string>
     <string name="reader_removed">Highlight removed</string>
+    <string name="reader_note_removed">Note removed</string>
+    <string name="shelf_spot_not_found">Couldn\'t find this spot</string>
     <string name="reader_contents">Contents</string>
     <string name="reader_view">View</string>
     <string name="reader_fit_width">Fit width</string>

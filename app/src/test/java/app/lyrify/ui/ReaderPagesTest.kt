@@ -1,0 +1,122 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
+import app.lyrify.reading.PageSource
+import app.lyrify.reading.PageText
+import app.lyrify.reading.PageWords
+import app.lyrify.reading.PdfText
+import app.lyrify.reading.ReaderLook
+import app.lyrify.reading.TextBox
+import app.lyrify.reading.TextDir
+import app.lyrify.reading.TextLine
+import app.lyrify.reading.Word
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The reader's pages on screen (4.3, 4.4, 4.8): a scroll within a page and a sideways pan are reading time, and Rotate
+ * page selects the word under the finger at every quarter turn. Pages here have text and no drawing.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+class ReaderPagesTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private var touches = 0
+    private var selected: PageWords? = null
+    private val look = mutableStateOf(ReaderLook())
+
+    private fun pages(zoom: Float = 1f): LazyListState {
+        lateinit var list: LazyListState
+        compose.setContent {
+            list = rememberLazyListState()
+            LyrifyTheme {
+                ReaderPages(3, null, (0 until 3).associateWith(::page), list, PaddingValues(), null, emptyMap(), emptyList(), look.value, remember { mutableFloatStateOf(zoom) }, TITLE, { touches++ }, { selected = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        return list
+    }
+
+    @Test
+    fun `a scroll within a page is reading time`() {
+        val list = pages()
+        compose.onNodeWithContentDescription("Page 1 of 3, $TITLE").performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f) }
+        compose.waitForIdle()
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertTrue("${list.firstVisibleItemScrollOffset}", list.firstVisibleItemScrollOffset > 0)
+        assertTrue("$touches touches", touches > 0)
+    }
+
+    @Test
+    fun `a sideways pan of a zoomed page is reading time`() {
+        pages(zoom = 2f)
+        val page = compose.onNodeWithContentDescription("Page 1 of 3, $TITLE")
+        val before = page.fetchSemanticsNode().positionInRoot.x
+        // On the screen's middle: the zoomed page is twice the screen wide.
+        compose.onRoot().performTouchInput { swipeLeft(startX = centerX, endX = centerX - 300f) }
+        compose.waitForIdle()
+        assertTrue("the page moved from $before", page.fetchSemanticsNode().positionInRoot.x < before)
+        assertTrue("$touches touches", touches > 0)
+    }
+
+    @Test
+    fun `a long press on a turned page selects the word under the finger at every quarter turn`() {
+        pages()
+        (0..3).forEach { turns ->
+            selected = null
+            look.value = ReaderLook(turns = mapOf(0 to turns))
+            compose.waitForIdle()
+            val place = compose.onNodeWithContentDescription("Page 1 of 3, $TITLE").fetchSemanticsNode().boundsInRoot
+            // Kit's word, top left on the upright page, wherever the turn puts it on screen.
+            val at = turned(0.15f, 0.085f, turns, place.width, place.height)
+            compose.onRoot().performTouchInput { longClick(Offset(place.left + at.x, place.top + at.y)) }
+            compose.waitForIdle()
+            assertEquals("$turns quarter turns", PageWords(0, 0, 0, 0), selected)
+        }
+    }
+
+    /** Where the page's point ([u], [v], shares of the upright page) shows when the page is turned [turns] quarters clockwise in a place [w] by [h]. */
+    private fun turned(u: Float, v: Float, turns: Int, w: Float, h: Float): Offset {
+        val (uw, uh) = if (turns % 2 == 1) h to w else w to h
+        val dx = u * uw - uw / 2
+        val dy = v * uh - uh / 2
+        val (x, y) = when (turns % 4) {
+            0 -> dx to dy
+            1 -> -dy to dx
+            2 -> -dx to -dy
+            else -> dy to -dx
+        }
+        return Offset(w / 2 + x, h / 2 + y)
+    }
+
+    /** Page [n]: a word in each corner, Kit's top left, so a hit read in the wrong frame lands on another. */
+    private fun page(n: Int): PageText {
+        val words = listOf("Kit" to TextBox(0.05f, 0.05f, 0.25f, 0.12f), "Auk" to TextBox(0.75f, 0.05f, 0.95f, 0.12f), "Wren" to TextBox(0.05f, 0.88f, 0.25f, 0.95f), "Tern" to TextBox(0.75f, 0.88f, 0.95f, 0.95f))
+        return PageText(n, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = words.map { (text, box) -> TextLine(TextDir.LTR, box, listOf(Word(text, box, 0))) })
+    }
+
+    private companion object {
+        const val TITLE = "Salt Lattice"
+    }
+}

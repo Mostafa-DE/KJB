@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.marksOf
 import app.lyrify.reading.Ask
 import app.lyrify.reading.PDF
+import app.lyrify.reading.PdfText
 import app.lyrify.reading.Place
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
@@ -50,7 +52,9 @@ import app.lyrify.reading.answered
 import app.lyrify.reading.groupField
 import app.lyrify.reading.groupParts
 import app.lyrify.reading.resolved
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.time.Instant
@@ -73,6 +77,8 @@ fun BookPageView(view: FullScreen.BookPage) {
     val state = rememberBooks()
     val extras = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value
     var menu by rememberSaveable { mutableStateOf(false) }
+    // 3.3: the highlights the reader could not find in this device's text.
+    val unplaced = produceState(emptySet<ShelfId>(), shown) { value = withContext(Dispatchers.IO) { ShelfGraph.store(context).unplaced(PdfText.LAYER) }.orEmpty() }.value
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (shown == null) {
             // Before the first pass (a page restored at start) or with no store: the way back still shows.
@@ -103,6 +109,7 @@ fun BookPageView(view: FullScreen.BookPage) {
             onPick = { scope.launch { ShelfGraph.pick(context, it) } },
             onRead = { nav.show(FullScreen.Reader(members.first().hex)) },
             onFind = { scope.launch { ShelfGraph.find(context) } },
+            unplaced = unplaced,
         )
         if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
     }
@@ -112,7 +119,8 @@ fun BookPageView(view: FullScreen.BookPage) {
  * The page of [id]'s group in [view]: its head, Listen or Continue while its files are here ([books], the library's by
  * id), the shelf's questions about it, its bookmarks while a copy is here ([bookmarks]), History by day
  * from every device, and each device's last place. A PDF's (4.2): Read or Continue in the reader ([onRead]) while its
- * file is here, else Look again ([onFind], 3.2's find), and its highlights, notes and quotes.
+ * file is here, else Look again ([onFind], 3.2's find), and its highlights, notes and quotes, each one 3.3 could not find
+ * in this device's text ([unplaced]) kept and marked so.
  */
 @Composable
 internal fun BookPageScreen(
@@ -127,6 +135,7 @@ internal fun BookPageScreen(
     onPick: (Map<Pair<String, ShelfId>, Boolean>) -> Unit,
     onRead: () -> Unit = {},
     onFind: () -> Unit = {},
+    unplaced: Set<ShelfId> = emptySet(),
 ) {
     val shelf = view.shelf
     val pdf = view.text(id, "kind") == PDF
@@ -183,7 +192,13 @@ internal fun BookPageScreen(
                 val marks = shelf.annotationsOf(members).mapNotNull { mark -> anchorOf(mark)?.let { mark to it } }.sortedBy { it.second.second.startPage }
                 listOf(R.string.shelf_highlights to marks.filter { kindOf(it.first) != QUOTE }, R.string.shelf_quotes to marks.filter { kindOf(it.first) == QUOTE }).forEach { (title, rows) ->
                     if (rows.isNotEmpty()) SectionTitle(stringResource(title), Modifier.padding(top = 16.dp, bottom = 4.dp))
-                    rows.forEach { (mark, anchor) -> ShelfLine(anchor.first.exact.take(SHELF_QUOTE_CHARS), mark.note, stringResource(R.string.reader_page, anchor.second.startPage + 1)) }
+                    rows.forEach { (mark, anchor) ->
+                        ShelfLine(
+                            anchor.first.exact.take(SHELF_QUOTE_CHARS),
+                            listOfNotNull(mark.note, stringResource(R.string.shelf_spot_not_found).takeIf { false }).joinToString("\n").ifEmpty { null },
+                            stringResource(R.string.reader_page, anchor.second.startPage + 1),
+                        )
+                    }
                 }
             }
             if (live != null && members.first() in view.here) {

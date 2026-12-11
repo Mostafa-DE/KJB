@@ -485,7 +485,7 @@ class SharedWritesTest {
             "tones/ToneList.kt",
             // Edit tags: a chosen cover's draft in the cache, so it outlives the process.
             "ui/EditTagsScreen.kt",
-            // The PDF reader's render marks and death counts (5.2), in the app's files.
+            // The PDF reader's render marks and death counts (5.1), in the app's files.
             "ui/ReaderScreen.kt",
             // KJB's own update: its APK downloaded into the cache, and the check's times in the app's preferences.
             "update/Updates.kt",

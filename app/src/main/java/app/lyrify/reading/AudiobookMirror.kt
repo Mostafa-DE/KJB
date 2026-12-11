@@ -7,6 +7,7 @@ import android.provider.OpenableColumns
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
@@ -20,6 +21,7 @@ import app.lyrify.dupes.ContentHasher
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.player.OpenedFiles
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.SongState
 import app.lyrify.stats.LoggedPlay
@@ -51,6 +53,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -198,21 +201,23 @@ private fun mirrorId(vararg words: String): ShelfId =
     ShelfId(MessageDigest.getInstance("SHA-256").digest(words.joinToString("\u0000").encodeToByteArray()).take(16).joinToString("") { "%02x".format(it) })
 
 /**
- * 3.2's find over [shelf]: each part of an e-book group with no file [here] (survivors), not removed, whose exact size one
- * of [files] (path and size, MediaStore's for the sizes asked) has and whose [keyOf] is the part's key. Path to part
- * (record and key), as `notePaths` takes it.
- */
-/**
  * The file of a PDF another app opened with KJB ([uri]): its path, or a copy read through the opener's grant into
  * files/shelf/files/<sha>.pdf, keyed in [store]. Null when it could not be read. The opener's provider writes `_data`,
  * so a path is taken only from MediaStore and only as [sharedPath] allows: else an opener could make KJB open its own
  * files.
  */
-internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, hasher: ContentHasher, log: (String) -> Unit): String? =
-    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { uri.authority == MediaStore.AUTHORITY }?.let { sharedPath(context, it) } ?: try {
-        val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
-        val next = File(own, "opened.pdf.new")
-        context.contentResolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return null
+internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, hasher: ContentHasher, log: (String) -> Unit, cap: Long = PdfText.MAX_BYTES): String? {
+    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { uri.authority == MediaStore.AUTHORITY }?.let { sharedPath(context, it) }?.let { return it }
+    val own = File(context.filesDir, "shelf/files")
+    // Each open copies into a folder of its own, at most [cap] bytes, and the folder goes whatever happens.
+    val into = try {
+        Files.createTempDirectory(own.apply { mkdirs() }.toPath(), "opening").toFile()
+    } catch (e: IOException) {
+        log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
+        return null
+    }
+    return try {
+        val next = OpenedFiles.copy(context.contentResolver, uri, into, "opened.pdf", Long.MAX_VALUE) ?: return null
         val key = hasher.full(AudioFile(0, next.path, displayName = next.name, title = next.name, durationMs = 0, size = next.length())) ?: return null
         val copy = File(own, "${key.substringAfterLast(':')}.pdf")
         if (!next.renameTo(copy)) throw IOException("rename")
@@ -221,25 +226,39 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
     } catch (e: IOException) {
         log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
         null
-    } catch (e: SecurityException) {
-        log("shelf: opened PDF not readable (${e.javaClass.simpleName})")
-        null
+    } finally {
     }
+}
 
 /**
- * [path] with links and `..` resolved, when it is a readable file in shared storage and outside KJB's own folders (its
- * data, Android/data, Android/obb, its Android/media); else null.
+ * [path] with links and `..` resolved, when it is a readable file in shared storage, on the phone or a mounted SD card
+ * (each volume's folder that can be read), and outside KJB's own folders (its data, and on each volume Android/data,
+ * Android/obb and its Android/media); else null.
  */
 internal fun sharedPath(context: Context, path: String): String? = try {
     val file = File(path).canonicalFile
-    val storage = Environment.getExternalStorageDirectory().canonicalFile
-    val names = file.relativeTo(storage).invariantSeparatorsPath.split('/')
+    val volumes = context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
+    val storage = (listOf(Environment.getExternalStorageDirectory()) + volumes.take(0)).map(File::getCanonicalFile).firstOrNull(file::startsWith)
+    val names = storage?.let { file.relativeTo(it).invariantSeparatorsPath.split('/') }.orEmpty()
     val own = names.size > 1 && names[0].equals("Android", true) &&
         (names[1].equals("data", true) || names[1].equals("obb", true) || (names[1].equals("media", true) && names.getOrNull(2) == context.packageName))
-    file.path.takeIf { file.startsWith(storage) && !own && !file.startsWith(File(context.applicationInfo.dataDir).canonicalFile) && file.isFile && file.canRead() }
+    file.path.takeIf { storage != null && !own && !file.startsWith(File(context.applicationInfo.dataDir).canonicalFile) && file.isFile && file.canRead() }
 } catch (e: IOException) {
     null
 }
+
+/** [path]'s content key: `prints`' while the file is as it was keyed, else hashed (ContentHasher's bytes key, 3.2's SHA-256) and kept. */
+internal suspend fun keyed(store: ShelfStore, hasher: ContentHasher, path: String): String? {
+    val file = File(path)
+    val size = file.length()
+    val mtime = file.lastModified()
+    store.keys(mapOf(path to (size to mtime)))?.get(path)?.let { return it }
+    return hasher.full(AudioFile(0, path, displayName = file.name, title = file.name, durationMs = 0, size = size))?.also { store.putKey(path, size, mtime, it, System.currentTimeMillis()) }
+}
+
+/** The part [key]'s noted files here that still hold it, newest first: another file now at a noted path is not the book (3.2). */
+internal suspend fun filesOf(store: ShelfStore, hasher: ContentHasher, key: String): List<String> =
+    store.paths()?.filterKeys { it.second == key }?.values?.flatten()?.distinct()?.filter { File(it).isFile }.orEmpty()
 
 /** [uri]'s [name] column, asked alone: a provider that has no `_data` refuses the whole query. */
 private fun column(context: Context, uri: Uri, name: String): String? = try {
@@ -248,6 +267,11 @@ private fun column(context: Context, uri: Uri, name: String): String? = try {
     null
 }
 
+/**
+ * 3.2's find over [shelf]: each part of an e-book group with no file [here] (survivors), not removed, whose exact size one
+ * of [files] (path and size, MediaStore's for the sizes asked) has and whose [keyOf] is the part's key. Path to part
+ * (record and key), as `notePaths` takes it.
+ */
 internal suspend fun found(shelf: Shelf, identity: Identity, here: Set<ShelfId>, files: suspend (Set<Long>) -> List<Pair<String, Long>>, keyOf: suspend (String) -> String?): Map<String, Pair<ShelfId, String>> {
     val wanted = shelf.parts.values.filter { part ->
         val members = identity.groupOf(part.recordId)
@@ -305,8 +329,8 @@ object ShelfGraph {
     /** This device's id, once the store has read it. */
     val device: ShelfId? get() = clocks.value?.device
 
-    /** When 3.2's find last ran after a pass. */
-    @Volatile private var foundAt = 0L
+    /** When 3.2's find last ran. */
+    @Volatile private var foundAt = Long.MIN_VALUE / 2
 
     /** `files/shelf/shelf.db`. */
     @Synchronized
@@ -366,7 +390,9 @@ object ShelfGraph {
         val library = (state as? LibraryState.Ready)?.library ?: return
         val parts = library.books.flatMap { it.parts }
         val keys = store.keys(parts.associate { it.path to (it.sizeBytes to (it.modifiedAt ?: 0L)) }) ?: return
-        val paths = store.paths() ?: return
+        val hasher = ContentHasher()
+        // A PDF's noted file that now holds another key is not that book (3.2): left out, so the book is not here and the find looks.
+        val paths = store.paths()?.mapValues { (part, files) -> if (_shelf.value?.records?.get(part.first)?.kind != PDF) files else files.filter { !File(it).isFile || keyed(store, hasher, it) == part.second } } ?: return
         val picks = store.picks() ?: return
         val onDisk = (paths.values.flatten() + parts.map { it.path }).filterTo(HashSet()) { File(it).isFile }
         val books = BooksGraph.store(app).takeIf { it.ready.value && it.readable }?.state?.value
@@ -390,11 +416,10 @@ object ShelfGraph {
             change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(made), clock) }
         }
         store.cleanCovers(System.currentTimeMillis(), pulling = false)
-        if (System.currentTimeMillis() - foundAt > FIND_EVERY_MS) find(app)
+        if (findDue(System.currentTimeMillis())) find(app)
         val missing = parts.filter { it.path !in keys && it.path !in unkeyable }
         if (missing.isNotEmpty() && keying?.isActive != true) {
             keying = Lyrify.background.launch {
-                val hasher = ContentHasher()
                 missing.forEach { song ->
                     val key = keyOf(app, hasher, song)
                     if (key == null || !store.putKey(song.path, song.sizeBytes, song.modifiedAt ?: 0L, key, System.currentTimeMillis())) unkeyable += song.path
@@ -429,20 +454,30 @@ object ShelfGraph {
     }
 
     /**
-     * 3.2's find: after a pass at most once an hour, and at once for the book page's Look again. Each e-book part with no
-     * file here gets MediaStore's PDFs of its exact size, keyed (`prints`); each holding the part's key becomes its path,
-     * and the next pass reads it as here. A match outside Books folders joins as that record, never as a new one.
+     * 3.2's find: after a library read's pass and when KJB comes to the front ([front]), at most once an hour together
+     * ([findDue]), and at once for the book page's Look again and a reader whose file holds another key ([gone], the
+     * group's survivor, not here whatever the last pass said). Each e-book part with no file here gets MediaStore's PDFs
+     * of its exact size, keyed (`prints`); each holding the part's key becomes its path, and the next pass reads it as
+     * here. A match outside Books folders joins as that record, never as a new one.
      */
-    suspend fun find(context: Context) = withContext(Dispatchers.IO) {
+    suspend fun find(context: Context, gone: ShelfId? = null) = withContext(Dispatchers.IO) {
         val view = _view.value ?: return@withContext
         foundAt = System.currentTimeMillis()
         val store = store(context)
         val hasher = ContentHasher()
-        val paths = found(view.shelf, view.identity, view.here, { sizes -> pdfsOf(context, sizes) }) { keyed(store, hasher, it) }
+        val paths = found(view.shelf, view.identity, view.here - setOfNotNull(gone), { sizes -> pdfsOf(context, sizes) }) { keyed(store, hasher, it) }
         if (paths.isNotEmpty() && store.notePaths(paths)) again.update { it + 1 }
     }
 
-    /** MediaStore's PDFs on every volume of one of [sizes] bytes: path and size. */
+    /** KJB came to the front (MainActivity.onStart): 3.2's find when an hour went by since it last ran. */
+    fun front(context: Context) {
+        if (_view.value != null && findDue(System.currentTimeMillis())) Lyrify.background.launch { find(context.applicationContext) }
+    }
+
+    /** Whether 3.2's hourly find is due at [now]; taken when it is, so a pass and KJB coming to the front never both run it. */
+    @Synchronized
+    internal fun findDue(now: Long): Boolean = true
+
     /** The PDFs MediaStore lists of [sizes] on [volumes], every one by default: each path ([sharedPath]) and size. */
     internal fun pdfsOf(context: Context, sizes: Set<Long>, volumes: Set<String> = MediaStore.getExternalVolumeNames(context)): List<Pair<String, Long>> = volumes.flatMap { volume ->
         sizes.chunked(SIZES_A_QUERY).flatMap { some ->
@@ -461,14 +496,6 @@ object ShelfGraph {
         }
     }
 
-    /** [path]'s content key: `prints`' while the file is as it was keyed, else hashed (ContentHasher's bytes key, 3.2's SHA-256) and kept. */
-    private suspend fun keyed(store: ShelfStore, hasher: ContentHasher, path: String): String? {
-        val file = File(path)
-        val size = file.length()
-        val mtime = file.lastModified()
-        store.keys(mapOf(path to (size to mtime)))?.get(path)?.let { return it }
-        return hasher.full(AudioFile(0, path, displayName = file.name, title = file.name, durationMs = 0, size = size))?.also { store.putKey(path, size, mtime, it, System.currentTimeMillis()) }
-    }
 
     /**
      * 3.1's `key` of [song]: its audio payload's, else its bytes'. An `.m4b` is an MP4 like `.m4a`, and PayloadHash reads by

@@ -16,10 +16,12 @@ import app.lyrify.R
 import app.lyrify.reading.PdfText
 import app.lyrify.reading.ReadingService
 import app.lyrify.reading.ShelfGraph
+import app.lyrify.reading.groupField
 import app.lyrify.reading.identity
 import app.lyrify.reading.words
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
@@ -62,7 +64,8 @@ class ReaderDeviceTest {
         val text = File(context.filesDir, "shelf/text/${key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
         compose.waitUntil("page 1's text", TIMEOUT_MS) { text.isFile }
         val first = GZIPInputStream(text.inputStream()).bufferedReader().use { ReadingService.JSON.decodeFromString(ReadingService.PAGES, it.readText()) }.first { it.page == 0 }.words.first()
-        val page = context.getString(R.string.reader_page, 1)
+        val title = (ShelfGraph.shelf.value!!.groupField(members, "title") as JsonPrimitive).content
+        val page = context.getString(R.string.reader_page_in, 1, 3, title)
         compose.waitUntil("page 1 drawn", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(page).performTouchInput {
             longClick(Offset((first.box.left + first.box.right) / 2 * width, (first.box.top + first.box.bottom) / 2 * height))

@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
@@ -38,7 +39,7 @@ class QuoteArabicTest {
                 LyrifyTheme { QuoteSheet(Quote(words, "", "Wren's notebook", "Auk Tern", cover)) {} }
             }
         }
-        compose.waitForIdle()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
         val layout = layouts.single()

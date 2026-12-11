@@ -6,13 +6,17 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Environment
+import android.os.Process
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.SecureRandom
 import app.lyrify.dupes.ContentHasher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +24,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.StorageVolumeBuilder
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 
 /**
@@ -69,6 +76,7 @@ class OpenedPdfTest {
 
     private val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     private val store = ShelfStore(ShelfDb(app, null))
+    private val clock = ShelfClock(ShelfId("a1".repeat(16)), 1_800_000_000_000L, { 1_800_000_000_000L })
     private val streamed = "%PDF-1.4 Wren's notebook".toByteArray()
     private val shared = File(Environment.getExternalStorageDirectory(), "Download/Salt Lattice.pdf").apply { parentFile?.mkdirs(); writeBytes("%PDF-1.4 Auk's copy".toByteArray()) }
 
@@ -121,5 +129,50 @@ class OpenedPdfTest {
     @Test
     fun `MediaStore's own address of a file in shared storage is that file`() {
         assertEquals(shared.canonicalPath, open(MediaStore.AUTHORITY, shared.path))
+    }
+
+    @Test
+    fun `a copy over the cap or cut off is refused and leaves nothing behind`() {
+        val big = Uri.parse("content://app.lyrify.test.big/file/7")
+        Robolectric.setupContentProvider(Opener::class.java, "app.lyrify.test.big")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(big) { ByteArray(4_096).inputStream() }
+        assertNull(runBlocking { openedPdf(app, big, store, ContentHasher(), {}, cap = 1_000) })
+        val cut = Uri.parse("content://app.lyrify.test.big/file/8")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(cut) {
+            object : InputStream() {
+                var sent = 0
+
+                override fun read(): Int = if (sent++ < 2_000) 1 else throw IOException("Kit's phone went away")
+            }
+        }
+        assertNull(runBlocking { openedPdf(app, cut, store, ContentHasher(), {}) })
+        assertEquals(emptyList<String>(), File(app.filesDir, "shelf/files").list().orEmpty().toList())
+    }
+
+    @Test
+    fun `a PDF on a mounted SD card is shared storage, outside the card's Android data and obb`() {
+        val card = Files.createTempDirectory("5E1A-0F27").toFile()
+        shadowOf(app.getSystemService(StorageManager::class.java)).addStorageVolume(StorageVolumeBuilder("5E1A-0F27", card, "SD card", Process.myUserHandle(), Environment.MEDIA_MOUNTED).setIsRemovable(true).build())
+        val book = File(card, "Books/Salt Lattice.pdf").apply { parentFile?.mkdirs(); writeBytes(shared.readBytes()) }
+        assertEquals(book.canonicalPath, sharedPath(app, book.path))
+        for (folder in listOf("Android/data/${app.packageName}/files", "Android/obb/org.example.notes", "Android/media/${app.packageName}")) {
+            val inside = File(card, "$folder/notes.pdf").apply { parentFile?.mkdirs(); writeBytes(shared.readBytes()) }
+            assertNull(folder, sharedPath(app, inside.path))
+        }
+        assertNull(sharedPath(app, File(Files.createTempDirectory("not-a-card").toFile(), "Kit.pdf").apply { writeBytes(shared.readBytes()) }.path))
+    }
+
+    @Test
+    fun `another PDF now at a book's noted path is not that book, and the book's own file is`() = runBlocking {
+        val hasher = ContentHasher()
+        val key = checkNotNull(keyed(store, hasher, shared.path))
+        val (opened, id) = Shelf().ebookOpened(PDF, key, shared.length(), "Salt Lattice", SecureRandom(), clock)
+        assertTrue(store.save(opened, clock))
+        assertTrue(store.notePaths(mapOf(shared.path to (id to key))))
+        assertEquals(listOf(shared.path), filesOf(store, hasher, key))
+        // Auk's other PDF downloaded to the same name: same path, another file.
+        shared.writeBytes("%PDF-1.4 Auk's brass bell, a longer book".toByteArray())
+        shared.setLastModified(shared.lastModified() + 60_000)
+        assertEquals(emptyList<String>(), filesOf(store, hasher, key))
     }
 }

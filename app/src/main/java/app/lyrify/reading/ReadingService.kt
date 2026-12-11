@@ -124,7 +124,9 @@ class ReadingService : Service() {
                 document.use {
                     if (withContents) reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, PdfText.contents(document)).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
                     if (noPages) return reply(DONE)
-                    synchronized(queue) { queue += order(document.numberOfPages, first) }
+                    // The pages a read before left in [out] stay, and only the others are read: the text never shrinks.
+                    synchronized(queue) { queue += order(document.numberOfPages, first).filter { it !in pages } }
+                    var fresh = 0
                     val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
                     while (!stop) {
                         val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
@@ -139,9 +141,9 @@ class ReadingService : Service() {
                         }
                         synchronized(pages) { pages[index] = page }
                         reply(PAGE, index, data = Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), page).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
-                        if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
+                        if (++fresh == 1 || fresh % WRITE_EVERY == 0) write()
                     }
-                    val written = write()
+                    val written = fresh == 0 || write()
                     Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
                     if (unsent || !written) reply(FAILED, PdfText.Refusal.RETRY.ordinal) else if (queue.isEmpty()) reply(DONE)
                 }
@@ -197,6 +199,15 @@ class ReadingService : Service() {
 
         /** 5.4's order: the page shown first, then forward, then the rest. */
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
+
+        /** The pages written to [out] so far; none when there is no file or it does not decode. */
+        internal fun cached(out: File): List<PageText> = try {
+            GZIPInputStream(out.inputStream()).bufferedReader().use { JSON.decodeFromString(PAGES, it.readText()) }
+        } catch (_: IOException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        }
 
         private const val WRITE_EVERY = 25
         internal val JSON = Json { ignoreUnknownKeys = true }

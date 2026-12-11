@@ -181,7 +181,7 @@ data class InkStroke(
         "InkStroke(id=$id, recordId=$recordId, page=$page, createdAt=$createdAt, points=${points.contentToString()}, deleted=$deleted, deletedStamp=$deletedStamp, format=$format, extra=$extra)"
 }
 
-/** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]. */
+/** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]; an e-book's [pages] shown in it. */
 data class ReadSession(
     val id: ShelfId,
     val recordId: ShelfId,
@@ -194,6 +194,7 @@ data class ReadSession(
     val stamp: Stamp,
     val format: Int = 1,
     val extra: JsonObject = NO_EXTRA,
+    val pages: List<Int>? = null,
 )
 
 /** A content key removed on purpose (2.2): a read-time filter while its newest stamp says [removed] (13.3). */
@@ -350,11 +351,11 @@ data class Shelf(
         return written.fold(this, Shelf::added)
     }
 
-    /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept. */
-    fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock): Shelf {
+    /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept; an e-book's [pages] shown, kept when a save names none. */
+    fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock, pages: List<Int>? = null): Shelf {
         val row = sessions[id]
         val stamp = clock.past(clock.next(), row?.stamp)
-        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA)))
+        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA, null)))
     }
 
     /** `readMs` (13.7): every run's time on any member, from every device. */

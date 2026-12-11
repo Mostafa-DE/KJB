@@ -11,6 +11,7 @@ import android.view.Window
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -157,6 +158,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 3.2: KJB at the front looks for re-downloaded PDFs, at most once an hour.
+        ShelfGraph.front(this)
+    }
+
     override fun onStop() {
         super.onStop()
         // In the background Android may end the process: a queue change still waiting is written now.
@@ -165,7 +172,9 @@ class MainActivity : ComponentActivity() {
 
     /** A PDF from another app: on the shelf, then its reader. */
     private fun read(uri: String) {
-        lifecycleScope.launch(logFailures) { ShelfGraph.openPdf(applicationContext, uri.toUri())?.let { view.value = FullScreen.Reader(it.hex) } }
+        lifecycleScope.launch(logFailures) {
+            ShelfGraph.openPdf(applicationContext, uri.toUri())?.let { view.value = FullScreen.Reader(it.hex) } ?: Toast.makeText(this@MainActivity, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

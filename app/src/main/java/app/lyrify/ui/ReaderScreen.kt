@@ -1,12 +1,12 @@
 package app.lyrify.ui
 
 import android.app.ActivityManager
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,7 +87,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -97,12 +97,15 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
+import app.lyrify.dupes.ContentHasher
 import app.lyrify.reading.Annotation
 import app.lyrify.reading.Contents
 import app.lyrify.reading.PageText
 import app.lyrify.reading.PageWords
 import app.lyrify.reading.PdfText
 import app.lyrify.reading.Place
+import app.lyrify.reading.ReaderLook
+import app.lyrify.reading.ReaderSettingsStore
 import app.lyrify.reading.ReadingClient
 import app.lyrify.reading.ReadingService
 import app.lyrify.reading.SearchHit
@@ -114,6 +117,7 @@ import app.lyrify.reading.TextBox
 import app.lyrify.reading.TextDir
 import app.lyrify.reading.TextQuote
 import app.lyrify.reading.groupField
+import app.lyrify.reading.filesOf
 import app.lyrify.reading.handlesOf
 import app.lyrify.reading.identity
 import app.lyrify.reading.partEdited
@@ -128,10 +132,10 @@ import app.lyrify.reading.words
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -141,9 +145,9 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.GZIPInputStream
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 // The PDF reader (lyrify-bench handoff/readalong/reader-design-r12a.md 4.3 to 4.5, 4.8 and 5.1; reader S2b): pages drawn
 // by PdfRenderer in KJB's process behind a crash marker, zoomed with tiles, their text and outline read in `:reading`
@@ -151,47 +155,67 @@ import kotlin.math.roundToInt
 // Contents, the view menu, the place and the time read. Logs hold counts only, never the book's text or its title.
 
 /**
- * 5.1's crash marker, CrashGuard's idea (overnight/CrashGuard.kt) for a PDF in KJB's own process: a file is marked before
- * each render and unmarked after, so a mark still there at the next open is a render KJB died in, counted once. A PDF
- * that died [MAX_DEATHS] times opens only on "Open anyway". By content key, one small file each, written aside and moved.
+ * 5.1's crash marker, CrashGuard's idea (overnight/CrashGuard.kt) for a PDF in KJB's own process: each render on RENDER is
+ * marked with this [process] and unmarked after, so a mark another process left is a render KJB died in, counted once
+ * at the next open; a mark of this process is a render still running (a turn of the screen), no death. A render that
+ * throws, out of memory too, is caught and counted as one death; a whole page drawn resets the count. A PDF that died
+ * [MAX_DEATHS] times opens only on "Open anyway". By content key, one small file each, written aside and moved.
  */
-internal class RenderMarks(private val dir: File) {
-    /** At an open: a mark left from a render KJB died in is counted, then the deaths so far for [key]. */
+internal class RenderMarks(private val dir: File, private val process: String) {
+    /** At an open: a mark another process left (KJB died in its render) is counted, then the deaths so far for [key]. */
     fun opened(key: String): Int {
         val mark = File(dir, "${name(key)}.mark")
-        val count = File(dir, "${name(key)}.deaths")
-        val deaths = try {
-            count.readText().trim().toInt()
+        val by = try {
+            mark.readText()
         } catch (_: IOException) {
-            0
-        } catch (_: NumberFormatException) {
-            0
+            return deaths(key)
         }
-        if (!mark.exists()) return deaths
-        return (deaths + 1).also {
-            try {
-                dir.mkdirs()
-                val next = File(dir, "${name(key)}.deaths.new")
-                next.writeText(it.toString())
-                if (!next.renameTo(count)) throw IOException("rename")
-                mark.delete()
-            } catch (e: IOException) {
-                Log.w(LOG_TAG, "reader: a death not counted (${e.javaClass.simpleName})")
-            }
+        return (deaths(key) + 1).also {
+            counted(key, it)
+            mark.delete()
         }
     }
 
-    fun rendering(key: String) {
+    /**
+     * [render] behind a mark for [key]: its result, or null when it threw anything but the file's own IOException or
+     * SecurityException (rethrown), counted as a death. A [whole] page drawn resets [key]'s deaths. On RENDER only.
+     */
+    fun <T> drawn(key: String, whole: Boolean, render: () -> T): T? {
+        val mark = File(dir, "${name(key)}.mark")
         try {
             dir.mkdirs()
-            File(dir, "${name(key)}.mark").createNewFile()
+            mark.writeText(process)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "reader: no render mark (${e.javaClass.simpleName})")
         }
+        try {
+            return render().also { if (whole && deaths(key) > 0) counted(key, 0) }
+        } catch (e: IOException) {
+            throw e
+        } catch (e: SecurityException) {
+            throw e
+        } finally {
+            mark.delete()
+        }
     }
 
-    fun rendered(key: String) {
-        File(dir, "${name(key)}.mark").delete()
+    private fun deaths(key: String): Int = try {
+        File(dir, "${name(key)}.deaths").readText().trim().toInt()
+    } catch (_: IOException) {
+        0
+    } catch (_: NumberFormatException) {
+        0
+    }
+
+    private fun counted(key: String, deaths: Int) {
+        try {
+            dir.mkdirs()
+            val next = File(dir, "${name(key)}.deaths.new")
+            next.writeText(deaths.toString())
+            if (!next.renameTo(File(dir, "${name(key)}.deaths"))) throw IOException("rename")
+        } catch (e: IOException) {
+            Log.w(LOG_TAG, "reader: a death not counted (${e.javaClass.simpleName})")
+        }
     }
 
     /** A key's file name: its sha, which bytes keys end in. */
@@ -238,13 +262,11 @@ internal class ReadTime(private val idleMs: Long = IDLE_MS) {
     }
 }
 
-/**
- * 4.3's view menu for one PDF, on this device by its file's key (4.7 names reader.json; until the reading settings come,
- * a preferences file): fit the page's width or the [wholePage], [crop] its white margins, [night], and each page's
- * quarter [turns] (Rotate page).
- */
-@Serializable
-internal data class ReaderLook(val wholePage: Boolean = false, val crop: Boolean = false, val night: Boolean = false, val turns: Map<Int, Int> = emptyMap())
+/** A [width] by [height] ARGB bitmap's size, its shape kept, within [budget] bytes (5.1: one huge page can't take KJB down). */
+internal fun withinBudget(width: Int, height: Int, budget: Int): IntSize {
+    val scale = 1.0
+    return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
+}
 
 /**
  * Crop's box (4.3): the part of a page's [pixels] ([width] by [height], ARGB) that is not near white, as shares of the
@@ -285,11 +307,13 @@ fun ReaderView(view: FullScreen.Reader) {
     val part = shelf?.parts?.values?.firstOrNull { it.recordId in members }
     val key = part?.key
     val title = (shelf?.groupField(members, "title") as? JsonPrimitive)?.contentOrNull.orEmpty()
-    // The part's last known paths, newest first: the first still on disk. Null until looked.
+    // The part's last known paths, newest first: the first that still holds its key (3.2). Null until looked.
     val file = produceState<Pair<File?, Boolean>?>(null, key) {
-        if (key != null) value = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths()?.filterKeys { it.second == key }?.values?.flatten()?.map(::File)?.firstOrNull(File::isFile) } to true
+        if (key != null) value = withContext(Dispatchers.IO) { filesOf(ShelfGraph.store(context), ContentHasher(), key).firstOrNull()?.let(::File) } to true
     }.value
-    val marks = remember(context) { RenderMarks(File(context.filesDir, "shelf/render")) }
+    // Not here (gone, or another file at its path): 3.2's find looks for it now.
+    LaunchedEffect(file) { if (file != null && file.first == null) ShelfGraph.find(context, members.first()) }
+    val marks = remember(context) { RenderMarks(File(context.filesDir, "shelf/render"), "${Process.myPid()}:${Process.getStartUptimeMillis()}") }
     val deaths = produceState<Int?>(null, key) { if (key != null) value = withContext(Dispatchers.IO) { marks.opened(key) } }.value
     var anyway by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -320,27 +344,29 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     val toasts = LocalToasts.current
     // Writes, and their toasts, outlive the reader.
     val scope = LocalLifecycleOwner.current.lifecycleScope
+    // Why the file has no pages to show: locked, or not opened.
+    var refused by remember(file) { mutableStateOf<Int?>(null) }
     val document = produceState<PdfPages?>(null, file) {
         val opened = withContext(RENDER) {
-            marks.rendering(key)
             try {
-                PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(resources.displayMetrics.widthPixels, PAGE_PX), marks, key)
+                marks.drawn(key, whole = false) { PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(resources.displayMetrics.widthPixels, PAGE_PX), marks, key) }
             } catch (e: IOException) {
                 Log.w(LOG_TAG, "reader: PDF not opened (${e.javaClass.simpleName})")
                 null
             } catch (e: SecurityException) {
                 Log.w(LOG_TAG, "reader: PDF locked (${e.javaClass.simpleName})")
+                refused = R.string.reader_locked
                 null
-            } finally {
-                marks.rendered(key)
             }
         }
+        if (opened == null && refused == null) refused = R.string.reader_open_failed
         value = opened
         awaitDispose { Lyrify.background.launch(RENDER) { opened?.close() } }
     }.value
     val member = shelf.pathMember(members, key) ?: members.first()
-    val place = shelf.groupPlace(members)?.place as? Place.Page
+    val place = remember(key) { shelf.groupPlace(members)?.place as? Place.Page }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = place?.page?.toInt() ?: 0)
+    val zoom = remember(key) { mutableFloatStateOf(place?.zoom?.toFloat()?.coerceIn(1f, MAX_ZOOM) ?: 1f) }
     val texts = remember(key) { mutableStateMapOf<Int, PageText>() }
     var contents by remember(key) { mutableStateOf(emptyList<Contents>()) }
     var reading by remember { mutableStateOf(true) }
@@ -351,17 +377,17 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     var searching by rememberSaveable { mutableStateOf<String?>(null) }
     var listing by rememberSaveable { mutableStateOf(false) }
     var viewing by rememberSaveable { mutableStateOf(false) }
-    val looks = remember(context) { context.getSharedPreferences(READER_LOOKS, Context.MODE_PRIVATE) }
-    var look by remember(key) {
-        mutableStateOf(
-            try {
-                looks.getString(key, null)?.let { LOOK_JSON.decodeFromString(ReaderLook.serializer(), it) } ?: ReaderLook()
-            } catch (_: IllegalArgumentException) {
-                ReaderLook()
-            },
-        )
+    // 4.7: the view is the record's, in reader.json.
+    val record = members.first().hex
+    val settings = remember(context) { ReaderSettingsStore.of(context) }
+    var loaded by remember(record) { mutableStateOf<ReaderLook?>(null) }
+    LaunchedEffect(record) { loaded = settings.state.first().records[record] ?: ReaderLook() }
+    val setLook = { next: ReaderLook ->
+        loaded = next
+        scope.launch { settings.put(record, next) }
     }
     val time = remember { ReadTime() }
+    val seen = remember { sortedSetOf<Int>() }
     val session = remember { ShelfId.random(SecureRandom()) }
     val opened = remember { System.currentTimeMillis() }
     val client = remember(context) { ReadingClient(context.applicationContext) }
@@ -373,15 +399,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     LaunchedEffect(document) {
         val doc = document ?: return@LaunchedEffect
         val out = File(context.filesDir, "shelf/text/${key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
-        withContext(Dispatchers.IO) {
-            try {
-                GZIPInputStream(out.inputStream()).bufferedReader().use { ReadingService.JSON.decodeFromString(ReadingService.PAGES, it.readText()) }
-            } catch (_: IOException) {
-                emptyList()
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            }
-        }.forEach { texts[it.page] = it }
+        withContext(Dispatchers.IO) { ReadingService.cached(out) }.forEach { texts[it.page] = it }
         reading = texts.size < doc.count
         client.read(file, out, list.firstVisibleItemIndex, reading, object : ReadingClient.Reader {
             override fun contents(entries: List<Contents>) {
@@ -393,36 +411,42 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
             }
 
             override fun ended(failed: PdfText.Refusal?) {
-                if (failed != null && reading) scope.launch { toasts.say(resources, R.string.reader_text_failed) }
+                if (failed == PdfText.Refusal.LOCKED) refused = R.string.reader_locked else if (failed != null && reading) scope.launch { toasts.say(resources, R.string.reader_text_failed) }
                 reading = false
             }
         })
     }
-    LaunchedEffect(look) { looks.edit { putString(key, LOOK_JSON.encodeToString(ReaderLook.serializer(), look)) } }
     // The pages and the cover copy, once the document says them (4.1: a PDF's cover is its page 1).
     LaunchedEffect(document) {
         val doc = document ?: return@LaunchedEffect
         if (pages != doc.count) ShelfGraph.change(context) { stored, clock -> stored.partEdited(members, key, "pages", JsonPrimitive(doc.count), clock).partEdited(members, key, "length", JsonPrimitive(doc.count), clock) }
         if (coverSha != null && withContext(Dispatchers.IO) { ShelfGraph.store(context).coverOf(coverSha) } != null) return@LaunchedEffect
-        val jpeg = withContext(RENDER) { ByteArrayOutputStream().use { bytes -> doc.render(0, COVER_PX).compress(Bitmap.CompressFormat.JPEG, COVER_QUALITY, bytes); bytes.toByteArray() } }
+        val jpeg = withContext(RENDER) { doc.render(0, COVER_PX)?.let { first -> ByteArrayOutputStream().use { bytes -> first.compress(Bitmap.CompressFormat.JPEG, COVER_QUALITY, bytes); bytes.toByteArray() } } } ?: return@LaunchedEffect
         val sha = withContext(Dispatchers.IO) { ShelfGraph.store(context).storeCover(jpeg, null, System.currentTimeMillis()) } ?: return@LaunchedEffect
         ShelfGraph.change(context) { stored, clock -> stored.edited(members, "coverSha", JsonPrimitive(sha), clock) }
     }
-    // The place (W1) once a turn settles, and a page not read yet asked for first. No pass needs it.
+    // Design 2's place, Place.Page(page, top, zoom): back where it was on the page, then saved (W1) once a move settles,
+    // and a page not read yet asked for first. No pass needs it.
     LaunchedEffect(list, document) {
         if (document == null) return@LaunchedEffect
-        snapshotFlow { list.firstVisibleItemIndex }.collectLatest { page ->
+        place?.let { at ->
+            val tall = snapshotFlow { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == at.page.toInt() }?.size }.filterNotNull().first()
+            list.scrollToItem(at.page.toInt(), (at.top * tall).roundToInt())
+        }
+        snapshotFlow { Triple(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, zoom.floatValue) }.collectLatest { (page, offset, zoomed) ->
             delay(PLACE_DELAY_MS)
             time.touch(System.currentTimeMillis())
+            seen += page
             if (page !in texts) client.show(page)
-            ShelfGraph.change(context, rerun = false) { stored, clock -> stored.moved(members, stored.pathMember(members, key), Place.Page(page.toLong(), 0.0, 1.0), clock) }
+            val tall = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size?.takeIf { it > 0 } ?: return@collectLatest
+            ShelfGraph.change(context, rerun = false) { stored, clock -> stored.moved(members, stored.pathMember(members, key), Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble()), clock) }
         }
     }
     // 4.8: one session per open, saved as it goes and when the reader leaves the screen.
     val save by rememberUpdatedState {
         val now = System.currentTimeMillis()
         val ms = time.activeMs(now)
-        if (ms > 0) scope.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock) } }
+        if (ms > 0) scope.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock, seen.toList()) } }
     }
     LifecycleResumeEffect(Unit) {
         val now = System.currentTimeMillis()
@@ -439,18 +463,18 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
             save()
         }
     }
-    // Highlights and notes where 3.3 finds them in this text; a page not read yet keeps its stored spot.
+    // Highlights and notes where 3.3 finds them in this text; a page not read yet keeps its stored spot. Each result is
+    // this device's (`anchors_here`), one not found listed on the book page as such, never written on the synced anchor.
     val marked = remember(shelf, members) { shelf.annotationsOf(members).filter { kindOf(it) == HIGHLIGHT || kindOf(it) == NOTE } }
+    var anchored by remember { mutableStateOf(emptyMap<ShelfId, PageWords?>()) }
     val spots = produceState(emptyMap<ShelfId, PageWords>(), marked, texts.size) {
         delay(ANCHOR_DELAY_MS)
         val now = texts.toMap()
-        value = withContext(Dispatchers.Default) {
-            marked.mapNotNull { mark ->
-                val (quote, spot) = anchorOf(mark) ?: return@mapNotNull null
-                if (spot.startPage !in now || spot.endPage !in now) return@mapNotNull mark.id to spot
-                reanchored(quote, spot, now)?.let { mark.id to it.spot }
-            }.toMap()
+        val found = withContext(Dispatchers.Default) {
+            marked.mapNotNull { mark -> anchorOf(mark)?.takeIf { (_, spot) -> spot.startPage in now && spot.endPage in now }?.let { (quote, spot) -> mark.id to reanchored(quote, spot, now)?.spot } }.toMap()
         }
+        value = marked.mapNotNull { mark -> (if (mark.id in found) found[mark.id] else anchorOf(mark)?.second)?.let { mark.id to it } }.toMap()
+        if (found != anchored && withContext(Dispatchers.IO) { ShelfGraph.store(context).anchorsHere(found, PdfText.LAYER) }) anchored = found
     }.value
     val edit = { mark: Annotation, field: String, value: JsonPrimitive ->
         scope.launch { ShelfGraph.change(context) { stored, clock -> stored.annotations[mark.id]?.let { stored.copy(annotations = stored.annotations + (mark.id to it.edited(field, value, clock.past(clock.next(), it.stamps[field])))) } ?: stored } }
@@ -469,9 +493,15 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         }
         quoted
     }
+    // 4.3: the page order from the text's script, kept with the record's view so the next open has it at once.
+    LaunchedEffect(texts.size, loaded) {
+        val look = loaded ?: return@LaunchedEffect
+        val lines = texts.values.flatMap { it.lines }
+        val order = if (lines.count { it.paragraphDir == TextDir.RTL } * 2 > lines.size) RTL else LTR
+        if (lines.isNotEmpty() && look.pageOrder != order) setLook(look.copy(pageOrder = order))
+    }
+    val look = loaded ?: return
     val words = selection?.let { selectedText(texts, it) }
-    // 4.3: a right-to-left book's slider fills from the right.
-    val rtl = remember(texts.size) { texts.values.flatMap { it.lines }.let { lines -> lines.count { it.paragraphDir == TextDir.RTL } * 2 > lines.size } }
 
     PageFrame(
         topBar = { under, backdrop ->
@@ -484,11 +514,12 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     ) { padding ->
         Box(Modifier.fillMaxSize()) {
             ReaderPages(
-                count, document, texts, list, padding, selection, spots, marked, look,
+                count, document, texts, list, padding, selection, spots, marked, look, zoom, title,
                 onTouch = { time.touch(System.currentTimeMillis()) },
                 onSelect = { selection = it },
                 onMark = { acting = it },
             )
+            refused?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.align(Alignment.Center).padding(ScreenPadding)) }
             if (selection != null && words != null) {
                 Row(
                     Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding() + 8.dp, start = ScreenPadding, end = ScreenPadding).horizontalScroll(rememberScrollState()),
@@ -519,13 +550,14 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                 val shown by remember(list) { derivedStateOf { list.firstVisibleItemIndex } }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = padding.calculateBottomPadding()).navigationBarsPadding().padding(horizontal = ScreenPadding)) {
                     Text(stringResource(R.string.reader_page_of, shown + 1, count), style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                    // 4.3: a right-to-left book's slider fills from the right.
+                    CompositionLocalProvider(LocalLayoutDirection provides if (look.pageOrder == RTL) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                         Slider(
                             value = shown.toFloat(),
                             onValueChange = { scope.launch { list.scrollToItem(it.roundToInt()) } },
                             valueRange = 0f..(count - 1).toFloat(),
                             colors = sliderColors(),
-                            modifier = Modifier.semantics { contentDescription = resources.getString(R.string.reader_page_of, shown + 1, count) },
+                            modifier = Modifier.semantics { contentDescription = resources.getString(R.string.reader_page_spoken, shown + 1, count) },
                         )
                     }
                 }
@@ -554,7 +586,8 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                 acting = null
                 edit(mark, "deleted", JsonPrimitive(true))
                 scope.launch {
-                    if (toasts.show(Toast(resources.getString(R.string.reader_removed), R.drawable.ic_delete, action = resources.getString(R.string.player_undo)))) edit(mark, "deleted", JsonPrimitive(false))
+                    val removed = resources.getString(if (kindOf(mark) == NOTE) R.string.reader_note_removed else R.string.reader_removed)
+                    if (toasts.show(Toast(removed, R.drawable.ic_delete, action = resources.getString(R.string.player_undo)))) edit(mark, "deleted", JsonPrimitive(false))
                 }
             }
         }
@@ -622,13 +655,13 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     if (viewing) {
         LyrifySheet(onDismiss = { viewing = false }) {
             Text(stringResource(R.string.reader_view), style = MaterialTheme.typography.titleLarge)
-            SheetAction(R.drawable.ic_open_in_full, stringResource(R.string.reader_fit_width), selected = !look.wholePage) { look = look.copy(wholePage = false) }
-            SheetAction(R.drawable.ic_open_in_full, stringResource(R.string.reader_fit_page), selected = look.wholePage) { look = look.copy(wholePage = true) }
-            SheetAction(R.drawable.ic_content_cut, stringResource(R.string.reader_crop), selected = look.crop) { look = look.copy(crop = !look.crop) }
-            SheetAction(R.drawable.ic_dark_mode, stringResource(R.string.reader_night), selected = look.night) { look = look.copy(night = !look.night) }
+            SheetAction(R.drawable.ic_open_in_full, stringResource(R.string.reader_fit_width), selected = !look.wholePage) { setLook(look.copy(wholePage = false)) }
+            SheetAction(R.drawable.ic_open_in_full, stringResource(R.string.reader_fit_page), selected = look.wholePage) { setLook(look.copy(wholePage = true)) }
+            SheetAction(R.drawable.ic_content_cut, stringResource(R.string.reader_crop), selected = look.crop) { setLook(look.copy(crop = !look.crop)) }
+            SheetAction(R.drawable.ic_dark_mode, stringResource(R.string.reader_night), selected = look.night) { setLook(look.copy(night = !look.night)) }
             SheetAction(R.drawable.ic_refresh, stringResource(R.string.reader_rotate)) {
                 val page = list.firstVisibleItemIndex
-                look = look.copy(turns = look.turns + (page to ((look.turns[page] ?: 0) + 1) % 4))
+                setLook(look.copy(turns = look.turns + (page to ((look.turns[page] ?: 0) + 1) % 4)))
             }
         }
     }
@@ -637,12 +670,14 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
 /**
  * The pages, one under another (Q7: scroll on phones), as [look] shows them: each [document] page drawn to its width or
  * whole, cropped and turned, with its highlights ([spots] of [marked]), its search or [selection] boxes and the
- * selection's handles. Pinch or a double tap zooms (at most [MAX_ZOOM]), a sideways drag pans, and a zoomed page gets a
- * sharp tile over the part on screen (5.1). A long press selects a word and a drag from it, or from a handle, takes the
- * selection across lines and pages; a tap on a highlight opens it ([onMark]), anywhere else ends the selection.
+ * selection's handles; a page that could not be drawn says so, with Try again. Pinch or a double tap zooms ([zoomState],
+ * at most [MAX_ZOOM]), a sideways drag pans, and a zoomed page gets a sharp tile over the part on screen (5.1). A long
+ * press selects a word and a drag from it, or from a handle, takes the selection across lines and pages; a tap on a
+ * highlight opens it ([onMark]), anywhere else ends the selection. Every touch, a scroll or a pan too, is [onTouch] (4.8).
+ * Each page is described as "Page N of M" in the book [title].
  */
 @Composable
-private fun ReaderPages(
+internal fun ReaderPages(
     count: Int,
     document: PdfPages?,
     texts: Map<Int, PageText>,
@@ -652,6 +687,8 @@ private fun ReaderPages(
     spots: Map<ShelfId, PageWords>,
     marked: List<Annotation>,
     look: ReaderLook,
+    zoomState: MutableFloatState,
+    title: String,
     onTouch: () -> Unit,
     onSelect: (PageWords?) -> Unit,
     onMark: (Annotation) -> Unit,
@@ -659,7 +696,8 @@ private fun ReaderPages(
     val accent = LocalBrandColors.current.highlight
     val resources = LocalResources.current
     val chosen by rememberUpdatedState(selection)
-    var zoom by remember { mutableFloatStateOf(1f) }
+    val touched by rememberUpdatedState(onTouch)
+    var zoom by zoomState
     var pan by remember { mutableFloatStateOf(0f) }
     var frame by remember { mutableStateOf<LayoutCoordinates?>(null) }
     // Each page's drawn layer while it is placed: where a finger is, in any page's own space.
@@ -681,7 +719,6 @@ private fun ReaderPages(
             pan = ((pan + focal.x) * ratio - focal.x).coerceIn(0f, width * (next - 1))
             list.requestScrollToItem(list.firstVisibleItemIndex, ((list.firstVisibleItemScrollOffset + focal.y) * ratio - focal.y).roundToInt().coerceAtLeast(0))
             zoom = next
-            onTouch()
         }
     }
     LaunchedEffect(document) {
@@ -696,7 +733,7 @@ private fun ReaderPages(
                 val corners = listOf(Offset.Zero, Offset(screen.size.width.toFloat(), 0f), Offset(0f, screen.size.height.toFloat()), Offset(screen.size.width.toFloat(), screen.size.height.toFloat())).map { at.localPositionOf(screen, it) }
                 val (w, h) = at.size.width.toFloat() to at.size.height.toFloat()
                 val box = TextBox((corners.minOf { it.x } / w).coerceIn(0f, 1f), (corners.minOf { it.y } / h).coerceIn(0f, 1f), (corners.maxOf { it.x } / w).coerceIn(0f, 1f), (corners.maxOf { it.y } / h).coerceIn(0f, 1f))
-                if (box.right > box.left && box.bottom > box.top) made[page] = Tile(box, withContext(RENDER) { doc.render(page, at.size.width, at.size.height, box) })
+                if (box.right > box.left && box.bottom > box.top) withContext(RENDER) { doc.render(page, at.size.width, at.size.height, box) }?.let { made[page] = Tile(box, it) }
             }
             tiles.clear()
             tiles.putAll(made)
@@ -707,7 +744,7 @@ private fun ReaderPages(
             .fillMaxSize()
             .onPlaced { frame = it }
             .pointerInput(Unit) {
-                // Two fingers zoom, before the list scrolls with them.
+                // Any touch is reading (4.8), a scroll or a pan too; two fingers zoom, before the list scrolls with them.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     do {
@@ -732,7 +769,13 @@ private fun ReaderPages(
         ) {
             items(count, key = { it }) { page ->
                 val text = texts[page]
-                val bitmap = produceState<Bitmap?>(null, document, page) { value = document?.let { doc -> withContext(RENDER) { doc.cached(page) ?: doc.render(page, doc.width) } } }.value
+                // A page that could not be drawn (5.1) waits for Try again.
+                var failed by remember(document, page) { mutableStateOf(false) }
+                val bitmap = produceState<Bitmap?>(null, document, page, failed) {
+                    val doc = document?.takeIf { !failed } ?: return@produceState
+                    value = withContext(RENDER) { doc.cached(page) ?: doc.render(page, doc.width) }
+                    failed = value == null
+                }.value
                 val full = text?.let { it.width / it.height.coerceAtLeast(1f) } ?: bitmap?.let { it.width.toFloat() / it.height } ?: PAGE_RATIO
                 val cut = (if (look.crop && bitmap != null) document?.ink(page) else null) ?: WHOLE
                 val turns = look.turns[page] ?: 0
@@ -767,7 +810,7 @@ private fun ReaderPages(
                             layout(constraints.maxWidth, constraints.maxHeight) { whole.place(-(cut.left * whole.width).roundToInt(), -(cut.top * whole.height).roundToInt()) }
                         }
                         .onPlaced { placed[page] = it }
-                        .semantics { contentDescription = resources.getString(R.string.reader_page, page + 1) }
+                        .semantics { contentDescription = resources.getString(R.string.reader_page_in, page + 1, count, title) }
                         .background(if (look.night) Color.Black else Color.White)
                         .pointerInput(page, text) {
                             detectTapGestures(
@@ -777,7 +820,6 @@ private fun ReaderPages(
                                     zoomBy(if (zoom > 1f) 1f / zoom else DOUBLE_TAP_ZOOM, screen.localPositionOf(here, at))
                                 },
                                 onTap = { at ->
-                                    onTouch()
                                     if (chosen != null) return@detectTapGestures onSelect(null)
                                     val w = placed[page]?.let { wordAt(it.localToWindow(at)) } ?: return@detectTapGestures
                                     marked.firstOrNull { mark -> spots[mark.id]?.holds(w.first, w.second) == true }?.let(onMark)
@@ -788,7 +830,6 @@ private fun ReaderPages(
                             var from: Pair<Int, Int>? = null
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { at ->
-                                    onTouch()
                                     from = placed[page]?.let { wordAt(it.localToWindow(at)) }
                                     from?.let { onSelect(PageWords.between(it, it)) }
                                 },
@@ -809,7 +850,6 @@ private fun ReaderPages(
                                     handle != null && handle.page == page && hypot(down.position.x - handle.x * size.width, down.position.y - handle.bottom * size.height) < HANDLE_REACH.toPx()
                                 } ?: return@awaitEachGesture
                                 down.consume()
-                                onTouch()
                                 drag(down.id) { change ->
                                     change.consume()
                                     placed[page]?.let { wordAt(it.localToWindow(change.position)) }?.let { onSelect(PageWords.between(near.second, it)) }
@@ -840,6 +880,12 @@ private fun ReaderPages(
                         },
                 ) {
                     bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillBounds, colorFilter = filter, modifier = Modifier.fillMaxSize()) }
+                    if (failed) {
+                        Column(Modifier.align(Alignment.Center).padding(ScreenPadding), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(stringResource(R.string.reader_page_failed), style = MaterialTheme.typography.bodyLarge, color = if (look.night) Color.White else Color.Black)
+                            LyrifyButton(stringResource(R.string.reader_try_again), { failed = false }, kind = ButtonKind.SECONDARY, compact = true)
+                        }
+                    }
                 }
             }
         }
@@ -851,9 +897,10 @@ private class Tile(val box: TextBox, val bitmap: Bitmap)
 
 /**
  * A PDF open for drawing (5.1): PdfRenderer over the file, used on [RENDER] only, each render inside [marks]' mark for
- * [key], whole pages [width] pixels wide in a cache of an eighth of the memory class, with crop's box of each.
+ * [key], whole pages [width] pixels wide in a cache of an eighth of the memory class, with crop's box of each. No one
+ * bitmap is larger than that cache ([withinBudget]).
  */
-private class PdfPages(file: File, memoryClass: Int, val width: Int, private val marks: RenderMarks, private val key: String) : Closeable {
+internal class PdfPages(file: File, memoryClass: Int, val width: Int, private val marks: RenderMarks, private val key: String) : Closeable {
     private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = try {
         PdfRenderer(fd)
@@ -876,31 +923,30 @@ private class PdfPages(file: File, memoryClass: Int, val width: Int, private val
     fun ink(page: Int): TextBox? = inks[page]
 
     /**
-     * Page [page] drawn [width] by [height] pixels (null: by the page's own shape) on white, only its [box] part; a whole
-     * page [width] wide goes in the cache with its crop box.
+     * Page [page] drawn [width] by [height] pixels (null: by the page's own shape) on white, only its [box] part, scaled
+     * down to the cache's budget when larger; a whole page [width] wide goes in the cache with its crop box. Null when it
+     * could not be drawn (counted by [marks]).
      */
-    fun render(page: Int, width: Int, height: Int? = null, box: TextBox = WHOLE): Bitmap {
-        marks.rendering(key)
-        try {
-            return renderer.openPage(page).use { open ->
-                val tall = height ?: (width.toLong() * open.height / open.width.coerceAtLeast(1)).toInt().coerceIn(1, width * 5)
-                val bitmap = createBitmap(((box.right - box.left) * width).roundToInt().coerceAtLeast(1), ((box.bottom - box.top) * tall).roundToInt().coerceAtLeast(1))
-                bitmap.eraseColor(android.graphics.Color.WHITE)
-                val matrix = Matrix().apply {
-                    setScale(width.toFloat() / open.width, tall.toFloat() / open.height)
-                    postTranslate(-box.left * width, -box.top * tall)
-                }
-                open.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                if (box == WHOLE && width == this.width) {
-                    cache.put(page, bitmap)
-                    val small = bitmap.scale((width / INK_STEP).coerceAtLeast(1), (tall / INK_STEP).coerceAtLeast(1))
-                    val pixels = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
-                    inkBounds(pixels, small.width, small.height)?.let { inks[page] = it }
-                }
-                bitmap
+    fun render(page: Int, width: Int, height: Int? = null, box: TextBox = WHOLE): Bitmap? = marks.drawn(key, whole = box == WHOLE) {
+        renderer.openPage(page).use { open ->
+            val tall = height ?: (width.toLong() * open.height / open.width.coerceAtLeast(1)).toInt().coerceIn(1, width * 5)
+            val part = IntSize(((box.right - box.left) * width).roundToInt().coerceAtLeast(1), ((box.bottom - box.top) * tall).roundToInt().coerceAtLeast(1))
+            val size = withinBudget(part.width, part.height, cache.maxSize())
+            val bitmap = createBitmap(size.width, size.height)
+            bitmap.eraseColor(android.graphics.Color.WHITE)
+            val matrix = Matrix().apply {
+                setScale(width.toFloat() / open.width, tall.toFloat() / open.height)
+                postTranslate(-box.left * width, -box.top * tall)
+                postScale(size.width.toFloat() / part.width, size.height.toFloat() / part.height)
             }
-        } finally {
-            marks.rendered(key)
+            open.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            if (box == WHOLE && width == this.width) {
+                cache.put(page, bitmap)
+                val small = bitmap.scale((size.width / INK_STEP).coerceAtLeast(1), (size.height / INK_STEP).coerceAtLeast(1))
+                val pixels = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
+                inkBounds(pixels, small.width, small.height)?.let { inks[page] = it }
+            }
+            bitmap
         }
     }
 
@@ -933,7 +979,6 @@ private fun colourName(resources: android.content.res.Resources, name: String): 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 private val RENDER = Dispatchers.IO.limitedParallelism(1)
 
-/** 4.4's four highlight colours, by their stored names. */
 /** 4.4's highlight colours, the same on a page in either theme: marks on the paper, not the app's ink. */
 private val MarkYellow = Color(0xFFFFD54F)
 private val MarkGreen = Color(0xFF81C784)
@@ -944,8 +989,9 @@ private val HIGHLIGHTS = listOf("yellow" to MarkYellow, "green" to MarkGreen, "b
 /** Night: the page's colours turned over, so white paper is black. */
 private val NIGHT = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)))
 private val WHOLE = TextBox(0f, 0f, 1f, 1f)
-private val LOOK_JSON = Json { ignoreUnknownKeys = true }
-private const val READER_LOOKS = "reader-looks"
+private const val RTL = "RTL"
+private const val LTR = "LTR"
+private const val BYTES_A_PIXEL = 4
 
 private const val HIGHLIGHT = "HIGHLIGHT"
 private const val NOTE = "NOTE"

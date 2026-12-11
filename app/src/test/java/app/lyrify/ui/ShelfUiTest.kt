@@ -20,9 +20,13 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.player.SongState
+import app.lyrify.reading.Annotation
 import app.lyrify.reading.Ask
 import app.lyrify.reading.DevicePlace
 import app.lyrify.reading.MirrorInput
+import app.lyrify.reading.PDF
+import app.lyrify.reading.PageWords
+import app.lyrify.reading.PdfText
 import app.lyrify.reading.Place
 import app.lyrify.reading.ReadSession
 import app.lyrify.reading.RecordPart
@@ -33,6 +37,8 @@ import app.lyrify.reading.ShelfId
 import app.lyrify.reading.ShelfRecord
 import app.lyrify.reading.ShelfView
 import app.lyrify.reading.Stamp
+import app.lyrify.reading.TextQuote
+import app.lyrify.reading.ebookOpened
 import app.lyrify.reading.mirrored
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -270,6 +276,27 @@ class ShelfUiTest {
         assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members)"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
         assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
+    }
+
+    @Test
+    fun aHighlightTheReaderCouldNotFindStaysListedWithItsQuoteAndSaysSo() {
+        val (opened, id) = Shelf().ebookOpened(PDF, "bytes:" + "5e".repeat(32), 482_113, "Salt Lattice", SecureRandom(), clock)
+        val marks = listOf("the sea remembers" to PageWords(2, 4, 2, 6), "the salt forgets" to PageWords(3, 0, 3, 2)).mapIndexed { i, (words, spot) ->
+            val mark = ShelfId("d$i".repeat(16))
+            val anchor = JsonObject(mapOf("quote" to TextQuote(words, "", "").toJson(), "spot" to spot.toJson(), "layer" to JsonPrimitive(PdfText.LAYER)))
+            val fields = mapOf("kind" to JsonPrimitive("HIGHLIGHT"), "colour" to JsonPrimitive("yellow"), "anchor" to anchor, "createdAt" to JsonPrimitive(T0), "deleted" to JsonPrimitive(false))
+            mark to Annotation(mark, id, JsonObject(fields), mapOf("colour" to Stamp(T0, PHONE), "anchor" to Stamp(T0, PHONE), "deleted" to Stamp(T0, PHONE)))
+        }.toMap()
+        val view = ShelfView(opened.copy(annotations = marks), PHONE, emptyMap(), setOf(id), emptyList())
+        compose.setContent {
+            LyrifyTheme {
+                BookPageScreen(view, id, emptyMap(), onBack = {}, onMenu = {}, onListen = {}, bookmarks = {}, onAnswer = { _, _, _ -> }, onPick = {}, unplaced = setOf(marks.keys.first()))
+            }
+        }
+        compose.onNodeWithText("the sea remembers").performScrollTo()
+        compose.onNodeWithText("Couldn't find this spot").performScrollTo()
+        compose.onNodeWithText("the salt forgets").performScrollTo()
+        assertEquals(1, compose.onAllNodesWithText("Couldn't find this spot").fetchSemanticsNodes().size)
     }
 
     private fun mirror(shelf: Shelf, library: Library = this.library, keys: Map<String, String> = this.keys, picks: Map<Pair<String, ShelfId>, Boolean> = emptyMap(), books: BookState? = null): ShelfView {
