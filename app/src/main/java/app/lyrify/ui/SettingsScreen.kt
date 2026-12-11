@@ -353,7 +353,7 @@ fun SettingsScreen(
                 }
                 // What's new (WhatsNew.kt): every release's cards, the newest first, as after an update.
                 ValueRow(SettingItem.WHATS_NEW, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = tour == null) { sheet = SettingsSheet.WHATS_NEW }
-                // The version beside the app's own mark, the Note arm K on black.
+                // The version beside the app's own mark, Note pocket on black.
                 GroupedRow(R.drawable.ic_brand_k, stringResource(R.string.version_label, versionName), tile = BrandBlack, onTile = Color.Unspecified)
                 // The update check and the crash reports (AboutSheets.kt): nothing leaves the phone but the hourly check's one request.
                 ValueRow(SettingItem.UPDATES, updateLine(updates), onClick = checkNow)
