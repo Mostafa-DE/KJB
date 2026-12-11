@@ -3667,7 +3667,9 @@ class Camp(
             tookOver = true
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
-            Triple(v.hostId, opened, (letGo + unplaced.map { it.first }).map { it.copy(by = huddle.self) }.also { letGo.clear(); unplaced.clear() })
+            // A plain one of a song also dedicated goes in once, dedicated, as a member's would fold.
+            val ours = letGo + unplaced.map { it.first }
+            Triple(v.hostId, opened, ours.filterNot { song -> song.dedication == null && ours.any { it.hash == song.hash && it.dedication != null } }.map { it.copy(by = huddle.self) }.also { letGo.clear(); unplaced.clear() })
         }
         log("camp: hosting now, ${joined.size} members")
         _said.tryEmit(CampSaid.HostingNow(null))
