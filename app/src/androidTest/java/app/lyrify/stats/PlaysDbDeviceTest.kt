@@ -36,7 +36,7 @@ class PlaysDbDeviceTest {
     private val opened = mutableListOf<PlaysDb>()
     private val logs = mutableListOf<String>()
 
-    private fun open(): SqlPlayLog = SqlPlayLog(PlaysDb(context, file.absolutePath, log = logs::add).also(opened::add), log = logs::add)
+    private fun open(): SqlPlayLog = SqlPlayLog(OpenHelperSql(PlaysDb(context, file.absolutePath, log = logs::add).also(opened::add)), log = logs::add)
 
     @Before
     fun clean() {
@@ -195,7 +195,7 @@ class PlaysDbDeviceTest {
         } finally {
             db.endTransaction()
         }
-        val stats = PlayStats(SqlPlayLog(helper), { library })
+        val stats = PlayStats(SqlPlayLog(OpenHelperSql(helper)), { library })
         val now = T0 + PLAYS * 60_000L
         val zone = ZoneId.of("Europe/Berlin")
 

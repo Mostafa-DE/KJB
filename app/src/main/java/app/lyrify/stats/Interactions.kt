@@ -6,6 +6,7 @@ import app.lyrify.suggestions.InteractionSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toKotlinTimeZone
 import java.time.ZoneId
 import app.lyrify.suggestions.Interaction as SuggestionsInteraction
 import app.lyrify.suggestions.InteractionKind as SuggestionsKind
@@ -13,57 +14,6 @@ import app.lyrify.suggestions.InteractionKind as SuggestionsKind
 // The interaction log (plan 0b, decided 2026-11-22): what the user does in KJB besides playing, each with its time and
 // the phone's time zone then. Kept in `plays.db` beside the plays and in backups with them; it never leaves the phone
 // otherwise. Logcat gets counts and exception names only, never a search's words, a song or a name.
-
-/** What an interaction was. Kept by its name in lower case ([codeOf]); a row of a kind this version does not know is left out. */
-enum class InteractionKind {
-    /** A search, at the moments Recent searches keeps one: the keyboard's search key, View all, or a result tapped. */
-    SEARCH,
-
-    /** A page opened: an album's, an artist's or a playlist's, or a song's Song info. */
-    OPEN,
-
-    /** The user turned to a song's lyrics: the player's cover turned over, Full screen, or the song sheet's Lyrics. */
-    LYRICS,
-}
-
-/** What an interaction was about, by its name in lower case as [InteractionKind]. */
-enum class TargetKind { SONG, ALBUM, ARTIST, FOLDER, PLAYLIST }
-
-/**
- * What an interaction was about, by its [key] in the library: a song's path, an album's key, an artist's name, a
- * folder's path below its volume, a playlist's id.
- */
-data class Target(val kind: TargetKind, val key: String)
-
-/**
- * One interaction, at [at] (wall-clock millis), the phone [zoneOffsetMinutes] ahead of UTC then. [target]: the page or
- * the song, or a search's result tapped (none: a search left without one). [words]: a search's words as typed, trimmed;
- * none once the user removed that search from Recent searches.
- */
-data class Interaction(val at: Long, val kind: InteractionKind, val zoneOffsetMinutes: Int?, val target: Target? = null, val words: String? = null)
-
-/** The interaction log as Suggestions reads it ([StatsGraph.interactions]). */
-interface InteractionsQuery {
-    /** The interactions from [from] (inclusive) until [until] (exclusive), either end open, the oldest first; none when the log cannot be read. */
-    suspend fun interactions(from: Long? = null, until: Long? = null): List<Interaction>
-}
-
-/**
- * An interaction as `plays.db` or a backup keeps it, read as leniently as [loggedPlayOf]: one without a time, or of a
- * kind this version does not know, is dropped; a target of a kind it does not know, or without its key, is none, and so
- * are blank words and a time zone out of range.
- */
-@Suppress("LongParameterList")
-fun interactionOf(at: Long?, kind: String?, zoneOffsetMinutes: Long?, target: String?, targetKey: String?, words: String?): Interaction? {
-    if (at == null || at <= 0) return null
-    val known = enumOf<InteractionKind>(kind) ?: return null
-    val about = enumOf<TargetKind>(target)?.let { targetKind -> targetKey?.takeIf(String::isNotEmpty)?.let { Target(targetKind, it) } }
-    return Interaction(at, known, zoneOffsetOf(zoneOffsetMinutes), about, words?.takeIf(String::isNotBlank))
-}
-
-/** An interaction as a row of [PlaysSchema.INTERACTIONS] has it ([interactionOf]). */
-fun interactionOf(row: PlayRow): Interaction? =
-    interactionOf(row.number("at"), row.text("kind"), row.number("zone_offset_min"), row.text("target"), row.text("target_key"), row.text("words"))
 
 /**
  * Notes the interactions as they happen, in order, in [scope], so a screen never waits for `plays.db`: each with the
@@ -160,7 +110,7 @@ class InteractionLog(
     /** When something happened: the clock, and how far the phone's time zone was ahead of UTC then. */
     private class Moment(val at: Long, val zoneOffsetMinutes: Int)
 
-    private fun now(): Moment = clock().let { at -> Moment(at, zoneOffsetMinutes(zone(), at)) }
+    private fun now(): Moment = clock().let { at -> Moment(at, zoneOffsetMinutes(zone().toKotlinTimeZone(), at)) }
 
     /** An interaction that happened [then], at a time after the last one's. */
     private fun interaction(then: Moment, kind: InteractionKind, target: Target?, words: String? = null): Interaction {

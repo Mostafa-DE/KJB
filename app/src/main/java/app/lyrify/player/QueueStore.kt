@@ -253,7 +253,7 @@ object QueuesJson {
     }
 
     /** A new queue's own key from Add to, made from a list's ([QueueBook.newQueue]): the list's key and #q<n>. */
-    internal val OWN_KEY = Regex("""#q\d+$""")
+    internal val OWN_KEY = OWN_QUEUE_KEY
     private val OLD_SONGS_KEY = Regex("""^songs:[A-Z_]+(-reversed)?:[A-Z_]+$""")
     private val OLD_SEARCH_KEY = Regex("""^search:""")
     private val OLD_PICKED_KEY = Regex("""^picked:\d+$""")

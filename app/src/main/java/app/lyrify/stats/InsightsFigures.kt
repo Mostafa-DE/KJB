@@ -19,6 +19,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlinx.datetime.toKotlinTimeZone
 import kotlin.math.roundToInt
 
 // The figures behind each card of the Insights page (stats/InsightsPage.kt): one function per card, and per moment, as
@@ -588,7 +589,7 @@ internal class PageWork(
      * one of its own.
      */
     private fun onTheMoveOf(): Moment.OnTheMove? = (heard + books).filter { it.zoneOffsetMinutes != null }
-        .groupBy { play -> checkNotNull(play.zoneOffsetMinutes).takeIf { it != zoneOffsetMinutes(zone, play.startedAt) } }
+        .groupBy { play -> checkNotNull(play.zoneOffsetMinutes).takeIf { it != zoneOffsetMinutes(zone.toKotlinTimeZone(), play.startedAt) } }
         .values.map { plays -> plays.groupBy { checkNotNull(it.zoneOffsetMinutes) }.maxBy { (_, its) -> its.sumOf { it.realMs } }.key to plays.sumOf { it.realMs } }
         .sortedByDescending { it.second }.map { it.first }
         .takeIf { it.size >= MIN_ZONES }

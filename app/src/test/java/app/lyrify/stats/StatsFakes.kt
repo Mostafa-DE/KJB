@@ -290,6 +290,10 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
         override fun number(column: String): Long? = index(column)?.let(::at)
 
+        override fun text(index: Int): String? = rows.getString(index + 1)
+
+        override fun number(index: Int): Long? = at(index + 1)
+
         fun at(index: Int): Long? = when (val value = rows.getObject(index)) {
             is Long -> value
             is Int -> value.toLong()

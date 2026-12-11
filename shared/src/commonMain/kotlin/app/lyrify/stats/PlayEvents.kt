@@ -6,9 +6,9 @@ import app.lyrify.library.SongRef
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.offsetAt
+import kotlin.time.Instant
 
 /**
  * What KJB's own player tells the play counter, as it happens: player/ sends them (milestone P1), raw, and the counter
@@ -126,7 +126,7 @@ data class PlayStart(
 )
 
 /** [value]'s name as `plays.db` and backups keep it: lower case. */
-fun codeOf(value: Enum<*>): String = value.name.lowercase(Locale.ROOT)
+fun codeOf(value: Enum<*>): String = value.name.lowercase()
 
 /** The entry of [E] kept as [code] ([codeOf]); null for none or one this version does not know. */
 inline fun <reified E : Enum<E>> enumOf(code: String?): E? = code?.let { enumValues<E>().firstOrNull { entry -> codeOf(entry) == it } }
@@ -145,7 +145,7 @@ fun songKey(song: Song): String {
 }
 
 /** How far [zone]'s clock was ahead of UTC at [at] (wall-clock millis), in minutes: 180 in Amman, -300 in New York in winter. */
-fun zoneOffsetMinutes(zone: ZoneId, at: Long): Int = zone.rules.getOffset(Instant.ofEpochMilli(at)).totalSeconds / SECONDS_PER_MINUTE
+fun zoneOffsetMinutes(zone: TimeZone, at: Long): Int = zone.offsetAt(Instant.fromEpochMilliseconds(at)).totalSeconds / SECONDS_PER_MINUTE
 
 private const val SECONDS_PER_MINUTE = 60
 

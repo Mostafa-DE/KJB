@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.stats.OpenHelperSql
 import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -32,7 +33,7 @@ class SqlHuddleLogTest {
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
     }
-    private val log = SqlHuddleLog(db, Dispatchers.Unconfined)
+    private val log = SqlHuddleLog(OpenHelperSql(db), Dispatchers.Unconfined)
 
     @After
     fun close() = db.close()

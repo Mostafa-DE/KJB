@@ -7,8 +7,15 @@ import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.stats.PlayRow
+import app.lyrify.stats.PlaysSchema
+import app.lyrify.stats.Sql
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Transient
@@ -603,5 +610,216 @@ interface HuddleLog {
          * it, and then their oldest plays go, never another friend's.
          */
         const val PLAYS_PER_FRIEND: Int = 100_000
+    }
+}
+
+/** [card]'s values in [PlaysSchema.KEEP_CARD]'s order: the card itself as a message holds it ([Messages.cardJson]). */
+fun keptCardArgs(card: KeptCard): Array<Any?> = arrayOf(
+    card.id,
+    card.friend,
+    if (card is Sent) 1L else 0L,
+    card.at,
+    Messages.cardJson(card.card).toString(),
+    if ((card as? Received)?.opened == true) 1L else 0L,
+    if ((card as? Received)?.dismissed == true) 1L else 0L,
+    if ((card as? Sent)?.delivered == false) 0L else 1L,
+)
+
+/** [play]'s values in [PlaysSchema.KEEP_FRIEND_PLAY]'s order. */
+fun friendPlayArgs(play: FriendPlay): Array<Any?> =
+    arrayOf(play.friend, play.at, play.song.title, play.song.artist, play.song.album, play.song.durationMs, if (play.favourite) 1L else 0L)
+
+/**
+ * A card as a row of [PlaysSchema.CARD] has it, read leniently: one without its id, friend or time, or whose card does not
+ * read ([Messages.cardOf]), is dropped; a mark that is not a number reads as not opened, not put away, and delivered.
+ */
+fun keptCardOf(row: PlayRow): KeptCard? {
+    val id = row.text("id")?.takeIf(String::isNotEmpty) ?: return null
+    val friend = row.text("friend")?.takeIf(String::isNotEmpty) ?: return null
+    val at = row.number("at") ?: return null
+    val card = row.text("card")?.let(::jsonObject)?.let(Messages::cardOf) ?: return null
+    return if ((row.number("sent") ?: 0) != 0L) {
+        Sent(id, friend, at, card, delivered = row.number("delivered") != 0L)
+    } else {
+        Received(id, friend, at, card, opened = (row.number("opened") ?: 0) != 0L, dismissed = (row.number("dismissed") ?: 0) != 0L)
+    }
+}
+
+/**
+ * A friend's play as a row of [PlaysSchema.FRIEND_PLAYS] has it, read leniently: one without a friend, a time or a title is
+ * dropped; a length below 0 (or none) is 0, a favourite mark that is not a number is not one.
+ */
+fun friendPlayOf(row: PlayRow): FriendPlay? {
+    val friend = row.text("friend")?.takeIf(String::isNotEmpty) ?: return null
+    val at = row.number("at") ?: return null
+    val title = row.text("title")?.takeIf(String::isNotEmpty) ?: return null
+    val song = CardSong(title, row.text("artist"), row.text("album"), (row.number("duration_ms") ?: 0).coerceAtLeast(0))
+    return FriendPlay(friend, at, song, favourite = (row.number("favourite") ?: 0) != 0L)
+}
+
+/** The Camp [campId]'s raw rows and its recap: each of PlaysSchema's reads of one Camp run by [query] with its values, each row given to the reader. */
+fun campRowsOf(campId: String, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
+    fun <T> rows(sql: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(campId)) { row(it)?.let(::add) } }
+    return CampHistory(
+        campVisitsOf(rows(PlaysSchema.CAMP_VISIT_OF, ::campVisitOf)),
+        rows(PlaysSchema.CAMP_REACTIONS_OF, ::keptReactionOf),
+        rows(PlaysSchema.CAMP_SONGS_OF, ::keptCampSongOf),
+        rows(PlaysSchema.CAMP_MOMENTS_OF, ::keptMomentOf),
+        rows(PlaysSchema.CAMP_RECAP_OF, ::campRecapOf),
+    )
+}
+
+/** Insights' Camps from [from] ([CampLog.campHistorySince]): each read run by [query] with its values, as [campRowsOf]'s. */
+fun campsSinceOf(from: Long, query: (sql: String, args: Array<String>, each: (PlayRow) -> Unit) -> Unit): CampHistory {
+    val at = from.toString()
+    fun <T> rows(sql: String, vararg args: String, row: (PlayRow) -> T?): List<T> = buildList { query(sql, arrayOf(*args)) { row(it)?.let(::add) } }
+    return CampHistory(
+        campVisitsOf(rows(PlaysSchema.CAMP_VISITS, at, row = ::campVisitOf)),
+        rows(PlaysSchema.CAMP_REACTIONS, at, row = ::keptReactionOf),
+        rows(PlaysSchema.CAMP_SONGS, at, row = ::keptCampSongOf),
+        recaps = rows(PlaysSchema.CAMP_RECAPS, at, at, row = ::campRecapOf),
+    )
+}
+
+/**
+ * [HuddleLog] and the Camp log ([CampLog]) over `plays.db` ([db]: the play log's own helper, StatsGraph.db), on [io]. The log
+ * gets counts and exception names only.
+ */
+class SqlHuddleLog(private val db: Sql, private val io: CoroutineDispatcher = Dispatchers.IO, private val log: (String) -> Unit = {}) : HuddleLog, CampLog {
+    override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean = withContext(io) {
+        try {
+            db.transaction {
+                cards.forEach { db.execute(PlaysSchema.KEEP_CARD, keptCardArgs(it)) }
+                plays.forEach { db.execute(PlaysSchema.KEEP_FRIEND_PLAY, friendPlayArgs(it)) }
+                db.execute(PlaysSchema.FRIEND_PLAYS_BEFORE, arrayOf<Any?>(playsFrom))
+                plays.mapTo(HashSet()) { it.friend }.forEach { friend -> db.execute(PlaysSchema.FRIEND_PLAYS_PAST, arrayOf<Any?>(friend, HuddleLog.PLAYS_PER_FRIEND)) }
+            }
+            true
+        } catch (e: Exception) {
+            log("huddle: ${cards.size} cards and ${plays.size} plays not kept (${e::class.simpleName})")
+            false
+        }
+    }
+
+    override suspend fun card(id: String): KeptCard? = read("card", PlaysSchema.CARD, id, row = ::keptCardOf)?.firstOrNull()
+
+    override suspend fun thread(friend: String, from: Int, limit: Int): List<KeptCard>? =
+        read("thread", PlaysSchema.THREAD, friend, limit.toString(), from.toString(), row = ::keptCardOf)
+
+    override suspend fun received(from: Int, limit: Int): List<Received>? =
+        read("cards", PlaysSchema.RECEIVED, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
+
+    override suspend fun received(friend: String, from: Int, limit: Int): List<Received>? =
+        read("cards", PlaysSchema.RECEIVED_FROM, friend, limit.toString(), from.toString()) { keptCardOf(it) as? Received }
+
+    override suspend fun cards(from: Int, limit: Int): List<KeptCard>? = read("cards", PlaysSchema.CARDS, limit.toString(), from.toString(), row = ::keptCardOf)
+
+    override suspend fun plays(friend: String?, from: Int, limit: Int): List<FriendPlay>? = if (friend == null) {
+        read("plays", PlaysSchema.ALL_FRIEND_PLAYS, limit.toString(), from.toString(), row = ::friendPlayOf)
+    } else {
+        read("plays", PlaysSchema.FRIEND_PLAYS, friend, limit.toString(), from.toString(), row = ::friendPlayOf)
+    }
+
+    override suspend fun playsSince(from: Long): List<FriendPlay>? = read("plays", PlaysSchema.FRIEND_PLAYS_SINCE, from.toString(), row = ::friendPlayOf)
+
+    override suspend fun opened(id: String, dismissed: Boolean): Boolean = write("opened") { db.execute(PlaysSchema.CARD_OPENED, arrayOf<Any?>(if (dismissed) 1L else 0L, id)) }
+
+    override suspend fun opened(ids: List<String>): Boolean = write("opened") { ids.forEach { db.execute(PlaysSchema.CARD_OPENED, arrayOf<Any?>(0L, it)) } }
+
+    override suspend fun forget(friend: String): Boolean = write("forget") {
+        db.execute(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_PLAYS, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_PEOPLE, arrayOf<Any?>(friend, friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_CAMPS, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_REACTIONS, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_HOST, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_MOMENTS, arrayOf<Any?>(friend))
+        db.execute(PlaysSchema.FORGET_FRIEND_DEDICATED, arrayOf<Any?>(CampRecap.DEDICATED, friend))
+    } && forgetInRecaps(friend)
+
+    override suspend fun keepCamp(visit: CampVisit): Boolean = write("camp") {
+        db.execute(PlaysSchema.CAMP_VISIT, campVisitArgs(visit))
+        visit.friends.forEach { (friend, ms) -> db.execute(PlaysSchema.CAMP_FRIEND, arrayOf<Any?>(visit.campId, friend, ms)) }
+    }
+
+    override suspend fun keepReaction(reaction: KeptReaction): Boolean = write("reaction") { db.execute(PlaysSchema.CAMP_REACTION, keptReactionArgs(reaction)) }
+
+    override suspend fun keepCampSong(song: KeptCampSong): Boolean = write("camp song") { db.execute(PlaysSchema.CAMP_SONG, keptCampSongArgs(song)) }
+
+    override suspend fun closeCamps(): Boolean = write("camps closed") { db.execute(PlaysSchema.CLOSE_CAMPS) }
+
+    override suspend fun keepMoment(moment: KeptMoment): Boolean = write("moment") { db.execute(PlaysSchema.CAMP_MOMENT, keptMomentArgs(moment)) }
+
+    override suspend fun foldCamps(skip: Set<String>): Boolean {
+        val camps = read("camps to fold", PlaysSchema.CAMPS_TO_FOLD) { it.text("camp_id") } ?: return false
+        return camps.filterNot(skip::contains).map { campId ->
+            write("camp folded") {
+                val recap = campRecapsOf(campRows(campId)).singleOrNull()
+                if (recap == null) {
+                    db.execute(PlaysSchema.CAMP_MOMENTS_DROPPED, arrayOf<Any?>(campId))
+                } else {
+                    db.execute(PlaysSchema.CAMP_RECAP, campRecapArgs(recap))
+                    PlaysSchema.CAMP_FOLDED.forEach { db.execute(it, arrayOf<Any?>(campId)) }
+                }
+            }
+        }.all { it }
+    }
+
+    override suspend fun recapOf(campId: String): CampRecap? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recap and the rows it folds.
+            db.transaction { campRecapsOf(campRows(campId)).singleOrNull() }
+        } catch (e: Exception) {
+            log("huddle: recap not read (${e::class.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun campHistorySince(from: Long): CampHistory? = withContext(io) {
+        try {
+            // In one transaction, so a sweep never runs between reading the recaps and the raw rows.
+            db.transaction { campsSinceOf(from, db::query) }
+        } catch (e: Exception) {
+            log("huddle: camps not read (${e::class.simpleName})")
+            null
+        }
+    }
+
+    /**
+     * Each recap naming [friend] rewritten without them ([CampRecap.without]), one recap a transaction. One that names them
+     * but cannot be read goes.
+     */
+    private suspend fun forgetInRecaps(friend: String): Boolean {
+        val camps = read("recaps to scrub", PlaysSchema.RECAPS_WITH, friend) { it.text("camp_id") } ?: return false
+        return camps.map { campId ->
+            write("recap scrubbed") {
+                val recap = campRows(campId).recaps.singleOrNull()
+                if (recap == null) db.execute(PlaysSchema.CAMP_RECAP_DROPPED, arrayOf<Any?>(campId)) else db.execute(PlaysSchema.CAMP_RECAP, campRecapArgs(recap.without(friend)))
+            }
+        }.all { it }
+    }
+
+    /** The Camp [campId]'s raw rows and its recap ([campRowsOf]). */
+    private fun campRows(campId: String): CampHistory = campRowsOf(campId, db::query)
+
+    /** [sql]'s rows with [args] (text, as the platform binds a query's), each read by [row]; null when [what] could not be read. */
+    private suspend fun <T> read(what: String, sql: String, vararg args: String, row: (PlayRow) -> T?): List<T>? = withContext(io) {
+        try {
+            buildList { db.query(sql, args) { row(it)?.let(::add) } }
+        } catch (e: Exception) {
+            log("huddle: $what not read (${e::class.simpleName})")
+            null
+        }
+    }
+
+    /** [work] in one transaction; false when [what] could not be written. */
+    private suspend fun write(what: String, work: () -> Unit): Boolean = withContext(io) {
+        try {
+            db.transaction(work)
+            true
+        } catch (e: Exception) {
+            log("huddle: $what not written (${e::class.simpleName})")
+            false
+        }
     }
 }

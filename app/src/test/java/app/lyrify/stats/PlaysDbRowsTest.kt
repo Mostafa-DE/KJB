@@ -37,8 +37,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlaysDbRowsTest {
     private val db = PlaysDb(ApplicationProvider.getApplicationContext(), name = null)
-    private val plays = SqlPlayLog(db, Dispatchers.Unconfined)
-    private val huddle = SqlHuddleLog(db, Dispatchers.Unconfined)
+    private val plays = SqlPlayLog(OpenHelperSql(db), Dispatchers.Unconfined)
+    private val huddle = SqlHuddleLog(OpenHelperSql(db), Dispatchers.Unconfined)
 
     @After
     fun close() = db.close()

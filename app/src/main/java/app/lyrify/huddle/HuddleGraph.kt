@@ -22,6 +22,7 @@ import app.lyrify.logFailures
 import app.lyrify.player.CoverFound
 import app.lyrify.player.ReceivedFiles
 import app.lyrify.stats.HeardTime
+import app.lyrify.stats.OpenHelperSql
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlayEvents
@@ -174,7 +175,7 @@ object HuddleGraph {
                 }
             },
         )
-        val history = SqlHuddleLog(StatsGraph.db(context), log = log).also { campLog = it }
+        val history = SqlHuddleLog(OpenHelperSql(StatsGraph.db(context)), log = log).also { campLog = it }
         Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context), opens = { it.picture != null }).also { made ->
             // Song files hear friends' cards from Huddle's first sync on, and go on with what was under way.
             val link = object : FileFriends {

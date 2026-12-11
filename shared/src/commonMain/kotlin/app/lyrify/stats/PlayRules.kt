@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.ZoneId
+import kotlinx.datetime.TimeZone
 import kotlin.math.abs
 
 /** "Count a play after": when a play counts. */
@@ -205,7 +205,7 @@ class PlayCounter(
     private val share: StateFlow<Int?>,
     scope: CoroutineScope,
     private val log: (String) -> Unit = {},
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : PlayEvents {
     private class Live(val song: SongRef, var startedAt: Long, var heard: HeardTime, var resumable: StoredPlay?, val start: PlayStart?, val zoneOffsetMinutes: Int, val again: Boolean) {
         var counted: Boolean = false

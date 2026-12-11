@@ -10,12 +10,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
-import java.time.ZoneId
 
 /**
  * "Count a play after" and the time heard, from the player's raw events: what is heard, when a play counts, and what
@@ -33,7 +33,7 @@ class PlayRulesTest {
 
     private class Clock(var now: Long = T0)
 
-    private fun TestScope.counter(zone: ZoneId = AMMAN): PlayCounter = PlayCounter(store, share, backgroundScope, log = { logs += it }, zone = { zone })
+    private fun TestScope.counter(zone: TimeZone = AMMAN): PlayCounter = PlayCounter(store, share, backgroundScope, log = { logs += it }, zone = { zone })
 
     /** One play of [song] on the counter: started and playing at [from], then driven like the player drives it. */
     private inner class Lap(private val counter: PlayEvents, val id: Long, val song: SongRef = lantern, durationMs: Long = SONG_MS, from: Long = 0, start: PlayStart? = null) {
@@ -593,7 +593,7 @@ class PlayRulesTest {
             play(SONG_MS)
             end(how = PlayEnd.FINISHED)
         }
-        Lap(counter(ZoneId.of("America/New_York")), id = 2, song = kettle).apply {
+        Lap(counter(TimeZone.of("America/New_York")), id = 2, song = kettle).apply {
             play(40_000)
             end(how = PlayEnd.NEXT)
         }
@@ -791,14 +791,14 @@ class PlayRulesTest {
     @Test
     fun `the time zone is kept as minutes ahead of UTC at the play's start`() {
         assertEquals(180, zoneOffsetMinutes(AMMAN, T0))
-        assertEquals(-300, zoneOffsetMinutes(ZoneId.of("America/New_York"), T0))
+        assertEquals(-300, zoneOffsetMinutes(TimeZone.of("America/New_York"), T0))
         // Summer time: the offset of that moment.
-        assertEquals(-240, zoneOffsetMinutes(ZoneId.of("America/New_York"), Instant.parse("2027-07-01T12:00:00Z").toEpochMilli()))
-        assertEquals(330, zoneOffsetMinutes(ZoneId.of("Asia/Kolkata"), T0))
+        assertEquals(-240, zoneOffsetMinutes(TimeZone.of("America/New_York"), Instant.parse("2027-07-01T12:00:00Z").toEpochMilli()))
+        assertEquals(330, zoneOffsetMinutes(TimeZone.of("Asia/Kolkata"), T0))
     }
 
     private companion object {
-        val AMMAN: ZoneId = ZoneId.of("Asia/Amman")
+        val AMMAN: TimeZone = TimeZone.of("Asia/Amman")
         const val T0: Long = 1_800_000_000_000L
         const val SONG_MS: Long = 200_000
         const val TICK_MS: Long = 5_000

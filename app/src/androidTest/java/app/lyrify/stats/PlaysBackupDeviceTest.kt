@@ -23,7 +23,7 @@ class PlaysBackupDeviceTest {
     private val dir = File(context.cacheDir, "plays-backup-device-test")
     private val opened = mutableListOf<PlaysDb>()
 
-    private fun open(): SqlPlayLog = SqlPlayLog(PlaysDb(context, File(dir, PlaysSchema.NAME).absolutePath).also(opened::add))
+    private fun open(): SqlPlayLog = SqlPlayLog(OpenHelperSql(PlaysDb(context, File(dir, PlaysSchema.NAME).absolutePath).also(opened::add)))
 
     @Before
     fun clean() {

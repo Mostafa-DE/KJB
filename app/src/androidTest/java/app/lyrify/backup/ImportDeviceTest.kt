@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.library.SongRef
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.OpenHelperSql
 import app.lyrify.stats.PlaysDb
 import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.SqlPlayLog
@@ -35,7 +36,7 @@ class ImportDeviceTest {
     private val dir = File(context.cacheDir, "import-device-test")
     private val opened = mutableListOf<PlaysDb>()
 
-    private fun open(): SqlPlayLog = SqlPlayLog(PlaysDb(context, File(dir, PlaysSchema.NAME).absolutePath).also(opened::add))
+    private fun open(): SqlPlayLog = SqlPlayLog(OpenHelperSql(PlaysDb(context, File(dir, PlaysSchema.NAME).absolutePath).also(opened::add)))
 
     @Before
     fun clean() {

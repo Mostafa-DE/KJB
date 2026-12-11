@@ -28,9 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.ZoneId
 
-/** One song's plays: how many, the last one (wall-clock millis), and how long it was heard in all. */
-data class SongPlays(val song: SongRef, val count: Int, val lastPlayedAt: Long?, val heardMs: Long)
-
 /**
  * On Repeat (KJB 4.2): its [songs], each played [ON_REPEAT_MIN_PLAYS] times or more in the [ON_REPEAT_DAYS] days before
  * today, the most played first, at most [ON_REPEAT_MAX]; and whether anything was [played] in those days. The same all
@@ -103,7 +100,7 @@ object StatsGraph {
     @Synchronized
     private fun store(context: Context): PlayLogStore = store ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-        WatchedPlayLog(SqlPlayLog(db(context), log = log)) { startedAt -> stats?.changed(startedAt) }
+        WatchedPlayLog(SqlPlayLog(OpenHelperSql(db(context)), log = log)) { startedAt -> stats?.changed(startedAt) }
     }.also { store = it }
 
     /** "Count a play after", from the moment the settings are read and as they change; null until then. */
@@ -125,7 +122,7 @@ object StatsGraph {
     @Synchronized
     fun bookLog(context: Context): PlayLogStore = bookLog ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
-        WatchedPlayLog(SqlPlayLog(PlaysDb(context.applicationContext, name = BOOK_PLAYS, log = log), log = log)) { startedAt -> stats?.booksChanged(startedAt) }
+        WatchedPlayLog(SqlPlayLog(OpenHelperSql(PlaysDb(context.applicationContext, name = BOOK_PLAYS, log = log)), log = log)) { startedAt -> stats?.booksChanged(startedAt) }
     }.also { bookLog = it }
 
     /** Counts the time heard in books into the book log, as the play counter counts music. */
