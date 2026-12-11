@@ -1873,13 +1873,15 @@ class Camp(
 
     /**
      * Friend requests (F2): this member's own on their way to its host ([MeetAsk]), by the member asked; those being taken
-     * back now ([endRequest]); and ones to this phone whose sender was not on its members' list yet, looked at once more
-     * with the next state. A host's relays, by sender (friend id) and the member asked, with their code's SHA-256: one per
-     * pair while both are in its Camp ([joined]). Under [lock].
+     * back now ([endRequest]); ones to this phone whose sender was not on its members' list yet, looked at once more
+     * with the next state; and the newest from each member on its stop list, out of sight till this phone asks them too.
+     * A host's relays, by sender (friend id) and the member asked, with their code's SHA-256: one per pair while both are
+     * in its Camp ([joined]). Under [lock].
      */
     private val asks = HashMap<String, MeetAsk>()
     private val ending = HashSet<String>()
     private val early = HashMap<String, Message.CampSignal>()
+    private val stopped = HashMap<String, Message.CampSignal>()
     private val relays = HashMap<Pair<String, String>, ByteString>()
 
     init {
@@ -1893,6 +1895,7 @@ class Camp(
                     lock.withLock {
                         asks.clear()
                         early.clear()
+                        stopped.clear()
                     }
                     _view.update { it.copy(meets = emptyList()) }
                     scope.launch { link.endRequests(null) }
@@ -2498,6 +2501,8 @@ class Camp(
             return false
         }
         link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.MEET_ASK, who = self, code = code) }
+        // Theirs, kept while they were stopped: R-CROSS weighs it now (design 1.5 rule Y lifted the stop).
+        lock.withLock { stopped.remove(self) }?.let { met(it) }
         return true
     }
 
@@ -3450,7 +3455,7 @@ class Camp(
      * A member's friend request its host passed on (F2, design 3.5): kept when it is for this Camp, from a member not a
      * friend yet, its code theirs and carrying no song; one whose sender is not on the members' list yet waits for the next
      * state, then ([again]) goes. The newest from one replaces theirs. Held unseen while this phone asked them too
-     * (R-CROSS, [crossed]), weighed before Stop requests drops it.
+     * (R-CROSS, [crossed]), weighed before Stop requests puts it out of sight ([addFriend] brings it back to be weighed).
      */
     private suspend fun met(signal: Message.CampSignal, again: Boolean = false) {
         val who = signal.who ?: return
@@ -3466,7 +3471,7 @@ class Camp(
         val invite = link.parse(code)
         if (invite == null || invite.self != who || invite.card != null) return
         val held = huddle.invites.any { it.forSelf == who }
-        if (who !in huddle.stopped) _view.update { it.copy(meets = it.meets.filterNot { meet -> meet.self == who } + CampMeet(who, member.name, code, held)) }
+        if (who !in huddle.stopped) _view.update { it.copy(meets = it.meets.filterNot { meet -> meet.self == who } + CampMeet(who, member.name, code, held)) } else lock.withLock { stopped[who] = signal }
         if (held) crossed(listOf(who))
     }
 
@@ -3477,7 +3482,10 @@ class Camp(
      */
     private suspend fun meetsListed(members: List<CampMember>) {
         val selves = members.mapNotNullTo(HashSet()) { it.self }
-        val (gone, waited) = lock.withLock { asks.keys.filter { it !in selves }.onEach { asks.remove(it) } to early.values.toList().also { early.clear() } }
+        val (gone, waited) = lock.withLock {
+            stopped.keys.retainAll(selves)
+            asks.keys.filter { it !in selves }.onEach { asks.remove(it) } to early.values.toList().also { early.clear() }
+        }
         gone.forEach { scope.launch { endRequest(it) } }
         val left = _view.value.meets.filter { it.self !in selves }
         if (left.isNotEmpty()) {
