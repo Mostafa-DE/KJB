@@ -201,6 +201,35 @@ private fun mirrorId(vararg words: String): ShelfId =
  * of [files] (path and size, MediaStore's for the sizes asked) has and whose [keyOf] is the part's key. Path to part
  * (record and key), as `notePaths` takes it.
  */
+/**
+ * The file of a PDF another app opened with KJB ([uri]): its path, or a copy read through the opener's grant into
+ * files/shelf/files/<sha>.pdf, keyed in [store]. Null when it could not be read.
+ */
+internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, hasher: ContentHasher, log: (String) -> Unit): String? =
+    column(context, uri, MediaStore.MediaColumns.DATA)?.takeIf { File(it).canRead() } ?: try {
+        val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
+        val next = File(own, "opened.pdf.new")
+        context.contentResolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return null
+        val key = hasher.full(AudioFile(0, next.path, displayName = next.name, title = next.name, durationMs = 0, size = next.length())) ?: return null
+        val copy = File(own, "${key.substringAfterLast(':')}.pdf")
+        if (!next.renameTo(copy)) throw IOException("rename")
+        store.putKey(copy.path, copy.length(), copy.lastModified(), key, System.currentTimeMillis())
+        copy.path
+    } catch (e: IOException) {
+        log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
+        null
+    } catch (e: SecurityException) {
+        log("shelf: opened PDF not readable (${e.javaClass.simpleName})")
+        null
+    }
+
+/** [uri]'s [name] column, asked alone: a provider that has no `_data` refuses the whole query. */
+private fun column(context: Context, uri: Uri, name: String): String? = try {
+    context.contentResolver.query(uri, arrayOf(name), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
+} catch (e: RuntimeException) {
+    null
+}
+
 internal suspend fun found(shelf: Shelf, identity: Identity, here: Set<ShelfId>, files: suspend (Set<Long>) -> List<Pair<String, Long>>, keyOf: suspend (String) -> String?): Map<String, Pair<ShelfId, String>> {
     val wanted = shelf.parts.values.filter { part ->
         val members = identity.groupOf(part.recordId)
@@ -365,31 +394,9 @@ object ShelfGraph {
     suspend fun openPdf(context: Context, uri: Uri): ShelfId? = withContext(Dispatchers.IO) {
         val clock = withTimeoutOrNull(CLOCK_WAIT_MS) { clocks.filterNotNull().first() } ?: return@withContext null
         val store = store(context)
-        val resolver = context.contentResolver
         val hasher = ContentHasher()
-        // Asked one column at a time: a provider that has no `_data` refuses the whole query.
-        fun column(name: String): String? = try {
-            resolver.query(uri, arrayOf(name), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
-        } catch (e: RuntimeException) {
-            null
-        }
-        val name = column(OpenableColumns.DISPLAY_NAME)
-        val path = column(MediaStore.MediaColumns.DATA)?.takeIf { File(it).canRead() } ?: try {
-            val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
-            val next = File(own, "opened.pdf.new")
-            resolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return@withContext null
-            val key = hasher.full(AudioFile(0, next.path, displayName = next.name, title = next.name, durationMs = 0, size = next.length())) ?: return@withContext null
-            val copy = File(own, "${key.substringAfterLast(':')}.pdf")
-            if (!next.renameTo(copy)) throw IOException("rename")
-            store.putKey(copy.path, copy.length(), copy.lastModified(), key, System.currentTimeMillis())
-            copy.path
-        } catch (e: IOException) {
-            log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
-            return@withContext null
-        } catch (e: SecurityException) {
-            log("shelf: opened PDF not readable (${e.javaClass.simpleName})")
-            return@withContext null
-        }
+        val name = column(context, uri, OpenableColumns.DISPLAY_NAME)
+        val path = openedPdf(context, uri, store, hasher, log) ?: return@withContext null
         val key = keyed(store, hasher, path) ?: return@withContext null
         val title = (name ?: File(path).name).substringBeforeLast('.')
         writing.withLock {
