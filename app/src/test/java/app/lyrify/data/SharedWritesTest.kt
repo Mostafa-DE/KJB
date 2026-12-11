@@ -464,6 +464,8 @@ class SharedWritesTest {
             "reading/ShelfStore.kt",
             // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in (:reading).
             "reading/ReadingService.kt",
+            // An unreadable reader.json kept aside as reader-corrupt.json, in the app's files.
+            "reading/ReaderSettings.kt",
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",
