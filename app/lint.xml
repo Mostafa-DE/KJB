@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <issue id="TrustAllX509TrustManager">
+        <!-- Bouncy Castle's EST enrolment client (org.bouncycastle.est.jcajce), which PdfBox-Android never calls. -->
+        <ignore path="**/bcpkix-jdk15to18-*.jar" />
+    </issue>
+</lint>
