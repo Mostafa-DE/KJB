@@ -89,7 +89,7 @@ class PageSourceTest {
     }
 
     @Test
-    fun `the layer check fails on private use; a script under a fifth of the letters and folded presentation forms pass`() {
+    fun `the layer check fails on private use, while a script under a fifth of the letters and folded presentation forms pass`() {
         val arabic = "كان الصباح هادئا في المدينة القديمة قرأت الكتاب كله في ليلة واحدة ".repeat(4)
         assertTrue(PdfText.layerOk(listOf(arabic, arabic + "PDF")))
         assertTrue(PdfText.layerOk(emptyList()))
