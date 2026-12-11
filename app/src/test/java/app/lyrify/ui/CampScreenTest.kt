@@ -5,6 +5,7 @@ import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -17,9 +18,12 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.MeetState
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PendingInvite
+import app.lyrify.huddle.PendingJoin
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
@@ -1002,5 +1006,53 @@ class CampScreenTest {
         val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
         assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
+    }
+
+    @Test
+    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests (F2)`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true)
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit")))
+        val members = listOf(auk, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true))
+        fun meets(view: CampView = member(state = state(members = members)), huddle: HuddleState = wren) = campFaces(view, huddle).map { it.meet }
+        fun slot(forSelf: String) = PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = "camp-1")
+        fun join(code: String?) = PendingJoin("j-auk", "data", "o-auk", "i-auk", "ok", "ik", "Auk", self = "s-auk", camp = true, code = code)
+        val asked = member(state = state(members = members)).copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1")))
+        // The host's face, Auk, your own row, and the host listed among the members after a hand-over.
+        assertEquals(listOf(null, MeetState.ADD, null, null), meets())
+        assertEquals("an own request open", listOf(null, MeetState.REQUESTED, null, null), meets(huddle = wren.copy(invites = listOf(slot("s-auk")))))
+        assertEquals("their request shown", MeetState.ACCEPT, meets(asked)[1])
+        assertEquals("put away by Decline or a swipe, it still opens", MeetState.ACCEPT, meets(asked.copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1", declined = true))))[1])
+        assertEquals("held behind an own request", MeetState.REQUESTED, meets(asked.copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1", held = true))), wren.copy(invites = listOf(slot("s-auk"))))[1])
+        assertEquals("an accept in flight whose code is still here", MeetState.ACCEPT, meets(asked, wren.copy(invites = listOf(slot("s-auk")), joins = listOf(join("code-1"))))[1])
+        assertEquals("an accept in flight whose code is gone", MeetState.REQUESTED, meets(huddle = wren.copy(joins = listOf(join("code-1"))))[1])
+        assertNull("a friend", meets(asked, wren.copy(friends = wren.friends + friend("auk")))[1])
+        assertNull("one who takes no requests", meets(member(state = state(members = listOf(auk.copy(meets = false)))))[1])
+        assertNull("a host before 4.7", meets(huddle = wren.copy(friends = listOf(friend("kit", level = Messages.MEET_LEVEL - 1))))[1])
+        assertNull("three requests open", meets(huddle = wren.copy(invites = listOf(slot("s-1"), slot("s-2"), slot("s-3"))))[1])
+        assertEquals("on the host's phone", listOf(null, null, null, null), meets(host(state(members = members))))
+    }
+
+    @Test
+    fun `the F2 words are design 4_2's, and What leaves your phone says a Camp's friend requests go through its host (design 5_1)`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val words = mapOf(
+            "camp_add_friend" to "Add friend",
+            "camp_requested" to "Requested",
+            "camp_request_accept" to "Accept",
+            "camp_request_sent" to "Request sent to %1${'$'}s",
+            "camp_wants_friends" to "%1${'$'}s wants to be friends",
+            "camp_also_asked" to "%1${'$'}s also asked to be friends",
+            "camp_wants_friends_text" to "You'll see each other's music and can send songs.",
+            "camp_decline" to "Decline",
+            "camp_stop_requests" to "Stop requests from %1${'$'}s",
+            "camp_requests_stopped" to "No more requests from %1${'$'}s",
+            "camp_request_left" to "%1${'$'}s left the Camp",
+            "camp_request_ended" to "This request ended",
+            "camp_request_taken" to "Someone else took this request",
+            "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
+        )
+        for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings)
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        assertTrue(page.contains("HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }
