@@ -328,12 +328,12 @@ class Huddle(
     }
 
     /**
-     * Your friend request to the Camp member [forSelf] in the Camp [campId] (F2): its code, the link's part after `#`.
-     * None to a friend, while your accept of theirs waits for the server, while one of yours to them is still open, ended
-     * or not (R-CROSS), or while [Camp.REQUESTS_MAX] are; none either without a name or an answer. One made takes them off
-     * your stop list.
+     * Your friend request to the Camp member [forSelf] in the Camp [campId] (F2): a [Invited.Link] whose text is its code,
+     * the link's part after `#`. None to a friend, while your accept of theirs waits for the server, while one of yours to
+     * them is still open, ended or not (R-CROSS), or while [Camp.REQUESTS_MAX] are; none either without a name or an
+     * answer. One made takes them off your stop list.
      */
-    suspend fun requestFriend(forSelf: String, campId: String): String? = requests.withLock {
+    suspend fun requestFriend(forSelf: String, campId: String): Invited? = requests.withLock {
         val state = now()
         if (state.friends.any { it.self == forSelf } || state.joins.any { it.self == forSelf } || state.invites.any { it.forSelf == forSelf } ||
             state.invites.count { it.forSelf != null } >= Camp.REQUESTS_MAX
@@ -342,7 +342,7 @@ class Huddle(
         }
         val code = (invite(null, forSelf, campId) as? Invited.Link)?.text?.substringAfter('#') ?: return@withLock null
         if (forSelf in now().stopped) stopRequests(forSelf, on = false)
-        code
+        Invited.Link(code)
     }
 
     /**

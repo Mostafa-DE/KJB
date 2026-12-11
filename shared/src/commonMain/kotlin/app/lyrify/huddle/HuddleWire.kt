@@ -108,6 +108,9 @@ sealed interface Invited {
 
     /** Huddle's server did not answer: no invite was made. */
     data object NoAnswer : Invited
+
+    /** A friend request in a Camp (F2) not made: [Camp.REQUESTS_MAX] of yours are open already. */
+    data object Full : Invited
 }
 
 /** How accepting an invite went. */

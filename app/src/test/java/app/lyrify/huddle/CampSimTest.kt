@@ -284,7 +284,7 @@ class CampSimTest {
                 override suspend fun huddle(): HuddleState = me
 
                 // No friend requests in a Camp here (F2).
-                override suspend fun requestFriend(forSelf: String, campId: String): String? = null
+                override suspend fun requestFriend(forSelf: String, campId: String): Invited? = null
 
                 override suspend fun cancelRequest(forSelf: String): Cancelled = Cancelled.Done
 
@@ -2828,7 +2828,7 @@ class CampSimTest {
         assertNull(wren.row(auk))
         assertFalse(wren.camp.addFriend(auk.self))
         // One asked for all the same, as a phone that thought otherwise would.
-        val code = wren.huddle.requestFriend(auk.self, kit.view.campId!!)!!
+        val code = (wren.huddle.requestFriend(auk.self, kit.view.campId!!) as Invited.Link).text
         assertEquals(PostAnswer.POSTED, wren.huddle.post(wren.friend(kit)!!.id) { id, at -> Message.CampSignal(id, at, kit.view.campId, CampSignalType.MEET_ASK, who = auk.self, code = code) })
         wait(5_000)
         assertTrue(auk.view.meets.isEmpty())
