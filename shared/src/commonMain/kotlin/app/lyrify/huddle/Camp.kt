@@ -2701,7 +2701,10 @@ class Camp(
             val now = nowMs()
             val boot = bootMs()
             val frozen = now - checkedTicks - TICK_MS
-            if (frozen >= gap) lastHeard += frozen
+            if (frozen >= gap) {
+                lastHeard += frozen
+                joinedAt += frozen
+            }
             val moved = frozen >= gap || boot - checkedBoot >= gap
             checkedTicks = now
             checkedBoot = boot
