@@ -287,12 +287,15 @@ internal object PdfText {
         val space: Boolean get() = text.isBlank()
     }
 
-    /** A box in the unrotated CropBox ([w] by [h], y down) as shares of the page shown turned clockwise by [rotation]. */
-    private fun shown(box: TextBox, w: Float, h: Float, rotation: Int): TextBox = when (rotation) {
-        90 -> TextBox((h - box.bottom) / h, box.left / w, (h - box.top) / h, box.right / w)
-        180 -> TextBox((w - box.right) / w, (h - box.bottom) / h, (w - box.left) / w, (h - box.top) / h)
-        270 -> TextBox(box.top / h, (w - box.right) / w, box.bottom / h, (w - box.left) / w)
-        else -> TextBox(box.left / w, box.top / h, box.right / w, box.bottom / h)
+    /** A box in the unrotated CropBox ([w] by [h], y down), cut to it, as shares of the page shown turned clockwise by [rotation]. */
+    private fun shown(whole: TextBox, w: Float, h: Float, rotation: Int): TextBox {
+        val box = TextBox(whole.left.coerceIn(0f, w), whole.top.coerceIn(0f, h), whole.right.coerceIn(0f, w), whole.bottom.coerceIn(0f, h))
+        return when (rotation) {
+            90 -> TextBox((h - box.bottom) / h, box.left / w, (h - box.top) / h, box.right / w)
+            180 -> TextBox((w - box.right) / w, (h - box.bottom) / h, (w - box.left) / w, (h - box.top) / h)
+            270 -> TextBox(box.top / h, (w - box.right) / w, box.bottom / h, (w - box.left) / w)
+            else -> TextBox(box.left / w, box.top / h, box.right / w, box.bottom / h)
+        }
     }
 
     /** Private-use and U+FFFD letters over all letters (5.3). */
@@ -323,8 +326,8 @@ internal object PdfText {
     private class Image(val box: FloatArray, val after: Int)
 
     /**
-     * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph, and each image's
-     * bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except a simple font's
+     * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph inside the CropBox,
+     * and each image's bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except a simple font's
      * glyph with no advance whose ToUnicode map has no entry for it: LibreOffice puts such a mark's text on its base
      * glyph, where PdfBox would fall back to the font's encoding. C0 controls are dropped.
      */
@@ -371,6 +374,13 @@ internal object PdfText {
             val descriptor = font.fontDescriptor
             val ascent = size * (descriptor?.ascent?.takeIf { it > 0 }?.div(1000f) ?: 0.8f)
             val descent = size * (descriptor?.descent?.takeIf { it < 0 }?.let { -it / 1000f } ?: 0.2f)
+            val crop = currentPage.cropBox
+            val sideways = text.dir == 90f || text.dir == 270f
+            if (text.xDirAdj + text.widthDirAdj / 2 !in 0f..(if (sideways) crop.height else crop.width) ||
+                text.yDirAdj + (descent - ascent) / 2 !in 0f..(if (sideways) crop.width else crop.height)
+            ) {
+                return
+            }
             val mode = graphicsState.textState.renderingMode
             glyphs += Glyph(chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj, ascent, descent, size, !mode.isFill && !mode.isStroke)
         }
