@@ -5433,6 +5433,27 @@ class CampTest {
     }
 
     @Test
+    fun `a member's dedicated song placed past the window of next songs and let go goes on its own timeline as the Camp is handed to that member`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val refs = List(Messages.CAMP_NEXT_MAX + 5) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") }
+        net["wren"].player.mine = net["wren"].player.mine + refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref }
+        refs.dropLast(1).chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(auk.camp.add(songs))
+            wait(1_000)
+        }
+        assertTrue(auk.camp.add(refs.takeLast(1), CampDedication("s-kit")))
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        val deep = auk.camp.timeline!!.entries.firstOrNull { it.hash == "h-mine-${refs.size - 1}" }
+        assertEquals("s-auk" to CampDedication("s-kit"), deep?.by to deep?.dedication)
+    }
+
+    @Test
     fun `a member's add whose ADD is not sent while its file still uploads waits no more, so it frees a dedication at once and is never said not added`() = runTest {
         val net = camped(listOf("auk"), CampSettings(membersAdd = true))
         val auk = net["auk"]
