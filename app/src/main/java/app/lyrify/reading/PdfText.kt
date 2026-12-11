@@ -2,6 +2,7 @@ package app.lyrify.reading
 
 import com.tom_roush.fontbox.cmap.CMap
 import com.tom_roush.fontbox.cmap.CMapParser
+import com.tom_roush.fontbox.ttf.OpenTypeFont
 import com.tom_roush.pdfbox.contentstream.operator.Operator
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
@@ -11,8 +12,10 @@ import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
+import com.tom_roush.pdfbox.pdmodel.font.PDCIDFontType2
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDSimpleFont
+import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
@@ -368,10 +371,10 @@ internal object PdfText {
 
     /**
      * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph inside the CropBox,
-     * and each image's bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except where a simple
-     * font's ToUnicode map has no entry for it: a space by the font's encoding stays a space, and a glyph with no advance
-     * is dropped (LibreOffice puts such a mark's text on its base glyph, where PdfBox would fall back to the font's
-     * encoding). C0 controls are dropped.
+     * and each image's bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except a composite font's
+     * blank TrueType glyph with an advance, a space, and where a simple font's ToUnicode map has no entry for it: a space
+     * by the font's encoding stays a space, and a glyph with no advance is dropped (LibreOffice puts such a mark's text on
+     * its base glyph, where PdfBox would fall back to the font's encoding). C0 controls are dropped.
      */
     private class Glyphs(private val deadline: Long) : PDFTextStripper() {
         val glyphs = mutableListOf<Glyph>()
@@ -390,6 +393,10 @@ internal object PdfText {
             if (font is PDSimpleFont || font.toUnicode(code) != null) return super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
             val text = graphicsState.textState
             val crop = currentPage.cropBox
+            // Producers leave the space out of ToUnicode here too; its glyph draws nothing (c4919988 for simple fonts).
+            val cid = (font as? PDType0Font)?.descendantFont as? PDCIDFontType2
+            val blank = displacement.x > 0 && cid != null && cid.isEmbedded && cid.trueTypeFont.let { it !is OpenTypeFont || !it.isPostScript } &&
+                cid.trueTypeFont.glyph.getGlyph(cid.codeToGID(code))?.numberOfContours?.toInt() == 0
             val next = Matrix.getTranslateInstance(displacement.x * text.fontSize * text.horizontalScaling / 100f, displacement.y * text.fontSize)
                 .multiply(textMatrix).multiply(graphicsState.currentTransformationMatrix)
             processTextPosition(
@@ -397,7 +404,7 @@ internal object PdfText {
                     currentPage.rotation, crop.width, crop.height,
                     Matrix.concatenate(Matrix.getTranslateInstance(-crop.lowerLeftX, -crop.lowerLeftY), textRenderingMatrix),
                     next.translateX - crop.lowerLeftX, next.translateY - crop.lowerLeftY, 0f, next.translateX - textRenderingMatrix.translateX, 0f,
-                    null, intArrayOf(code), font, text.fontSize, 0,
+                    if (blank) " " else null, intArrayOf(code), font, text.fontSize, 0,
                 ),
             )
         }
