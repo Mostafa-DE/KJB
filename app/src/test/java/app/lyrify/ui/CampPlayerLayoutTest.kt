@@ -1401,6 +1401,9 @@ class CampPlayerLayoutTest {
             val now = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())
             val asked = member.copy(campId = CAMP_ID, state = now, brought = List(Messages.CAMP_BRINGS_MAX) { "s-asked-$it" }.toSet())
             camp(asked)
+            // Coming into its Camp ends a member's asks from before (F1): the five put back once that is done.
+            compose.waitUntil(10_000) { HuddleGraph.camp(activity).view.value.brought.isEmpty() }
+            camp(asked)
             compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Invite) {} } }
             val used = activity.getString(R.string.camp_ask_invite_used, Messages.CAMP_BRINGS_MAX)
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(used)).fetchSemanticsNodes().isNotEmpty() }
