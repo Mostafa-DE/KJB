@@ -6586,7 +6586,8 @@ class CampTest {
         net.thaw("wren")
         wait(5_000)
         assertNotEquals(CampPhase.HOSTING, host.view.phase)
-        assertTrue(net.signals(CampSignalType.END).isEmpty(), "no END")
+        // Kit, which took over meanwhile, tells Auk itself.
+        assertTrue(net.signals(CampSignalType.END).none { it.from == "wren" }, "no END from wren")
     }
 
     @Test
