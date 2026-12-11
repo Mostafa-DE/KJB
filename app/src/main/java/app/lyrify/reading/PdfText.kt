@@ -149,10 +149,10 @@ internal object PdfText {
 
     /**
      * 5.3's layer check on the book's first three scan pages' text, as the file has it: private-use or U+FFFD at most 1%
-     * of letters, presentation forms at most 5%. A script under a fifth of the letters never fails it (the lead's ruling
-     * on P3-3): S3 compares only the main scripts, with its OCR agreement half (CER 15%, no reversed line).
+     * of letters, presentation forms left after the fold at most 5% (P3-4). A script under a fifth of the letters never
+     * fails it (P3-3): S3 compares only the main scripts, with its OCR agreement half (CER 15%, no reversed line).
      */
-    fun layerOk(pages: List<String>): Boolean = pages.take(3).all { text ->
+    fun layerOk(pages: List<String>): Boolean = pages.take(3).map(::folded).all { text ->
         val letters = text.filter { isLetter(it) }
         letters.isEmpty() || (unreadable(text) <= 0.01f && letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
     }
@@ -294,8 +294,7 @@ internal object PdfText {
     private fun words(row: List<Glyph>, rtl: Boolean): List<List<Pair<Piece, Int>>> {
         val (marks, bases) = row.partition { isMark(it.text) }
         val units = bases.map { g ->
-            val text = g.text.map { c -> if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString() }.joinToString("")
-            Piece(text, g.x, g.x + g.width, g.y - g.ascent, g.y + g.descent, g.size, g.font)
+            Piece(folded(g.text), g.x, g.x + g.width, g.y - g.ascent, g.y + g.descent, g.size, g.font)
         }
         for (mark in marks) {
             val centre = mark.x + mark.width / 2
@@ -338,6 +337,10 @@ internal object PdfText {
 
     private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
 
+    /** [text] with its presentation forms folded to letters (NFKC, as PDFTextStripper's own normalizeWord). */
+    private fun folded(text: String): String = text.map { c ->
+        if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString()
+    }.joinToString("")
 
     /** Right-to-left and left-to-right strong letters. */
     private fun strong(glyphs: List<Glyph>): Pair<Int, Int> {
