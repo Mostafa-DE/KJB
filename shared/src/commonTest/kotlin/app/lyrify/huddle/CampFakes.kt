@@ -64,24 +64,29 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     /**
      * Each sync's answer in turn, then [online]'s; how long each takes; one fetch at a time, as Huddle's are ([fetching]). A
-     * frozen process starts none; one out across a freeze is read once thawed, with what came before its answer only.
+     * frozen process starts none; one out across a freeze is read once thawed, with what came before its answer only. Each
+     * hands what it read on [handMs] later in turn, outside [fetching] as Huddle.fetch does, so a later sync can answer first.
      */
     val syncAnswers = ArrayDeque<Boolean>()
     var syncMs = 0L
+    val handMs = ArrayDeque<Long>()
     val fetching = Mutex()
 
     /** The Camp's calls after a freeze, in order: "drop" for the old socket dropped, "sync" for each sync. */
     val thawCalls = mutableListOf<String>()
 
-    override suspend fun sync(): Boolean = fetching.withLock {
-        frozen.first { !it }
-        thawCalls += "sync"
-        delay(syncMs)
-        val answered = syncAnswers.removeFirstOrNull() ?: online
-        val read = if (answered) mailbox.toList().also { mailbox.clear() } else emptyList()
+    override suspend fun sync(): Boolean {
+        val (answered, read) = fetching.withLock {
+            frozen.first { !it }
+            thawCalls += "sync"
+            delay(syncMs)
+            val answered = syncAnswers.removeFirstOrNull() ?: online
+            answered to if (answered) mailbox.toList().also { mailbox.clear() } else emptyList()
+        }
+        delay(handMs.removeFirstOrNull() ?: 0)
         frozen.first { !it }
         read.forEach { it() }
-        answered
+        return answered
     }
 
     override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
@@ -92,6 +97,8 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
         val gone = (nullAnswers[friendId] ?: 0) > 0
         if (gone) nullAnswers[friendId] = nullAnswers.getValue(friendId) - 1
         delay(slowMs + (slowTo[friendId] ?: 0))
+        // A frozen process is back to its post only once thawed.
+        frozen.first { !it }
         val message = make("m${ids++}", at).let { if (noSeekLead && it is Message.CampSignal) it.copy(seekLeadMs = null) else it }
         withContext(NonCancellable) { delay(sentMs) }
         if (gone) return null

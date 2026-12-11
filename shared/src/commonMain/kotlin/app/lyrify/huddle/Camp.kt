@@ -1783,7 +1783,7 @@ class Camp(
      * ([settings]; its "My speaker is late" is the phone's own) while the Camp runs: its own Camp screen shows it at once,
      * the members with the next state, for the next song that comes to them.
      */
-    suspend fun changeRules(settings: CampSettings) {
+    suspend fun changeRules(settings: CampSettings): Boolean {
         gapCheck()
         val able = link.huddle().friends.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id }
         // Who can join changed (cm1): Invite only takes the open invites back; open, every friend not in it is invited
@@ -1796,7 +1796,7 @@ class Camp(
         val v = lock.withLock {
             val v = _view.value
             // Held by its gate after a freeze (F-26): no change, whose ENDs and INVITEs would be posts.
-            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return true
             val was = rules.join
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
@@ -1821,6 +1821,7 @@ class Camp(
             link.post(friend, wake = friend in new) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.INVITE, song = v.state?.song, startedAt = startedAt, join = join) }
         }
         asking.forEach { letIn(it, true) }
+        return true
     }
 
     /**

@@ -6424,7 +6424,7 @@ class CampTest {
         wait(2_000)
         assertTrue(host.camp.stepOut(StepOut.PAUSED))
         host.camp.rejoin()
-        host.camp.changeRules(CampSettings(join = CampJoin.FREE))
+        assertFalse(host.camp.changeRules(CampSettings(join = CampJoin.FREE)), "no change, so the sheet keeps the old rules")
         assertFalse(host.camp.invite("f-rook"))
         assertFalse(host.camp.leave(handTo = "f-auk"))
         runCurrent()
@@ -6533,6 +6533,108 @@ class CampTest {
         wait(Camp.JOIN_WAIT_MS)
         assertEquals(CampPhase.INVITED, kit.view.phase)
         assertEquals(listOf<CampSaid>(CampSaid.CouldNotReach("wren")), kit.said)
+    }
+
+    // Council r2 on A11a: a replaced gate's late hand-on, a freeze inside the End's posts, Not now and Invite while held, an
+    // awake frozen join
+
+    @Test
+    fun `a replaced gate's sync that hands its old state on after the new gate opened moves no quiet clock so its gone host still ends it T-A11-5`() = runTest {
+        val net = camped(members = listOf("auk", "kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        val host = net["wren"]
+        // Auk, listed first, takes nothing over: it hears neither its host nor the server.
+        net["auk"].link.online = false
+        host.camp.changed(player = false)
+        runCurrent()
+        net.freeze("kit")
+        host.camp.changed(player = false)
+        runCurrent()
+        host.link.online = false
+        wait(20_000)
+        // The first gate's sync reads that state, then hands it on 30 s later.
+        kit.link.handMs += 30_000
+        net.thaw("kit", awakeMs = 0)
+        wait(1_000)
+        net.freeze("kit")
+        wait(20_000)
+        net.thaw("kit", awakeMs = 0)
+        wait(5_000)
+        assertEquals(listOf("drop", "sync", "drop", "sync"), kit.link.thawCalls)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        wait(10_000)
+        assertEquals(net.states("kit").last().seq, kit.view.state!!.seq, "the old sync's state, handed on")
+        wait(Camp.GONE_MS - 18_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet 178 s since the state before the freeze")
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+    }
+
+    @Test
+    fun `a host frozen while its End's last state is still going out sends no END once back with its gate holding T-A11-14`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        // Auk's KJB now reads as before 4.4: the End's state would tell it the Camp is over with an END (ss1).
+        net.relevel("auk", Messages.LYRICS_LEVEL)
+        host.link.slowTo["f-kit"] = 20_000
+        launch { host.camp.end() }
+        runCurrent()
+        wait(1_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase, "its End waits on the last state to kit")
+        net.freeze("wren")
+        wait(90_000)
+        net.thaw("wren")
+        wait(5_000)
+        assertNotEquals(CampPhase.HOSTING, host.view.phase)
+        assertTrue(net.signals(CampSignalType.END).isEmpty(), "no END")
+    }
+
+    @Test
+    fun `an old host back from a freeze answers no ask to join while its gate holds T-A11-4`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "moss"), iphones = setOf("wren"))
+        val host = net["wren"]
+        host.player.now = playing
+        assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        assertTrue(net["kit"].camp.join(camp(net)))
+        assertTrue(net["moss"].camp.join(camp(net)))
+        runCurrent()
+        assertEquals(setOf("kit", "moss"), host.view.knocks.map { it.name }.toSet())
+        net.freeze("wren")
+        wait(60_000)
+        net.thaw("wren", awakeMs = 0)
+        host.camp.letIn("f-kit", true)
+        host.camp.letIn("f-moss", false)
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, host.view.phase)
+        assertTrue(net.signals(CampSignalType.NOT_IN).isEmpty(), "no Not now")
+        assertTrue(host.view.state!!.members.isEmpty(), "no one let in")
+        assertEquals(setOf("kit", "moss"), host.view.knocks.map { it.name }.toSet(), "still asking")
+    }
+
+    @Test
+    fun `an old host's Invite right after a thaw before any tick runs the gap check and sends nothing T-A11-4`() = runTest {
+        val (net, before) = hostFrozen(90_000)
+        assertFalse(net["wren"].camp.invite("f-rook"))
+        runCurrent()
+        assertTrue(net.sent.drop(before).none { it.from == "wren" }, "nothing went from wren")
+        assertEquals(listOf("drop"), net["wren"].link.thawCalls.take(1))
+    }
+
+    @Test
+    fun `a joining phone frozen awake past its join wait follows the host's answer its gate's sync brings T-A11-13`() = runTest {
+        val net = Net(this, listOf("wren", "kit"), iphones = setOf("kit"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val kit = net["kit"]
+        assertTrue(kit.camp.join(camp(net)))
+        net.freeze("kit")
+        wait(30_000)
+        net.thaw("kit")
+        wait(3_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.said.none { it is CampSaid.CouldNotReach })
     }
 
     /** Kit joins Wren's Camp, its clock read at once; Wren hosts. */

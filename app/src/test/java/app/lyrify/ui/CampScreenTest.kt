@@ -978,4 +978,10 @@ class CampScreenTest {
         assertTrue(sheet.substringBefore("} else {").contains("R.string.camp_handed"))
         assertTrue(sheet.substringAfter("} else {").contains("Toast(resources.getString(R.string.camp_not_handed, friend.shownName), R.drawable.ic_info)"))
     }
+
+    @Test
+    fun `the Camp's rules are kept for the next Camp only when the Camp took them T-A11-4`() {
+        val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("onRules = { rules ->").substringBefore("\n                },")
+        assertTrue(sheet.contains("if (camp.changeRules(rules)) store.update"))
+    }
 }
