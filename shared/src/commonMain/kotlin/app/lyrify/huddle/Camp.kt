@@ -3302,13 +3302,14 @@ class Camp(
             (signal.type == CampSignalType.STEP_OUT || signal.type == CampSignalType.REJOIN) && friend.id == v.hostId && v.phase in MEMBER ->
                 _view.update { it.copy(hostAway = signal.type == CampSignalType.STEP_OUT) }
             signal.type == CampSignalType.NEED && friend.id == v.hostId -> lock.withLock { mine[signal.hash] }?.let { files.send(it, listOf(friend.id), v.campId) }
-            // The host's ack names whom: this member's friend request to them (F2), said once, else its ask to invite them (F1),
-            // never one of the Camp's members.
+            // The host's ack: marked, of this member's friend request (F2), said once and only while it is open; else of its ask to
+            // invite (F1).
             signal.type == CampSignalType.HEARD && friend.id == v.hostId && v.phase in MEMBER -> signal.who?.let { who ->
-                val meet = lock.withLock { asks[who]?.also { asks[who] = it.copy(heard = true) } }
-                if (meet != null) {
-                    if (!meet.heard) v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
-                } else if (v.state?.members.orEmpty().none { it.self == who } && who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
+                if (signal.meet) {
+                    if (lock.withLock { asks[who]?.also { asks[who] = it.copy(heard = true) } }?.heard == false) {
+                        v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
+                    }
+                } else if (who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
                     _said.tryEmit(CampSaid.Asked(v.hostName ?: friend.shownName))
                 }
             }
@@ -3575,7 +3576,7 @@ class Camp(
                     if (link.post(target.friendId) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.MEET, who = from, code = code) } != PostAnswer.POSTED) return
                     lock.withLock { if (joined.any { it.friendId == friend.id } && joined.any { it.self == who }) relays[friend.id to who] = hash }
                 }
-                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who) }
+                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, meet = true) }
             }
             // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
             // three at most, one more answered Not now at once; none within the wait after its last answer (2.7).
