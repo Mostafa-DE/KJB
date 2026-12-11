@@ -170,6 +170,7 @@ internal class RenderMarks(private val dir: File, private val process: String) {
         } catch (_: IOException) {
             return deaths(key)
         }
+        if (by == process) return deaths(key)
         return (deaths(key) + 1).also {
             counted(key, it)
             mark.delete()
@@ -194,6 +195,11 @@ internal class RenderMarks(private val dir: File, private val process: String) {
             throw e
         } catch (e: SecurityException) {
             throw e
+        } catch (e: Throwable) {
+            // Out of memory too: KJB stays up, the page says it couldn't be drawn, and it counts as a death.
+            Log.w(LOG_TAG, "reader: a page not drawn (${e.javaClass.simpleName})")
+            counted(key, deaths(key) + 1)
+            return null
         } finally {
             mark.delete()
         }
@@ -264,7 +270,7 @@ internal class ReadTime(private val idleMs: Long = IDLE_MS) {
 
 /** A [width] by [height] ARGB bitmap's size, its shape kept, within [budget] bytes (5.1: one huge page can't take KJB down). */
 internal fun withinBudget(width: Int, height: Int, budget: Int): IntSize {
-    val scale = 1.0
+    val scale = minOf(1.0, sqrt(budget / (width.toDouble() * height * BYTES_A_PIXEL)))
     return IntSize((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))
 }
 
@@ -747,6 +753,7 @@ internal fun ReaderPages(
                 // Any touch is reading (4.8), a scroll or a pan too; two fingers zoom, before the list scrolls with them.
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touched()
                     do {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.changes.count { it.pressed } > 1) {

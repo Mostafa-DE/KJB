@@ -79,7 +79,7 @@ class ReaderSettingsStore internal constructor(private val store: DataStore<Read
 
     /** Record [recordId]'s view; false when it could not be written. */
     suspend fun put(recordId: String, look: ReaderLook): Boolean =
-        writeWithRetries(onFailure = { log("reader settings not written: ${it.javaClass.simpleName}") }) { store.updateData { it } }
+        writeWithRetries(onFailure = { log("reader settings not written: ${it.javaClass.simpleName}") }) { store.updateData { it.copy(records = it.records + (recordId to look)) } }
 
     companion object {
         private var shared: ReaderSettingsStore? = null

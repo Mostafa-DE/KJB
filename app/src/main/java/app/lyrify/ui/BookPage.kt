@@ -195,7 +195,7 @@ internal fun BookPageScreen(
                     rows.forEach { (mark, anchor) ->
                         ShelfLine(
                             anchor.first.exact.take(SHELF_QUOTE_CHARS),
-                            listOfNotNull(mark.note, stringResource(R.string.shelf_spot_not_found).takeIf { false }).joinToString("\n").ifEmpty { null },
+                            listOfNotNull(mark.note, stringResource(R.string.shelf_spot_not_found).takeIf { mark.id in unplaced }).joinToString("\n").ifEmpty { null },
                             stringResource(R.string.reader_page, anchor.second.startPage + 1),
                         )
                     }

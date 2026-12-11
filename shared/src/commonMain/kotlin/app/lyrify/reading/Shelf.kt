@@ -355,7 +355,7 @@ data class Shelf(
     fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock, pages: List<Int>? = null): Shelf {
         val row = sessions[id]
         val stamp = clock.past(clock.next(), row?.stamp)
-        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA, null)))
+        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA, pages ?: row?.pages)))
     }
 
     /** `readMs` (13.7): every run's time on any member, from every device. */

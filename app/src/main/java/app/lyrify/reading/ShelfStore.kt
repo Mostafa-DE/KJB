@@ -330,7 +330,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
 
     /** The annotations 3.3 could not find in [layer]'s text on this device. Null when the file cannot be read. */
     fun unplaced(layer: String): Set<ShelfId>? = try {
-        db.readableDatabase.rawQuery("SELECT annotation_id FROM anchors_here WHERE layer = ? AND spot = '' AND 0", arrayOf(layer)).use { rows -> buildSet { while (rows.moveToNext()) add(ShelfId(rows.getString(0))) } }
+        db.readableDatabase.rawQuery("SELECT annotation_id FROM anchors_here WHERE layer = ? AND spot = ''", arrayOf(layer)).use { rows -> buildSet { while (rows.moveToNext()) add(ShelfId(rows.getString(0))) } }
     } catch (e: Exception) {
         log("shelf: anchors not read (${e.javaClass.simpleName})")
         null

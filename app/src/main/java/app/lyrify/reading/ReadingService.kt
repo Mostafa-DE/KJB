@@ -125,6 +125,7 @@ class ReadingService : Service() {
                     if (withContents) reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, PdfText.contents(document)).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
                     if (noPages) return reply(DONE)
                     // The pages a read before left in [out] stay, and only the others are read: the text never shrinks.
+                    synchronized(pages) { cached(out).forEach { pages[it.page] = it } }
                     synchronized(queue) { queue += order(document.numberOfPages, first).filter { it !in pages } }
                     var fresh = 0
                     val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }

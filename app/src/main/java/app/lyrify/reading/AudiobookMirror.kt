@@ -217,7 +217,7 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
         return null
     }
     return try {
-        val next = OpenedFiles.copy(context.contentResolver, uri, into, "opened.pdf", Long.MAX_VALUE) ?: return null
+        val next = OpenedFiles.copy(context.contentResolver, uri, into, "opened.pdf", cap) ?: return null
         val key = hasher.full(AudioFile(0, next.path, displayName = next.name, title = next.name, durationMs = 0, size = next.length())) ?: return null
         val copy = File(own, "${key.substringAfterLast(':')}.pdf")
         if (!next.renameTo(copy)) throw IOException("rename")
@@ -227,6 +227,7 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
         log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
         null
     } finally {
+        into.deleteRecursively()
     }
 }
 
@@ -238,7 +239,7 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
 internal fun sharedPath(context: Context, path: String): String? = try {
     val file = File(path).canonicalFile
     val volumes = context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
-    val storage = (listOf(Environment.getExternalStorageDirectory()) + volumes.take(0)).map(File::getCanonicalFile).firstOrNull(file::startsWith)
+    val storage = (listOf(Environment.getExternalStorageDirectory()) + volumes).map(File::getCanonicalFile).firstOrNull(file::startsWith)
     val names = storage?.let { file.relativeTo(it).invariantSeparatorsPath.split('/') }.orEmpty()
     val own = names.size > 1 && names[0].equals("Android", true) &&
         (names[1].equals("data", true) || names[1].equals("obb", true) || (names[1].equals("media", true) && names.getOrNull(2) == context.packageName))
@@ -258,7 +259,7 @@ internal suspend fun keyed(store: ShelfStore, hasher: ContentHasher, path: Strin
 
 /** The part [key]'s noted files here that still hold it, newest first: another file now at a noted path is not the book (3.2). */
 internal suspend fun filesOf(store: ShelfStore, hasher: ContentHasher, key: String): List<String> =
-    store.paths()?.filterKeys { it.second == key }?.values?.flatten()?.distinct()?.filter { File(it).isFile }.orEmpty()
+    store.paths()?.filterKeys { it.second == key }?.values?.flatten()?.distinct()?.filter { File(it).isFile && keyed(store, hasher, it) == key }.orEmpty()
 
 /** [uri]'s [name] column, asked alone: a provider that has no `_data` refuses the whole query. */
 private fun column(context: Context, uri: Uri, name: String): String? = try {
@@ -476,7 +477,7 @@ object ShelfGraph {
 
     /** Whether 3.2's hourly find is due at [now]; taken when it is, so a pass and KJB coming to the front never both run it. */
     @Synchronized
-    internal fun findDue(now: Long): Boolean = true
+    internal fun findDue(now: Long): Boolean = (now - foundAt >= FIND_EVERY_MS).also { if (it) foundAt = now }
 
     /** The PDFs MediaStore lists of [sizes] on [volumes], every one by default: each path ([sharedPath]) and size. */
     internal fun pdfsOf(context: Context, sizes: Set<Long>, volumes: Set<String> = MediaStore.getExternalVolumeNames(context)): List<Pair<String, Long>> = volumes.flatMap { volume ->
@@ -495,7 +496,6 @@ object ShelfGraph {
             }
         }
     }
-
 
     /**
      * 3.1's `key` of [song]: its audio payload's, else its bytes'. An `.m4b` is an MP4 like `.m4a`, and PayloadHash reads by
