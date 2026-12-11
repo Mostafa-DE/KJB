@@ -5674,6 +5674,90 @@ class CampTest {
     }
 
     @Test
+    fun `a member's dedication its host adds plain to a Camp that ran out plays at once and waits no more, never said not added, and not sent again to the next host`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val kit = net["kit"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 600_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-copper" to copperMoon)
+        kit.player.mine = kit.player.mine + mapOf("h-tin" to tinRoof, "h-copper" to copperMoon)
+        wait(700_000)
+        assertTrue("the Camp ran out", net["wren"].camp.ranOutAt())
+        // Wren lacks the tin roof, and its file never comes: its dedication stays to come there.
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-kit")))
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(tin)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-kit")))
+        wait(1_000)
+        val playing = net.states("auk").last()
+        assertEquals(Triple("h-copper", "s-auk", null), Triple(playing.hash, playing.by, playing.dedication))
+        assertTrue(playing.next.isEmpty())
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(tin)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val adds = net.signals(CampSignalType.ADD, "kit").filter { it.from == "auk" }.map { it.message as Message.CampSignal }
+        assertTrue(adds.none { add -> add.hash == "h-copper" || add.songs.any { it.hash == "h-copper" } })
+    }
+
+    @Test
+    fun `a member's dedication of their own song already playing, placed past a full window of next songs, still waits and goes to a new host as it hands over`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val kit = net["kit"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val refs = List(Messages.CAMP_NEXT_MAX + 4) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") } +
+            (tinRoof.path to CampSong(tin, "h-tin"))
+        val theirs = refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref } + ("h-tin" to tinRoof)
+        net["wren"].player.mine = net["wren"].player.mine + theirs
+        kit.player.mine = kit.player.mine + theirs
+        assertTrue(auk.camp.add(listOf(tinRoof)))
+        wait(1_000)
+        net["wren"].camp.control(CampAction.NEXT)
+        wait(1_000)
+        assertEquals(Triple("h-tin", "s-auk", null), net.states("auk").last().let { Triple(it.hash, it.by, it.dedication) })
+        refs.chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(auk.camp.add(songs))
+            wait(1_000)
+        }
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-kit")))
+        wait(1_000)
+        assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val again = kit.camp.timeline!!.entries.filter { it.hash == "h-tin" && !it.gone }.map { it.by to it.dedication }
+        assertTrue(again.toString(), "s-auk" to CampDedication("s-kit") in again)
+    }
+
+    @Test
+    fun `a member's dedication its host adds plain onto another member's dedication of the song waits no more, never said not added`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val kit = net["kit"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 205_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(copper, "h-copper"))
+        kit.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        net["wren"].player.mine = net["wren"].player.mine + ("h-tin" to tinRoof)
+        // Wren lacks the copper moon, and its file never comes: Auk's dedication stays to come there.
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-kit")))
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(copper)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        assertTrue(kit.camp.add(listOf(tinRoof), CampDedication("s-auk")))
+        wait(1_000)
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-kit")))
+        wait(1_000)
+        assertEquals(listOf("s-kit" to CampDedication("s-auk")), net.states("auk").last().next.filter { it.hash == "h-tin" }.map { it.by to it.dedication })
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(copper)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+    }
+
+    @Test
     fun `a member's add whose ADD is not sent while its file still uploads waits no more, so it frees a dedication at once and is never said not added`() = runTest {
         val net = camped(listOf("auk"), CampSettings(membersAdd = true))
         val auk = net["auk"]
