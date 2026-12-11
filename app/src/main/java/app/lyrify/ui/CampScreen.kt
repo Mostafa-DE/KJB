@@ -103,6 +103,7 @@ import app.lyrify.huddle.Timeline
 import app.lyrify.huddle.campAddsMany
 import app.lyrify.huddle.campControls
 import app.lyrify.huddle.campJoins
+import app.lyrify.huddle.campMeet
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campSocial
 import app.lyrify.huddle.rebased
@@ -332,7 +333,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost)
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member))
     }
 }
 
@@ -2009,8 +2010,14 @@ internal fun CampHost() {
                 is CampSaid.NotLetIn -> resources.getString(R.string.camp_not_let_in, said.name)
                 CampSaid.NoAnswer -> resources.getString(R.string.huddle_no_answer)
                 is CampSaid.Friends -> resources.getString(R.string.huddle_joined, said.name)
-                // Friend requests in a Camp (F2): their words come with their sheets.
-                is CampSaid.RequestSent, CampSaid.RequestTaken, is CampSaid.RequestLeft, CampSaid.RequestEnded, is CampSaid.RequestsStopped -> null
+                is CampSaid.RequestSent -> resources.getString(R.string.camp_request_sent, said.name)
+                CampSaid.RequestTaken -> resources.getString(R.string.camp_request_taken)
+                is CampSaid.RequestLeft -> resources.getString(R.string.camp_request_left, said.name)
+                CampSaid.RequestEnded -> resources.getString(R.string.camp_request_ended)
+                is CampSaid.RequestsStopped -> {
+                    launch { if (toasts.show(Toast(resources.getString(R.string.camp_requests_stopped, said.name), R.drawable.ic_local_fire_department, action = resources.getString(R.string.player_undo)))) camp.stopRequests(said.self, false) }
+                    null
+                }
             }
             words?.let { launch { toasts.show(Toast(it, R.drawable.ic_local_fire_department)) } }
         }
