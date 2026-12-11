@@ -70,11 +70,13 @@ internal object PdfText {
 
     private class Walk(val glyphs: List<Glyph>, val kind: Kind)
 
-    /** PdfBox's walk over one page and its kind; null when it takes over [PAGE_NANOS] or PdfBox fails on the page. */
+    /**
+     * PdfBox's walk over one page and its kind; null when it takes over [PAGE_NANOS] or PdfBox fails on the page, its
+     * page object too, so [scanText] on a bad page never fails the page that asked.
+     */
     private fun walk(document: PDDocument, index: Int): Walk? {
-        val crop = document.getPage(index).cropBox
-        val glyphs = try {
-            Glyphs(System.nanoTime() + PAGE_NANOS).apply {
+        val (crop, glyphs) = try {
+            document.getPage(index).cropBox to Glyphs(System.nanoTime() + PAGE_NANOS).apply {
                 startPage = index + 1
                 endPage = index + 1
                 writeText(document, StringWriter())
