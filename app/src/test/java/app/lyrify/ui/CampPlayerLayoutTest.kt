@@ -1639,14 +1639,14 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aFriendRequestFromOneWhoBecameAFriendAnotherWaySaysYoureFriendsNow() {
+    fun aFriendRequestFromOneWhoBecameAFriendAnotherWaySaysTheyAreFriendsNow() {
         // F2 (council r2): their link or a sync made the two friends while the request was open.
         val activity = compose.activity
         val auk = Friend("f-auk", "Auk", "o-auk", "i-auk", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-auk", addedAt = 1, self = "s-auk", level = Messages.MEET_LEVEL)
         inTheAppsCamp(listOf(auk)) {
             camp(member.copy(state = state.copy(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true))), keep = true, meets = listOf(CampMeet("s-auk", "Auk", "code-1"))))
             compose.setContent { Shell(1f) { CampRequestSheet("s-auk", "Auk") {} } }
-            val friends = activity.getString(R.string.camp_request_friends)
+            val friends = activity.getString(R.string.huddle_joined, "Auk")
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(friends)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(activity.getString(R.string.camp_request_accept)).assertDoesNotExist()
         }

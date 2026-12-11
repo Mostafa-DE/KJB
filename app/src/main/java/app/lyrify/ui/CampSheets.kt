@@ -1119,7 +1119,7 @@ internal fun CampRequestSheet(self: String, name: String, onClose: () -> Unit) {
         stringResource(if (meet?.also == true) R.string.camp_also_asked else R.string.camp_wants_friends, name),
         when {
             meet != null -> stringResource(R.string.camp_wants_friends_text)
-            huddle.friends.any { it.self == self } -> stringResource(R.string.camp_request_friends)
+            huddle.friends.any { it.self == self } -> stringResource(R.string.huddle_joined, name)
             member == null && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) -> stringResource(R.string.camp_request_left, name)
             else -> stringResource(R.string.camp_request_ended)
         },
