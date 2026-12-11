@@ -8569,6 +8569,84 @@ class CampTest {
         assertEquals(listOf("f-rook"), kit.view.brings.map { it.friendId })
     }
 
+    @Test
+    fun `an ask whose ack is still on its way as its member leaves is counted and acked, never listed or invited (F1, council r1)`() = runTest {
+        for (settings in listOf(CampSettings(), CampSettings(membersInvite = true))) {
+            val net = bringing(settings)
+            val host = net["wren"]
+            host.link.slowTo["f-kit"] = 5_000
+            net["kit"].camp.bring(listOf("f-auk"))
+            runCurrent()
+            assertTrue(net["kit"].camp.leave())
+            runCurrent()
+            assertEquals(CampPhase.HOSTING, host.view.phase)
+            wait(6_000)
+            assertEquals(1, net.signals(CampSignalType.HEARD, to = "kit").size)
+            assertTrue(host.view.brings.isEmpty())
+            assertTrue(net.signals(CampSignalType.INVITE, to = "auk").isEmpty())
+            assertTrue(host.said.none { it is CampSaid.Brought })
+        }
+    }
+
+    @Test
+    fun `acks past five from a host leave a member no room, never less, and its Ask sends nothing (F1, council r1)`() = runTest {
+        val net = bringing()
+        val kit = net["kit"]
+        List(Messages.CAMP_BRINGS_MAX + 1) { "s-$it".padEnd(22, 'x') }.forEach { who ->
+            net["wren"].link.post("f-kit") { id, at -> Message.CampSignal(id, at, camp(net), CampSignalType.HEARD, who = who) }
+        }
+        runCurrent()
+        assertEquals(Messages.CAMP_BRINGS_MAX + 1, kit.view.brought.size)
+        assertEquals(0, campBringRoom(kit.view))
+        kit.camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertTrue(net.signals(CampSignalType.BRING).isEmpty())
+    }
+
+    @Test
+    fun `Invite on an ask for a friend already invited or in the Camp sends no second invite, and the ask goes (F1, council r1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        assertTrue(host.camp.invite("f-auk"))
+        runCurrent()
+        host.camp.putView(host.view.copy(brings = listOf(CampBring("f-kit", "kit", "f-auk", "auk"))))
+        assertTrue(host.camp.answerBring("f-auk", true))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        assertEquals(1, net.signals(CampSignalType.INVITE, to = "auk").size)
+        assertTrue(net["auk"].camp.join(camp(net)))
+        wait(2_000)
+        host.camp.putView(host.view.copy(brings = listOf(CampBring("f-kit", "kit", "f-auk", "auk"))))
+        assertTrue(host.camp.answerBring("f-auk", true))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        assertEquals(1, net.signals(CampSignalType.INVITE, to = "auk").size)
+    }
+
+    @Test
+    fun `the host's own invite to a friend a member asked for takes the ask off its list (F1, council r1)`() = runTest {
+        val net = bringing()
+        val host = net["wren"]
+        net["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        assertEquals(listOf("f-auk"), host.view.brings.map { it.friendId })
+        assertTrue(host.camp.invite("f-auk"))
+        runCurrent()
+        assertTrue(host.view.brings.isEmpty())
+        assertFalse(host.camp.answerBring("f-auk", true))
+        assertEquals(1, net.signals(CampSignalType.INVITE, to = "auk").size)
+    }
+
+    @Test
+    fun `a member who takes the Camp over keeps Friends can invite as its host had it (F1, council r1)`() = runTest {
+        val net = bringing(CampSettings(membersInvite = true))
+        val kit = net["kit"]
+        assertTrue(net["wren"].camp.leave("f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertTrue(kit.view.state!!.membersInvite)
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000

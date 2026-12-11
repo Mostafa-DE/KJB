@@ -507,6 +507,15 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart (F1, council r1)`() {
+        val juniper = friend("juniper")
+        val huddle = me.copy(friends = me.friends + juniper + friend("moss") + friend("linnet").copy(self = null))
+        // Kit hosts, Moss is in it, Rook's KJB cannot join, Linnet has no self to name, Auk was asked for.
+        val view = member(state = state(members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss")))).copy(brought = setOf("s-auk"))
+        assertEquals(listOf(juniper) to listOf(friend("auk", rename = "Auk B")), campInvitable(view, huddle))
+    }
+
+    @Test
     fun `for a song tapped in a Camp the host adds it, plays it now in the Camp or just for itself, a member adds it when let and else plays it just for themselves`() {
         assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))

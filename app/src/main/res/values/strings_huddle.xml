@@ -452,6 +452,7 @@
     <string name="camp_ask_invite_button">Ask</string>
     <string name="camp_ask_invite_everyone">Every friend of yours who can join is here or was asked.</string>
     <string name="camp_ask_invite_full">This Camp is full.</string>
+    <string name="camp_ask_invite_used">Your %1$d are on the list. The host can still bring in more.</string>
     <string name="camp_bring_asked">Asked %1$s</string>
     <!-- "Wren wants to invite Auk": a member's ask, to the host. -->
     <string name="camp_wants_invite">%1$s wants to invite %2$s</string>
