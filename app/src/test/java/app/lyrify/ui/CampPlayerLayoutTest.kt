@@ -1606,9 +1606,15 @@ class CampPlayerLayoutTest {
             compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Members) {} } }
             val add = hasText(activity.getString(R.string.camp_add_friend)) and hasClickAction()
             compose.waitUntil(10_000) { compose.onAllNodes(add).fetchSemanticsNodes().isNotEmpty() }
+            creating = CompletableDeferred()
             compose.onNode(add).performClick()
             val requested = activity.getString(R.string.camp_requested)
-            compose.waitUntil(10_000) { compose.onAllNodes(hasText(requested)).fetchSemanticsNodes().isNotEmpty() }
+            // From the tap, while the request is still being made: a second tap finds nothing to press (council r2).
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(requested)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(requested).assertIsNotEnabled()
+            compose.onNode(add).assertDoesNotExist()
+            creating.complete(Unit)
+            compose.waitUntil(10_000) { runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.isNotEmpty() }
             compose.onNodeWithText(requested).assertIsNotEnabled()
             assertEquals(listOf("s-auk" to "camp-1"), runBlocking { withTimeout(10.seconds) { HuddleGraph.huddle(activity).state.first() } }.invites.map { it.forSelf to it.campId })
         }
@@ -1619,7 +1625,7 @@ class CampPlayerLayoutTest {
     fun aFriendRequestOffersDeclineAcceptAndStopWrappingWholeAt320AndFont15AndASwipeKeepsItBehindItsRow() {
         // F2 (design 3.1 steps 4 and 7): after the brings, the first one first; a swipe is Decline and nothing goes.
         val activity = compose.activity
-        val name = "Auk Bramblewood"
+        val name = "Auk Wren Kit Wren"
         val members = state.copy(members = listOf(CampMember(name, CampMemberState.LISTENING, "s-auk", meets = true)))
         val camp = HuddleGraph.camp(activity)
         // Kept songs answered: no keep question first.
@@ -1684,6 +1690,20 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aFriendRequestFromOneWhoBecameAFriendAnotherWaySaysYoureFriendsNow() {
+        // F2 (council r2): their link or a sync made the two friends while the request was open.
+        val activity = compose.activity
+        val auk = Friend("f-auk", "Auk", "o-auk", "i-auk", HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), "ik", "j-auk", addedAt = 1, self = "s-auk", level = Messages.MEET_LEVEL)
+        inTheAppsCamp(listOf(auk)) {
+            camp(member.copy(state = state.copy(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true))), keep = true, meets = listOf(CampMeet("s-auk", "Auk", "code-1"))))
+            compose.setContent { Shell(1f) { CampRequestSheet("s-auk", "Auk") {} } }
+            val friends = activity.getString(R.string.camp_request_friends)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(friends)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.camp_request_accept)).assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun theAppsCampSaysEachFriendRequestMomentInItsOwnWordsAndStopsUndoTakesThemOffTheStopList() {
         // F2 (design 3.1 step 8, 4.2): none of them is left unsaid.
         val activity = compose.activity
@@ -1700,6 +1720,7 @@ class CampPlayerLayoutTest {
                 CampSaid.RequestEnded to activity.getString(R.string.camp_request_ended),
                 CampSaid.Friends("Auk") to activity.getString(R.string.huddle_joined, "Auk"),
                 CampSaid.NoAnswer to activity.getString(R.string.huddle_no_answer),
+                CampSaid.RequestsFull to activity.getString(R.string.camp_requests_full, Camp.REQUESTS_MAX),
             )) {
                 assertTrue(saying.tryEmit(said))
                 compose.waitUntil(5_000) { toasts.current?.toast?.text == words }
@@ -4465,8 +4486,11 @@ class CampPlayerLayoutTest {
                         return answer
                     }
 
-                    // A friend request's slot (F2) is made and taken back here, never on the network.
-                    override suspend fun createInvite(invite: String, owner: String): Boolean = true
+                    // A friend request's slot (F2) is made (once [creating]) and taken back here, never on the network.
+                    override suspend fun createInvite(invite: String, owner: String): Boolean {
+                        creating.await()
+                        return true
+                    }
 
                     override suspend fun cancelInvite(owner: String): CancelAnswer = CancelAnswer.Gone
                 },
@@ -4477,6 +4501,7 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             test(moments)
         } finally {
+            creating.complete(Unit)
             heard.cancel()
             camp.attach(null)
             // Bounded: a write stuck on the main looper fails the test instead of holding the shared Gradle lock.
@@ -4496,6 +4521,9 @@ class CampPlayerLayoutTest {
 
     /** Huddle's sends in [inTheAppsCamp]: each mailbox and the sealed message put in it. */
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
+
+    /** Made in [inTheAppsCamp]: a friend request's slot waits for this, the server's answer. */
+    private var creating = CompletableDeferred(Unit)
 
     /** What the app's Camp sent [friend] in [inTheAppsCamp], opened with their key. */
     private fun sentTo(friend: Friend): List<Message> = sent.filter { it.first == friend.outBox }.mapNotNull { (box, data) ->

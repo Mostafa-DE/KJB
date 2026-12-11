@@ -2137,25 +2137,31 @@ class CampTest {
         /**
          * Friend requests (F2), as Huddle answers them: each call in order ("request s-auk", "cancel s-auk", "end null",
          * "accept <code>", "stop s-kit true"); a request makes its slot ([PendingInvite.forSelf]) and a code naming this
-         * phone ("iv-<self>.<n>"), none while [noCodes]; a take-back answers the next of [cancels] (Done when none left), and
-         * all but no answer let the slot go; an accept the next of [accepts] (no answer when none left). A code parses to an
-         * invite from the self it names, or as [parsed] says.
+         * phone ("iv-<self>.<n>"), no answer while [noCodes], none past [Camp.REQUESTS_MAX] open; a take-back answers the
+         * next of [cancels] (Done when none left), and all but no answer let the slot go; an accept the next of [accepts] (no
+         * answer when none left). Requests and take-backs wait for the server till [requesting] and [cancelling]. A code
+         * parses to an invite from the self it names, or as [parsed] says.
          */
         val calls = mutableListOf<String>()
         var noCodes = false
         val cancels = ArrayDeque<Cancelled>()
         val accepts = ArrayDeque<Accepted>()
         val parsed = HashMap<String, Invite?>()
+        var requesting = CompletableDeferred(Unit)
+        var cancelling = CompletableDeferred(Unit)
 
-        override suspend fun requestFriend(forSelf: String, campId: String): String? {
+        override suspend fun requestFriend(forSelf: String, campId: String): Invited? {
             calls += "request $forSelf"
-            if (noCodes) return null
+            requesting.await()
+            if (noCodes) return Invited.NoAnswer
+            if (me().invites.count { it.forSelf != null } >= Camp.REQUESTS_MAX) return Invited.Full
             change { it.copy(invites = it.invites + PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = campId)) }
-            return "iv-${me().self}.${calls.size}"
+            return Invited.Link("iv-${me().self}.${calls.size}")
         }
 
         override suspend fun cancelRequest(forSelf: String): Cancelled {
             calls += "cancel $forSelf"
+            cancelling.await()
             val answer = cancels.removeFirstOrNull() ?: Cancelled.Done
             change { it.copy(invites = it.invites.map { invite -> if (invite.forSelf == forSelf) invite.copy(ended = true) else invite }.filterNot { invite -> invite.forSelf == forSelf && answer != Cancelled.NoAnswer }) }
             return answer
@@ -9603,6 +9609,74 @@ class CampTest {
         assertEquals(MeetState.ADD, kit.row("s-auk"))
         wait(Camp.ASK_HEARD_MS * 2)
         assertEquals(3, net.signals(CampSignalType.MEET_ASK).size)
+    }
+
+    @Test
+    fun `a second Add friend tap while its request is being made asks nothing and says nothing, the row Requested from the first tap (F2, council r2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        kit.link.requesting = CompletableDeferred()
+        val first = async { kit.camp.addFriend("s-auk") }
+        runCurrent()
+        assertEquals(MeetState.REQUESTED, kit.row("s-auk"))
+        assertFalse(kit.camp.addFriend("s-auk"))
+        kit.link.requesting.complete(Unit)
+        assertTrue(first.await())
+        runCurrent()
+        assertEquals(listOf("end null", "request s-auk"), kit.link.calls)
+        assertEquals(emptyList<CampSaid>(), kit.said.filterIsInstance<CampSaid.NoAnswer>())
+        assertEquals(1, net.signals(CampSignalType.MEET_ASK).size)
+        assertEquals(MeetState.REQUESTED, kit.row("s-auk"))
+    }
+
+    @Test
+    fun `a burst of Add friend taps past three open requests says the fourth waits for one to be answered, never no answer (F2, council r2)`() = runTest {
+        val net = meeting(listOf("kit", "auk", "rook", "moss", "fern"))
+        val kit = net["kit"]
+        kit.link.requesting = CompletableDeferred()
+        val taps = listOf("s-auk", "s-rook", "s-moss", "s-fern").map { async { kit.camp.addFriend(it) } }
+        runCurrent()
+        kit.link.requesting.complete(Unit)
+        assertEquals(listOf(true, true, true, false), taps.map { it.await() })
+        runCurrent()
+        assertEquals(listOf(CampSaid.RequestsFull), kit.said.filter { it == CampSaid.RequestsFull || it == CampSaid.NoAnswer })
+        assertEquals(3, net.signals(CampSignalType.MEET_ASK).size)
+    }
+
+    @Test
+    fun `an Add friend whose caller goes while its request is made (a turned screen) still asks the host (F2, council r2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        kit.link.requesting = CompletableDeferred()
+        val tap = launch { kit.camp.addFriend("s-auk") }
+        runCurrent()
+        tap.cancel()
+        kit.link.requesting.complete(Unit)
+        runCurrent()
+        assertEquals(1, net.signals(CampSignalType.MEET_ASK).size)
+        assertEquals(MeetState.REQUESTED, kit.row("s-auk"))
+    }
+
+    @Test
+    fun `a request given up while its take-back waits for the server is taken back once, and says no answer only once that answer is in (F2, council r2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        // Kit (s-kit) is the higher self; the host passes on nothing to Auk before 4.7, so no ack.
+        net.relevel("auk", 6)
+        assertTrue(kit.camp.addFriend("s-auk"))
+        kit.link.cancelling = CompletableDeferred()
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 3_000)
+        assertEquals(listOf("end null", "request s-auk", "cancel s-auk"), kit.link.calls)
+        // Auk's request comes in while that take-back waits (R-CROSS would take it back too).
+        meet(net, "kit", "auk")
+        wait(Camp.HEARTBEAT_MS + 1_000)
+        assertEquals(listOf("end null", "request s-auk", "cancel s-auk"), kit.link.calls)
+        assertEquals(emptyList<CampSaid>(), kit.said.filterIsInstance<CampSaid.NoAnswer>())
+        kit.link.cancelling.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(CampSaid.NoAnswer), kit.said.filterIsInstance<CampSaid.NoAnswer>())
+        assertEquals(MeetState.ACCEPT, kit.row("s-auk"))
+        assertEquals(listOf("end null", "request s-auk", "cancel s-auk"), kit.link.calls)
     }
 
     @Test

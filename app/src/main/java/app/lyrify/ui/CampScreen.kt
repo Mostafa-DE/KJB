@@ -2027,6 +2027,7 @@ internal fun CampHost() {
                 CampSaid.RequestTaken -> resources.getString(R.string.camp_request_taken)
                 is CampSaid.RequestLeft -> resources.getString(R.string.camp_request_left, said.name)
                 CampSaid.RequestEnded -> resources.getString(R.string.camp_request_ended)
+                CampSaid.RequestsFull -> resources.getString(R.string.camp_requests_full, Camp.REQUESTS_MAX)
                 is CampSaid.RequestsStopped -> {
                     launch { if (toasts.show(Toast(resources.getString(R.string.camp_requests_stopped, said.name), R.drawable.ic_local_fire_department, action = resources.getString(R.string.player_undo)))) camp.stopRequests(said.self, false) }
                     null

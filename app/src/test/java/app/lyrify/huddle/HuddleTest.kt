@@ -994,7 +994,7 @@ class HuddleTest {
         val aukSelf = aukState.now.self!!
         val kitSelf = kitState.now.self!!
         assertTrue(wren.stopRequests(aukSelf, true))
-        val code = wren.requestFriend(aukSelf, "camp-1")!!
+        val code = (wren.requestFriend(aukSelf, "camp-1") as Invited.Link).text
         assertFalse(code.contains('#'))
         assertEquals(wrenSelf, auk.parse(code)!!.self)
         assertTrue(wrenState.now.stopped.isEmpty())
@@ -1021,14 +1021,14 @@ class HuddleTest {
         val kitSelf = kitState.now.self!!
         assertTrue(wren.stopRequests(aukSelf, true))
         server.online = false
-        assertNull(wren.requestFriend(aukSelf, "camp-1"))
+        assertEquals(Invited.NoAnswer, wren.requestFriend(aukSelf, "camp-1"))
         assertEquals("no request made: still stopped", listOf(aukSelf), wrenState.now.stopped)
         server.online = true
-        val toAuk = wren.requestFriend(aukSelf, "camp-1")!!
+        val toAuk = (wren.requestFriend(aukSelf, "camp-1") as Invited.Link).text
         assertTrue(wrenState.now.stopped.isEmpty())
         assertNotNull(wren.requestFriend(kitSelf, "camp-1"))
         assertNotNull(wren.requestFriend("s-three".padEnd(22, 'x'), "camp-1"))
-        assertNull("three open at most", wren.requestFriend("s-four".padEnd(22, 'x'), "camp-1"))
+        assertEquals("three open at most", Invited.Full, wren.requestFriend("s-four".padEnd(22, 'x'), "camp-1"))
         assertEquals(3, wrenState.now.invites.size)
         server.requests.clear()
         wrenState.writable = false

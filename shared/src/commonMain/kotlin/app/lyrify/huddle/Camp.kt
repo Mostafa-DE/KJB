@@ -1087,6 +1087,9 @@ sealed interface CampSaid {
 
     /** "No more requests from <name>", its Undo taking [self] off the stop list again (F2). */
     data class RequestsStopped(val self: String, val name: String) : CampSaid
+
+    /** This member's friend request not made: [Camp.REQUESTS_MAX] are open already (F2, [Invited.Full]). */
+    data object RequestsFull : CampSaid
 }
 
 /**
@@ -1161,7 +1164,8 @@ sealed interface CampMoment {
  * says why it did nothing (once per tap, 18.26 item 3). The friend this phone passed the mic to as it left, by name
  * ([micTo], 4.5), till its next Camp or no invite is left. The host's members' asks to invite a friend ([brings], F1);
  * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves. A member's friend
- * requests from other members ([meets], F2), one each, in memory only, for this stay.
+ * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
+ * making now ([adding]), so their rows read Requested from the tap.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1193,6 +1197,7 @@ data class CampView(
     val brings: List<CampBring> = emptyList(),
     val brought: Set<String> = emptySet(),
     val meets: List<CampMeet> = emptyList(),
+    val adding: Set<String> = emptySet(),
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1336,8 +1341,8 @@ interface CampLink {
     /** You and your friends now. */
     suspend fun huddle(): HuddleState
 
-    /** A friend request to the member [forSelf] of the Camp [campId] (F2, [Huddle.requestFriend]): its code; null for none. */
-    suspend fun requestFriend(forSelf: String, campId: String): String?
+    /** A friend request to the member [forSelf] of the Camp [campId] (F2, [Huddle.requestFriend]): its code as a link's text. */
+    suspend fun requestFriend(forSelf: String, campId: String): Invited?
 
     /** Your friend request to the member [forSelf] taken back ([Huddle.cancelRequest]). */
     suspend fun cancelRequest(forSelf: String): Cancelled
@@ -1368,7 +1373,7 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
 
     override suspend fun huddle(): HuddleState = huddle.state.first()
 
-    override suspend fun requestFriend(forSelf: String, campId: String): String? = huddle.requestFriend(forSelf, campId)
+    override suspend fun requestFriend(forSelf: String, campId: String): Invited? = huddle.requestFriend(forSelf, campId)
 
     override suspend fun cancelRequest(forSelf: String): Cancelled = huddle.cancelRequest(forSelf)
 
@@ -2486,7 +2491,7 @@ class Camp(
         val v = _view.value
         val member = v.state?.members?.firstOrNull { it.self == self } ?: return false
         if (campMeet(v, link.huddle(), member) != MeetState.ADD) return false
-        val code = link.requestFriend(self, v.campId ?: return false)
+        val code = (link.requestFriend(self, v.campId ?: return false) as? Invited.Link)?.text
         if (code == null) {
             _said.tryEmit(CampSaid.NoAnswer)
             return false
