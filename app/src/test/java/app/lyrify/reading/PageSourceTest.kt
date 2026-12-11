@@ -15,11 +15,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 /**
  * 5.3's page source: kinds.pdf (reportlab, the lane's own) holds a scan with an invisible layer under a whole-page
  * image, a picture page with a caption, and a text page with a small picture; garbled.pdf maps its letters to private
- * use through its ToUnicode map. Then the book page's override, the layer check, and r295 2d's locks.
+ * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD); broken.pdf has a font that cannot
+ * load on its second page and a JPEG 2000 image on its third. Then the book page's override, the layer check, and r295
+ * 2d's locks.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -41,10 +44,16 @@ class PageSourceTest {
             assertEquals(PageSource.TEXT, text.source)
             assertTrue(text.lines.size >= 5)
         }
-        load("garbled").use { garbled ->
-            val page = PdfText.read(garbled, 0, { true })
-            assertEquals(PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
+        for (name in listOf("garbled", "unmapped")) {
+            val page = load(name).use { PdfText.read(it, 0, { true }) }
+            assertEquals(name, PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
         }
+    }
+
+    @Test
+    fun `a page with a JPEG 2000 image is read without decoding it`() {
+        val page = load("broken").use { PdfText.read(it, 2, { true }) }
+        assertEquals(PageSource.TEXT to listOf("Kit read the last page.".split(' ')), page.source to page.lines.map { line -> line.words.map { it.text } })
     }
 
     @Test
@@ -72,7 +81,7 @@ class PageSourceTest {
     }
 
     @Test
-    fun `a password locks, DRM locks, an empty user password opens`() {
+    fun `a password locks, DRM locks, a file PdfBox fails on is unreadable, an empty user password opens`() {
         val open = ByteArrayOutputStream().also { bytes ->
             PDDocument().use { document ->
                 document.addPage(PDPage())
@@ -93,6 +102,9 @@ class PageSourceTest {
         assertEquals(PdfText.Refusal.DRM, refusal { PdfText.open(drm.inputStream(), drm.size.toLong()) })
         assertEquals(PdfText.Refusal.TOO_BIG, refusal { PdfText.open(open.inputStream(), 301L * 1024 * 1024) })
         assertEquals(PdfText.Refusal.UNREADABLE, refusal { PdfText.open("not a PDF".byteInputStream(), 9) })
+        for (error in listOf(IllegalStateException("Kit"), NoClassDefFoundError("Kit"))) {
+            assertEquals(PdfText.Refusal.UNREADABLE, refusal { PdfText.open(object : InputStream() { override fun read(): Int = throw error }, 9) })
+        }
     }
 
     private fun load(name: String): PDDocument = PDDocument.load(checkNotNull(javaClass.getResourceAsStream("/reading/$name.pdf")) { name })

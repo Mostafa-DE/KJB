@@ -19,7 +19,7 @@ class BidiParityTest {
     fun `word levels match ICU on every fixture line and on neutral words, in both paragraph directions`() {
         val lines = listOf("lines-ar", "lines-en", "lines-col").flatMap { name ->
             checkNotNull(javaClass.getResource("/reading/$name.txt")).readText().lines().filter(String::isNotEmpty)
-        } + listOf("سعره 25% فقط", "من 1,500 إلى 2.5 كم", "Wren (وأوك) read 3-4 pages", "الفصل (الأول) [مقدمة]", "رقم ١٢٣ و 45", "سعره 25 % فقط", "العدد 10 - 20 هنا")
+        } + listOf("سعره 25% فقط", "من 1,500 إلى 2.5 كم", "Wren (وأوك) read 3-4 pages", "الفصل (الأول) [مقدمة]", "رقم ١٢٣ و 45", "سعره 25 % فقط", "العدد 10 - 20 هنا", "الجذر ؆8 و 25؉ و القوة ² هنا")
         var checked = 0
         for (line in lines) {
             for (rtl in listOf(true, false)) {

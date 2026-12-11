@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
  * 5.2's must-pass lines on the lane's own fixtures (XeLaTeX with Amiri and Noto Naskh, LibreOffice; s2a-progress.log):
  * every labelled line in logical order, presentation forms folded, an Arabic line right to left with its words at
  * their UAX #9 levels. Page 1 is lines-ar.txt, page 2 lines-en.txt, page 3 lines-col.txt in two columns, right first.
+ * Noto Naskh's alef after a lam has no Unicode in the file and reads U+FFFD (the lead's ruling, S2a r2).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -24,16 +25,36 @@ class PdfWordsTest {
 
     @Test
     fun `every labelled line of the Amiri and LibreOffice fixtures reads in logical order`() {
-        for (name in listOf("ar-amiri", "ar-lo")) {
+        for ((name, count) in listOf("ar-amiri" to 3, "ar-lo" to 2)) {
             val got = pages(name).map { page -> page.lines.map { line -> foldText(line.words.joinToString(" ") { it.text }).text } }
-            assertEquals(name, truth().take(got.size), got)
+            assertEquals(name, truth().take(count), got)
         }
     }
 
     @Test
-    fun `Noto Naskh lines keep their word order where the font left its lam-alef ligature without all its text`() {
-        val got = pages("ar-naskh").map { page -> page.lines.map { line -> foldText(line.words.joinToString(" ") { it.text }).text.filter { it != 'ل' && it != 'ا' } } }
-        assertEquals(truth().map { page -> page.map { line -> line.filter { it != 'ل' && it != 'ا' } } }, got)
+    fun `Noto Naskh reads every line exactly, its two alefs with no Unicode as U+FFFD`() {
+        val pages = pages("ar-naskh")
+        val peace = "لا أعرف الطريق إلى السل\uFFFDم"
+        val inside = "A line with two words نور and سل\uFFFDم inside."
+        assertEquals(peace.split(' '), words(pages[0].lines[7]))
+        assertEquals(inside.split(' '), words(pages[1].lines[4]))
+        val (ar, en, col) = truth()
+        assertEquals(
+            listOf(ar.take(7) + foldText(peace).text + ar.drop(8), en.take(4) + foldText(inside).text, col),
+            pages.map { page -> page.lines.map { line -> foldText(line.words.joinToString(" ") { it.text }).text } },
+        )
+    }
+
+    @Test
+    fun `a page drawn twice a fraction of a point apart reads each letter once`() {
+        assertEquals(pages("ar-amiri")[0].lines.map(::words), pages("ar-overprint")[0].lines.map(::words))
+    }
+
+    @Test
+    fun `parentheses and guillemets read in logical order whether the file maps the glyph's shape or the character`() {
+        for (name in listOf("mirror-amiri", "mirror-lo")) {
+            assertEquals(name, listOf("قال كيت (نعم) ثم كتب «الصبر» هنا".split(' ')), pages(name)[0].lines.map(::words))
+        }
     }
 
     @Test
@@ -60,6 +81,8 @@ class PdfWordsTest {
             assertTrue(name, chars.isNotEmpty() && chars.none { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF })
         }
     }
+
+    private fun words(line: TextLine): List<String> = line.words.map { it.text }
 
     private fun pages(name: String): List<PageText> = PDDocument.load(checkNotNull(javaClass.getResourceAsStream("/reading/$name.pdf")) { name }).use { document ->
         (0 until document.numberOfPages).map { PdfText.read(document, it, { true }) }

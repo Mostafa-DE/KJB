@@ -15,7 +15,8 @@ import kotlin.math.abs
 /**
  * 5.2's boxes through /Rotate and the CropBox (2.3: shares of the page as shown). The variants are ar-naskh.pdf turned
  * by /Rotate 90, 180 and 270, and cut to the CropBox [30 50 w-20 h-40] (with and without /Rotate 90); the S2a bake-off
- * checked the same boxes on the rendered ink (s2a-progress.log).
+ * checked the same boxes on the rendered ink (s2a-progress.log). ar-naskh-cut.pdf is its page 1 with a CropBox that
+ * leaves out the last line.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -37,7 +38,7 @@ class PageBoxesTest {
                     else -> TextBox(b.top, 1 - b.right, b.bottom, 1 - b.left)
                 }
             }
-            assertSame(name, want, words(turned), 1f)
+            assertSame(name, want, words(turned), 0.01f)
         }
     }
 
@@ -61,8 +62,14 @@ class PageBoxesTest {
     }
 
     @Test
+    fun `a line outside the CropBox is not read`() {
+        val upright = page("ar-naskh").lines.map { line -> line.words.map { it.text } }
+        assertEquals(upright.dropLast(1), page("ar-naskh-cut").lines.map { line -> line.words.map { it.text } })
+    }
+
+    @Test
     fun `every word box is inside the page and not empty`() {
-        for (name in listOf("ar-naskh", "ar-naskh-rot90", "ar-naskh-crop", "ar-amiri", "ar-lo")) {
+        for (name in listOf("ar-naskh", "ar-naskh-rot90", "ar-naskh-crop", "ar-naskh-cut", "ar-amiri", "ar-lo")) {
             val page = page(name)
             for ((text, b) in words(page)) {
                 assertTrue("$name $text $b", b.left >= 0f && b.top >= 0f && b.right <= 1f && b.bottom <= 1f && b.left < b.right && b.top < b.bottom)

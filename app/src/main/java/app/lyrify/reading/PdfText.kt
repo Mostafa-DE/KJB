@@ -102,7 +102,7 @@ internal object PdfText {
         return document
     }
 
-    enum class Refusal { LOCKED, DRM, TOO_BIG, UNREADABLE }
+    enum class Refusal { LOCKED, DRM, TOO_BIG, UNREADABLE, RETRY }
 
     class Refused(val reason: Refusal) : Exception(reason.name)
 
