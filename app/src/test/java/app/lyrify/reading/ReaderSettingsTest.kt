@@ -51,6 +51,8 @@ class ReaderSettingsTest {
     @Test
     fun `the app's reading settings are files datastore reader json`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        // The store is made once per process, maybe by an earlier test over its own app's folder: made again over this one.
+        ReaderSettingsStore::class.java.getDeclaredField("shared").apply { isAccessible = true }.set(null, null)
         assertTrue(ReaderSettingsStore.of(app).put(SALT, ReaderLook(crop = true)))
         assertTrue(File(app.filesDir, "datastore/reader.json").readText().contains(SALT))
     }
