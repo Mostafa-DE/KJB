@@ -43,7 +43,29 @@ expect class SnapshotList<T>() : Iterable<T> {
 }
 
 /**
- * Whether [codePoint] is in Unicode's Latin script by [LATIN_SCRIPT], for the iPhone's [isLatin]: neither Foundation nor
- * common Kotlin looks a script up. PlatformTest holds it to the JDK's for every code point.
+ * Whether [codePoint] is in Unicode's Latin script by [LATIN_SCRIPT], for the iPhone's [isLatin]: neither Foundation
+ * nor common Kotlin looks a script up. PlatformTest holds it to the JDK's for every code point.
  */
-internal fun inLatinScript(codePoint: Int): Boolean = false
+internal fun inLatinScript(codePoint: Int): Boolean {
+    var low = 0
+    var high = LATIN_SCRIPT.size / 2 - 1
+    while (low <= high) {
+        val middle = (low + high) / 2
+        when {
+            codePoint < LATIN_SCRIPT[2 * middle] -> high = middle - 1
+            codePoint > LATIN_SCRIPT[2 * middle + 1] -> low = middle + 1
+            else -> return true
+        }
+    }
+    return false
+}
+
+/** The Latin script's ranges in order, the first and last code point of each, as JDK 21 (Unicode 15.0) has them. */
+private val LATIN_SCRIPT = intArrayOf(
+    0x0041, 0x005A, 0x0061, 0x007A, 0x00AA, 0x00AA, 0x00BA, 0x00BA, 0x00C0, 0x00D6, 0x00D8, 0x00F6, 0x00F8, 0x02B8,
+    0x02E0, 0x02E4, 0x1D00, 0x1D25, 0x1D2C, 0x1D5C, 0x1D62, 0x1D65, 0x1D6B, 0x1D77, 0x1D79, 0x1DBE, 0x1E00, 0x1EFF,
+    0x2071, 0x2071, 0x207F, 0x207F, 0x2090, 0x209C, 0x212A, 0x212B, 0x2132, 0x2132, 0x214E, 0x214E, 0x2160, 0x2188,
+    0x2C60, 0x2C7F, 0xA722, 0xA787, 0xA78B, 0xA7CA, 0xA7D0, 0xA7D1, 0xA7D3, 0xA7D3, 0xA7D5, 0xA7D9, 0xA7F2, 0xA7FF,
+    0xAB30, 0xAB5A, 0xAB5C, 0xAB64, 0xAB66, 0xAB69, 0xFB00, 0xFB06, 0xFF21, 0xFF3A, 0xFF41, 0xFF5A, 0x10780, 0x10785,
+    0x10787, 0x107B0, 0x107B2, 0x107BA, 0x1DF00, 0x1DF1E, 0x1DF25, 0x1DF2A,
+)

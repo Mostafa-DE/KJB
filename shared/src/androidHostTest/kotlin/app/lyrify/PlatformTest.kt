@@ -6,7 +6,8 @@ import org.junit.Test
 /**
  * [normalize]'s four Unicode normal forms, as java.text.Normalizer gave them before it (lyrify-bench handoff/ios/design.md
  * 13, T-A2-2): ligatures, fullwidth and superscript forms, accents both ways, Arabic presentation forms, "ß", Roman
- * numerals and Hangul. The iPhone's actual must give the same. And the iPhone's table of the Latin script (T-A12-2).
+ * numerals and Hangul. The iPhone's actual must give the same. And the iPhone's Latin script table, as the JDK has the
+ * script (T-A12-2).
  */
 class PlatformTest {
     @Test
