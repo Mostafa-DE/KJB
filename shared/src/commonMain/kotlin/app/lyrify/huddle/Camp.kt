@@ -4112,8 +4112,9 @@ class Camp(
                     }
                     val quiet = now - lastHeard
                     when {
-                        // Back from a freeze, no sync answered for WAITING_MS: gone as it would be had it stayed up (F-26).
-                        quiet >= GONE_MS || gate?.let { boot - it.since >= WAITING_MS && boot - lastHeardBoot >= GONE_MS } == true -> {
+                        // Back from a freeze, its gate closed: gone only once no sync answered for WAITING_MS, as had it stayed
+                        // up (F-26); its quiet on the awake clock waits for the sync's dating.
+                        gate?.let { boot - it.since >= WAITING_MS && boot - lastHeardBoot >= GONE_MS } ?: (quiet >= GONE_MS) -> {
                             stop()
                             files.ended()
                             _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
