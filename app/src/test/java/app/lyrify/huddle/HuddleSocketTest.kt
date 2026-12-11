@@ -299,6 +299,7 @@ class HuddleSocketTest {
         peer.say("""{"t":"synced"}""")
         peer.say(msgs(box, 5))
         delay(200)
+        assertEquals("the old socket's buffer, there before the change", listOf(5L), socket.inbox(listOf(box), emptyMap(), 0)?.get(box)?.map { it.seq })
         socket.networkChanged()
         assertNull("not the old socket's buffer", socket.inbox(listOf(box), emptyMap(), 0))
         assertEquals("hello", moved.next().text("t"))
