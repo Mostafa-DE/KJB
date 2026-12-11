@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -58,6 +59,8 @@ import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
 import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
+import app.lyrify.reading.PDF_TYPE
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
 import app.lyrify.addon.AddonDownloads
 import app.lyrify.addon.AddonExemptions
@@ -160,6 +163,11 @@ class MainActivity : ComponentActivity() {
         PlayerGraph.flush()
     }
 
+    /** A PDF from another app: on the shelf, then its reader. */
+    private fun read(uri: String) {
+        lifecycleScope.launch(logFailures) { ShelfGraph.openPdf(applicationContext, uri.toUri())?.let { view.value = FullScreen.Reader(it.hex) } }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -176,8 +184,10 @@ class MainActivity : ComponentActivity() {
             null -> Unit
             Launch.Search -> tab.value = DockTab.SEARCH
             Launch.Favourites -> destination.value = Page.BuiltIn(BuiltInList.FAVOURITES)
-            is Launch.Plays -> launch.value = asked
+            // A View of a PDF whose opening app did not name its type is a read too.
+            is Launch.Plays -> (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null && contentResolver.getType(it.toUri()) == PDF_TYPE }?.let(::read) ?: run { launch.value = asked }
             is Launch.Invite -> invite.value = asked.link
+            is Launch.Read -> read(asked.uri)
         }
         // A Camp invite's Join (huddle/HuddlePush.kt): its notification goes, the Camp is joined and the player shows.
         intent.getStringExtra(HuddlePush.EXTRA_CAMP)?.let { campId ->

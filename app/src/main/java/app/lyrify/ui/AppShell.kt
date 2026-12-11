@@ -370,6 +370,7 @@ fun AppShell(
                     is FullScreen.Story -> StoryView(view)
                     is FullScreen.CampRecap -> CampRecapView(view)
                     is FullScreen.BookPage -> BookPageView(view)
+                    is FullScreen.Reader -> ReaderView(view)
                     FullScreen.CompanionNow -> CompanionNowScreen(
                         ledger = ledger,
                         track = track,

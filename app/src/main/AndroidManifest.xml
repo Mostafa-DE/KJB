@@ -180,6 +180,14 @@
                 <data android:mimeType="application/flac" />
                 <data android:mimeType="application/x-flac" />
             </intent-filter>
+            <!-- Open with KJB on a PDF (reader S2b, design 3.2): content: addresses only, as above; the book goes on the
+                 shelf and its reader opens. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

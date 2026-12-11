@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +41,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.marksOf
 import app.lyrify.reading.Ask
+import app.lyrify.reading.PDF
 import app.lyrify.reading.Place
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
@@ -85,7 +87,7 @@ fun BookPageView(view: FullScreen.BookPage) {
             shelf, members.first(), books,
             onBack = { nav.close(view) },
             // With no copy attached, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
-            onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, it) } } },
+            onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, change = it) } } },
             onListen = { play(connection, it, state, nav) },
             bookmarks = { book ->
                 val marks = extras.marksOf(book.parts.first().path, book)
@@ -99,6 +101,8 @@ fun BookPageView(view: FullScreen.BookPage) {
             },
             onAnswer = { x, y, same -> scope.launch { ShelfGraph.change(context) { stored, clock -> stored.answered(x, y, same, clock) } } },
             onPick = { scope.launch { ShelfGraph.pick(context, it) } },
+            onRead = { nav.show(FullScreen.Reader(members.first().hex)) },
+            onFind = { scope.launch { ShelfGraph.find(context) } },
         )
         if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
     }
@@ -107,7 +111,8 @@ fun BookPageView(view: FullScreen.BookPage) {
 /**
  * The page of [id]'s group in [view]: its head, Listen or Continue while its files are here ([books], the library's by
  * id), the shelf's questions about it, its bookmarks while a copy is here ([bookmarks]), History by day
- * from every device, and each device's last place.
+ * from every device, and each device's last place. A PDF's (4.2): Read or Continue in the reader ([onRead]) while its
+ * file is here, else Look again ([onFind], 3.2's find), and its highlights, notes and quotes.
  */
 @Composable
 internal fun BookPageScreen(
@@ -120,8 +125,11 @@ internal fun BookPageScreen(
     bookmarks: @Composable (Book) -> Unit,
     onAnswer: (ShelfId, ShelfId, Boolean) -> Unit,
     onPick: (Map<Pair<String, ShelfId>, Boolean>) -> Unit,
+    onRead: () -> Unit = {},
+    onFind: () -> Unit = {},
 ) {
     val shelf = view.shelf
+    val pdf = view.text(id, "kind") == PDF
     val members = view.identity.groupOf(id)
     val live = view.attached.entries.firstOrNull { it.value in members }?.let { books[it.key] }
     val parts = shelf.groupParts(members).sortedBy { it.index ?: Long.MAX_VALUE }
@@ -129,6 +137,7 @@ internal fun BookPageScreen(
     // A spot's part number, and where it is in the whole book; null on a key the group doesn't hold.
     val spot = { at: Place.Audio -> parts.indexOfFirst { it.key == shelf.resolved(at.partKey) }.takeIf { it >= 0 }?.let { i -> i + 1 to parts.take(i).sumOf { it.length } + at.ms } }
     val place = shelf.groupPlace(members)?.place as? Place.Audio
+    val page = shelf.groupPlace(members)?.place as? Place.Page
     val finishedAt = (shelf.groupField(members, "finishedAt") as? JsonPrimitive)?.longOrNull
     val readMs = shelf.readMs(members)
     val zone = ZoneId.systemDefault()
@@ -155,12 +164,26 @@ internal fun BookPageScreen(
                     Text(view.text(id, "title").orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     view.text(id, "author")?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     listOfNotNull(
-                        stringResource(R.string.shelf_audiobook, duration(total)),
-                        stringResource(R.string.shelf_listened, duration(readMs)).takeIf { readMs > 0 },
+                        if (pdf) pluralStringResource(R.plurals.shelf_pdf, total.toInt(), total.toInt()) else stringResource(R.string.shelf_audiobook, duration(total)),
+                        page?.takeIf { pdf && total > 0 }?.let { stringResource(R.string.reader_page_of, it.page + 1, total) },
+                        stringResource(if (pdf) R.string.shelf_read else R.string.shelf_listened, duration(readMs)).takeIf { readMs > 0 },
                         finishedAt?.let { stringResource(R.string.shelf_finished_on, dayText(Instant.ofEpochMilli(it).atZone(zone).toLocalDate(), year = true)) },
                         stringResource(R.string.shelf_not_here).takeIf { members.first() !in view.here },
                     ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = quiet) }
                     if (place != null && total > 0) spot(place)?.let { ThinProgress(it.second.toFloat() / total) }
+                    if (page != null && pdf && total > 0) ThinProgress((page.page + 1).toFloat() / total)
+                }
+            }
+            if (pdf) {
+                if (members.first() in view.here) {
+                    LyrifyButton(stringResource(if (page == null) R.string.reader_read else R.string.books_continue), onClick = onRead, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                } else {
+                    LyrifyButton(stringResource(R.string.shelf_look_again), onClick = onFind, kind = ButtonKind.SECONDARY, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                }
+                val marks = shelf.annotationsOf(members).mapNotNull { mark -> anchorOf(mark)?.let { mark to it } }.sortedBy { it.second.second.startPage }
+                listOf(R.string.shelf_highlights to marks.filter { kindOf(it.first) != QUOTE }, R.string.shelf_quotes to marks.filter { kindOf(it.first) == QUOTE }).forEach { (title, rows) ->
+                    if (rows.isNotEmpty()) SectionTitle(stringResource(title), Modifier.padding(top = 16.dp, bottom = 4.dp))
+                    rows.forEach { (mark, anchor) -> ShelfLine(anchor.first.exact.take(SHELF_QUOTE_CHARS), mark.note, stringResource(R.string.reader_page, anchor.second.startPage + 1)) }
                 }
             }
             if (live != null && members.first() in view.here) {
@@ -186,13 +209,13 @@ internal fun BookPageScreen(
             val days = shelf.sessions.values.filter { it.recordId in members }.groupBy { Instant.ofEpochMilli(it.start).atZone(zone).toLocalDate() }.toSortedMap(reverseOrder())
             if (days.isNotEmpty()) SectionTitle(stringResource(R.string.edit_history), Modifier.padding(top = 16.dp, bottom = 4.dp))
             days.forEach { (day, runs) -> ShelfLine(dayText(day, weekday = true), null, duration(runs.sumOf { it.activeMs })) }
-            val places = shelf.placesList(members).filter { it.place is Place.Audio }
+            val places = shelf.placesList(members).filter { it.place is Place.Audio || it.place is Place.Page }
             if (places.isNotEmpty()) SectionTitle(stringResource(R.string.shelf_places), Modifier.padding(top = 16.dp, bottom = 4.dp))
             places.forEach { line ->
-                val at = line.place as Place.Audio
+                val at = line.place
                 ShelfLine(
                     if (line.device == view.device) stringResource(R.string.shelf_this_device) else line.name,
-                    spot(at)?.let { stringResource(R.string.shelf_part_at, it.first, clock(at.ms)) },
+                    if (at is Place.Audio) spot(at)?.let { stringResource(R.string.shelf_part_at, it.first, clock(at.ms)) } else stringResource(R.string.reader_page, (at as Place.Page).page + 1),
                     dayText(Instant.ofEpochMilli(line.savedAt.at).atZone(zone).toLocalDate()),
                 )
             }
@@ -226,3 +249,6 @@ private fun ShelfLine(title: String, line: String?, end: String) {
         Text(end, style = MaterialTheme.typography.bodyMedium.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+/** A highlight's words in its row on the book page. */
+private const val SHELF_QUOTE_CHARS = 140

@@ -56,4 +56,46 @@
     <!-- A book's buttons in the notification, on the lock screen and in the car. -->
     <string name="book_back_30">Back 30 s</string>
     <string name="book_forward_30">Forward 30 s</string>
+    <!-- A PDF on the shelf and its reader (reader S2b, design 4.2 to 4.5). -->
+    <plurals name="shelf_pdf">
+        <item quantity="one">PDF · %d page</item>
+        <item quantity="other">PDF · %d pages</item>
+    </plurals>
+    <string name="shelf_read">%1$s read</string>
+    <string name="shelf_look_again">Look again</string>
+    <string name="shelf_highlights">Highlights and notes</string>
+    <string name="shelf_quotes">Quotes</string>
+    <string name="reader_pdf">PDF</string>
+    <string name="reader_read">Read</string>
+    <string name="reader_not_here">This PDF isn\'t on this device right now.</string>
+    <string name="reader_crashed">This PDF closed KJB twice while its pages were drawn.</string>
+    <string name="reader_open_anyway">Open anyway</string>
+    <string name="reader_text_failed">Couldn\'t read this PDF\'s words. Try again later.</string>
+    <string name="reader_page">p. %1$d</string>
+    <string name="reader_page_of">p. %1$d of %2$d</string>
+    <string name="reader_highlight">Highlight</string>
+    <string name="reader_highlight_in">Highlight in %1$s</string>
+    <string name="reader_yellow">yellow</string>
+    <string name="reader_green">green</string>
+    <string name="reader_blue">blue</string>
+    <string name="reader_pink">pink</string>
+    <string name="reader_note">Note</string>
+    <string name="reader_note_hint">Your note</string>
+    <string name="reader_save">Save</string>
+    <string name="reader_copy">Copy</string>
+    <string name="reader_copied">Copied</string>
+    <string name="reader_search">Search</string>
+    <string name="reader_search_hint">Search this PDF</string>
+    <string name="reader_still_reading">Still reading %1$d of %2$d pages</string>
+    <string name="reader_no_hits">Not in this PDF</string>
+    <string name="reader_share">Share</string>
+    <string name="reader_remove">Remove</string>
+    <string name="reader_removed">Highlight removed</string>
+    <string name="reader_contents">Contents</string>
+    <string name="reader_view">View</string>
+    <string name="reader_fit_width">Fit width</string>
+    <string name="reader_fit_page">Fit page</string>
+    <string name="reader_crop">Crop margins</string>
+    <string name="reader_night">Night</string>
+    <string name="reader_rotate">Rotate page</string>
 </resources>

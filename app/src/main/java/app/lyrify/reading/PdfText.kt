@@ -16,10 +16,12 @@ import com.tom_roush.pdfbox.pdmodel.font.PDCIDFontType2
 import com.tom_roush.pdfbox.pdmodel.font.PDFont
 import com.tom_roush.pdfbox.pdmodel.font.PDSimpleFont
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
 import com.tom_roush.pdfbox.util.Vector
+import kotlinx.serialization.Serializable
 import java.io.IOException
 import java.io.InputStream
 import java.io.StringWriter
@@ -45,6 +47,9 @@ internal object PdfText {
 
     private const val MAX_BYTES = 300L * 1024 * 1024
     private const val MAX_PAGES = 3_000
+    private const val MAX_CONTENTS = 2_000
+    private const val CONTENTS_DEPTH = 6
+    private const val CONTENTS_TITLE_CHARS = 200
 
     /**
      * Page [index] (from 0): 5.3's source and, when the file's text is used, its lines. [layerOk] is the book's layer
@@ -70,6 +75,31 @@ internal object PdfText {
 
     /** Page [index]'s text as the file has it when it is a scan with a layer (5.3), for [layerOk]; else null. */
     fun scanText(document: PDDocument, index: Int): String? = walk(document, index)?.takeIf { it.kind == Kind.SCAN }?.glyphs?.joinToString("") { it.text }
+
+    /**
+     * The file's outline, 4.3's Contents: its entries depth first, each with the page it opens, at most [MAX_CONTENTS] of
+     * them and [CONTENTS_DEPTH] deep; empty with none. A looping outline ends at [MAX_CONTENTS] items seen.
+     */
+    fun contents(document: PDDocument): List<Contents> {
+        val entries = ArrayList<Contents>()
+        var seen = 0
+        fun walk(node: PDOutlineNode, depth: Int) {
+            for (item in node.children()) {
+                if (++seen > MAX_CONTENTS) return
+                val page = item.findDestinationPage(document)?.let { document.pages.indexOf(it) } ?: -1
+                val title = item.title?.trim().orEmpty()
+                if (page >= 0 && title.isNotEmpty()) entries += Contents(title.take(CONTENTS_TITLE_CHARS), page, depth)
+                if (depth + 1 < CONTENTS_DEPTH) walk(item, depth + 1)
+            }
+        }
+        try {
+            if (entries.isNotEmpty()) document.documentCatalog.documentOutline?.let { walk(it, 0) }
+        } catch (_: Exception) {
+            // What was read before a broken entry stays.
+        } catch (_: StackOverflowError) {
+        }
+        return entries
+    }
 
     private class Walk(val glyphs: List<Glyph>, val kind: Kind)
 
@@ -482,3 +512,7 @@ internal object PdfText {
         }
     }
 }
+
+/** An outline entry (4.3's Contents): its [title], the [page] it opens (from 0) and how deep it sits. */
+@Serializable
+internal data class Contents(val title: String, val page: Int, val depth: Int)

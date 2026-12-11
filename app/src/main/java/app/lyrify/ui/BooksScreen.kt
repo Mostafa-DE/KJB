@@ -92,6 +92,7 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
 import app.lyrify.reading.Shelf
+import app.lyrify.reading.PDF
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfId
@@ -226,7 +227,16 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
             }
             if (view != null) {
                 items(away, key = { "away ${it.hex}" }, contentType = { "book" }) { id ->
-                    NotHereCard(view, id, rowMotion(reduced)) { nav.show(FullScreen.BookPage(id.hex)) }
+                    if (id !in view.here) {
+                        NotHereCard(view, id, rowMotion(reduced)) { nav.show(FullScreen.BookPage(id.hex)) }
+                    } else {
+                        val words = stringResource(R.string.reader_pdf)
+                        BookCard(
+                            rememberShelfCover(view, id), view.text(id, "title").orEmpty(), view.text(id, "author"), words, stringResource(R.string.reader_read), rowMotion(reduced),
+                            onLongPress = { nav.show(FullScreen.BookPage(id.hex)) },
+                            onClick = { nav.show(FullScreen.Reader(id.hex)) },
+                        ) { Text(words, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    }
                 }
             }
         }
@@ -381,7 +391,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         if (members != null) {
             SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove)) {
                 onDismiss()
-                lasting.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, it) } }
+                lasting.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, change = it) } }
             }
         }
         if (marks.isNotEmpty()) {
@@ -420,13 +430,13 @@ internal fun SheetAction(icon: Int, text: String, selected: Boolean = false, tra
 // The shelf (reader S1, design 4.1)
 
 /**
- * The shelf: the live [books] but those whose record was removed from it, and the records with no file here and not
- * removed, by title; with no shelf read yet, the live books.
+ * The shelf: the live [books] but those whose record was removed from it, and the records not removed with no file here
+ * or no live book (a PDF, here or not), by title; with no shelf read yet, the live books.
  */
 internal fun shelfOf(books: List<Book>, view: ShelfView?): Pair<List<Book>, List<ShelfId>> {
     if (view == null) return books to emptyList()
     val removed = { id: ShelfId -> view.identity.groupOf(id).all(view.shelf::shownRemoved) }
-    val away = view.shelf.records.keys.map { view.identity.groupOf(it).first() }.distinct().filter { it !in view.here && !removed(it) }
+    val away = view.shelf.records.keys.map { view.identity.groupOf(it).first() }.distinct().filter { (it !in view.here || view.text(it, "kind") == PDF) && !removed(it) }
     return books.filter { book -> view.attached[book.id]?.let(removed) != true } to away.sortedBy { view.text(it, "title")?.lowercase() }
 }
 

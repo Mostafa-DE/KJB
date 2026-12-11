@@ -1,6 +1,9 @@
 package app.lyrify.reading
 
 import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.system.ErrnoException
@@ -38,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -45,6 +49,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
@@ -191,6 +196,28 @@ private fun Shelf.bookmarked(songs: SongState, read: LibraryRead, parts: Map<Str
 private fun mirrorId(vararg words: String): ShelfId =
     ShelfId(MessageDigest.getInstance("SHA-256").digest(words.joinToString("\u0000").encodeToByteArray()).take(16).joinToString("") { "%02x".format(it) })
 
+/**
+ * 3.2's find over [shelf]: each part of an e-book group with no file [here] (survivors), not removed, whose exact size one
+ * of [files] (path and size, MediaStore's for the sizes asked) has and whose [keyOf] is the part's key. Path to part
+ * (record and key), as `notePaths` takes it.
+ */
+internal suspend fun found(shelf: Shelf, identity: Identity, here: Set<ShelfId>, files: suspend (Set<Long>) -> List<Pair<String, Long>>, keyOf: suspend (String) -> String?): Map<String, Pair<ShelfId, String>> {
+    val wanted = shelf.parts.values.filter { part ->
+        val members = identity.groupOf(part.recordId)
+        shelf.records[part.recordId]?.kind == PDF && members.first() !in here && !members.all(shelf::shownRemoved)
+    }.mapNotNull { part -> (part.fields["size"] as? JsonPrimitive)?.longOrNull?.let { it to part } }.groupBy({ it.first }, { it.second })
+    if (wanted.isNotEmpty()) return emptyMap()
+    return files(wanted.keys).mapNotNull { (path, size) ->
+        val parts = wanted[size] ?: return@mapNotNull null
+        val key = keyOf(path) ?: return@mapNotNull null
+        parts.firstOrNull { shelf.resolved(it.key) == key }?.let { path to (it.recordId to it.key) }
+    }.toMap()
+}
+
+/** A PDF record's kind, and the type MediaStore and Open with KJB name PDFs by. */
+const val PDF: String = "PDF"
+const val PDF_TYPE: String = "application/pdf"
+
 /** The shelf as the last pass left it, for the screens: each live book's group by the book's id ([attached]), the groups with a file [here], and the questions. */
 data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<String, ShelfId>, val here: Set<ShelfId>, val asks: List<Ask>) {
     val identity: Identity by lazy { shelf.identity() }
@@ -210,7 +237,7 @@ data class ShelfView(val shelf: Shelf, val device: ShelfId, val attached: Map<St
 object ShelfGraph {
     private val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
     private var store: ShelfStore? = null
-    @Volatile private var clock: ShelfClock? = null
+    private val clocks = MutableStateFlow<ShelfClock?>(null)
 
     /** A pass and a person's change, one at a time, so the view never goes back to an older shelf. */
     private val writing = Mutex()
@@ -223,6 +250,16 @@ object ShelfGraph {
 
     private val _view = MutableStateFlow<ShelfView?>(null)
     val view: StateFlow<ShelfView?> = _view.asStateFlow()
+
+    /** The stored shelf as last read or written, from the store's first read, before any pass: the reader's. */
+    private val _shelf = MutableStateFlow<Shelf?>(null)
+    val shelf: StateFlow<Shelf?> = _shelf.asStateFlow()
+
+    /** This device's id, once the store has read it. */
+    val device: ShelfId? get() = clocks.value?.device
+
+    /** When 3.2's find last ran after a pass. */
+    @Volatile private var foundAt = 0L
 
     /** `files/shelf/shelf.db`. */
     @Synchronized
@@ -244,7 +281,8 @@ object ShelfGraph {
             val now = System.currentTimeMillis()
             val kind = if (app.resources.configuration.smallestScreenWidthDp >= TABLET_DP) "TABLET" else "PHONE"
             val device = store.device(SecureRandom(), Build.MODEL, kind, now) ?: return@launch
-            val clock = store.clock(device, System::currentTimeMillis)?.also { clock = it } ?: return@launch
+            val clock = store.clock(device, System::currentTimeMillis)?.also { clocks.value = it } ?: return@launch
+            store.load()?.let { loaded -> _shelf.compareAndSet(null, loaded) }
             val since = store.since(now) ?: return@launch
             LibraryGraph.current.first { it != null }
             val books = BooksGraph.store(app)
@@ -256,13 +294,17 @@ object ShelfGraph {
         }
     }
 
-    /** A person's change ([change] of the stored shelf with this process's clock), written and shown. False when not written or before the mirror started. */
-    suspend fun change(context: Context, change: (Shelf, ShelfClock) -> Shelf): Boolean = withContext(Dispatchers.IO) {
-        val clock = clock ?: return@withContext false
+    /**
+     * A person's change ([change] of the stored shelf with this process's clock), written and shown, and a pass after it
+     * unless no [rerun] is needed (the reader's place and time). False when not written or before the mirror started.
+     */
+    suspend fun change(context: Context, rerun: Boolean = true, change: (Shelf, ShelfClock) -> Shelf): Boolean = withContext(Dispatchers.IO) {
+        val clock = clocks.value ?: return@withContext false
         writing.withLock {
             val shelf = store(context).update(clock) { change(it, clock) } ?: return@withLock false
             _view.update { it?.copy(shelf = shelf) }
-            again.update { it + 1 }
+            _shelf.value = shelf
+            if (rerun) again.update { it + 1 }
             true
         }
     }
@@ -288,6 +330,7 @@ object ShelfGraph {
             val shelf = store.update(clock) { shelf -> shelf.mirrored(input, SecureRandom(), clock)?.also { mirrored = it }?.read?.shelf ?: shelf } ?: return
             val done = mirrored ?: return
             store.notePaths(done.read.paths)
+            _shelf.value = shelf
             ShelfView(shelf, clock.device, done.read.attached, done.here, done.read.asks).also { _view.value = it }
         }
         val byId = library.books.associateBy { it.id }
@@ -300,6 +343,7 @@ object ShelfGraph {
             change(app) { shelf, clock -> shelf.edited(members, "coverSha", JsonPrimitive(made), clock) }
         }
         store.cleanCovers(System.currentTimeMillis(), pulling = false)
+        if (System.currentTimeMillis() - foundAt > FIND_EVERY_MS) find(app)
         val missing = parts.filter { it.path !in keys && it.path !in unkeyable }
         if (missing.isNotEmpty() && keying?.isActive != true) {
             keying = Lyrify.background.launch {
@@ -311,6 +355,93 @@ object ShelfGraph {
                 }
             }
         }
+    }
+
+    /**
+     * A PDF another app opened with KJB (4.1): the file where it lies when MediaStore names a path KJB can read (All files
+     * access), else KJB's own copy, `files/shelf/files/<sha>.pdf`; a record made or found by its key (undoing a removal), and
+     * its path noted. The group's survivor; null when the file can't be read or the store can't be written.
+     */
+    suspend fun openPdf(context: Context, uri: Uri): ShelfId? = withContext(Dispatchers.IO) {
+        val clock = withTimeoutOrNull(CLOCK_WAIT_MS) { clocks.filterNotNull().first() } ?: return@withContext null
+        val store = store(context)
+        val resolver = context.contentResolver
+        val hasher = ContentHasher()
+        // Asked one column at a time: a provider that has no `_data` refuses the whole query.
+        fun column(name: String): String? = try {
+            resolver.query(uri, arrayOf(name), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null }
+        } catch (e: RuntimeException) {
+            null
+        }
+        val name = column(OpenableColumns.DISPLAY_NAME)
+        val path = column(MediaStore.MediaColumns.DATA)?.takeIf { File(it).canRead() } ?: try {
+            val own = File(context.filesDir, "shelf/files").apply { mkdirs() }
+            val next = File(own, "opened.pdf.new")
+            resolver.openInputStream(uri)?.use { input -> next.outputStream().use { input.copyTo(it) } } ?: return@withContext null
+            val key = hasher.full(AudioFile(0, next.path, displayName = next.name, title = next.name, durationMs = 0, size = next.length())) ?: return@withContext null
+            val copy = File(own, "${key.substringAfterLast(':')}.pdf")
+            if (!next.renameTo(copy)) throw IOException("rename")
+            store.putKey(copy.path, copy.length(), copy.lastModified(), key, System.currentTimeMillis())
+            copy.path
+        } catch (e: IOException) {
+            log("shelf: opened PDF not copied (${e.javaClass.simpleName})")
+            return@withContext null
+        } catch (e: SecurityException) {
+            log("shelf: opened PDF not readable (${e.javaClass.simpleName})")
+            return@withContext null
+        }
+        val key = keyed(store, hasher, path) ?: return@withContext null
+        val title = (name ?: File(path).name).substringBeforeLast('.')
+        writing.withLock {
+            var survivor: ShelfId? = null
+            val shelf = store.update(clock) { stored -> stored.ebookOpened(PDF, key, File(path).length(), title, SecureRandom(), clock).also { survivor = it.second }.first } ?: return@withLock null
+            val member = shelf.pathMember(shelf.identity().groupOf(survivor!!), key) ?: survivor!!
+            store.notePaths(mapOf(path to (member to key)))
+            _view.update { it?.copy(shelf = shelf) }
+            _shelf.value = shelf
+            survivor
+        }.also { again.update { it + 1 } }
+    }
+
+    /**
+     * 3.2's find: after a pass at most once an hour, and at once for the book page's Look again. Each e-book part with no
+     * file here gets MediaStore's PDFs of its exact size, keyed (`prints`); each holding the part's key becomes its path,
+     * and the next pass reads it as here. A match outside Books folders joins as that record, never as a new one.
+     */
+    suspend fun find(context: Context) = withContext(Dispatchers.IO) {
+        val view = _view.value ?: return@withContext
+        foundAt = System.currentTimeMillis()
+        val store = store(context)
+        val hasher = ContentHasher()
+        val paths = found(view.shelf, view.identity, view.here, { sizes -> pdfsOf(context, sizes) }) { keyed(store, hasher, it) }
+        if (paths.isNotEmpty() && store.notePaths(paths)) again.update { it + 1 }
+    }
+
+    /** MediaStore's PDFs on every volume of one of [sizes] bytes: path and size. */
+    private fun pdfsOf(context: Context, sizes: Set<Long>): List<Pair<String, Long>> = MediaStore.getExternalVolumeNames(context).flatMap { volume ->
+        sizes.chunked(SIZES_A_QUERY).flatMap { some ->
+            try {
+                context.contentResolver.query(
+                    MediaStore.Files.getContentUri(volume),
+                    arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE),
+                    "${MediaStore.MediaColumns.SIZE} IN (${some.joinToString { "?" }}) AND (${MediaStore.MediaColumns.MIME_TYPE} = ? OR ${MediaStore.MediaColumns.DATA} LIKE ?)",
+                    (some.map(Long::toString) + listOf(PDF_TYPE, "%.pdf")).toTypedArray(),
+                    null,
+                )?.use { rows -> buildList { while (rows.moveToNext()) if (!rows.isNull(0)) add(rows.getString(0) to rows.getLong(1)) } }.orEmpty()
+            } catch (e: RuntimeException) {
+                log("shelf: PDFs not listed (${e.javaClass.simpleName})")
+                emptyList()
+            }
+        }
+    }
+
+    /** [path]'s content key: `prints`' while the file is as it was keyed, else hashed (ContentHasher's bytes key, 3.2's SHA-256) and kept. */
+    private suspend fun keyed(store: ShelfStore, hasher: ContentHasher, path: String): String? {
+        val file = File(path)
+        val size = file.length()
+        val mtime = file.lastModified()
+        store.keys(mapOf(path to (size to mtime)))?.get(path)?.let { return it }
+        return hasher.full(AudioFile(0, path, displayName = file.name, title = file.name, durationMs = 0, size = size))?.also { store.putKey(path, size, mtime, it, System.currentTimeMillis()) }
     }
 
     /**
@@ -345,6 +476,13 @@ object ShelfGraph {
         } ?: return null
         return AndroidImageCodec.jpeg(art, COVER_PX, COVER_QUALITY)?.let { store.storeCover(it, null, System.currentTimeMillis()) }
     }
+
+    /** How often 3.2's find runs after passes, and how many sizes one MediaStore query asks for. */
+    private const val FIND_EVERY_MS: Long = 60 * 60 * 1000L
+    private const val SIZES_A_QUERY = 400
+
+    /** How long Open with KJB waits for the store's first read at a cold start. */
+    private const val CLOCK_WAIT_MS: Long = 10_000
 
     /** How long the mirror waits after a change for the next, so a burst of them is one pass. */
     private const val PASS_DELAY_MS: Long = 2_000

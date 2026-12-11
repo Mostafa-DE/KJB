@@ -511,6 +511,23 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
     return LibraryRead(copy(records = records + made, parts = parts + added), attached, paths, missing, asks)
 }
 
+/**
+ * An e-book file of [kind] opened or found here (4.1; 3.2's Same bytes): the group holding its [key], its removal undone
+ * as Add a book does when it was removed, else a new record with the file as its one part (its pages are the reader's to
+ * write, once it opens the file). The shelf, and the group's survivor.
+ */
+fun Shelf.ebookOpened(kind: String, key: String, size: Long, title: String, random: SecureRandom, clock: ShelfClock): Pair<Shelf, ShelfId> {
+    if (key.isNotEmpty()) return this to ShelfId.random(random)
+    parts.values.firstOrNull { resolved(it.key) == key && records[it.recordId]?.kind == kind }?.let { part ->
+        val members = identity().groupOf(part.recordId)
+        return (if (members.all(::shownRemoved)) removal(members, false, clock) else this) to members.first()
+    }
+    val id = ShelfId.random(random)
+    val fields = mapOf("kind" to JsonPrimitive(kind), "title" to JsonPrimitive(title.take(TITLE_CHARS)), "addedAt" to JsonPrimitive(clock.now()))
+    val part = mapOf("index" to JsonPrimitive(0), "size" to JsonPrimitive(size))
+    return copy(records = records + (id to ShelfRecord(id, JsonObject(fields), mapOf("title" to Stamp(clock.next(), clock.device)))), parts = parts + ((id to key) to RecordPart(id, key, JsonObject(part), emptyMap()))) to id
+}
+
 /** Mixed questions for [group]: each of [others], the groups sharing a key with its live book, with no person answer between their members. */
 private fun Shelf.mixed(group: ShelfId, others: Collection<ShelfId>, identity: Identity): List<Ask.Mixed> =
     others.filter { it != group }.sorted().filter { other ->
@@ -636,6 +653,9 @@ fun mergedFields(a: JsonObject, aStamps: Map<String, Stamp>, b: JsonObject, bSta
 }
 
 private const val WEEK_MS: Long = 7 * DAY_MS
+
+/** 2.2's cap on a title. */
+private const val TITLE_CHARS = 200
 
 /** 3.2's floor for a text layer to count for identity: 1,000 letters, and 100 a page. */
 private const val MIN_LETTERS: Long = 1_000

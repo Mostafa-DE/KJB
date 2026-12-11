@@ -1,7 +1,10 @@
 package app.lyrify.reading
 
 import android.app.Service
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -31,7 +34,8 @@ import java.util.zip.GZIPOutputStream
  * or [FAILED] with a [PdfText.Refusal]. As AiService's results: a page longer than [Wire.RESULT_PART_CHARS] comes with
  * no text, and KJB asks for it in [PART]s (arg1 the page, arg2 the part), each answered with [Wire.part] of it, so no
  * burst fills KJB's binder buffer. Replies name no book: each [READ] needs its own replyTo, and a [PART] is answered
- * from the book read last. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ] lets the
+ * from the book read last. A READ that asks [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text
+ * when it would not fit one reply), and with [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ] lets the
  * one before finish its page, write and stop. When KJB's process dies, the book finishes its page, writes and the
  * service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and times
  * only.
@@ -63,7 +67,7 @@ class ReadingService : Service() {
                 val fd = BundleCompat.getParcelable(data, FD, ParcelFileDescriptor::class.java) ?: return
                 val replyTo = message.replyTo ?: return fd.close()
                 book?.stop = true
-                val next = Book(fd, File(data.getString(OUT).orEmpty()), message.arg1, PdfText.Override.entries[message.arg2], replyTo)
+                val next = Book(fd, File(data.getString(OUT).orEmpty()), message.arg1, PdfText.Override.entries[message.arg2], replyTo, data.getBoolean(WITH_CONTENTS), data.getBoolean(NO_PAGES))
                 book = next
                 try {
                     replyTo.binder.linkToDeath(next.death, 0)
@@ -83,6 +87,8 @@ class ReadingService : Service() {
         private val first: Int,
         private val override: PdfText.Override,
         private val replyTo: Messenger,
+        private val withContents: Boolean,
+        private val noPages: Boolean,
     ) {
         @Volatile var stop = false
 
@@ -116,6 +122,8 @@ class ReadingService : Service() {
                     return reply(FAILED, e.reason.ordinal)
                 }
                 document.use {
+                    if (withContents) reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, PdfText.contents(document)).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
+                    if (noPages) return reply(DONE)
                     synchronized(queue) { queue += order(document.numberOfPages, first) }
                     val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
                     while (!stop) {
@@ -178,15 +186,193 @@ class ReadingService : Service() {
         const val DONE = 4
         const val FAILED = 5
         const val PART = 6
+        const val CONTENTS = 7
         const val FD = "fd"
         const val OUT = "out"
         const val TEXT = "text"
+
+        /** A READ's asks: [CONTENTS] first, and no pages (the reader's text already cached). */
+        const val WITH_CONTENTS = "contents"
+        const val NO_PAGES = "noPages"
 
         /** 5.4's order: the page shown first, then forward, then the rest. */
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         private const val WRITE_EVERY = 25
-        private val JSON = Json { ignoreUnknownKeys = true }
-        private val PAGES = ListSerializer(PageText.serializer())
+        internal val JSON = Json { ignoreUnknownKeys = true }
+        internal val PAGES = ListSerializer(PageText.serializer())
+        internal val CONTENTS_LIST = ListSerializer(Contents.serializer())
+    }
+}
+
+/**
+ * KJB's side of [ReadingService] (5.4), one book at a time on the main looper: it binds the service, sends READ with the
+ * file and a replyTo of the read's own, takes each PAGE (pulling one sent with no text in PARTs, joined as Wire.joined
+ * joins IAiAddon.result's), then DONE or FAILED. A new [read] drops every pull of the one before: a reply reaches only
+ * the read it was sent to, and a PART no pull of the current read asked for is dropped, as the service
+ * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
+ * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e). [close] unbinds.
+ */
+internal class ReadingClient(private val context: Context, private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS) {
+    /** What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null when the book was read. */
+    interface Reader {
+        fun contents(entries: List<Contents>)
+
+        fun page(text: PageText)
+
+        fun ended(failed: PdfText.Refusal?)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var service: Messenger? = null
+    private var bound = false
+    private var current: Read? = null
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            service = Messenger(binder)
+            current?.send()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            service = null
+        }
+
+        override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+
+        override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+    }
+
+    /** Reads [file]'s outline and, with [pages], its text into [out] for [reader], the page [first] first, ending the read before. */
+    fun read(file: File, out: File, first: Int, pages: Boolean, reader: Reader) {
+        current?.drop()
+        val next = Read(file, out, first, pages, reader)
+        current = next
+        if (!bound) bound = context.bindService(Intent(context, ReadingService::class.java), connection, Context.BIND_AUTO_CREATE)
+        if (!bound) next.end(PdfText.Refusal.RETRY) else if (service != null) next.send()
+    }
+
+    /** Moves [page] to the front of the current read. */
+    fun show(page: Int) {
+        if (current?.out == true) current?.post(Message.obtain(null, ReadingService.SHOW, page, 0))
+    }
+
+    fun close() {
+        current?.drop()
+        current = null
+        service = null
+        if (bound) context.unbindService(connection)
+        bound = false
+    }
+
+    private inner class Read(private val file: File, private val into: File, private val first: Int, private val pages: Boolean, private val reader: Reader) {
+        private val replies = Messenger(Handler(Looper.getMainLooper()) { message ->
+            handle(message)
+            true
+        })
+
+        /** Each page being pulled: the next part asked for and the parts so far. */
+        private val pulls = HashMap<Int, Pair<Int, StringBuilder>>()
+        private var sent = false
+        private var done = false
+        private var ended = false
+        private var lost = false
+        private val silence = Runnable { end(PdfText.Refusal.RETRY) }
+
+        /** Whether the service still owes this read something. */
+        val out: Boolean get() = sent && !ended
+
+        fun send() {
+            if (sent || ended) return
+            sent = true
+            val fd = try {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            } catch (e: IOException) {
+                Log.w(LOG_TAG, "reading: book not opened (${e.javaClass.simpleName})")
+                return end(PdfText.Refusal.UNREADABLE)
+            }
+            // The message carries its own copy of the descriptor.
+            fd.use { post(Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply { data = Bundle().apply { putParcelable(ReadingService.FD, it); putString(ReadingService.OUT, into.path); putBoolean(ReadingService.WITH_CONTENTS, true); putBoolean(ReadingService.NO_PAGES, !pages) } }) }
+        }
+
+        fun post(message: Message) {
+            try {
+                service?.send(message.apply { replyTo = replies }) ?: return end(PdfText.Refusal.RETRY)
+                arm()
+            } catch (e: RemoteException) {
+                Log.w(LOG_TAG, "reading: ${message.what} not sent (${e.javaClass.simpleName})")
+                end(PdfText.Refusal.RETRY)
+            }
+        }
+
+        private fun handle(message: Message) {
+            if (ended) return
+            arm()
+            val text = message.data?.getString(ReadingService.TEXT)
+            when (message.what) {
+                ReadingService.CONTENTS -> reader.contents(
+                    try {
+                        text?.let { ReadingService.JSON.decodeFromString(ReadingService.CONTENTS_LIST, it) }.orEmpty()
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(LOG_TAG, "reading: contents not decoded (${e.javaClass.simpleName})")
+                        emptyList()
+                    },
+                )
+                ReadingService.PAGE -> if (text != null) page(text) else {
+                    pulls[message.arg1] = 1 to StringBuilder()
+                    post(Message.obtain(null, ReadingService.PART, message.arg1, 0))
+                }
+                ReadingService.PART -> {
+                    val (next, parts) = pulls[message.arg1] ?: (1 to StringBuilder())
+                    if (text == null) {
+                        pulls -= message.arg1
+                        lost = true
+                    } else if (text.length == Wire.RESULT_PART_CHARS) {
+                        pulls[message.arg1] = next + 1 to parts.append(text)
+                        post(Message.obtain(null, ReadingService.PART, message.arg1, next))
+                    } else {
+                        pulls -= message.arg1
+                        page(parts.append(text).toString())
+                    }
+                    if (done && pulls.isEmpty()) end(if (lost) PdfText.Refusal.RETRY else null)
+                }
+                ReadingService.DONE -> {
+                    done = true
+                    if (pulls.isEmpty()) end(if (lost) PdfText.Refusal.RETRY else null)
+                }
+                ReadingService.FAILED -> end(PdfText.Refusal.entries.getOrElse(message.arg1) { PdfText.Refusal.RETRY })
+            }
+        }
+
+        private fun page(json: String) {
+            try {
+                reader.page(ReadingService.JSON.decodeFromString(PageText.serializer(), json))
+            } catch (e: IllegalArgumentException) {
+                Log.w(LOG_TAG, "reading: a page not decoded (${e.javaClass.simpleName})")
+                lost = true
+            }
+        }
+
+        /** The silence clock, again from now while the service owes something. */
+        private fun arm() {
+            main.removeCallbacks(silence)
+        }
+
+        fun end(failed: PdfText.Refusal?) {
+            if (ended) return
+            drop()
+            reader.ended(failed)
+        }
+
+        fun drop() {
+            ended = true
+            pulls.clear()
+            main.removeCallbacks(silence)
+        }
+    }
+
+    private companion object {
+        /** Beyond a page's cap, the open of a big file and a busy phone. */
+        const val SILENCE_MARGIN_MS = 20_000L
     }
 }

@@ -1,5 +1,7 @@
 package app.lyrify.reading
 
+import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -30,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowApplication
+import java.time.Duration
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
@@ -132,6 +135,79 @@ class ReadingProcessTest {
     }
 
     @Test
+    fun `a read that asks for the contents gets the outline first, depth first with each entry's page`() {
+        val replies = read("outline", File(context.filesDir, "shelf/text/0900-${PdfText.LAYER}.json.gz"), 0, withContents = true)
+        assertEquals(ReadingService.CONTENTS, replies.first().what)
+        val contents = ReadingService.JSON.decodeFromString(ReadingService.CONTENTS_LIST, checkNotNull(replies.first().text))
+        assertEquals(listOf(Contents("Wren's chapter", 0, 0), Contents("Auk's part", 1, 1), Contents("Kit's chapter", 2, 0)), contents)
+        assertEquals(listOf(ReadingService.PAGE, ReadingService.PAGE, ReadingService.PAGE, ReadingService.DONE), replies.drop(1).map { it.what })
+    }
+
+    @Test
+    fun `a file with no outline has empty contents, and a read for the contents alone reads and writes no page`() {
+        val out = File(context.filesDir, "shelf/text/0901-${PdfText.LAYER}.json.gz")
+        val replies = read("ar-amiri", out, 0, withContents = true, noPages = true)
+        assertEquals(listOf(ReadingService.CONTENTS to "[]", ReadingService.DONE to null), replies.map { it.what to it.text })
+        assertEquals(false, out.exists())
+    }
+
+    @Test
+    fun `KJB's client ends a read to try again when the service goes, or is silent past its bound while it owes a reply`() {
+        val service = bindFake()
+        val heard = Heard()
+        val client = ReadingClient(context, silenceMs = 5_000)
+        client.read(book(), File(context.filesDir, "0902.json.gz"), 0, true, heard)
+        idle()
+        val read = service.got.single()
+        assertEquals(ReadingService.READ to true, read.what to read.data.getBoolean(ReadingService.WITH_CONTENTS))
+        idleFor(4_000)
+        read.replyTo.send(Message.obtain(null, ReadingService.PAGE, 0, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(0)) } })
+        idleFor(4_000)
+        assertEquals(emptyList<PdfText.Refusal?>(), heard.ended)
+        idleFor(1_100)
+        assertEquals(listOf<PdfText.Refusal?>(PdfText.Refusal.RETRY), heard.ended)
+        assertEquals(listOf(0), heard.pages)
+        client.close()
+
+        val gone = Heard()
+        val again = ReadingClient(context, silenceMs = 60_000)
+        again.read(book(), File(context.filesDir, "0903.json.gz"), 0, true, gone)
+        idle()
+        shadowOf(context as Application).boundServiceConnections.last().onServiceDisconnected(ComponentName(context, ReadingService::class.java))
+        assertEquals(listOf<PdfText.Refusal?>(PdfText.Refusal.RETRY), gone.ended)
+        again.close()
+    }
+
+    @Test
+    fun `a new read drops the pulls of the one before, and a part no pull asked for is dropped`() {
+        val service = bindFake()
+        val first = Heard()
+        val second = Heard()
+        val client = ReadingClient(context, silenceMs = 60_000)
+        client.read(book(), File(context.filesDir, "0904.json.gz"), 0, true, first)
+        idle()
+        val old = service.got.single().replyTo
+        old.send(Message.obtain(null, ReadingService.PAGE, 0, 0))
+        idle()
+        assertEquals(ReadingService.PART to (0 to 0), service.got.last().let { it.what to (it.arg1 to it.arg2) })
+        client.read(book(), File(context.filesDir, "0904.json.gz"), 1, true, second)
+        idle()
+        val new = service.got.last().replyTo
+        old.send(Message.obtain(null, ReadingService.PART, 0, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(0)) } })
+        new.send(Message.obtain(null, ReadingService.PART, 3, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(3)) } })
+        new.send(Message.obtain(null, ReadingService.CONTENTS).apply { data = Bundle().apply { putString(ReadingService.TEXT, "[{\"title\":\"Kit's chapter\",\"page\":2,\"depth\":0}]") } })
+        new.send(Message.obtain(null, ReadingService.PAGE, 1, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(1)) } })
+        new.send(Message.obtain(null, ReadingService.DONE))
+        idle()
+        assertEquals(emptyList<Int>(), first.pages)
+        assertEquals(listOf(listOf(Contents("Kit's chapter", 2, 0))), second.contents)
+        assertEquals(listOf(1), second.pages)
+        assertEquals(listOf<PdfText.Refusal?>(null), second.ended)
+        assertEquals(emptyList<PdfText.Refusal?>(), first.ended)
+        client.close()
+    }
+
+    @Test
     fun `the order is the page shown, then forward, then the pages before it`() {
         assertEquals(listOf(2, 3, 4, 0, 1), ReadingService.order(5, 2))
         assertEquals(listOf(0, 1, 2), ReadingService.order(3, 0))
@@ -140,6 +216,43 @@ class ReadingProcessTest {
     }
 
     private class Reply(val what: Int, val arg1: Int, val arg2: Int, val text: String?)
+
+    /** What a [ReadingClient] read gave its reader. */
+    private class Heard : ReadingClient.Reader {
+        val contents = mutableListOf<List<Contents>>()
+        val pages = mutableListOf<Int>()
+        val ended = mutableListOf<PdfText.Refusal?>()
+
+        override fun contents(entries: List<Contents>) {
+            contents += entries
+        }
+
+        override fun page(text: PageText) {
+            pages += text.page
+        }
+
+        override fun ended(failed: PdfText.Refusal?) {
+            ended += failed
+        }
+    }
+
+    /** A fake `:reading` bound in place of the service: it keeps a copy of each message KJB sends and answers nothing itself. */
+    private class FakeService {
+        val got = mutableListOf<Message>()
+        val messenger = Messenger(Handler(Looper.getMainLooper()) { got += Message.obtain(it); true })
+    }
+
+    private fun bindFake(): FakeService = FakeService().also {
+        shadowOf(context as Application).setComponentNameAndServiceForBindService(ComponentName(context, ReadingService::class.java), it.messenger.binder)
+    }
+
+    private fun book(): File = File(context.cacheDir, "book.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/ar-amiri.pdf")).readBytes()) }
+
+    private fun pageJson(page: Int): String = ReadingService.JSON.encodeToString(PageText.serializer(), PageText(page, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = emptyList()))
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun idleFor(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
     /**
      * KJB's side: it keeps the replies and pulls a page sent with no text part by part, as it reads a long AiService
@@ -188,7 +301,15 @@ class ReadingProcessTest {
      * The service's replies to one READ of the fixture [name] from page [first], written to [out], up to DONE or FAILED,
      * the last part pulled and the death link let go.
      */
-    private fun read(name: String, out: File, first: Int, kjb: Kjb = Kjb(), service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get()): List<Reply> {
+    private fun read(
+        name: String,
+        out: File,
+        first: Int,
+        kjb: Kjb = Kjb(),
+        service: ReadingService = Robolectric.buildService(ReadingService::class.java).create().get(),
+        withContents: Boolean = false,
+        noPages: Boolean = false,
+    ): List<Reply> {
         val pdf = File(context.cacheDir, "$name.pdf").also { it.writeBytes(checkNotNull(javaClass.getResource("/reading/$name.pdf")).readBytes()) }
         kjb.service = Messenger(service.onBind(Intent()))
         kjb.service.send(
@@ -197,6 +318,8 @@ class ReadingProcessTest {
                 data = Bundle().apply {
                     putParcelable(ReadingService.FD, ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY))
                     putString(ReadingService.OUT, out.path)
+                    putBoolean(ReadingService.WITH_CONTENTS, withContents)
+                    putBoolean(ReadingService.NO_PAGES, noPages)
                 }
             },
         )
