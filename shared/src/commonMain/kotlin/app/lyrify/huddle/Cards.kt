@@ -303,8 +303,9 @@ sealed interface Message {
      * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. From 4.6 (F1): a BRING's [who], the friend asked for
      * (their [HuddleState.self]), and the HEARD that acks it names them too; it reads as none when it does not read,
      * never the signal. From 4.7 (F2): a MEET_ASK's or a MEET's [who], the member the request is for or from, and its
-     * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way; the HEARD that acks a MEET_ASK is
-     * marked [meet], so a member never takes it for a BRING's. Any other without the extras its type takes does not open.
+     * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way; the HEARD that acks a MEET_ASK
+     * names its code too, so a member never takes it for a BRING's, nor a late one for a newer request's. Any other without
+     * the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -336,7 +337,6 @@ sealed interface Message {
         val drink: Boolean = false,
         val who: String? = null,
         val code: String? = null,
-        val meet: Boolean = false,
     ) : Message
 }
 
@@ -367,7 +367,7 @@ class NowCover(val jpeg: ByteArray)
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
  * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi". From 4.7 (F2): a MEET_ASK's or a MEET's "wh" and "iv",
- * the "mh" on a HEARD that acks a MEET_ASK, a member's "mt".
+ * and a HEARD's that acks a MEET_ASK, a member's "mt".
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -745,8 +745,8 @@ object Messages {
                     CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
-                    CampSignalType.BRING, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), meet = type == CampSignalType.HEARD && signal.flag(MEET_HEARD_KEY) == true)
-                    CampSignalType.MEET_ASK, CampSignalType.MEET -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), code = signal.text(MEET_CODE_KEY)?.takeIf(MEET_CODE::matches))
+                    CampSignalType.BRING -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
+                    CampSignalType.MEET_ASK, CampSignalType.MEET, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), code = signal.text(MEET_CODE_KEY)?.takeIf(MEET_CODE::matches))
                 }
             }
             else -> null
@@ -953,7 +953,6 @@ object Messages {
                                 if (message.drink) put(DRINK_KEY, JsonPrimitive(true))
                                 message.who?.let { put(WHO_KEY, JsonPrimitive(it)) }
                                 message.code?.let { put(MEET_CODE_KEY, JsonPrimitive(it)) }
-                                if (message.meet) put(MEET_HEARD_KEY, JsonPrimitive(true))
                             },
                         ),
                     )
@@ -1194,9 +1193,8 @@ object Messages {
     private const val WHO_KEY = "wh"
     private const val MEMBERS_INVITE_KEY = "mi"
 
-    /** A friend request in a Camp (F2): its invite code, the mark on its ack, and a member who takes them. */
+    /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
     private const val MEET_CODE_KEY = "iv"
-    private const val MEET_HEARD_KEY = "mh"
     private const val MEETS_KEY = "mt"
     private const val TO_KEY = "t"
     private const val CODE_KEY = "c"
