@@ -197,11 +197,12 @@ internal object PdfText {
             }
         }
         flush()
+        // A row of only spaces has no words, and no line.
         val logical = ordered.map { row ->
             val (r, l) = strong(row)
             val lineRtl = if ((if (rtl) r else l) > 0 || r + l == 0) rtl else !rtl
             lineRtl to words(row, lineRtl)
-        }
+        }.filter { (_, words) -> words.isNotEmpty() }
         // XeTeX and Skia map a mirrored bracket glyph by its shape, LibreOffice by its character (S2a r2), the same in all
         // of a font's lines: its right-to-left brackets are mirrored when more lines nest only mirrored than only as drawn.
         val votes = HashMap<COSDictionary, Int>()
