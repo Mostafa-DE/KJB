@@ -9142,6 +9142,33 @@ class CampTest {
         assertTrue(kit.view.brings.isEmpty())
     }
 
+    @Test
+    fun `a member that took the Camp over and steps back drops the asks it heard as host, and hosting it again counts them afresh (F1)`() = runTest {
+        val net = camped()
+        val kit = net["kit"]
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val campId = kit.view.campId
+        net["auk"].link.post("f-kit") { id, at -> Message.CampSignal(id, at, campId, CampSignalType.BRING, who = "s-rook") }
+        runCurrent()
+        assertEquals(listOf("f-rook"), kit.view.brings.map { it.friendId })
+        net["wren"].link.online = true
+        net["wren"].camp.changed(player = false)
+        advanceTimeBy(Camp.COALESCE_MS + 100)
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.view.brings.isEmpty())
+        net["wren"].link.online = false
+        advanceTimeBy(Camp.HAND_OVER_MS + 2_000)
+        runCurrent()
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        net["auk"].link.post("f-kit") { id, at -> Message.CampSignal(id, at, campId, CampSignalType.BRING, who = "s-rook") }
+        runCurrent()
+        assertEquals(listOf("f-rook"), kit.view.brings.map { it.friendId })
+    }
+
     private companion object {
         /** The server's clock at the test's start. */
         const val SERVER: Long = 1_764_000_000_000
