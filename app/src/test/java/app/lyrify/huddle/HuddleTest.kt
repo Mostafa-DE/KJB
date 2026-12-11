@@ -921,11 +921,11 @@ class HuddleTest {
     fun `ending friend requests takes each back on the server but the Camp's kept, and one without an answer is asked again at each sync, never by its status`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
-        val (kea, keaState) = member("Kea")
+        val (kit, kitState) = member("Kit")
         val aukSelf = aukState.now.self!!
-        val keaSelf = keaState.now.self!!
+        val kitSelf = kitState.now.self!!
         val toAuk = request(wren, aukSelf, "camp-1")
-        val toKea = request(wren, keaSelf, "camp-2")
+        val toKit = request(wren, kitSelf, "camp-2")
         server.silent = setOf("cancelInvite")
         wren.endRequests(keepCampId = "camp-2")
         assertEquals("ended, kept until the server answers", listOf(true, false), wrenState.now.invites.map { it.ended })
@@ -935,12 +935,12 @@ class HuddleTest {
         assertEquals("only the open one by its status", 2, server.requests.count { it == "inviteStatus" })
         server.silent = emptySet()
         assertTrue(wren.sync())
-        assertEquals(listOf(keaSelf), wrenState.now.invites.map { it.forSelf })
+        assertEquals(listOf(kitSelf), wrenState.now.invites.map { it.forSelf })
         assertEquals(Accepted.Expired, auk.accept(auk.parse(toAuk)!!))
-        // Kea's accept beat the end: a friend all the same, as an invite cancelled too late adds them.
-        assertTrue(kea.accept(kea.parse(toKea)!!) is Accepted.Joined)
+        // Kit's accept beat the end: a friend all the same, as an invite cancelled too late adds them.
+        assertTrue(kit.accept(kit.parse(toKit)!!) is Accepted.Joined)
         wren.endRequests(keepCampId = null)
-        assertEquals(listOf(keaSelf), wrenState.now.friends.map { it.self })
+        assertEquals(listOf(kitSelf), wrenState.now.friends.map { it.self })
         assertTrue(wrenState.now.invites.isEmpty())
         assertTrue(server.invites.isEmpty())
     }
@@ -949,9 +949,9 @@ class HuddleTest {
     fun `a friend request taken back answers as the server does - kept with no answer or a server before the route, done once gone, the member who accepted, also once a restore brought it back`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
-        val (kea, keaState) = member("Kea")
+        val (kit, kitState) = member("Kit")
         val aukSelf = aukState.now.self!!
-        val keaSelf = keaState.now.self!!
+        val kitSelf = kitState.now.self!!
         assertEquals("none to take back is gone at once", Cancelled.Done, wren.cancelRequest(aukSelf))
         assertFalse("cancelInvite" in server.requests)
         val toAuk = request(wren, aukSelf)
@@ -966,22 +966,22 @@ class HuddleTest {
         assertEquals(Cancelled.Done, wren.cancelRequest(aukSelf))
         assertTrue(wrenState.now.invites.isEmpty())
         assertEquals(Accepted.Expired, auk.accept(auk.parse(toAuk)!!))
-        assertTrue(kea.accept(kea.parse(request(wren, keaSelf))!!) is Accepted.Joined)
+        assertTrue(kit.accept(kit.parse(request(wren, kitSelf))!!) is Accepted.Joined)
         val section = wren.backupSection()!!
-        // Kea is written only with the slot: a write that fails keeps it, to be asked again.
+        // Kit is written only with the slot: a write that fails keeps it, to be asked again.
         wrenState.writable = false
-        assertEquals(Cancelled.NoAnswer, wren.cancelRequest(keaSelf))
+        assertEquals(Cancelled.NoAnswer, wren.cancelRequest(kitSelf))
         wrenState.writable = true
         assertEquals(1, wrenState.now.invites.size)
-        val joined = wren.cancelRequest(keaSelf)
-        assertEquals(listOf(keaSelf), wrenState.now.friends.map { it.self })
+        val joined = wren.cancelRequest(kitSelf)
+        assertEquals(listOf(kitSelf), wrenState.now.friends.map { it.self })
         assertEquals(Cancelled.Joined(wrenState.now.friends.single()), joined)
         assertTrue(wrenState.now.invites.isEmpty())
-        // A restore brings the slot back, read on the server already: Kea is a friend, nobody is added twice.
+        // A restore brings the slot back, read on the server already: Kit is a friend, nobody is added twice.
         wren.restore(section, CharArray(0))
         assertEquals(listOf(true), wrenState.now.invites.map { it.ended })
-        assertEquals(joined, wren.cancelRequest(keaSelf))
-        assertEquals(listOf(keaSelf), wrenState.now.friends.map { it.self })
+        assertEquals(joined, wren.cancelRequest(kitSelf))
+        assertEquals(listOf(kitSelf), wrenState.now.friends.map { it.self })
         assertTrue(wrenState.now.invites.isEmpty())
     }
 
@@ -989,10 +989,10 @@ class HuddleTest {
     fun `a friend request is made once per member - not to a friend, not while your accept of theirs waits, not twice - its code alone, and asking takes them off your stop list`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
-        val (kea, keaState) = member("Kea")
+        val (kit, kitState) = member("Kit")
         val wrenSelf = wrenState.now.self!!
         val aukSelf = aukState.now.self!!
-        val keaSelf = keaState.now.self!!
+        val kitSelf = kitState.now.self!!
         assertTrue(wren.stopRequests(aukSelf, true))
         val code = wren.requestFriend(aukSelf, "camp-1")!!
         assertFalse(code.contains('#'))
@@ -1000,16 +1000,16 @@ class HuddleTest {
         assertTrue(wrenState.now.stopped.isEmpty())
         assertEquals(listOf(aukSelf to "camp-1"), wrenState.now.invites.map { it.forSelf to it.campId })
         assertNull("one open already", wren.requestFriend(aukSelf, "camp-1"))
-        val fromKea = request(kea, wrenSelf)
+        val fromKit = request(kit, wrenSelf)
         server.online = false
-        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKea)!!, fromKea.substringAfter('#')))
+        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKit)!!, fromKit.substringAfter('#')))
         server.online = true
-        assertNull("an accept of theirs waits", wren.requestFriend(keaSelf, "camp-1"))
+        assertNull("an accept of theirs waits", wren.requestFriend(kitSelf, "camp-1"))
         assertTrue(auk.accept(auk.parse(code)!!) is Accepted.Joined)
         assertTrue(wren.sync())
-        assertEquals(setOf(aukSelf, keaSelf), wrenState.now.friends.map { it.self }.toSet())
+        assertEquals(setOf(aukSelf, kitSelf), wrenState.now.friends.map { it.self }.toSet())
         assertNull("a friend", wren.requestFriend(aukSelf, "camp-1"))
-        assertEquals("Wren's one request and Kea's", 2, server.requests.count { it == "createInvite" })
+        assertEquals("Wren's one request and Kit's", 2, server.requests.count { it == "createInvite" })
     }
 
     @Test
@@ -1091,7 +1091,7 @@ class HuddleTest {
     @Test
     fun `a plain invite taken back asks the new route, a server before it the old way, and with no answer it stays`() = runTest {
         val (wren, wrenState) = phone("Wren")
-        val (juniper, _) = phone("Juniper")
+        val (kit, _) = phone("Kit")
         link(wren)
         server.cancelRoute = false
         assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
@@ -1105,7 +1105,7 @@ class HuddleTest {
         server.silent = emptySet()
         assertEquals(Cancelled.Done, wren.cancel(wrenState.now.invites.single().token))
         assertTrue(server.invites.isEmpty())
-        val accepted = juniper.accept(juniper.parse(link(wren))!!)
+        val accepted = kit.accept(kit.parse(link(wren))!!)
         assertTrue(accepted is Accepted.Joined)
         val joined = wren.cancel(wrenState.now.invites.single().token)
         assertEquals(Cancelled.Joined(wrenState.now.friends.single()), joined)
@@ -1115,11 +1115,11 @@ class HuddleTest {
     @Test
     fun `on a server before invites-cancel, a plain invite a friend accepted meanwhile adds them the old way, and a request ended stays open, asked again, never deleted`() = runTest {
         val (wren, wrenState) = member("Wren")
-        val (juniper, _) = phone("Juniper")
+        val (kit, _) = phone("Kit")
         val (auk, aukState) = member("Auk")
         val aukSelf = aukState.now.self!!
         server.cancelRoute = false
-        assertTrue(juniper.accept(juniper.parse(link(wren))!!) is Accepted.Joined)
+        assertTrue(kit.accept(kit.parse(link(wren))!!) is Accepted.Joined)
         server.requests.clear()
         val joined = wren.cancel(wrenState.now.invites.single().token)
         assertEquals(Cancelled.Joined(wrenState.now.friends.single()), joined)
@@ -1144,7 +1144,7 @@ class HuddleTest {
     fun `a Camp join is sent again at each sync until the server answers - joined adds the friend though an invite got no answer, gone ends it past a week too, and it outlives the joins trim`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
-        val (kea, keaState) = member("Kea")
+        val (kit, kitState) = member("Kit")
         val wrenSelf = wrenState.now.self!!
         val aukSelf = aukState.now.self!!
         link(wren)
@@ -1158,20 +1158,20 @@ class HuddleTest {
         assertTrue(wrenState.now.joins.isEmpty())
         assertEquals("the invite with no answer stays", 1, wrenState.now.invites.size)
         server.silent = emptySet()
-        val fromKea = request(kea, wrenSelf)
+        val fromKit = request(kit, wrenSelf)
         server.online = false
-        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKea)!!, fromKea.substringAfter('#')))
-        assertEquals("Accept again sends the same join", Accepted.NoAnswer, wren.accept(wren.parse(fromKea)!!, fromKea.substringAfter('#')))
+        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKit)!!, fromKit.substringAfter('#')))
+        assertEquals("Accept again sends the same join", Accepted.NoAnswer, wren.accept(wren.parse(fromKit)!!, fromKit.substringAfter('#')))
         assertEquals(1, wrenState.now.joins.size)
         server.online = true
-        val fromKeaPlain = link(kea)
+        val fromKitPlain = link(kit)
         server.online = false
         wrenState.change { state -> state.copy(joins = state.joins + (1..20).map { PendingJoin("join-$it", "data", "out", "in", "ok", "ik", "Friend $it") }) }
-        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKeaPlain)!!))
+        assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKitPlain)!!))
         assertEquals("plain joins past the newest 20 go, a Camp join stays", listOf(true) + List(20) { false }, wrenState.now.joins.map { it.camp })
         wrenState.change { state -> state.copy(joins = state.joins.filter { it.camp }) }
         server.online = true
-        assertEquals(Cancelled.Done, kea.cancelRequest(wrenSelf))
+        assertEquals(Cancelled.Done, kit.cancelRequest(wrenSelf))
         advanceTimeBy(Huddle.INVITE_KEPT_MS + 1)
         wren.sync()
         assertTrue(wrenState.now.joins.isEmpty())
@@ -1192,13 +1192,13 @@ class HuddleTest {
     fun `stopping a member's friend requests is kept, the newest last, at most 200, taken back with Undo, and a restore adds a backup's to the phone's`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val auk = "Auk".padEnd(22, '0')
-        val kea = "Kea".padEnd(22, '0')
+        val kit = "Kit".padEnd(22, '0')
         assertTrue(wren.stopRequests(auk, true))
-        assertTrue(wren.stopRequests(kea, true))
+        assertTrue(wren.stopRequests(kit, true))
         assertTrue(wren.stopRequests(auk, true))
-        assertEquals(listOf(kea, auk), wrenState.now.stopped)
+        assertEquals(listOf(kit, auk), wrenState.now.stopped)
         assertTrue(wren.stopRequests(auk, false))
-        assertEquals(listOf(kea), wrenState.now.stopped)
+        assertEquals(listOf(kit), wrenState.now.stopped)
         val many = (1..HuddleState.STOPPED_MAX).map { "s$it".padStart(22, '0') }
         many.forEach { assertTrue(wren.stopRequests(it, true)) }
         assertEquals(many, wrenState.now.stopped)

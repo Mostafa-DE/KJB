@@ -239,7 +239,7 @@ class HuddleStoreTest {
     @Test
     fun `a friend request's slot and the stopped members go to huddle json and come back, and an invite from before is one for anyone`() {
         val request = PendingInvite("pub-2", "private-key-2", "tok-2", "owner-id-2", 3_500, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1", ended = true)
-        val state = full.copy(invites = full.invites + request, stopped = listOf("Kea".padEnd(22, '0')))
+        val state = full.copy(invites = full.invites + request, stopped = listOf("Kit".padEnd(22, '0')))
         assertEquals(state, HuddleJson.decode(HuddleJson.encode(state)))
         val before = HuddleJson.decode("""{"schemaVersion":2,"invites":[{"publicKey":"p","privateKey":"k","token":"t","owner":"o","madeAt":1}]}""")
         assertEquals(PendingInvite("p", "k", "t", "o", 1), before.invites.single())
