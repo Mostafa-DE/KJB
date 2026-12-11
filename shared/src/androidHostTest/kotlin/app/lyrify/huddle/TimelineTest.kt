@@ -484,7 +484,7 @@ class TimelineTest {
         val over = members.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = WREN)), next = true), 5_000)
         assertEquals(Timeline.CAMP_QUEUE_MAX + 1, over.entries.size)
         assertEquals(501L, over.ids[1])
-        val ceiling = over.does(Command.Add(List(Timeline.CAMP_QUEUE_CEILING) { Entry(0, GORSE, "h-b$it", by = WREN) }, next = false), 5_100)
+        val ceiling = over.does(Command.Add(List(Timeline.CAMP_QUEUE_CEILING) { Entry(0, GORSE, "h-b$it", by = WREN) }, next = true), 5_100)
         assertEquals(Timeline.CAMP_QUEUE_CEILING, ceiling.entries.size)
         assertEquals("past it, nowhere", ceiling.ids, ceiling.does(Command.Add(listOf(Entry(0, GORSE, "h-c", by = WREN)), next = true), 5_200).ids)
         assertEquals("the host's own add keeps what fits", members.ids, members.does(Command.Add(listOf(Entry(0, GORSE, "h-d", by = ROOK)), next = true), 5_300).ids)

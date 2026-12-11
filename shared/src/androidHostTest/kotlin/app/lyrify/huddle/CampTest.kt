@@ -5391,6 +5391,22 @@ class CampTest {
     }
 
     @Test
+    fun `a member's song still waiting as its host hands over has its time again from the hand-over`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val tin = CardSong("Tin Roof", "Rook Ellery", null, 199_000)
+        auk.player.songs = mapOf(tinRoof.path to CampSong(tin, "h-tin"))
+        // Neither host has the tin roof, and its file never comes.
+        assertTrue(auk.camp.add(listOf(tinRoof), CampDedication("s-kit")))
+        wait(Camp.UNPLACED_MS - 10_000)
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(Camp.UNPLACED_MS - 4_000)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        wait(6_000)
+        assertEquals(listOf(CampSaid.NotAdded(tin)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+    }
+
+    @Test
     fun `a member's add to a Camp at its ceiling goes nowhere, said nothing, and frees a dedication after a while`() = runTest {
         val net = camped(listOf("kit", "auk"), CampSettings(membersAdd = true))
         val wren = net["wren"]
