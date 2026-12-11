@@ -6546,12 +6546,12 @@ class CampTest {
         // Auk, listed first, takes nothing over: it hears neither its host nor the server.
         net["auk"].link.online = false
         host.camp.changed(player = false)
-        runCurrent()
+        wait(1_000)
         net.freeze("kit")
         host.camp.changed(player = false)
-        runCurrent()
+        wait(1_000)
         host.link.online = false
-        wait(20_000)
+        wait(19_000)
         // The first gate's sync reads that state, then hands it on 30 s later.
         kit.link.handMs += 30_000
         net.thaw("kit", awakeMs = 0)
@@ -6565,7 +6565,7 @@ class CampTest {
         wait(10_000)
         assertEquals(net.states("kit").last().seq, kit.view.state!!.seq, "the old sync's state, handed on")
         wait(Camp.GONE_MS - 18_000)
-        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet 178 s since the state before the freeze")
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "quiet under 179 s since the state before the freeze")
         wait(4_000)
         assertEquals(CampPhase.ENDED, kit.view.phase)
     }
