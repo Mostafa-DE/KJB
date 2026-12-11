@@ -1926,6 +1926,7 @@ class Camp(
      * friend this call listed as invited is not any more, so Invite a friend offers them again.
      */
     suspend fun invite(friendId: String): Boolean {
+        gapCheck()
         val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.CAMP_LEVEL } ?: return false
         var added = false
         val (campId, song, at) = lock.withLock {
