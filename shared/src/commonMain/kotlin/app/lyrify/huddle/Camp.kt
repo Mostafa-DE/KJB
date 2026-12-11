@@ -1784,6 +1784,7 @@ class Camp(
      * the members with the next state, for the next song that comes to them.
      */
     suspend fun changeRules(settings: CampSettings) {
+        gapCheck()
         val able = link.huddle().friends.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id }
         // Who can join changed (cm1): Invite only takes the open invites back; open, every friend not in it is invited
         // (again, with the new way in), the ones new to it with a wake-up; Free to join lets in those asking.
@@ -1794,7 +1795,8 @@ class Camp(
         var asking = emptyList<String>()
         val v = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING) return
+            // Held by its gate after a freeze (F-26): no change, whose ENDs and INVITEs would be posts.
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return
             val was = rules.join
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
@@ -1915,15 +1917,15 @@ class Camp(
 
     /**
      * The host invites one more friend on KJB 4.4 (Invite a friend, cj1), who joins without asking; false for anyone else,
-     * with no song playing, or when the server did not take the invite: then a friend this call listed as invited is not
-     * any more, so Invite a friend offers them again.
+     * with no song playing, while its gate holds after a freeze (F-26), or when the server did not take the invite: then a
+     * friend this call listed as invited is not any more, so Invite a friend offers them again.
      */
     suspend fun invite(friendId: String): Boolean {
         val friend = link.huddle().friends.firstOrNull { it.id == friendId && it.level >= Messages.CAMP_LEVEL } ?: return false
         var added = false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING) return false
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return false
             val song = v.state?.song ?: return false
             added = friendId !in invited
             invited = invited + friendId
@@ -2016,6 +2018,7 @@ class Camp(
      * (4.5, social, [Messages.CAMP_BYES]) goes with it.
      */
     suspend fun leave(handTo: String? = null, bye: String? = null): Boolean {
+        gapCheck()
         val v = _view.value
         val goodbye = bye?.takeIf { it in Messages.CAMP_BYES }
         if (v.phase == CampPhase.HOSTING && handTo == null) {
@@ -2029,8 +2032,9 @@ class Camp(
         val to = lock.withLock {
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return true
-            // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp.
-            if (now.phase == CampPhase.HOSTING && joined.none { it.friendId == handTo }) return false
+            // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp; nor
+            // while its gate holds after a freeze (F-26), its HAND_OVER a post.
+            if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true)) return false
             rest = playsOn()
             keepIn = now.takeIf { it.away == StepOut.OWN }
             stop()
@@ -2099,13 +2103,16 @@ class Camp(
     /**
      * The host's End for everyone: a last state with `ended` to the members, an END to every friend invited; it plays on with
      * the Camp's songs ([playsOn]), and its [closing] line (4.5, social, [Messages.CAMP_CLOSERS]) with them. A member leaves.
-     * Without [tell] it ends on this phone alone, nothing sent (F-26).
+     * While its gate holds after a freeze it ends on this phone alone, nothing sent (F-26): an END is obeyed from anyone,
+     * the members of a host that took over meanwhile too.
      */
-    suspend fun end(closing: String? = null, tell: Boolean = true) {
+    suspend fun end(closing: String? = null) {
+        gapCheck()
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
             return
         }
+        val tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
         val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
         if (tell) sendState(ended = true, closing = line)
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
@@ -2121,7 +2128,7 @@ class Camp(
             v.campId!! to (invited + opened + joined.map { it.friendId })
         }
         playOn(rest, keepIn)
-        log("camp: ended, ${told.size} told")
+        log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
         if (tell) told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) } }
     }
@@ -2133,6 +2140,7 @@ class Camp(
      * False when this phone is in no Camp it can step out of (joining, or the Camp ended meanwhile).
      */
     suspend fun stepOut(why: StepOut): Boolean {
+        gapCheck()
         val (campId, told) = lock.withLock {
             val v = _view.value
             val hosting = v.phase == CampPhase.HOSTING && (why == StepOut.PAUSED || !v.ownQueue)
@@ -2145,7 +2153,12 @@ class Camp(
             }
             if (v.away != null) return true
             if (hosting) awayFrom = v.state?.let { state -> line?.let { line -> serverNow()?.let { line.at(it, state).wire(null) } } ?: state }
-            v.campId!! to if (hosting) joined.map { it.friendId } else listOf(v.hostId!!)
+            // A host held by its gate after a freeze steps out here alone (F-26).
+            v.campId!! to when {
+                !hosting -> listOf(v.hostId!!)
+                gate?.holds == true -> emptyList()
+                else -> joined.map { it.friendId }
+            }
         }
         told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.STEP_OUT) } }
         return true
@@ -2156,6 +2169,7 @@ class Camp(
      * to the Camp's place (paused with it, when it is paused for everyone), and the members are told.
      */
     suspend fun rejoin() {
+        gapCheck()
         val (campId, told, place) = lock.withLock {
             val v = _view.value
             val hosting = v.phase == CampPhase.HOSTING
@@ -2169,7 +2183,16 @@ class Camp(
             val pausedOn = awayFrom?.hash
             awayFrom = null
             if (ahead == -1) _view.update { it.copy(ownQueue = false) }
-            Triple(v.campId!!, if (hosting) joined.map { it.friendId } else listOf(v.hostId!!), now?.let { place -> ahead?.takeIf { it >= 0 }?.let { Triple(it, place, pausedOn) } })
+            // A host held by its gate after a freeze is back here alone (F-26).
+            Triple(
+                v.campId!!,
+                when {
+                    !hosting -> listOf(v.hostId!!)
+                    gate?.holds == true -> emptyList()
+                    else -> joined.map { it.friendId }
+                },
+                now?.let { place -> ahead?.takeIf { it >= 0 }?.let { Triple(it, place, pausedOn) } },
+            )
         }
         place?.let { (ahead, now, pausedOn) ->
             player?.jump(ahead, now.positionMs, now.hash, pausedOn)
@@ -2686,7 +2709,7 @@ class Camp(
                 if (v.phase == CampPhase.HOSTING) {
                     when {
                         !gate.holds -> this@Camp.gate = null
-                        boot - lastSentBoot >= GONE_MS -> scope.launch { end(tell = false) }
+                        boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
                         else -> gate.until = boot + WAITING_MS
                     }
                     return@launch
@@ -4119,7 +4142,7 @@ class Camp(
         }
         if (lost) {
             log("camp: no answer since the freeze, ending here")
-            scope.launch { end(tell = false) }
+            scope.launch { end() }
         }
         if (empty) {
             log("camp: no one in it, paused, ending")
