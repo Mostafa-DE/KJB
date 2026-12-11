@@ -178,6 +178,7 @@ import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -3361,6 +3362,7 @@ class CampPlayerLayoutTest {
         val store = Lyrify.settings(activity)
         var open by mutableStateOf(true)
         inTheAppsCamp { moments ->
+            var passed = false
             try {
                 camp(hosting)
                 compose.setContent {
@@ -3390,8 +3392,12 @@ class CampPlayerLayoutTest {
                     compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
                 assertEquals(listOf(CampMoment.Said("camp-1", "s-wren", "riff")), moments)
+                passed = true
             } finally {
-                runBlocking { store.update { it.copy(camp = it.camp.copy(reactionsSent = emptyMap())) } }
+                // Bounded: a write stuck on the main looper fails the test instead of holding the shared Gradle lock, and a
+                // timeout here never hides the body's own failure.
+                val reset = runBlocking { withTimeoutOrNull(30.seconds) { store.update { it.copy(camp = it.camp.copy(reactionsSent = emptyMap())) } } }
+                if (passed) assertTrue("the reset write timed out", reset != null)
             }
         }
     }
