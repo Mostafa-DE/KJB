@@ -1664,9 +1664,12 @@ class Camp(
     /**
      * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
      * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went, or
-     * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go, said not added.
+     * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go ([letGo]), said not added.
      */
     private val unplaced = ArrayList<Pair<CampSong, Long>>()
+
+    /** A member's songs let go from [unplaced]: waited on no more, they still go again to a new host till a state has one (cf2). */
+    private val letGo = ArrayList<CampSong>()
 
 
     /**
@@ -2851,12 +2854,12 @@ class Camp(
             // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
             val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
             unplaced.removeAll { it.first.hash in placed }
+            letGo.removeAll { it.hash in placed }
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
-                resend = unplaced.map { it.first }
-                // Each has its time again with the new host.
-                unplaced.clear()
-                unplaced += resend.map { it to nowMs() }
+                resend = letGo + unplaced.map { it.first }
+                // Each still waited on has its time again with the new host.
+                for (at in unplaced.indices) unplaced[at] = unplaced[at].first to nowMs()
                 // A new host's first members' list is the baseline; its answers are to no suggestion of this member's.
                 baseline = null
                 suggesting = null
@@ -3630,7 +3633,7 @@ class Camp(
             tookOver = true
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
-            Triple(v.hostId, opened, unplaced.map { it.first.copy(by = huddle.self) }.also { unplaced.clear() })
+            Triple(v.hostId, opened, (letGo + unplaced.map { it.first }).map { it.copy(by = huddle.self) }.also { letGo.clear(); unplaced.clear() })
         }
         log("camp: hosting now, ${joined.size} members")
         _said.tryEmit(CampSaid.HostingNow(null))
@@ -3967,6 +3970,7 @@ class Camp(
                     // An add no state has had for a while, its file never here or no room for it, is let go and said.
                     unplaced.filter { now - it.second >= UNPLACED_MS }.forEach { lost ->
                         unplaced.remove(lost)
+                        letGo += lost.first
                         // Past a full window of next songs it may be in all the same, unseen: let go unsaid.
                         if (v.state?.next.orEmpty().size < Messages.CAMP_NEXT_MAX) _said.tryEmit(CampSaid.NotAdded(lost.first.song))
                     }
@@ -4199,6 +4203,7 @@ class Camp(
         adds.clear()
         unreadAdds.clear()
         unplaced.clear()
+        letGo.clear()
         riding = emptyList()
         senders.clear()
         reactionIds.clear()
