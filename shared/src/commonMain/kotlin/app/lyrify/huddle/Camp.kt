@@ -1969,13 +1969,14 @@ class Camp(
     /**
      * The host's answer to [friendId] asking to join its Ask to join Camp ([CampView.knocks], cm1): Let in ([yes]) joins
      * them as an invite's JOIN does while there is room; Not now (or no room) tells a friend on 4.3 at once (NOT_IN), one
-     * before waits its join out.
+     * before waits its join out. Neither while its gate holds after a freeze (F-26): the ask stays.
      */
     suspend fun letIn(friendId: String, yes: Boolean) {
+        gapCheck()
         val friend = link.huddle().friends.firstOrNull { it.id == friendId } ?: return
         val (campId, admit) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING || v.knocks.none { it.friendId == friendId }) return
+            if (v.phase != CampPhase.HOSTING || v.knocks.none { it.friendId == friendId } || gate?.holds == true) return
             knockUntil -= friendId
             _view.update { it.copy(knocks = it.knocks.filterNot { knock -> knock.friendId == friendId }) }
             // A full Camp has no room: Not now.
