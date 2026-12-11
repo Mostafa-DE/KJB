@@ -408,9 +408,9 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     DisposableEffect(key) { onDispose { if (activity?.isChangingConfigurations != true) Lyrify.background.launch(RENDER) { marks.closed(key) } } }
     val member = shelf.pathMember(members, key) ?: members.first()
     // The place this reader is at, written yet or not: a turn of the phone comes back to it, not to the shelf's, which may
-    // not have the last write yet.
-    var here by rememberSaveable(key, stateSaver = Saver<Place.Page?, String>({ it?.toJson()?.toString() }, { Place.of(Json.parseToJsonElement(it).jsonObject) as? Place.Page })) { mutableStateOf(null) }
-    val place = remember(key) { here ?: shelf.groupPlace(members)?.place as? Place.Page }
+    // not have the last write yet. Not a state, so a scroll never recomposes the reader.
+    val here = rememberSaveable(key, saver = Saver<AtomicReference<Place.Page?>, String>({ it.get()?.toJson()?.toString() }, { AtomicReference(Place.of(Json.parseToJsonElement(it).jsonObject) as? Place.Page) })) { AtomicReference(null) }
+    val place = remember(key) { here.get() ?: shelf.groupPlace(members)?.place as? Place.Page }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = place?.page?.toInt() ?: 0)
     val zoom = remember(key) { mutableFloatStateOf(place?.zoom?.toFloat()?.coerceIn(1f, MAX_ZOOM) ?: 1f) }
     val texts = remember(key) { mutableStateMapOf<Int, PageText>() }
@@ -499,8 +499,9 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         }
         snapshotFlow { Triple(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, zoom.floatValue) }.collectLatest { (page, offset, zoomed) ->
             list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size?.takeIf { it > 0 }?.let { tall ->
-                here = Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble())
-                unsaved.set(here)
+                val at = Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble())
+                here.set(at)
+                unsaved.set(at)
             }
             delay(PLACE_DELAY_MS)
             time.touch(System.currentTimeMillis())

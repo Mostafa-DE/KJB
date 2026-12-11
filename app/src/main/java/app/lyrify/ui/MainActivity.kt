@@ -618,6 +618,5 @@ fun storedDisplay(theme: String?, pureBlack: Boolean): DisplaySettings =
 /** Lines of the AI's run log its dialog shows: a night or two. */
 private const val RUN_LOG_LINES = 300
 
-
 /** A View's file with no type from its opener, on the intent while KJB asks the opener for it. */
 private const val EXTRA_UNTYPED = "app.lyrify.untyped"
