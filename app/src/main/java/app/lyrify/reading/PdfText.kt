@@ -149,15 +149,12 @@ internal object PdfText {
 
     /**
      * 5.3's layer check on the book's first three scan pages' text, as the file has it: private-use or U+FFFD at most 1%
-     * of letters, letters outside the page's scripts (those holding a fifth of its letters) at most 5%, presentation
-     * forms at most 5%. The OCR agreement half (CER 15%, no reversed line) joins with KJB's OCR in S3.
+     * of letters, presentation forms at most 5%. A script under a fifth of the letters never fails it (the lead's ruling
+     * on P3-3): S3 compares only the main scripts, with its OCR agreement half (CER 15%, no reversed line).
      */
     fun layerOk(pages: List<String>): Boolean = pages.take(3).all { text ->
         val letters = text.filter { isLetter(it) }
-        val scripts = letters.groupingBy { script(it) }.eachCount()
-        val outside = scripts.filterValues { it * 5 < letters.length }.values.sum()
-        letters.isEmpty() || (unreadable(text) <= 0.01f && outside <= letters.length * 0.05f &&
-            letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
+        letters.isEmpty() || (unreadable(text) <= 0.01f && letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
     }
 
     /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, its font and the font's ascent and descent. */
@@ -341,7 +338,6 @@ internal object PdfText {
 
     private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
 
-    private fun script(c: Char): Character.UnicodeScript = if (c.isSurrogate()) Character.UnicodeScript.UNKNOWN else Character.UnicodeScript.of(c.code)
 
     /** Right-to-left and left-to-right strong letters. */
     private fun strong(glyphs: List<Glyph>): Pair<Int, Int> {
