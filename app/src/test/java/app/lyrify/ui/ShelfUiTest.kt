@@ -262,8 +262,7 @@ class ShelfUiTest {
         assertEquals(members.toSet(), view.shelf.records.keys)
 
         compose.onNodeWithText("Undo").performClick()
-        compose.waitForIdle()
-        assertFalse(view.shelf.shownRemoved(members.single()))
+        compose.waitUntil(10_000) { !view.shelf.shownRemoved(members.single()) }
         assertEquals(listOf(book) to emptyList<ShelfId>(), shelfOf(library.books, mirror(view.shelf)))
     }
 

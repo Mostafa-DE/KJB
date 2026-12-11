@@ -39,6 +39,16 @@ class ReaderSettingsTest {
     }
 
     @Test
+    fun `an unreadable reader json is kept aside, and the views start over`() = runBlocking {
+        val file = File(folder.root, "reader.json").apply { writeText("Kit's notes, not settings") }
+        val store = ReaderSettingsStore(readerStore(file, CoroutineScope(Dispatchers.IO + SupervisorJob()))) {}
+        assertEquals(ReaderSettings(), store.state.first())
+        assertEquals("Kit's notes, not settings", File(folder.root, "reader-corrupt.json").readText())
+        assertTrue(store.put(SALT, ReaderLook(night = true)))
+        assertEquals(mapOf(SALT to ReaderLook(night = true)), store.state.first().records)
+    }
+
+    @Test
     fun `the app's reading settings are files datastore reader json`() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         assertTrue(ReaderSettingsStore.of(app).put(SALT, ReaderLook(crop = true)))

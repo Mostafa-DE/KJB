@@ -24,6 +24,9 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import kotlinx.coroutines.job
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -232,6 +235,37 @@ class ReadingProcessTest {
         assertEquals(all - second, read.filter { it.what == ReadingService.PAGE }.map { it.arg1 }.toSet())
         assertEquals(ReadingService.DONE, read.last().what)
         assertEquals(all, pagesIn(out))
+    }
+
+    @Test
+    fun `an outline longer than one message gives the entries that fit, from the start`() {
+        PDFBoxResourceLoader.init(context)
+        val titles = (1..1_200).map { "Wren's chapter $it, on the salt roads and the brass bells of the old harbour" }
+        val long = ByteArrayOutputStream().also { bytes ->
+            PDDocument().use { document ->
+                val page = PDPage().also(document::addPage)
+                document.documentCatalog.documentOutline = PDDocumentOutline().apply {
+                    titles.forEach { title -> addLast(PDOutlineItem().apply { this.title = title; destination = PDPageFitDestination().apply { this.page = page } }) }
+                }
+                document.save(bytes)
+            }
+        }.toByteArray()
+        val replies = read("long-outline", File(context.filesDir, "shelf/text/0b12-${PdfText.LAYER}.json.gz"), 0, withContents = true, noPages = true, bytes = long)
+        val text = checkNotNull(replies.first { it.what == ReadingService.CONTENTS }.text)
+        val contents = ReadingService.JSON.decodeFromString(ReadingService.CONTENTS_LIST, text)
+        assertTrue("${contents.size} entries", contents.size in 100 until titles.size)
+        assertEquals(titles.take(contents.size).map { Contents(it, 0, 0) }, contents)
+        assertTrue(text.length <= Wire.RESULT_PART_CHARS)
+    }
+
+    @Test
+    fun `a temp file another read left at the old name does not stop this read's write`() {
+        val out = File(context.filesDir, "shelf/text/0c13-${PdfText.LAYER}.json.gz")
+        // Another read's, still being written: a folder here, so nothing can write over it or remove it.
+        File(out.path + ".new", "Auk's part").apply { parentFile?.mkdirs(); writeText("") }
+        val replies = read("ar-amiri", out, 0)
+        assertEquals(ReadingService.DONE, replies.last().what)
+        assertEquals(setOf(0, 1, 2), pagesIn(out))
     }
 
     @Test

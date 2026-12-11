@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -25,12 +28,14 @@ import app.lyrify.reading.TextDir
 import app.lyrify.reading.TextLine
 import app.lyrify.reading.Word
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
  * The reader's pages on screen (4.3, 4.4, 4.8): a scroll within a page and a sideways pan are reading time, and Rotate
@@ -45,6 +50,7 @@ class ReaderPagesTest {
     private var touches = 0
     private var selected: PageWords? = null
     private val look = mutableStateOf(ReaderLook())
+    private var drawn: ReaderLook? = null
 
     private fun pages(zoom: Float = 1f): LazyListState {
         lateinit var list: LazyListState
@@ -52,9 +58,10 @@ class ReaderPagesTest {
             list = rememberLazyListState()
             LyrifyTheme {
                 ReaderPages(3, null, (0 until 3).associateWith(::page), list, PaddingValues(), null, emptyMap(), emptyList(), look.value, remember { mutableFloatStateOf(zoom) }, TITLE, { touches++ }, { selected = it }, {})
+                SideEffect { drawn = look.value }
             }
         }
-        compose.waitForIdle()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithContentDescription("Page 1 of 3, $TITLE").fetchSemanticsNodes().isNotEmpty() }
         return list
     }
 
@@ -62,7 +69,7 @@ class ReaderPagesTest {
     fun `a scroll within a page is reading time`() {
         val list = pages()
         compose.onNodeWithContentDescription("Page 1 of 3, $TITLE").performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f) }
-        compose.waitForIdle()
+        compose.waitUntil(TIMEOUT_MS) { list.firstVisibleItemScrollOffset > 0 }
         assertEquals(0, list.firstVisibleItemIndex)
         assertTrue("${list.firstVisibleItemScrollOffset}", list.firstVisibleItemScrollOffset > 0)
         assertTrue("$touches touches", touches > 0)
@@ -75,7 +82,7 @@ class ReaderPagesTest {
         val before = page.fetchSemanticsNode().positionInRoot.x
         // On the screen's middle: the zoomed page is twice the screen wide.
         compose.onRoot().performTouchInput { swipeLeft(startX = centerX, endX = centerX - 300f) }
-        compose.waitForIdle()
+        compose.waitUntil(TIMEOUT_MS) { page.fetchSemanticsNode().positionInRoot.x < before }
         assertTrue("the page moved from $before", page.fetchSemanticsNode().positionInRoot.x < before)
         assertTrue("$touches touches", touches > 0)
     }
@@ -85,15 +92,28 @@ class ReaderPagesTest {
         pages()
         (0..3).forEach { turns ->
             selected = null
-            look.value = ReaderLook(turns = mapOf(0 to turns))
-            compose.waitForIdle()
+            compose.runOnUiThread {
+                look.value = ReaderLook(turns = mapOf(0 to turns))
+                Snapshot.sendApplyNotifications()
+            }
+            compose.waitUntil(TIMEOUT_MS) { drawn == look.value }
             val place = compose.onNodeWithContentDescription("Page 1 of 3, $TITLE").fetchSemanticsNode().boundsInRoot
             // Kit's word, top left on the upright page, wherever the turn puts it on screen.
             val at = turned(0.15f, 0.085f, turns, place.width, place.height)
             compose.onRoot().performTouchInput { longClick(Offset(place.left + at.x, place.top + at.y)) }
-            compose.waitForIdle()
+            compose.waitUntil(TIMEOUT_MS) { selected != null }
             assertEquals("$turns quarter turns", PageWords(0, 0, 0, 0), selected)
         }
+    }
+
+    @Test
+    fun `the reader's writes outlive a turn of the phone, and its session is written when it shows`() {
+        // Robolectric draws no PDF page, so the reader itself runs on a phone (ReaderDeviceTest); here, its source.
+        val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText().substringAfter("private fun ReaderBook(").substringBefore("\n}\n")
+        assertEquals(emptyList<String>(), Regex("scope\\.launch \\{\\s*(ShelfGraph\\.change|settings\\.put)").findAll(reader).map { it.value }.toList())
+        assertEquals(4, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put)").findAll(reader).count())
+        assertTrue(reader.substringAfter("LifecycleResumeEffect(Unit) {").substringBefore("onPauseOrDispose").contains("save()"))
+        assertFalse(reader.substringAfter("val save by rememberUpdatedState {").substringBefore("\n    }\n").contains("if (ms > 0)"))
     }
 
     /** Where the page's point ([u], [v], shares of the upright page) shows when the page is turned [turns] quarters clockwise in a place [w] by [h]. */
@@ -112,11 +132,12 @@ class ReaderPagesTest {
 
     /** Page [n]: a word in each corner, Kit's top left, so a hit read in the wrong frame lands on another. */
     private fun page(n: Int): PageText {
-        val words = listOf("Kit" to TextBox(0.05f, 0.05f, 0.25f, 0.12f), "Auk" to TextBox(0.75f, 0.05f, 0.95f, 0.12f), "Wren" to TextBox(0.05f, 0.88f, 0.25f, 0.95f), "Tern" to TextBox(0.75f, 0.88f, 0.95f, 0.95f))
+        val words = listOf("Kit" to TextBox(0.05f, 0.05f, 0.25f, 0.12f), "Auk" to TextBox(0.75f, 0.05f, 0.95f, 0.12f), "Wren" to TextBox(0.05f, 0.88f, 0.25f, 0.95f), "Salt" to TextBox(0.75f, 0.88f, 0.95f, 0.95f))
         return PageText(n, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = words.map { (text, box) -> TextLine(TextDir.LTR, box, listOf(Word(text, box, 0))) })
     }
 
     private companion object {
         const val TITLE = "Salt Lattice"
+        const val TIMEOUT_MS = 10_000L
     }
 }

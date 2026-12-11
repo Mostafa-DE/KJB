@@ -20,8 +20,10 @@ import androidx.core.os.BundleCompat
 import app.lyrify.LOG_TAG
 import app.lyrify.ai.api.Wire
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import java.io.File
 import java.io.IOException
 import java.util.zip.GZIPInputStream
@@ -122,7 +124,13 @@ class ReadingService : Service() {
                     return reply(FAILED, e.reason.ordinal)
                 }
                 document.use {
-                    if (withContents) reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, PdfText.contents(document)).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
+                    if (withContents) {
+                        // An outline too long for one message gives the entries that fit, from the start: each entry and a comma,
+                        // within the message less the list's brackets.
+                        var room = Wire.RESULT_PART_CHARS - 1
+                        val fits = PdfText.contents(document).takeIf { JSON.encodeToString(CONTENTS_LIST, it).length <= room }.orEmpty()
+                        reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, fits)) })
+                    }
                     if (noPages) return reply(DONE)
                     // The pages a read before left in [out] stay, and only the others are read: the text never shrinks.
                     synchronized(pages) { cached(out).forEach { pages[it.page] = it } }
@@ -155,17 +163,20 @@ class ReadingService : Service() {
         }
 
         /** The pages so far, written beside [out] and swapped in once they decode; false when they were not. */
+        @OptIn(ExperimentalSerializationApi::class)
         private fun write(): Boolean {
-            val next = File(out.path + ".new")
+            var next: File? = null
             return try {
                 out.parentFile?.mkdirs()
+                // A name of its own in the same folder: two reads of one book never write one temp file.
+                next = File(out.path + ".new")
                 GZIPOutputStream(next.outputStream()).bufferedWriter().use { it.write(JSON.encodeToString(PAGES, pages.values.toList())) }
-                GZIPInputStream(next.inputStream()).bufferedReader().use { JSON.decodeFromString(PAGES, it.readText()) }
+                GZIPInputStream(next.inputStream()).buffered().use { JSON.decodeFromStream(PAGES, it) }
                 if (!next.renameTo(out)) throw IOException("rename")
                 true
             } catch (e: IOException) {
                 Log.w(LOG_TAG, "reading: ${pages.size} pages not written (${e.javaClass.simpleName})")
-                next.delete()
+                next?.delete()
                 false
             }
         }
@@ -201,9 +212,10 @@ class ReadingService : Service() {
         /** 5.4's order: the page shown first, then forward, then the rest. */
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
-        /** The pages written to [out] so far; none when there is no file or it does not decode. */
+        /** The pages written to [out] so far, decoded as the file streams in; none when there is no file or it does not decode. */
+        @OptIn(ExperimentalSerializationApi::class)
         internal fun cached(out: File): List<PageText> = try {
-            GZIPInputStream(out.inputStream()).bufferedReader().use { JSON.decodeFromString(PAGES, it.readText()) }
+            GZIPInputStream(out.inputStream()).buffered().use { JSON.decodeFromStream(PAGES, it) }
         } catch (_: IOException) {
             emptyList()
         } catch (_: IllegalArgumentException) {

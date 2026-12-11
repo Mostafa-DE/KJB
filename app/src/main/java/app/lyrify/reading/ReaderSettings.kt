@@ -40,14 +40,20 @@ data class ReaderLook(
 @Serializable
 data class ReaderSettings(val records: Map<String, ReaderLook> = emptyMap())
 
-/** Reads and writes [ReaderSettings]; a file that is not settings at all starts over (views only, nothing to keep). */
-internal class ReaderSettingsSerializer : Serializer<ReaderSettings> {
+/**
+ * Reads and writes [ReaderSettings]; a file that is not settings at all is kept as [aside] (the newest only, as BookStore
+ * keeps books.json) and starts over.
+ */
+internal class ReaderSettingsSerializer(private val aside: File) : Serializer<ReaderSettings> {
     override val defaultValue: ReaderSettings = ReaderSettings()
 
-    override suspend fun readFrom(input: InputStream): ReaderSettings = try {
-        JSON.decodeFromString(ReaderSettings.serializer(), input.readBytes().decodeToString())
-    } catch (e: SerializationException) {
-        throw CorruptionException("Unreadable reader settings", e)
+    override suspend fun readFrom(input: InputStream): ReaderSettings {
+        val bytes = input.readBytes()
+        return try {
+            JSON.decodeFromString(ReaderSettings.serializer(), bytes.decodeToString())
+        } catch (e: SerializationException) {
+            throw CorruptionException("Unreadable reader settings, kept as ${aside.name}", e)
+        }
     }
 
     override suspend fun writeTo(t: ReaderSettings, output: OutputStream) {
@@ -59,10 +65,10 @@ internal class ReaderSettingsSerializer : Serializer<ReaderSettings> {
     }
 }
 
-/** The reading settings' DataStore at [file]: one per file and process. */
+/** The reading settings' DataStore at [file]: one per file and process. An unreadable file is kept beside it, `reader-corrupt.json`. */
 internal fun readerStore(file: File, scope: CoroutineScope): DataStore<ReaderSettings> =
     DataStoreFactory.create(
-        serializer = ReaderSettingsSerializer(),
+        serializer = ReaderSettingsSerializer(File(file.parentFile, "reader-corrupt.json")),
         corruptionHandler = ReplaceFileCorruptionHandler { ReaderSettings() },
         scope = scope,
         produceFile = { file },

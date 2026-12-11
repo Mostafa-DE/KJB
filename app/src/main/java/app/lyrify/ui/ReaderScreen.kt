@@ -130,6 +130,8 @@ import app.lyrify.reading.textQuote
 import app.lyrify.reading.wordAt
 import app.lyrify.reading.words
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -156,41 +158,47 @@ import kotlin.math.sqrt
 
 /**
  * 5.1's crash marker, CrashGuard's idea (overnight/CrashGuard.kt) for a PDF in KJB's own process: each render on RENDER is
- * marked with this [process] and unmarked after, so a mark another process left is a render KJB died in, counted once
- * at the next open; a mark of this process is a render still running (a turn of the screen), no death. A render that
- * throws, out of memory too, is caught and counted as one death; a whole page drawn resets the count. A PDF that died
- * [MAX_DEATHS] times opens only on "Open anyway". By content key, one small file each, written aside and moved.
+ * marked with this [process] and the page, and unmarked after, so a mark another process left is a render KJB died in,
+ * counted once at the next open with its page; a mark of this process is a render still running (a turn of the screen),
+ * no death. A render that throws, out of memory too, is caught and counted as one death. The count starts over only when
+ * a page that died is drawn whole, or when the reader closes with no death ([closed]). A PDF that died [MAX_DEATHS]
+ * times opens only on "Open anyway". By content key, one small file each, written aside and moved.
  */
 internal class RenderMarks(private val dir: File, private val process: String) {
+    // The keys a render died on in this process: their reader's close does not start the count over.
+    private val died = ConcurrentHashMap.newKeySet<String>()
+
     /** At an open: a mark another process left (KJB died in its render) is counted, then the deaths so far for [key]. */
     fun opened(key: String): Int {
         val mark = File(dir, "${name(key)}.mark")
         val by = try {
             mark.readText()
         } catch (_: IOException) {
-            return deaths(key)
+            return deaths(key).first
         }
-        if (by == process) return deaths(key)
-        return (deaths(key) + 1).also {
-            counted(key, it)
+        if (by.substringBeforeLast('\n') == process) return deaths(key).first
+        val (count, pages) = deaths(key)
+        return (count + 1).also {
+            counted(key, it, pages + listOfNotNull(by.substringAfterLast('\n', "").toIntOrNull()))
             mark.delete()
         }
     }
 
     /**
-     * [render] behind a mark for [key]: its result, or null when it threw anything but the file's own IOException or
-     * SecurityException (rethrown), counted as a death. A [whole] page drawn resets [key]'s deaths. On RENDER only.
+     * [render] of [page] (null: the file's open) behind a mark for [key]: its result, or null when it threw anything but
+     * the file's own IOException or SecurityException (rethrown), counted as a death. A page that died, drawn [whole],
+     * starts [key]'s count over. On RENDER only.
      */
-    fun <T> drawn(key: String, whole: Boolean, render: () -> T): T? {
+    fun <T> drawn(key: String, page: Int?, whole: Boolean, render: () -> T): T? {
         val mark = File(dir, "${name(key)}.mark")
         try {
             dir.mkdirs()
-            mark.writeText(process)
+            mark.writeText(listOfNotNull(process, page).joinToString("\n"))
         } catch (e: IOException) {
             Log.w(LOG_TAG, "reader: no render mark (${e.javaClass.simpleName})")
         }
         try {
-            return render().also { if (whole && deaths(key) > 0) counted(key, 0) }
+            return render().also { if (whole && deaths(key).first > 0) counted(key, 0, emptySet()) }
         } catch (e: IOException) {
             throw e
         } catch (e: SecurityException) {
@@ -198,26 +206,36 @@ internal class RenderMarks(private val dir: File, private val process: String) {
         } catch (e: Throwable) {
             // Out of memory too: KJB stays up, the page says it couldn't be drawn, and it counts as a death.
             Log.w(LOG_TAG, "reader: a page not drawn (${e.javaClass.simpleName})")
-            counted(key, deaths(key) + 1)
+            died += key
+            val (count, pages) = deaths(key)
+            counted(key, count + 1, pages + listOfNotNull(page))
             return null
         } finally {
             mark.delete()
         }
     }
 
-    private fun deaths(key: String): Int = try {
-        File(dir, "${name(key)}.deaths").readText().trim().toInt()
-    } catch (_: IOException) {
-        0
-    } catch (_: NumberFormatException) {
-        0
+    /** The reader on [key] closed: with no death in this process, its count starts over. */
+    fun closed(key: String) {
     }
 
-    private fun counted(key: String, deaths: Int) {
+    /** [key]'s deaths and the pages they died on, from its `.deaths` file: the count, then the pages. */
+    private fun deaths(key: String): Pair<Int, Set<Int>> = try {
+        val lines = File(dir, "${name(key)}.deaths").readLines()
+        lines.first().trim().toInt() to lines.getOrNull(1).orEmpty().split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
+    } catch (_: IOException) {
+        0 to emptySet()
+    } catch (_: NumberFormatException) {
+        0 to emptySet()
+    } catch (_: NoSuchElementException) {
+        0 to emptySet()
+    }
+
+    private fun counted(key: String, deaths: Int, pages: Set<Int>) {
         try {
             dir.mkdirs()
             val next = File(dir, "${name(key)}.deaths.new")
-            next.writeText(deaths.toString())
+            next.writeText("$deaths\n${pages.joinToString(",")}")
             if (!next.renameTo(File(dir, "${name(key)}.deaths"))) throw IOException("rename")
         } catch (e: IOException) {
             Log.w(LOG_TAG, "reader: a death not counted (${e.javaClass.simpleName})")
@@ -348,27 +366,34 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
-    // Writes, and their toasts, outlive the reader.
+    // Toasts and the slider's scrolls: the activity's. Writes go on Lyrify.background, which a turn of the phone does not end.
     val scope = LocalLifecycleOwner.current.lifecycleScope
     // Why the file has no pages to show: locked, or not opened.
     var refused by remember(file) { mutableStateOf<Int?>(null) }
     val document = produceState<PdfPages?>(null, file) {
-        val opened = withContext(RENDER) {
+        // Not cancelled half way, so a reader left while the file opens still closes it below.
+        val (opened, reason) = withContext(RENDER + NonCancellable) {
             try {
-                marks.drawn(key, whole = false) { PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(resources.displayMetrics.widthPixels, PAGE_PX), marks, key) }
+                marks.drawn(key, null, whole = false) { PdfPages(file, context.getSystemService(ActivityManager::class.java)?.memoryClass ?: DEFAULT_MEMORY_CLASS, minOf(resources.displayMetrics.widthPixels, PAGE_PX), marks, key) }
+                    .let { it to if (it == null) R.string.reader_open_failed else null }
             } catch (e: IOException) {
                 Log.w(LOG_TAG, "reader: PDF not opened (${e.javaClass.simpleName})")
-                null
+                null to R.string.reader_open_failed
             } catch (e: SecurityException) {
                 Log.w(LOG_TAG, "reader: PDF locked (${e.javaClass.simpleName})")
-                refused = R.string.reader_locked
-                null
+                null to R.string.reader_locked
             }
         }
-        if (opened == null && refused == null) refused = R.string.reader_open_failed
-        value = opened
-        awaitDispose { Lyrify.background.launch(RENDER) { opened?.close() } }
+        try {
+            refused = reason
+            value = opened
+            awaitCancellation()
+        } finally {
+            Lyrify.background.launch(RENDER) { opened?.close() }
+        }
     }.value
+    // 5.1: a reader left with no death starts the book's count over; after the renders already queued.
+    DisposableEffect(key) { onDispose { Lyrify.background.launch(RENDER) { marks.closed(key) } } }
     val member = shelf.pathMember(members, key) ?: members.first()
     val place = remember(key) { shelf.groupPlace(members)?.place as? Place.Page }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = place?.page?.toInt() ?: 0)
@@ -390,7 +415,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     LaunchedEffect(record) { loaded = settings.state.first().records[record] ?: ReaderLook() }
     val setLook = { next: ReaderLook ->
         loaded = next
-        scope.launch { settings.put(record, next) }
+        Lyrify.background.launch { settings.put(record, next) }
     }
     val time = remember { ReadTime() }
     val seen = remember { sortedSetOf<Int>() }
@@ -417,8 +442,14 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
             }
 
             override fun ended(failed: PdfText.Refusal?) {
-                if (failed == PdfText.Refusal.LOCKED) refused = R.string.reader_locked else if (failed != null && reading) scope.launch { toasts.say(resources, R.string.reader_text_failed) }
+                when {
+                    failed == PdfText.Refusal.LOCKED -> refused = R.string.reader_locked
+                    failed == PdfText.Refusal.TOO_BIG -> scope.launch { toasts.say(resources, R.string.reader_too_big) }
+                    failed != null && reading -> scope.launch { toasts.say(resources, R.string.reader_text_failed) }
+                }
                 reading = false
+                // Pages another read wrote after the cache was read above (a turn of the phone mid-read) come in now.
+                launch { withContext(Dispatchers.IO) { ReadingService.cached(out) }.forEach { texts.putIfAbsent(it.page, it) } }
             }
         })
     }
@@ -445,14 +476,15 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
             seen += page
             if (page !in texts) client.show(page)
             val tall = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size?.takeIf { it > 0 } ?: return@collectLatest
-            ShelfGraph.change(context, rerun = false) { stored, clock -> stored.moved(members, stored.pathMember(members, key), Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble()), clock) }
+            Lyrify.background.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.moved(members, stored.pathMember(members, key), Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble()), clock) } }
         }
     }
-    // 4.8: one session per open, saved as it goes and when the reader leaves the screen.
+    // 4.8 and 2.2: one session per open, saved when it is shown, as it goes and when the reader leaves the screen.
     val save by rememberUpdatedState {
         val now = System.currentTimeMillis()
         val ms = time.activeMs(now)
-        if (ms > 0) scope.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock, seen.toList()) } }
+        val pages = seen.toList()
+        if (ms > 0) scope.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock, pages) } }
     }
     LifecycleResumeEffect(Unit) {
         val now = System.currentTimeMillis()
@@ -483,12 +515,12 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         if (found != anchored && withContext(Dispatchers.IO) { ShelfGraph.store(context).anchorsHere(found, PdfText.LAYER) }) anchored = found
     }.value
     val edit = { mark: Annotation, field: String, value: JsonPrimitive ->
-        scope.launch { ShelfGraph.change(context) { stored, clock -> stored.annotations[mark.id]?.let { stored.copy(annotations = stored.annotations + (mark.id to it.edited(field, value, clock.past(clock.next(), it.stamps[field])))) } ?: stored } }
+        Lyrify.background.launch { ShelfGraph.change(context) { stored, clock -> stored.annotations[mark.id]?.let { stored.copy(annotations = stored.annotations + (mark.id to it.edited(field, value, clock.past(clock.next(), it.stamps[field])))) } ?: stored } }
     }
     val annotate = { range: PageWords, kind: String, colour: String?, note: String? ->
         val quoted = textQuote(texts, range)
         val layer = texts[range.startPage]?.layer ?: PdfText.LAYER
-        scope.launch {
+        Lyrify.background.launch {
             ShelfGraph.change(context) { stored, clock ->
                 val id = ShelfId.random(SecureRandom())
                 val stamp = Stamp(clock.next(), clock.device)
@@ -934,7 +966,7 @@ internal class PdfPages(file: File, memoryClass: Int, val width: Int, private va
      * down to the cache's budget when larger; a whole page [width] wide goes in the cache with its crop box. Null when it
      * could not be drawn (counted by [marks]).
      */
-    fun render(page: Int, width: Int, height: Int? = null, box: TextBox = WHOLE): Bitmap? = marks.drawn(key, whole = box == WHOLE) {
+    fun render(page: Int, width: Int, height: Int? = null, box: TextBox = WHOLE): Bitmap? = marks.drawn(key, page, whole = box == WHOLE && width == this.width) {
         renderer.openPage(page).use { open ->
             val tall = height ?: (width.toLong() * open.height / open.width.coerceAtLeast(1)).toInt().coerceIn(1, width * 5)
             val part = IntSize(((box.right - box.left) * width).roundToInt().coerceAtLeast(1), ((box.bottom - box.top) * tall).roundToInt().coerceAtLeast(1))

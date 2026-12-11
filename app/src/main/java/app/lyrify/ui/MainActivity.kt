@@ -194,7 +194,12 @@ class MainActivity : ComponentActivity() {
             Launch.Search -> tab.value = DockTab.SEARCH
             Launch.Favourites -> destination.value = Page.BuiltIn(BuiltInList.FAVOURITES)
             // A View of a PDF whose opening app did not name its type is a read too.
-            is Launch.Plays -> (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null && contentResolver.getType(it.toUri()) == PDF_TYPE }?.let(::read) ?: run { launch.value = asked }
+            is Launch.Plays -> {
+                val single = (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null }
+                if (single == null) launch.value = asked
+                // The opener's provider is asked off the main thread: a slow one never holds the open.
+                else lifecycleScope.launch(logFailures) { if (withContext(Dispatchers.IO) { contentResolver.getType(single.toUri()) } == PDF_TYPE) read(single) else launch.value = asked }
+            }
             is Launch.Invite -> invite.value = asked.link
             is Launch.Read -> read(asked.uri)
         }

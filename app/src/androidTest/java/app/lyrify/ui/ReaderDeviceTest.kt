@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,12 +16,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.R
 import app.lyrify.reading.PdfText
+import app.lyrify.reading.Place
+import app.lyrify.reading.ReaderSettingsStore
 import app.lyrify.reading.ReadingService
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.groupField
 import app.lyrify.reading.identity
 import app.lyrify.reading.words
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
@@ -38,7 +43,7 @@ import java.util.zip.GZIPInputStream
 @RunWith(AndroidJUnit4::class)
 class ReaderDeviceTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val assets = InstrumentationRegistry.getInstrumentation().context.assets
@@ -76,6 +81,29 @@ class ReaderDeviceTest {
         compose.waitUntil("the highlight on the record", TIMEOUT_MS) {
             ShelfGraph.shelf.value!!.annotationsOf(members).any { kindOf(it) == "HIGHLIGHT" && anchorOf(it)?.first?.exact == first.text }
         }
+    }
+
+    @Test
+    fun aTurnOfThePhoneKeepsTheSessionThePlaceAndAViewChange() {
+        assets.open("reading/ar-amiri.pdf").use { input -> pdf.outputStream().use { input.copyTo(it) } }
+        val id = checkNotNull(runBlocking { ShelfGraph.openPdf(context, Uri.fromFile(pdf)) })
+        val members = ShelfGraph.shelf.value!!.identity().groupOf(id)
+        val title = (ShelfGraph.shelf.value!!.groupField(members, "title") as JsonPrimitive).content
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme { ReaderView(FullScreen.Reader(id.hex)) }
+            }
+        }
+        val page = context.getString(R.string.reader_page_in, 1, 3, title)
+        compose.waitUntil("page 1 drawn", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
+        // Within the first 30 s: the session is written when the reader shows, the place once a move settles.
+        compose.waitUntil("the session", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members } }
+        compose.waitUntil("the place", TIMEOUT_MS) { ShelfGraph.shelf.value!!.groupPlace(members)?.place is Place.Page }
+        compose.onNodeWithContentDescription(context.getString(R.string.reader_view)).performClick()
+        compose.onNodeWithText(context.getString(R.string.reader_night)).performClick()
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil("Night kept", TIMEOUT_MS) { runBlocking { ReaderSettingsStore.of(context).state.first() }.records[members.first().hex]?.night == true }
+        compose.waitUntil("the session kept", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members } }
     }
 
     private companion object {

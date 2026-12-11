@@ -74,6 +74,7 @@
     <string name="reader_page_failed">This page couldn\'t be drawn</string>
     <string name="reader_try_again">Try again</string>
     <string name="reader_open_anyway">Open anyway</string>
+    <string name="reader_too_big">This PDF is too big for KJB to read its words.</string>
     <string name="reader_text_failed">Couldn\'t read this PDF\'s words. Try again later.</string>
     <string name="reader_page">p. %1$d</string>
     <string name="reader_page_of">p. %1$d of %2$d</string>
