@@ -1123,6 +1123,20 @@ class CardsTest {
     }
 
     @Test
+    fun `a HEARD with no code is F1's to the byte, and one naming its code is the same ack plus "iv", which F1's parser passes over (F2, ruling 1)`() {
+        // The same two boxes are read by F1's own Cards.kt at 71782721 (handoff/camp/camp-f2-old-parser-71782721.log).
+        val code = "A".repeat(Messages.MEET_CODE_MAX)
+        fun box(text: String) = (text.encodeToByteArray() + 0x80.toByte()).copyOf(1_024)
+        val unmarked = box("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"heard","wh":"$auk"}}""")
+        val marked = box("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"heard","wh":"$auk","iv":"$code"}}""")
+        val heard = Message.CampSignal("m1", 1, campId, CampSignalType.HEARD, who = auk)
+        assertArrayEquals(unmarked, Messages.encode(heard))
+        assertArrayEquals(marked, Messages.encode(heard.copy(code = code)))
+        assertEquals(heard, Messages.decode(unmarked))
+        assertEquals(heard.copy(code = code), Messages.decode(marked))
+    }
+
+    @Test
     fun `a member who takes friend requests goes in the state as "mt", absent reads off, and this KJB speaks level 7 (F2)`() {
         val meets = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk, meets = true)))
         assertEquals(meets, Messages.decode(Messages.encode(meets)))
