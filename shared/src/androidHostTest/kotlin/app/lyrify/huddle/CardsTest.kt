@@ -1101,18 +1101,18 @@ class CardsTest {
     // A friend request in a Camp (F2, level 7).
 
     @Test
-    fun `a friend request names who as "wh" and its code as "iv", the host's ack of one names who and is marked "mh", and a code too long, too short or not base64url reads as none, never the signal (F2)`() {
+    fun `a friend request names who as "wh" and its code as "iv", the host's ack of one names who and the code it acks, and a code too long, too short or not base64url reads as none, never the signal (F2)`() {
         val code = "A".repeat(Messages.MEET_CODE_MAX)
         val ask = Message.CampSignal("m1", 1, campId, CampSignalType.MEET_ASK, who = auk, code = code)
         val meet = Message.CampSignal("m2", 1, campId, CampSignalType.MEET, who = auk, code = code)
-        val heard = Message.CampSignal("m3", 1, campId, CampSignalType.HEARD, who = auk, meet = true)
+        val heard = Message.CampSignal("m3", 1, campId, CampSignalType.HEARD, who = auk, code = code)
         listOf(ask, meet, heard).forEach { assertEquals(it, Messages.decode(Messages.encode(it))) }
         assertEquals("meet_ask", (qOf(ask)["y"] as JsonPrimitive).content)
         assertEquals(setOf("c", "y", "wh", "iv"), qOf(meet).keys)
-        assertEquals(setOf("c", "y", "wh", "mh"), qOf(heard).keys)
-        // Only a HEARD reads the mark; a 4.6 KJB (F1) passes over it as over any key it does not know.
-        assertFalse(signal(CampSignalType.BRING, ""","wh":"$auk","mh":true""")!!.meet)
-        assertEquals(heard.copy(id = "m1", at = 1, meet = false), signal(CampSignalType.HEARD, ""","wh":"$auk","zz":true"""))
+        assertEquals(setOf("c", "y", "wh", "iv"), qOf(heard).keys)
+        // A BRING's ack (F1) carries no code, and a BRING reads none; a 4.6 KJB passes over the key as over any it does not know.
+        assertNull(signal(CampSignalType.BRING, ""","wh":"$auk","iv":"$code"""")!!.code)
+        assertEquals(heard.copy(id = "m1", at = 1, code = null), signal(CampSignalType.HEARD, ""","wh":"$auk","zz":true"""))
         assertEquals("the longest code pads to 1 KiB", 1_024, Messages.encode(meet).size)
         val long = signal(CampSignalType.MEET, ""","wh":"$auk","iv":"${"A".repeat(Messages.MEET_CODE_MAX + 1)}"""")!!
         assertNull(long.code)

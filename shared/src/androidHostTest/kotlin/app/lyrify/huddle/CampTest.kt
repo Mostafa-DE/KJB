@@ -8948,7 +8948,7 @@ class CampTest {
         assertEquals("wren", ask.to)
         assertEquals("s-auk", (ask.message as Message.CampSignal).who)
         assertEquals("s-auk", (net.signals(CampSignalType.HEARD, to = "kit").single().message as Message.CampSignal).who)
-        assertFalse((net.signals(CampSignalType.HEARD, to = "kit").single().message as Message.CampSignal).meet)
+        assertNull((net.signals(CampSignalType.HEARD, to = "kit").single().message as Message.CampSignal).code)
         assertEquals(setOf("s-auk"), kit.view.brought)
         assertEquals(listOf<CampSaid>(CampSaid.Asked("wren")), kit.said.filterIsInstance<CampSaid.Asked>())
         assertEquals(listOf(CampBring("f-kit", "kit", "f-auk", "auk")), host.view.brings)
@@ -9333,7 +9333,7 @@ class CampTest {
         val heard = net.signals(CampSignalType.HEARD).single()
         assertEquals("kit", heard.to)
         assertEquals("s-auk", (heard.message as Message.CampSignal).who)
-        assertTrue((heard.message as Message.CampSignal).meet)
+        assertEquals(asked.code, (heard.message as Message.CampSignal).code)
         assertTrue("acked after the post was taken", net.sent.indexOf(heard) > net.sent.indexOf(meet))
         assertEquals(listOf(CampSaid.RequestSent("auk")), kit.said.filterIsInstance<CampSaid.RequestSent>())
         assertEquals(MeetState.ACCEPT, net["auk"].row("s-kit"))
@@ -9363,7 +9363,7 @@ class CampTest {
     }
 
     @Test
-    fun `the host's ack marked for a friend request reaches that request only, said once and never once its member left, and an unmarked one is an ask to invite that never touches a request (F1, F2)`() = runTest {
+    fun `the host's ack naming the code of a friend request reaches that request only, said once and never once its member left, and an unmarked one is an ask to invite that never touches a request (F1, F2)`() = runTest {
         val net = meeting(listOf("kit", "auk", "rook"))
         val kit = net["kit"]
         // The host passes on none to a member before 4.7: no ack but the ones made here.
@@ -9378,8 +9378,9 @@ class CampTest {
         assertEquals(listOf<CampSaid>(CampSaid.Asked("wren")), kit.said.filter { it is CampSaid.RequestSent || it is CampSaid.Asked })
         wait(Camp.ASK_HEARD_MS + 1_000)
         assertEquals("the request to Auk still unacked: sent again", 2, net.signals(CampSignalType.MEET_ASK).count { (it.message as Message.CampSignal).who == "s-auk" })
-        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "meet", meet = true))
-        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "again", meet = true))
+        val codes = net.signals(CampSignalType.MEET_ASK).associate { (it.message as Message.CampSignal).let { ask -> ask.who to ask.code } }
+        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "meet", code = codes["s-auk"]))
+        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "again", code = codes["s-auk"]))
         runCurrent()
         assertEquals(listOf(CampSaid.Asked("wren"), CampSaid.RequestSent("auk")), kit.said.filter { it is CampSaid.RequestSent || it is CampSaid.Asked })
         wait(Camp.ASK_HEARD_MS + 1_000)
@@ -9389,10 +9390,34 @@ class CampTest {
         assertTrue(net["rook"].camp.leave())
         wait(2_000)
         assertTrue("cancel s-rook" in kit.link.calls)
-        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "late", who = "s-rook", meet = true))
+        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "late", who = "s-rook", code = codes["s-rook"]))
         runCurrent()
         assertEquals(setOf("s-auk"), kit.view.brought)
         assertEquals(listOf(CampSaid.Asked("wren"), CampSaid.RequestSent("auk")), kit.said.filter { it is CampSaid.RequestSent || it is CampSaid.Asked })
+    }
+
+    @Test
+    fun `a late ack of a request that gave up never acks a newer request to the same member, as it names the code it acks (F2)`() = runTest {
+        val net = meeting()
+        val kit = net["kit"]
+        net.relevel("auk", 6)
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        val first = (net.signals(CampSignalType.MEET_ASK).single().message as Message.CampSignal).code
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 1_000)
+        assertEquals(MeetState.ADD, kit.row("s-auk"))
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        val heard = Message.CampSignal("late", 1, net["wren"].view.campId, CampSignalType.HEARD, who = "s-auk", code = first)
+        kit.camp.received(net.friend("kit", "wren"), heard)
+        runCurrent()
+        assertTrue(kit.said.none { it is CampSaid.RequestSent || it is CampSaid.Asked })
+        wait(Camp.ASK_HEARD_MS + 1_000)
+        val second = net.signals(CampSignalType.MEET_ASK).map { (it.message as Message.CampSignal).code }.filter { it != first }
+        assertEquals("the newer one still unacked: sent again", 2, second.size)
+        kit.camp.received(net.friend("kit", "wren"), heard.copy(id = "now", code = second.first()))
+        runCurrent()
+        assertEquals(listOf(CampSaid.RequestSent("auk")), kit.said.filterIsInstance<CampSaid.RequestSent>())
     }
 
     @Test
@@ -9442,7 +9467,7 @@ class CampTest {
         net["wren"].link.online = false
         assertTrue(kit.camp.addFriend("s-auk"))
         runCurrent()
-        val heard = Message.CampSignal("heard", 1, campId, CampSignalType.HEARD, who = "s-auk", meet = true)
+        val heard = Message.CampSignal("heard", 1, campId, CampSignalType.HEARD, who = "s-auk", code = (net.signals(CampSignalType.MEET_ASK).single().message as Message.CampSignal).code)
         kit.camp.received(net.friend("kit", "rook"), heard)
         runCurrent()
         assertEquals(emptyList<CampSaid>(), kit.said.filterIsInstance<CampSaid.RequestSent>())
