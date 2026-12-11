@@ -153,6 +153,10 @@ sealed interface CampSheet {
     /** The host's Invite a friend, from Who's in the Camp (cj1). */
     @Serializable @SerialName("invite")
     data object Invite : CampSheet
+
+    /** A member's friend request to this phone, opened again from their row's Accept (F2): who sent it, [self] as [name]. */
+    @Serializable @SerialName("request")
+    data class Request(val self: String, val name: String) : CampSheet
 }
 
 /** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
@@ -378,6 +382,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 }
             }
         }
+        is CampSheet.Request -> Unit
     }
 }
 
@@ -1007,7 +1012,7 @@ private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none
  * TalkBack reads each row as one.
  */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onAddFriend: ((CampFace) -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->
@@ -1054,7 +1059,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
  * The host's answer to a friend's ask, while it lasts: "<name> asks to join" (cm1), Not now or Let in. [title] and [line] over [no] and [yes] ([yesIcon]); away is [onNo].
  */
 @Composable
-internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String, @DrawableRes yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit) {
+internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String, @DrawableRes yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit, extra: String? = null, onExtra: () -> Unit = {}, closed: Boolean = false) {
     LyrifySheet(
         onDismiss = onNo,
         footer = {
