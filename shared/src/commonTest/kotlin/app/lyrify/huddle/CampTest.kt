@@ -6460,6 +6460,17 @@ class CampTest {
     }
 
     @Test
+    fun `an old host held by its gate ticks once a second while it waits, not each ms for its heartbeat it may not send T-A11-4`() = runTest {
+        val (net, _) = hostFrozen(50_000)
+        val host = net["wren"]
+        wait(2_000)
+        val before = host.link.huddleReads
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, host.view.phase, "kit takes over at 60 s")
+        assertTrue(host.link.huddleReads - before < 100, "read ${host.link.huddleReads - before} times in 5 s")
+    }
+
+    @Test
     fun `an empty paused Camp whose host was frozen past its 15 minutes ends here alone with no END while its gate's sync gets no answer T-A11-14`() = runTest {
         val net = Net(this, listOf("wren", "kit"), iphones = setOf("wren"))
         val host = net["wren"]

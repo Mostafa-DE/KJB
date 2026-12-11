@@ -120,7 +120,10 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     override fun hold(): Job = Job().also { holds += it }
 
-    override suspend fun huddle(): HuddleState = me()
+    /** How often the Camp read its huddle: once a tick, and on most of its paths. */
+    var huddleReads = 0
+
+    override suspend fun huddle(): HuddleState = me().also { huddleReads++ }
 }
 
 /**
