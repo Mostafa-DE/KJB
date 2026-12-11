@@ -1445,6 +1445,44 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMemberWhoseAsksAreUsedUpIsToldTheHostCanStillBringMoreAndOnlyAFullCampSaysItIsFull() {
+        // Council r1 (F1): five asks heard leave no room in a Camp that is not full.
+        val activity = compose.activity
+        inTheAppsCamp(listOf(friend.copy(id = "f-moss", name = "Moss", self = "s-moss"))) {
+            val now = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis())
+            val asked = member.copy(campId = CAMP_ID, state = now, brought = List(Messages.CAMP_BRINGS_MAX) { "s-asked-$it" }.toSet())
+            camp(asked)
+            compose.setContent { Shell(1f) { CampSheetsHost(CampSheet.Invite) {} } }
+            val used = activity.getString(R.string.camp_ask_invite_used, Messages.CAMP_BRINGS_MAX)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(used)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.camp_ask_invite_full)).assertDoesNotExist()
+            val nine = listOf("Auk", "Rook", "Juniper", "Bramble", "Fennel", "Quill", "Sable", "Thistle", "Moss").map { CampMember(it, CampMemberState.LISTENING, "s-${it.lowercase()}") }
+            camp(asked.copy(state = now.copy(members = nine)))
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.getString(R.string.camp_ask_invite_full))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(used).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun anInviteOnAMembersAskThatCannotGoSaysTheCampIsFullOnlyWhenItIs() {
+        // Council r1 (F1): the host's Invite sent nothing; a full Camp says so, any other Try again.
+        val activity = compose.activity
+        val title = activity.getString(R.string.camp_wants_invite, "Kit", "Moss")
+        val nine = listOf("Auk", "Rook", "Juniper", "Bramble", "Fennel", "Quill", "Sable", "Thistle", "Linnet").map { CampMember(it, CampMemberState.LISTENING, "s-${it.lowercase()}") }
+        compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+        for ((members, words) in listOf(nine to R.string.camp_invite_full, state.members to R.string.camp_not_invited)) {
+            camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", state = state.copy(members = members), brings = listOf(CampBring("f-kit", "Kit", "f-moss", "Moss"))))
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(activity.getString(R.string.camp_invite)) and hasClickAction()).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current?.toast?.text == activity.getString(words)
+            }
+        }
+        camp(CampView())
+    }
+
+    @Test
     fun aMembersAskToInviteAsksTheHostToInviteOrNotNowAfterTheKnocks() {
         // F1: Friends can invite off, the host chooses; a friend asking to join comes first.
         val activity = compose.activity
