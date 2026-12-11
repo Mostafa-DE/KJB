@@ -52,6 +52,7 @@ internal class ReaderSettingsSerializer(private val aside: File) : Serializer<Re
         return try {
             JSON.decodeFromString(ReaderSettings.serializer(), bytes.decodeToString())
         } catch (e: SerializationException) {
+            aside.writeBytes(bytes)
             throw CorruptionException("Unreadable reader settings, kept as ${aside.name}", e)
         }
     }

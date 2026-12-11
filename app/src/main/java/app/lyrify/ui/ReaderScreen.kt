@@ -198,7 +198,7 @@ internal class RenderMarks(private val dir: File, private val process: String) {
             Log.w(LOG_TAG, "reader: no render mark (${e.javaClass.simpleName})")
         }
         try {
-            return render().also { if (whole && deaths(key).first > 0) counted(key, 0, emptySet()) }
+            return render().also { if (whole && page in deaths(key).second) counted(key, 0, emptySet()) }
         } catch (e: IOException) {
             throw e
         } catch (e: SecurityException) {
@@ -217,6 +217,7 @@ internal class RenderMarks(private val dir: File, private val process: String) {
 
     /** The reader on [key] closed: with no death in this process, its count starts over. */
     fun closed(key: String) {
+        if (key !in died && deaths(key).first > 0) counted(key, 0, emptySet())
     }
 
     /** [key]'s deaths and the pages they died on, from its `.deaths` file: the count, then the pages. */
@@ -483,13 +484,14 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     val save by rememberUpdatedState {
         val now = System.currentTimeMillis()
         val ms = time.activeMs(now)
-        val pages = seen.toList()
-        if (ms > 0) scope.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock, pages) } }
+        val pagesSeen = seen.toList()
+        Lyrify.background.launch { ShelfGraph.change(context, rerun = false) { stored, clock -> stored.ran(session, member, opened, now, ms, null, null, clock, pagesSeen) } }
     }
     LifecycleResumeEffect(Unit) {
         val now = System.currentTimeMillis()
         time.shown(now)
         time.touch(now)
+        save()
         onPauseOrDispose {
             time.hidden(System.currentTimeMillis())
             save()

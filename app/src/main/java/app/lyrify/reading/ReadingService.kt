@@ -128,7 +128,10 @@ class ReadingService : Service() {
                         // An outline too long for one message gives the entries that fit, from the start: each entry and a comma,
                         // within the message less the list's brackets.
                         var room = Wire.RESULT_PART_CHARS - 1
-                        val fits = PdfText.contents(document).takeIf { JSON.encodeToString(CONTENTS_LIST, it).length <= room }.orEmpty()
+                        val fits = PdfText.contents(document).takeWhile { entry ->
+                            room -= JSON.encodeToString(Contents.serializer(), entry).length + 1
+                            room >= 0
+                        }
                         reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, fits)) })
                     }
                     if (noPages) return reply(DONE)
@@ -169,7 +172,7 @@ class ReadingService : Service() {
             return try {
                 out.parentFile?.mkdirs()
                 // A name of its own in the same folder: two reads of one book never write one temp file.
-                next = File(out.path + ".new")
+                next = File.createTempFile(out.name, ".new", out.parentFile)
                 GZIPOutputStream(next.outputStream()).bufferedWriter().use { it.write(JSON.encodeToString(PAGES, pages.values.toList())) }
                 GZIPInputStream(next.inputStream()).buffered().use { JSON.decodeFromStream(PAGES, it) }
                 if (!next.renameTo(out)) throw IOException("rename")
