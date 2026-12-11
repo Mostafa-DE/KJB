@@ -4205,7 +4205,8 @@ class Camp(
         sampling = sampleClock()
         live = scope.launch {
             while (true) {
-                delay(if (_view.value.phase == CampPhase.HOSTING) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
+                // A host its gate holds after a freeze sends no heartbeat, so the one overdue would bring a tick each ms (F-26).
+                delay(if (_view.value.phase == CampPhase.HOSTING && gate?.holds != true) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
             }
         }
