@@ -1784,8 +1784,8 @@ class Camp(
     /**
      * The host changes who controls, whether members add songs, whether it sends songs and whether they keep them
      * ([settings]; its "My speaker is late" is the phone's own) while the Camp runs: its own Camp screen shows it at once,
-     * the members with the next state, for the next song that comes to them. False when nothing changed: not hosting, or
-     * while its gate holds after a freeze (F-26).
+     * the members with the next state, for the next song that comes to them. False only while its gate holds after a freeze
+     * (F-26), so the sheet keeps the old rules; not hosting, the ones picked are still the next Camp's.
      */
     suspend fun changeRules(settings: CampSettings): Boolean {
         gapCheck()
@@ -1800,7 +1800,7 @@ class Camp(
         val v = lock.withLock {
             val v = _view.value
             // Held by its gate after a freeze (F-26): no change, whose ENDs and INVITEs would be posts.
-            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return false
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return gate?.holds != true
             val was = rules.join
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
