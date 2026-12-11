@@ -25,13 +25,16 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
 /**
- * 5.4: the reader's PDF text, in its own process (`:reading`, the manifest), so a hostile or huge PDF can only kill that
- * process. KJB binds it and sends [READ] with a read-only file descriptor, the output path, the page shown and the book
- * page's override; it replies [PAGE] with each page's [PageText] JSON as it is read (arg1 the page, arg2 the part, as
- * [Wire.part] cuts it), then [DONE] or [FAILED] with a [PdfText.Refusal].
- * [SHOW] moves a page to the front. One book at a time on one thread: a new [READ] lets the one before finish its page,
- * write and stop. When KJB's process dies, the book finishes its page, writes and the service stops. It writes only the
- * path it is given, beside and swapped in once it decodes; it logs counts and times only.
+ * 5.4: the reader's PDF text, in its own process (`:reading`, the manifest), so a hostile or huge PDF can only kill
+ * that process. KJB binds it and sends [READ] with a read-only file descriptor, the output path, the page shown and the
+ * book page's override; it replies [PAGE] with each page's [PageText] JSON as it is read (arg1 the page), then [DONE]
+ * or [FAILED] with a [PdfText.Refusal]. As AiService's results: a page longer than [Wire.RESULT_PART_CHARS] comes with
+ * no text, and KJB asks for it in [PART]s (arg1 the page, arg2 the part), each answered with [Wire.part] of it, so no
+ * burst fills KJB's binder buffer. Replies name no book: each [READ] needs its own replyTo, and a [PART] is answered
+ * from the book read last. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ] lets the
+ * one before finish its page, write and stop. When KJB's process dies, the book finishes its page, writes and the
+ * service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and times
+ * only.
  */
 class ReadingService : Service() {
     private val worker = HandlerThread("reading").apply { start() }
@@ -70,6 +73,7 @@ class ReadingService : Service() {
                 Handler(worker.looper).post { next.read() }
             }
             SHOW -> book?.show(message.arg1)
+            PART -> book?.part(message.arg1, message.arg2)
         }
     }
 
@@ -85,7 +89,7 @@ class ReadingService : Service() {
         @Volatile var orphaned = false
 
         /** A reply failed while KJB lives: the book stops and fails, for KJB to ask again. */
-        private var unsent = false
+        @Volatile private var unsent = false
 
         /** KJB's process dying: linked before the book is posted, let go when it ends (as AiService's runs). */
         val death = IBinder.DeathRecipient {
@@ -98,6 +102,10 @@ class ReadingService : Service() {
         fun show(page: Int) = synchronized(queue) {
             if (queue.remove(page)) queue.addFirst(page)
         }
+
+        /** Part [part] of page [index]'s JSON, as AiService's IAiAddon.result serves a long result; no text for a page not read. */
+        fun part(index: Int, part: Int) =
+            reply(PART, index, part, Bundle().apply { putString(TEXT, synchronized(pages) { pages[index] }?.let { Wire.part(JSON.encodeToString(PageText.serializer(), it), part) }) })
 
         fun read() {
             try {
@@ -120,10 +128,8 @@ class ReadingService : Service() {
                             Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
                             PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
                         }
-                        pages[index] = page
-                        val json = JSON.encodeToString(PageText.serializer(), page)
-                        // As AiService's results: no oneway call carries more than Wire.RESULT_PART_CHARS; KJB joins them (Wire.joined).
-                        for (part in 0..json.length / Wire.RESULT_PART_CHARS) reply(PAGE, index, part, Bundle().apply { putString(TEXT, Wire.part(json, part)) })
+                        synchronized(pages) { pages[index] = page }
+                        reply(PAGE, index, data = Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), page).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
                         if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
                     }
                     val written = write()
