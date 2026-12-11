@@ -1084,6 +1084,34 @@ class HuddleTest {
     }
 
     @Test
+    fun `on a server before invites-cancel, a plain invite a friend accepted meanwhile adds them the old way, and a request ended stays open, asked again, never deleted`() = runTest {
+        val (wren, wrenState) = member("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (auk, aukState) = member("Auk")
+        val aukSelf = aukState.now.self!!
+        server.cancelRoute = false
+        assertTrue(juniper.accept(juniper.parse(link(wren))!!) is Accepted.Joined)
+        server.requests.clear()
+        val joined = wren.cancel(wrenState.now.invites.single().token)
+        assertEquals(Cancelled.Joined(wrenState.now.friends.single()), joined)
+        assertEquals(listOf("cancelInvite", "inviteStatus", "deleteInvite"), server.requests)
+        assertTrue(server.invites.isEmpty())
+        val toAuk = request(wren, aukSelf)
+        server.requests.clear()
+        wren.endRequests()
+        assertFalse(wren.sync())
+        assertEquals(listOf(true), wrenState.now.invites.map { it.ended })
+        assertEquals(2, server.requests.count { it == "cancelInvite" })
+        assertFalse("inviteStatus" in server.requests || "deleteInvite" in server.requests)
+        // Open on the server all along: Auk's accept lands, and a server with the route makes them friends.
+        assertTrue(auk.accept(auk.parse(toAuk)!!) is Accepted.Joined)
+        server.cancelRoute = true
+        assertTrue(wren.sync())
+        assertTrue(wrenState.now.friends.any { it.self == aukSelf })
+        assertTrue(wrenState.now.invites.isEmpty())
+    }
+
+    @Test
     fun `a Camp join is sent again at each sync until the server answers - joined adds the friend though an invite got no answer, gone ends it past a week too, and it outlives the joins trim`() = runTest {
         val (wren, wrenState) = member("Wren")
         val (auk, aukState) = member("Auk")
