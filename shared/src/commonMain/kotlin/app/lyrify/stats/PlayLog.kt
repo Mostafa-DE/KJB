@@ -143,8 +143,10 @@ fun storedPlayOf(path: String?, startedAt: Long?, mediaId: Long?, heardMs: Long?
 }
 
 /**
- * A row of `plays.db` as a query gives it: a column's value by its name, or by its place from 0 (a computed column has no
- * name), null when it is NULL or of another kind.
+ * A row of `plays.db` as a query gives it, on every platform as Android's SQLiteCursor reads it: a column by its exact
+ * name (case counts; one the query lacks is none), or by its place from 0 (a computed column has no name). [text] gives
+ * any value but NULL as text, a number too, which [moodOfferOf] relies on for its `chance`, kept as a REAL; [number]
+ * gives a whole number, a REAL cut to one, and none for NULL or text.
  */
 interface PlayRow {
     fun text(column: String): String?
@@ -157,8 +159,16 @@ interface PlayRow {
 }
 
 /**
- * `plays.db` as the play log and Huddle's history run it, on the platform's SQLite. A query's values are bound as text,
- * as Android binds them.
+ * `plays.db` as the play log and Huddle's history run it, on the platform's SQLite. Every platform's side keeps what
+ * Android's SQLiteOpenHelper gives today (OpenHelperSql):
+ * - Any thread calls at any time, several at once: the play log and Huddle's history share one, each on Dispatchers.IO.
+ * - A [transaction] belongs to the thread that runs it, and [work] never suspends: [query] and [execute] from it are
+ *   part of it and see what it wrote so far. Another thread's write waits for it to end; another thread's read sees
+ *   only what was committed (plays.db is in WAL mode). It is exclusive, all of it or none: a throw rolls it back and
+ *   goes on.
+ * - [execute] binds null, String, Long, Int and Double values; [query] binds its values as text, as Android binds
+ *   a query's.
+ * - Rows read as [PlayRow] says.
  */
 interface Sql {
     /** [sql]'s rows with [args], each given to [each]; inside [transaction], with what it has written so far. */
