@@ -5,6 +5,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.longClick
@@ -90,11 +93,7 @@ class ReaderDeviceTest {
         val id = checkNotNull(runBlocking { ShelfGraph.openPdf(context, Uri.fromFile(pdf)) })
         val members = ShelfGraph.shelf.value!!.identity().groupOf(id)
         val title = (ShelfGraph.shelf.value!!.groupField(members, "title") as JsonPrimitive).content
-        compose.setContent {
-            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme { ReaderView(FullScreen.Reader(id.hex)) }
-            }
-        }
+        compose.setContent { Reader(id.hex) }
         val page = context.getString(R.string.reader_page_in, 1, 3, title)
         compose.waitUntil("page 1 drawn", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
         // Within the first 30 s: the session is written when the reader shows, the place once a move settles.
@@ -102,12 +101,24 @@ class ReaderDeviceTest {
         compose.waitUntil("the place", TIMEOUT_MS) { ShelfGraph.shelf.value!!.groupPlace(members)?.place is Place.Page }
         compose.onNodeWithContentDescription(context.getString(R.string.reader_view)).performClick()
         compose.onNodeWithText(context.getString(R.string.reader_night)).performClick()
-        val turned = System.currentTimeMillis()
         compose.activityRule.scenario.recreate()
+        // The activity made by the turn has no content of its own: the reader is set on it again, its saved state restored.
+        compose.activityRule.scenario.onActivity { it.setContent { Reader(id.hex) } }
+        compose.waitUntil("page 1 drawn after the turn", TIMEOUT_MS) { compose.onAllNodesWithContentDescription(page).fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil("Night kept", TIMEOUT_MS) { runBlocking { ReaderSettingsStore.of(context).state.first() }.records[members.first().hex]?.night == true }
-        compose.waitUntil("the session saved after the turn", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members && it.end >= turned } }
+        val shown = System.currentTimeMillis()
+        // The turned reader saves as it leaves the screen.
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.waitUntil("the turned reader's save", TIMEOUT_MS) { ShelfGraph.shelf.value!!.sessions.values.any { it.recordId in members && it.end >= shown } }
         // 4.8: one session per open; the turned reader goes on with it.
         assertEquals(1, ShelfGraph.shelf.value!!.sessions.values.count { it.recordId in members })
+    }
+
+    @Composable
+    private fun Reader(id: String) {
+        CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalToasts provides remember { ToastState() }) {
+            LyrifyTheme { ReaderView(FullScreen.Reader(id)) }
+        }
     }
 
     private companion object {

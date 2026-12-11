@@ -83,6 +83,14 @@ class CrashMarkTest {
     }
 
     @Test
+    fun `a death caught before a turn of the phone still keeps the count when the turned reader closes`() {
+        marks(NOW).drawn<Unit>(key, 2, whole = true) { throw OutOfMemoryError() }
+        // The reader made after the turn has marks of its own, in the same process.
+        marks(NOW).closed(key)
+        assertEquals(1, marks(LATER).opened(key))
+    }
+
+    @Test
     fun `a PDF that died twice asks before it opens, and another PDF opens`() {
         repeat(2) { marks().drawn<Unit>(key, 9, whole = true) { throw OutOfMemoryError() } }
         assertEquals(RenderMarks.MAX_DEATHS, marks(LATER).opened(key))

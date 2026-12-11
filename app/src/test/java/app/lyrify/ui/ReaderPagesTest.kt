@@ -111,7 +111,13 @@ class ReaderPagesTest {
         // Robolectric draws no PDF page, so the reader itself runs on a phone (ReaderDeviceTest); here, its source.
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText().substringAfter("private fun ReaderBook(").substringBefore("\n}\n")
         assertEquals(emptyList<String>(), Regex("scope\\.launch \\{\\s*(ShelfGraph\\.change|settings\\.put)").findAll(reader).map { it.value }.toList())
-        assertEquals(4, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put)").findAll(reader).count())
+        assertEquals(4, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put|placeWrites\\.withLock)").findAll(reader).count())
+        // The cache read again when a read ends runs on a scope that is still alive, not the effect's, which has ended.
+        val ended = reader.substringAfter("override fun ended(").substringBefore("\n            }\n")
+        assertTrue(ended.contains("Lyrify.background.launch {"))
+        assertFalse(Regex("(?m)^\\s+launch \\{").containsMatchIn(ended))
+        // A place still settling is written when the reader goes, a turn of the phone too.
+        assertTrue(reader.contains("onDispose { writePlace() }"))
         assertTrue(reader.substringAfter("LifecycleResumeEffect(Unit) {").substringBefore("onPauseOrDispose").contains("save()"))
         assertFalse(reader.substringAfter("val save by rememberUpdatedState {").substringBefore("\n    }\n").contains("if (ms > 0)"))
         // 4.8: one session per open, so the turn's new reader goes on with the same one, its time and its pages.
