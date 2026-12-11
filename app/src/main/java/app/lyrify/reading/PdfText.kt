@@ -361,9 +361,10 @@ internal object PdfText {
 
     /**
      * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph inside the CropBox,
-     * and each image's bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except a simple font's
-     * glyph with no advance whose ToUnicode map has no entry for it: LibreOffice puts such a mark's text on its base
-     * glyph, where PdfBox would fall back to the font's encoding. C0 controls are dropped.
+     * and each image's bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except where a simple
+     * font's ToUnicode map has no entry for it: a space by the font's encoding stays a space, and a glyph with no advance
+     * is dropped (LibreOffice puts such a mark's text on its base glyph, where PdfBox would fall back to the font's
+     * encoding). C0 controls are dropped.
      */
     private class Glyphs(private val deadline: Long) : PDFTextStripper() {
         val glyphs = mutableListOf<Glyph>()
@@ -405,7 +406,12 @@ internal object PdfText {
             }
             val chars = when {
                 text.unicode == null -> "\uFFFD"
-                map != null && text.characterCodes.all { map.toUnicode(it) == null } -> if (text.widthDirAdj > 0.1f * size) "\uFFFD" else return
+                map != null && text.characterCodes.all { map.toUnicode(it) == null } -> when {
+                    // Producers often leave the space out of ToUnicode; the font's encoding still names it.
+                    text.unicode.isBlank() -> " "
+                    text.widthDirAdj > 0.1f * size -> "\uFFFD"
+                    else -> return
+                }
                 else -> text.unicode.filter { it.code >= 0x20 }.ifEmpty { return }
             }
             val descriptor = font.fontDescriptor
