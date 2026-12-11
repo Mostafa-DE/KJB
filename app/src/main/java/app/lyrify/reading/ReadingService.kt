@@ -131,9 +131,9 @@ class ReadingService : Service() {
                         }
                         if (pages.size == 1 || pages.size % WRITE_EVERY == 0) write()
                     }
-                    write()
+                    val written = write()
                     Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
-                    if (unsent) reply(FAILED, PdfText.Refusal.RETRY.ordinal) else if (queue.isEmpty()) reply(DONE)
+                    if (unsent || !written) reply(FAILED, PdfText.Refusal.RETRY.ordinal) else if (queue.isEmpty()) reply(DONE)
                 }
             } finally {
                 replyTo.binder.unlinkToDeath(death, 0)
@@ -141,17 +141,19 @@ class ReadingService : Service() {
             }
         }
 
-        /** The pages so far, written beside [out] and swapped in once they decode. */
-        private fun write() {
+        /** The pages so far, written beside [out] and swapped in once they decode; false when they were not. */
+        private fun write(): Boolean {
             val next = File(out.path + ".new")
-            try {
+            return try {
                 out.parentFile?.mkdirs()
                 GZIPOutputStream(next.outputStream()).bufferedWriter().use { it.write(JSON.encodeToString(PAGES, pages.values.toList())) }
                 GZIPInputStream(next.inputStream()).bufferedReader().use { JSON.decodeFromString(PAGES, it.readText()) }
                 if (!next.renameTo(out)) throw IOException("rename")
+                true
             } catch (e: IOException) {
                 Log.w(LOG_TAG, "reading: ${pages.size} pages not written (${e.javaClass.simpleName})")
                 next.delete()
+                false
             }
         }
 
