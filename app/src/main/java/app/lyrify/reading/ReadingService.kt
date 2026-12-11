@@ -208,8 +208,8 @@ class ReadingService : Service() {
 /**
  * KJB's side of [ReadingService] (5.4), one book at a time on the main looper: it binds the service, sends READ with the
  * file and a replyTo of the read's own, takes each PAGE (pulling one sent with no text in PARTs, joined as Wire.joined
- * joins IAiAddon.result's), then DONE or FAILED. A new [read] drops every pull of the one before: a reply reaches only
- * the read it was sent to, and a PART no pull of the current read asked for is dropped, as the service
+ * joins IAiAddon.result's), then DONE or FAILED. A new [read] ends the one before without a word to its reader: each read has its
+ * own replyTo, an ended read takes nothing, and a PART no pull of the read asked for is dropped, as the service
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
  * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e). [close] unbinds.
  */
@@ -268,7 +268,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
 
     private inner class Read(private val file: File, private val into: File, private val first: Int, private val pages: Boolean, private val reader: Reader) {
         private val replies = Messenger(Handler(Looper.getMainLooper()) { message ->
-            if (current === this) handle(message)
+            handle(message)
             true
         })
 

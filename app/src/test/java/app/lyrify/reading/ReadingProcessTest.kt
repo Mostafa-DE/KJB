@@ -179,7 +179,7 @@ class ReadingProcessTest {
     }
 
     @Test
-    fun `a new read drops the pulls of the one before, and a part no pull asked for is dropped`() {
+    fun `a new read ends the one before with no word to its reader, and a part no pull asked for is dropped`() {
         val service = bindFake()
         val first = Heard()
         val second = Heard()
@@ -194,6 +194,8 @@ class ReadingProcessTest {
         idle()
         val new = service.got.last().replyTo
         old.send(Message.obtain(null, ReadingService.PART, 0, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(0)) } })
+        old.send(Message.obtain(null, ReadingService.PAGE, 2, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(2)) } })
+        old.send(Message.obtain(null, ReadingService.DONE))
         new.send(Message.obtain(null, ReadingService.PART, 3, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(3)) } })
         new.send(Message.obtain(null, ReadingService.CONTENTS).apply { data = Bundle().apply { putString(ReadingService.TEXT, "[{\"title\":\"Kit's chapter\",\"page\":2,\"depth\":0}]") } })
         new.send(Message.obtain(null, ReadingService.PAGE, 1, 0).apply { data = Bundle().apply { putString(ReadingService.TEXT, pageJson(1)) } })
