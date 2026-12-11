@@ -5366,6 +5366,31 @@ class CampTest {
     }
 
     @Test
+    fun `a member's dedicated song whose upload stalled past a full window of next songs is never said not added, and frees a dedication after a while`() = runTest {
+        val net = camped(listOf("auk"), CampSettings(membersAdd = true))
+        val auk = net["auk"]
+        val copper = CardSong("Copper Moon", "Rook Ellery", null, 201_000)
+        val refs = List(Messages.CAMP_NEXT_MAX + 4) { SongRef("/storage/emulated/0/Music/Mine $it.mp3") }
+        auk.player.songs = refs.withIndex().associate { (at, ref) -> ref.path to CampSong(CardSong("Mine $at", "Rook Ellery", null, 600_000), "h-mine-$at") } +
+            mapOf(copperMoon.path to CampSong(copper, "h-copper"), ferryCopy.path to CampSong(ferry, "h-ferry"))
+        net["wren"].player.mine = net["wren"].player.mine + refs.withIndex().associate { (at, ref) -> "h-mine-$at" to ref }
+        refs.chunked(Messages.CAMP_ADD_MAX).forEach { songs ->
+            assertTrue(auk.camp.add(songs))
+            wait(1_000)
+        }
+        auk.files.uploading += "h-copper"
+        assertTrue(auk.camp.add(listOf(copperMoon), CampDedication("s-wren")))
+        wait(5 * 60_000)
+        assertFalse("its dedication still to come", auk.camp.add(listOf(ferryCopy), CampDedication("s-wren")))
+        // Its upload stalls, its file never here, with the window still full.
+        auk.files.uploading.clear()
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(Messages.CAMP_NEXT_MAX, net.states("auk").last().next.size)
+        assertTrue(auk.said.none { it is CampSaid.NotAdded })
+        assertTrue(auk.camp.add(listOf(ferryCopy), CampDedication("s-wren")))
+    }
+
+    @Test
     fun `a member's add to a Camp at its ceiling goes nowhere, said nothing, and frees a dedication after a while`() = runTest {
         val net = camped(listOf("kit", "auk"), CampSettings(membersAdd = true))
         val wren = net["wren"]
