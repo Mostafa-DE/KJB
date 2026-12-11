@@ -453,6 +453,14 @@ class TimelineTest {
     }
 
     @Test
+    fun `the host's plain Play next of Autoplay's song already coming makes it a pick, so a full Camp never drops it`() {
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0 || it == 499) ROOK else AUK, fed = it == 499) }, playing = 0, positionMs = 0, serverNow = 0)
+        val picked = full.does(Command.Add(listOf(Entry(0, FERN, "h-499", by = ROOK)), next = true), 5_000)
+        val later = picked.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = AUK)), next = true), 5_100)
+        assertTrue(500L in later.ids)
+    }
+
+    @Test
     fun `the host's plain Play next or Play now of a member's song already coming moves it as it is, the member's credit kept`() {
         val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK)), next = false), 5_000)
         val next = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = ROOK)), next = true), 5_100)
