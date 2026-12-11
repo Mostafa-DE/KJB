@@ -459,7 +459,7 @@ class TimelineTest {
         assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), next.ids)
         assertEquals(AUK, next.entries[1].by)
         val now = coming.does(Command.PlayNow(Tapped(ROOK, 1), null, listOf(Entry(0, FERN, "h-f", by = ROOK))), 5_100)
-        assertEquals(6L, now.current?.entryId)
+        assertEquals(6L, now.pending?.entryId)
         assertEquals(AUK, now.entries.single { it.id == 6L }.by)
     }
 
