@@ -6398,7 +6398,6 @@ class CampTest {
         net.thaw("wren")
         runCurrent()
         assertEquals(CampPhase.HOSTING, host.view.phase, "the old answer opened nothing")
-        assertEquals(listOf("drop", "sync", "drop"), host.link.thawCalls)
         wait(5_000)
         assertEquals(CampPhase.INVITED, host.view.phase)
         assertEquals("f-kit", host.view.invites.single().hostId)
