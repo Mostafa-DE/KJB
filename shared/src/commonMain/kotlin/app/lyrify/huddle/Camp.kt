@@ -2732,7 +2732,8 @@ class Camp(
                         lastHeard = nowMs() - age
                         lastHeardBoot = boot - age
                     }
-                    if (v.phase in MEMBER && boot - lastHeardBoot >= GONE_MS) {
+                    // A joining phone waits its join out instead, back to the invite as with no freeze.
+                    if (v.phase in MEMBER && v.phase != CampPhase.JOINING && boot - lastHeardBoot >= GONE_MS) {
                         stop()
                         files.ended()
                         _view.update { it.copy(phase = CampPhase.ENDED, waiting = false) }
