@@ -591,9 +591,9 @@ data class Timeline(
      * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it as it is. One already
      * coming with a dedication keeps it, moving up as it is, and a dedicated add goes in as its own entry right after it.
      * Else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but a
-     * member's song always fits: the songs played go first, the oldest first, then the host's own still to come (its
-     * queue's and Autoplay's), the last first, never another member's; with none of them, it goes past it up to
-     * CAMP_QUEUE_CEILING, and past that nowhere. With the id of the first song placed.
+     * member's song always fits: the songs played go first, the oldest first, then Autoplay's still to come, the last
+     * first, never a song someone picked; with none of them, it goes past it up to CAMP_QUEUE_CEILING, and past that
+     * nowhere. With the id of the first song placed.
      */
     private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
@@ -603,7 +603,7 @@ data class Timeline(
         var room = CAMP_QUEUE_MAX - size
         var over = CAMP_QUEUE_CEILING - maxOf(size, CAMP_QUEUE_MAX)
         val standing = listOfNotNull(current, pending, held).map { it.entryId }
-        val spare = (entries.take(cursor.coerceAtLeast(0)) + coming.filter { it.fed || it.by == host }.reversed())
+        val spare = (entries.take(cursor.coerceAtLeast(0)) + coming.filter { it.fed }.reversed())
             .filter { entry -> !entry.gone && entry.id !in standing && songs.none { it.hash != null && it.hash == entry.hash } }.iterator()
         val dropped = HashSet<Long>()
         // Each song placed, with the song already coming it goes right after, if any.
