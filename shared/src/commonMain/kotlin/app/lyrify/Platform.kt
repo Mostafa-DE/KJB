@@ -42,6 +42,34 @@ expect class SnapshotList<T>() : Iterable<T> {
     operator fun plusAssign(element: T)
 }
 
+/** The phone's order of names: its language's, case and accents second ([newCollator]). */
+expect abstract class Collator {
+    abstract fun compare(source: String, target: String): Int
+
+    /** A key to compare [source] by in this order: in a sort, made once per name and compared many times. */
+    abstract fun getCollationKey(source: String): CollationKey
+
+    // java.text.Collator declares it abstract, so its typealias matches only so.
+    abstract override fun hashCode(): Int
+}
+
+/** A name's key in its [Collator]'s order. */
+expect abstract class CollationKey : Comparable<CollationKey> {
+    abstract override fun compareTo(other: CollationKey): Int
+}
+
+/** A new [Collator] in the phone's language; one per sort, as one is used on one thread. */
+expect fun newCollator(): Collator
+
+/** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
+expect fun isLetterCodePoint(codePoint: Int): Boolean
+
+/** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
+expect fun upperCodePoint(codePoint: Int): Int
+
+/** Whether [codePoint] is of Unicode's Latin script. */
+expect fun isLatin(codePoint: Int): Boolean
+
 /**
  * Whether [codePoint] is in Unicode's Latin script by [LATIN_SCRIPT], for the iPhone's [isLatin]: neither Foundation
  * nor common Kotlin looks a script up. PlatformTest holds it to the JDK's for every code point.

@@ -1,7 +1,6 @@
 package app.lyrify.library
 
 import app.lyrify.lyrics.TrackNames
-import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -117,7 +116,7 @@ class SongResolver(private val songs: List<Song>) {
         /** "folder/file" in lower case, from a path with `/` or `\` separators; null without a folder. */
         private fun nameInFolder(path: String): String? {
             val names = path.split('/', '\\').filter(String::isNotEmpty)
-            return if (names.size < 2) null else "${names[names.size - 2]}/${names.last()}".lowercase(Locale.ROOT)
+            return if (names.size < 2) null else "${names[names.size - 2]}/${names.last()}".lowercase()
         }
     }
 }

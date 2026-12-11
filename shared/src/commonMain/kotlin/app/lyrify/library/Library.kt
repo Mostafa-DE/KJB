@@ -1,11 +1,19 @@
 package app.lyrify.library
 
+import app.lyrify.CollationKey
+import app.lyrify.Collator
+import app.lyrify.NormalForm
 import app.lyrify.books.Book
 import app.lyrify.books.BookMarks
 import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
+import app.lyrify.isLatin
+import app.lyrify.isLetterCodePoint
+import app.lyrify.newCollator
+import app.lyrify.normalize
+import app.lyrify.reading.Utf16
 import app.lyrify.settings.ArtistSplit
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
@@ -13,11 +21,9 @@ import app.lyrify.settings.SortAlbums
 import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
+import app.lyrify.upperCodePoint
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import java.text.CollationKey
-import java.text.Collator
-import java.text.Normalizer
 
 /**
  * An album: the songs with one album tag and one album artist (a song without an album artist counts its artist), in
@@ -421,7 +427,7 @@ private fun albumArtistOf(song: Song): String? = text(song.albumArtist) ?: text(
 private fun text(tag: String?): String? = tag?.trim()?.takeIf(String::isNotEmpty)
 
 /** Names in the phone's language order, case and accents second. A new one per call, so none is shared between threads. */
-private fun collator(): Collator = Collator.getInstance()
+private fun collator(): Collator = newCollator()
 
 /**
  * The heading [name] files under in an A to Z list, from its first letter or digit (leading punctuation, brackets and
@@ -430,9 +436,9 @@ private fun collator(): Collator = Collator.getInstance()
  */
 fun nameLetter(name: String): String {
     val from = fromFirstLetter(name)
-    if (from.isEmpty() || !Character.isLetter(from.codePointAt(0))) return "#"
-    val first = from.substring(0, Character.charCount(from.codePointAt(0)))
-    return String(Character.toChars(Character.toUpperCase(Normalizer.normalize(first, Normalizer.Form.NFKD).codePointAt(0))))
+    if (from.isEmpty() || !isLetterCodePoint(Utf16.codePointAt(from, 0))) return "#"
+    val first = from.substring(0, Utf16.charCount(from, 0))
+    return buildString { Utf16.append(this, upperCodePoint(Utf16.codePointAt(normalize(first, NormalForm.NFKD), 0))) }
 }
 
 /**
@@ -472,7 +478,7 @@ private fun runsOf(text: String, collator: Collator): List<Run> {
     val runs = ArrayList<Run>()
     var at = 0
     while (at < text.length) {
-        val digits = Character.isDigit(text[at])
+        val digits = text[at].isDigit()
         val end = runEnd(text, at, digits)
         val run = text.substring(at, end)
         runs += Run(run, digits, collator.getCollationKey(run))
@@ -503,8 +509,8 @@ fun compareNatural(collator: Collator, a: String, b: String): Int {
     var i = 0
     var j = 0
     while (i < a.length && j < b.length) {
-        val digitsA = Character.isDigit(a[i])
-        val digitsB = Character.isDigit(b[j])
+        val digitsA = a[i].isDigit()
+        val digitsB = b[j].isDigit()
         val endA = runEnd(a, i, digitsA)
         val endB = runEnd(b, j, digitsB)
         val order = when {
@@ -523,7 +529,7 @@ fun compareNatural(collator: Collator, a: String, b: String): Int {
 /** Where the run of digits (or of anything else, as [digits] says) that starts at [from] in [text] ends. */
 private fun runEnd(text: String, from: Int, digits: Boolean): Int {
     var at = from
-    while (at < text.length && Character.isDigit(text[at]) == digits) at++
+    while (at < text.length && text[at].isDigit() == digits) at++
     return at
 }
 
@@ -531,14 +537,14 @@ private fun runEnd(text: String, from: Int, digits: Boolean): Int {
 private fun compareNumbers(a: String, i: Int, endA: Int, b: String, j: Int, endB: Int): Int {
     fun significant(text: String, from: Int, end: Int): Int {
         var at = from
-        while (at < end - 1 && Character.digit(text[at], RADIX) == 0) at++
+        while (at < end - 1 && (text[at].digitToIntOrNull(RADIX) ?: -1) == 0) at++
         return at
     }
     val startA = significant(a, i, endA)
     val startB = significant(b, j, endB)
     (endA - startA).compareTo(endB - startB).takeIf { it != 0 }?.let { return it }
     for (k in 0 until endA - startA) {
-        Character.digit(a[startA + k], RADIX).compareTo(Character.digit(b[startB + k], RADIX)).takeIf { it != 0 }?.let { return it }
+        (a[startA + k].digitToIntOrNull(RADIX) ?: -1).compareTo(b[startB + k].digitToIntOrNull(RADIX) ?: -1).takeIf { it != 0 }?.let { return it }
     }
     return (endA - i).compareTo(endB - j)
 }
@@ -548,7 +554,7 @@ private const val RADIX: Int = 10
 /** "#" first, then Latin letters, then every other script's. */
 private fun headingRank(letter: String): Int = when {
     letter == "#" -> 0
-    Character.UnicodeScript.of(letter.codePointAt(0)) == Character.UnicodeScript.LATIN -> 1
+    isLatin(Utf16.codePointAt(letter, 0)) -> 1
     else -> 2
 }
 

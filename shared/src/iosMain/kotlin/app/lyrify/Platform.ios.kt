@@ -1,13 +1,17 @@
 package app.lyrify
 
+import app.lyrify.reading.Utf16
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import platform.Foundation.NSCharacterSet
 import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
 import platform.Foundation.decomposedStringWithCompatibilityMapping
+import platform.Foundation.localizedCompare
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
+import platform.Foundation.uppercaseString
 
 // Foundation's four mappings are Unicode's NFC, NFD, NFKC and NFKD (design.md A-8); PlatformTest's table runs on the
 // simulator from A10.
@@ -63,3 +67,52 @@ actual class SnapshotList<T> actual constructor() : Iterable<T> {
         synchronized(lock) { list = list + element }
     }
 }
+
+actual abstract class Collator {
+    actual abstract fun compare(source: String, target: String): Int
+    actual abstract fun getCollationKey(source: String): CollationKey
+    actual abstract override fun hashCode(): Int
+}
+
+actual abstract class CollationKey : Comparable<CollationKey> {
+    actual abstract override fun compareTo(other: CollationKey): Int
+}
+
+actual fun newCollator(): Collator = LocalizedCollator
+
+/**
+ * Foundation's localized compare in the phone's language (design.md A-36). It holds nothing, so one serves every sort.
+ * Foundation has no keys: a key holds its name and compares through the same compare, so a sort orders as [compare].
+ */
+private object LocalizedCollator : Collator() {
+    @Suppress("CAST_NEVER_SUCCEEDS") // a Kotlin String is an NSString on Apple targets
+    override fun compare(source: String, target: String): Int = (source as NSString).localizedCompare(target).toInt()
+
+    override fun getCollationKey(source: String): CollationKey = LocalizedKey(source)
+
+    // The one instance equals only itself.
+    override fun hashCode(): Int = 0
+}
+
+private class LocalizedKey(private val name: String) : CollationKey() {
+    override fun compareTo(other: CollationKey): Int = LocalizedCollator.compare(name, (other as LocalizedKey).name)
+}
+
+// In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
+// non-base characters M.
+actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().isLetter()
+} else {
+    NSCharacterSet.letterCharacterSet.longCharacterIsMember(codePoint.toUInt()) &&
+        !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt())
+}
+
+// SpecialCasing.txt maps only BMP code points: above the BMP, Foundation's full mapping is the simple one.
+@Suppress("CAST_NEVER_SUCCEEDS")
+actual fun upperCodePoint(codePoint: Int): Int {
+    if (codePoint <= Char.MAX_VALUE.code) return codePoint.toChar().uppercaseChar().code
+    val upper = (buildString { Utf16.append(this, codePoint) } as NSString).uppercaseString
+    return Utf16.codePointAt(upper, 0).takeIf { Utf16.size(it) == upper.length } ?: codePoint
+}
+
+actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)

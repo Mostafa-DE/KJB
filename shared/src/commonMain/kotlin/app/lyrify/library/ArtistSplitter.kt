@@ -73,7 +73,7 @@ class ArtistSplitter(rules: ArtistSplit) {
         val kept = exceptions(tag)
         val texts = names.map { pieces -> pieces.joinToString("") { tag.substring(it) }.trim() }
         val firstSpelling = HashMap<String, String>()
-        texts.forEach { if (it.isNotEmpty()) firstSpelling.putIfAbsent(it.lowercase(), it) }
+        texts.forEach { if (it.isNotEmpty()) firstSpelling.getOrPut(it.lowercase()) { it } }
         val out = StringBuilder(tag.length)
         var copied = 0
         names.forEachIndexed { n, pieces ->

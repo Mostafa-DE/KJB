@@ -127,7 +127,7 @@ private fun folded(cp: Int): Int? = when {
 }
 
 /** UTF-16 helpers without `java.lang.Character`, which commonMain cannot use. */
-private object Utf16 {
+internal object Utf16 {
     fun charCount(text: String, at: Int): Int = if (text[at].isHighSurrogate() && at + 1 < text.length && text[at + 1].isLowSurrogate()) 2 else 1
 
     fun codePointAt(text: String, at: Int): Int =

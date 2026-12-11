@@ -40,3 +40,15 @@ actual class SnapshotList<T> actual constructor() : Iterable<T> {
         list.add(element)
     }
 }
+
+actual typealias Collator = java.text.Collator
+
+actual typealias CollationKey = java.text.CollationKey
+
+actual fun newCollator(): Collator = java.text.Collator.getInstance()
+
+actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
+
+actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)
+
+actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN

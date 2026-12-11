@@ -1,21 +1,22 @@
 package app.lyrify.library
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
-import java.text.Collator
+import app.lyrify.newCollator
 import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
- * The A to Z headings and name orders every list uses (lyrify-bench handoff/ios/design.md 13, T-A12-1), as today's
- * Collator, [nameLetter] and Latin test give them: accents, case, Arabic, a leading "The", "ß", "ǆ", "Ł", a Deseret
- * letter (outside the BMP, its capital too) and digits that are not ASCII. The iPhone's must give the same (A-36).
+ * The A to Z headings and name orders every list uses (lyrify-bench handoff/ios/design.md 13, T-A12-1), as Android's
+ * Collator, [nameLetter] and Latin test gave them before they moved: accents, case, Arabic, a leading "The", "ß", "ǆ",
+ * "Ł", a Deseret letter (outside the BMP, its capital too) and digits that are not ASCII. The iPhone's must give the
+ * same (A-36).
  */
 class NameOrderTest {
-    private val collator = Collator.getInstance()
+    private val collator = newCollator()
 
     @Test
     fun `each name files under its heading`() {
-        HEADINGS.forEach { (name, heading) -> assertEquals(name, heading, nameLetter(name)) }
+        HEADINGS.forEach { (name, heading) -> assertEquals(heading, nameLetter(name), name) }
     }
 
     @Test
