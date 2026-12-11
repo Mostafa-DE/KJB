@@ -2854,10 +2854,12 @@ class Camp(
                     invites = it.invites.map { invite -> if (invite.campId == state.campId) invite.copy(hostId = friend.id, hostName = friend.shownName) else invite },
                 )
             }
-            // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
-            val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
-            unplaced.removeAll { it.first.hash in placed }
-            letGo.removeAll { it.hash in placed }
+            // This member's songs the Camp has now are placed, a dedicated one only with its dedication; the others go again
+            // to a new host (cf2).
+            val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
+            fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) }
+            unplaced.removeAll { placed(it.first) }
+            letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
                 resend = letGo + unplaced.map { it.first }
