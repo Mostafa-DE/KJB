@@ -69,7 +69,7 @@ internal object PdfText {
 
     private class Walk(val glyphs: List<Glyph>, val kind: Kind)
 
-    /** PdfBox's walk over one page and its kind; null when it takes over [PAGE_NANOS]. */
+    /** PdfBox's walk over one page and its kind; null when it takes over [PAGE_NANOS] or PdfBox fails on the page. */
     private fun walk(document: PDDocument, index: Int): Walk? {
         val crop = document.getPage(index).cropBox
         val glyphs = try {
@@ -78,7 +78,9 @@ internal object PdfText {
                 endPage = index + 1
                 writeText(document, StringWriter())
             }
-        } catch (_: TooSlow) {
+        } catch (_: Exception) {
+            return null
+        } catch (_: LinkageError) {
             return null
         }
         val biggest = glyphs.images.maxByOrNull { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) }

@@ -116,7 +116,7 @@ class ReadingService : Service() {
                         val page = try {
                             PdfText.read(document, index, { layerOk }, override)
                         } catch (e: Throwable) {
-                            // A page PdfBox fails on (a damaged font or stream, a class R8 removed) is left to KJB's OCR (S3).
+                            // PdfText leaves a page PdfBox fails on to OCR; this is for its page tree and the layout after.
                             if (e !is Exception && e !is LinkageError) throw e
                             Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
                             PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
