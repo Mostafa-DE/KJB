@@ -1015,7 +1015,7 @@ class CampScreenTest {
         val members = listOf(auk, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true))
         fun meets(view: CampView = member(state = state(members = members)), huddle: HuddleState = wren) = campFaces(view, huddle).map { it.meet }
         fun slot(forSelf: String) = PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = "camp-1")
-        fun join(code: String?) = PendingJoin("j-auk", "data", "o-auk", "i-auk", "ok", "ik", "Auk", self = "s-auk", camp = true, code = code)
+        fun join(code: String?) = PendingJoin("j-auk", "data", "o-auk", "i-auk", "ok", "ik", "Auk", self = "s-auk", code = code)
         val asked = member(state = state(members = members)).copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1")))
         // The host's face, Auk, your own row, and the host listed among the members after a hand-over.
         assertEquals(listOf(null, MeetState.ADD, null, null), meets())

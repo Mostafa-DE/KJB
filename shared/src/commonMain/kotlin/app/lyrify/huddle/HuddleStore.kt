@@ -112,8 +112,8 @@ data class PendingInvite(
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
  * first [card], who they are ([self]) and what their KJB speaks ([level]); [madeAt] when it was kept (0 for one kept
- * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered. A [camp] join
- * (F2), of a member's friend request with its [code], is sent again at each sync until the server answers.
+ * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered. A Camp join
+ * (F2), one with a member's friend request [code], is sent again at each sync until the server answers.
  */
 @Serializable
 data class PendingJoin(
@@ -128,7 +128,6 @@ data class PendingJoin(
     val self: String? = null,
     val level: Int = 1,
     val madeAt: Long = 0,
-    val camp: Boolean = false,
     val code: String? = null,
 )
 

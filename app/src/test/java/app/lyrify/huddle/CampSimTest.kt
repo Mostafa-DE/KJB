@@ -2628,7 +2628,7 @@ class CampSimTest {
         server.acceptDelay = 60_000
         auk.life.launch { auk.camp.acceptRequest(wren.self) }
         wait(1_000)
-        assertTrue(auk.storage.now.joins.single().let { it.camp && it.self == wren.self })
+        assertTrue(auk.storage.now.joins.single().let { it.code != null && it.self == wren.self })
         server.acceptDelay = 0
         // Sent again at the syncs after the start, it hears nothing back for a while.
         server.silent = setOf("acceptInvite")

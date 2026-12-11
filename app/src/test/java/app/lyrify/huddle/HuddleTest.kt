@@ -1151,7 +1151,7 @@ class HuddleTest {
         val toWren = request(auk, wrenSelf)
         server.lostAccepts = 1
         assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(toWren)!!, toWren.substringAfter('#')))
-        assertEquals(listOf(true to toWren.substringAfter('#')), wrenState.now.joins.map { it.camp to it.code })
+        assertEquals(listOf(toWren.substringAfter('#')), wrenState.now.joins.map { it.code })
         server.silent = setOf("inviteStatus")
         assertFalse(wren.sync())
         assertEquals(listOf(aukSelf), wrenState.now.friends.map { it.self })
@@ -1168,8 +1168,8 @@ class HuddleTest {
         server.online = false
         wrenState.change { state -> state.copy(joins = state.joins + (1..20).map { PendingJoin("join-$it", "data", "out", "in", "ok", "ik", "Friend $it") }) }
         assertEquals(Accepted.NoAnswer, wren.accept(wren.parse(fromKitPlain)!!))
-        assertEquals("plain joins past the newest 20 go, a Camp join stays", listOf(true) + List(20) { false }, wrenState.now.joins.map { it.camp })
-        wrenState.change { state -> state.copy(joins = state.joins.filter { it.camp }) }
+        assertEquals("plain joins past the newest 20 go, a Camp join stays", listOf(true) + List(20) { false }, wrenState.now.joins.map { it.code != null })
+        wrenState.change { state -> state.copy(joins = state.joins.filter { it.code != null }) }
         server.online = true
         assertEquals(Cancelled.Done, kit.cancelRequest(wrenSelf))
         advanceTimeBy(Huddle.INVITE_KEPT_MS + 1)

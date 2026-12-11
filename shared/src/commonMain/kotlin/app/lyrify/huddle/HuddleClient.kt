@@ -110,10 +110,9 @@ class HuddleClient(
         if (answer.code == NOT_FOUND && answer.json?.text(ERROR) == NOT_FOUND_ERROR) return CancelAnswer.NoRoute
         val json = answer.json?.takeIf { answer.code == OK } ?: return null
         return when (json.text(STATE)) {
-            CANCELLED -> CancelAnswer.Cancelled
             ACCEPTED -> json.text(DATA)?.let(CancelAnswer::Accepted)
             USED -> CancelAnswer.Used
-            GONE -> CancelAnswer.Gone
+            CANCELLED, GONE -> CancelAnswer.Gone
             else -> null
         }
     }

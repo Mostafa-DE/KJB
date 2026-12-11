@@ -9094,7 +9094,7 @@ class CampTest {
         val view = CampView(CampPhase.LISTENING, "camp", hostId = "f-wren")
         val huddle = HuddleState(self = "s-auk", friends = listOf(friendOf("wren")))
         val slot = PendingInvite("pk", "sk", "t", "o", 0, forSelf = "s-kit")
-        val join = PendingJoin("j", "d", "o", "i", "ok", "ik", "Kit", self = "s-kit", camp = true, code = "iv-s-kit.1")
+        val join = PendingJoin("j", "d", "o", "i", "ok", "ik", "Kit", self = "s-kit", code = "iv-s-kit.1")
         val asked = view.copy(meets = listOf(CampMeet("s-kit", "Kit", "iv-s-kit.1")))
         assertEquals(MeetState.ADD, campMeet(view, huddle, kit))
         assertNull("a friend", campMeet(asked, huddle.copy(friends = huddle.friends + friendOf("kit")), kit))

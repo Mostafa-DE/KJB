@@ -301,10 +301,10 @@ class Huddle(
                 // A parsed invite's key is a point of the curve (Invites.parse), so this joins; one that is not cannot be joined by anyone.
                 val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
                 val keys = joining.keys
-                val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock(), code != null, code)
+                val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock(), code)
                 // A second tap read no join before the first kept one: it sends the first's (council c2, Grok).
                 var kept = made
-                if (!storage.change { state -> state.joins.firstOrNull { it.joinId == joinId }?.let { stored -> state.also { kept = stored } } ?: state.copy(joins = (state.joins + made).let { joins -> joins - joins.filterNot { it.camp }.dropLast(JOINS_MAX).toSet() }).also { kept = made } }) return Accepted.NoAnswer
+                if (!storage.change { state -> state.joins.firstOrNull { it.joinId == joinId }?.let { stored -> state.also { kept = stored } } ?: state.copy(joins = (state.joins + made).let { joins -> joins - joins.filter { it.code == null }.dropLast(JOINS_MAX).toSet() }).also { kept = made } }) return Accepted.NoAnswer
                 kept
             }
             when (server.acceptInvite(joinId, join.data)) {
@@ -317,7 +317,7 @@ class Huddle(
                     endJoin(join)
                     return Accepted.Used
                 }
-                JoinAnswer.GONE -> if (join.camp || clock() - join.madeAt <= INVITE_KEPT_MS) {
+                JoinAnswer.GONE -> if (join.code != null || clock() - join.madeAt <= INVITE_KEPT_MS) {
                     endJoin(join)
                     return Accepted.Expired
                 }
@@ -1000,7 +1000,7 @@ class Huddle(
         }
         forget(waiting.dropLast(INVITES_MAX).filter { server.deleteInvite(it.owner) })
         // Gone ends a Camp join whenever: the server lets an accepted invite go only at its expiry.
-        for (join in now().joins.filter { it.camp }) {
+        for (join in now().joins.filter { it.code != null }) {
             when (server.acceptInvite(join.joinId, join.data)) {
                 JoinAnswer.NO_ANSWER -> answered = false
                 JoinAnswer.JOINED -> joined(join)
@@ -1034,7 +1034,7 @@ class Huddle(
     private suspend fun takeBack(invite: PendingInvite): Cancelled {
         when (val answer = server.cancelInvite(invite.owner)) {
             null, CancelAnswer.NoRoute -> return Cancelled.NoAnswer
-            CancelAnswer.Cancelled, CancelAnswer.Gone -> forget(listOf(invite))
+            CancelAnswer.Gone -> forget(listOf(invite))
             // Read here already: a slot a restore brought back, refused then or its member a friend since.
             CancelAnswer.Used -> {
                 forget(listOf(invite))
