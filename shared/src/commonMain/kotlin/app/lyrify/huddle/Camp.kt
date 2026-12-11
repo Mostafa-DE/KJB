@@ -1662,7 +1662,7 @@ class Camp(
     private val unreadAdds = ArrayList<UnreadAdd>()
 
     /**
-     * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
+     * A member's songs added, in their order, once each song and dedication, none of its host's states has had yet (waiting on their file, or on one
      * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went, or
      * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go ([letGo]), said not added.
      */
@@ -2406,6 +2406,9 @@ class Camp(
         val going = songs.map { it to nowMs() }
         lock.withLock {
             added.forEach { (song, camp) -> mine[camp.hash] = song }
+            // Added again, the same song with the same dedication waits once: a new host gets one.
+            unplaced.removeAll { (song, _) -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
+            letGo.removeAll { song -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
             unplaced += going
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
