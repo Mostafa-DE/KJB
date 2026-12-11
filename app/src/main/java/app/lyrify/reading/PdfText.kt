@@ -10,9 +10,12 @@ import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
-import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
+import com.tom_roush.pdfbox.pdmodel.font.PDFont
+import com.tom_roush.pdfbox.pdmodel.font.PDSimpleFont
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
+import com.tom_roush.pdfbox.util.Matrix
+import com.tom_roush.pdfbox.util.Vector
 import java.io.IOException
 import java.io.InputStream
 import java.io.StringWriter
@@ -321,17 +324,36 @@ internal object PdfText {
 
     /**
      * PdfBox's walk over one page, kept before its own sorting, merging and word breaks: each glyph, and each image's
-     * bounds. A glyph whose font has a ToUnicode map with no entry for it carries no text (LibreOffice puts a mark's
-     * text on its base glyph; PdfBox would fall back to the font's encoding), and C0 controls are dropped.
+     * bounds. A glyph with no Unicode is U+FFFD (the lead's ruling, S2a r2), except a simple font's
+     * glyph with no advance whose ToUnicode map has no entry for it: LibreOffice puts such a mark's text on its base
+     * glyph, where PdfBox would fall back to the font's encoding. C0 controls are dropped.
      */
     private class Glyphs(private val deadline: Long) : PDFTextStripper() {
         val glyphs = mutableListOf<Glyph>()
         val images = mutableListOf<Image>()
         private val maps = HashMap<COSDictionary, CMap?>()
 
+        /** PdfBox drops a composite font's glyph that has no Unicode; it is passed on here with none, as PdfBox places it. */
+        override fun showGlyph(textRenderingMatrix: Matrix, font: PDFont, code: Int, unicode: String?, displacement: Vector) {
+            if (font is PDSimpleFont || font.toUnicode(code) != null) return super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
+            val text = graphicsState.textState
+            val crop = currentPage.cropBox
+            val next = Matrix.getTranslateInstance(displacement.x * text.fontSize * text.horizontalScaling / 100f, displacement.y * text.fontSize)
+                .multiply(textMatrix).multiply(graphicsState.currentTransformationMatrix)
+            processTextPosition(
+                TextPosition(
+                    currentPage.rotation, crop.width, crop.height,
+                    Matrix.concatenate(Matrix.getTranslateInstance(-crop.lowerLeftX, -crop.lowerLeftY), textRenderingMatrix),
+                    next.translateX - crop.lowerLeftX, next.translateY - crop.lowerLeftY, 0f, next.translateX - textRenderingMatrix.translateX, 0f,
+                    null, intArrayOf(code), font, text.fontSize, 0,
+                ),
+            )
+        }
+
         override fun processTextPosition(text: TextPosition) {
             if (System.nanoTime() > deadline) throw TooSlow()
             val font = text.font
+            val size = text.yScale
             val map = (font.cosObject.getDictionaryObject(COSName.TO_UNICODE) as? COSStream)?.let { stream ->
                 maps.getOrPut(font.cosObject) {
                     try {
@@ -341,17 +363,16 @@ internal object PdfText {
                     }
                 }
             }
-            if (map != null && text.characterCodes.all { map.toUnicode(it) == null }) return
-            val chars = text.unicode.orEmpty().filter { it.code >= 0x20 }
-            if (chars.isEmpty()) return
+            val chars = when {
+                text.unicode == null -> "\uFFFD"
+                map != null && text.characterCodes.all { map.toUnicode(it) == null } -> if (text.widthDirAdj > 0.1f * size) "\uFFFD" else return
+                else -> text.unicode.filter { it.code >= 0x20 }.ifEmpty { return }
+            }
             val descriptor = font.fontDescriptor
-            val size = text.yScale
-            glyphs += Glyph(
-                chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj,
-                size * (descriptor?.ascent?.takeIf { it > 0 }?.div(1000f) ?: 0.8f),
-                size * (descriptor?.descent?.takeIf { it < 0 }?.let { -it / 1000f } ?: 0.2f),
-                size, graphicsState.textState.renderingMode == RenderingMode.NEITHER,
-            )
+            val ascent = size * (descriptor?.ascent?.takeIf { it > 0 }?.div(1000f) ?: 0.8f)
+            val descent = size * (descriptor?.descent?.takeIf { it < 0 }?.let { -it / 1000f } ?: 0.2f)
+            val mode = graphicsState.textState.renderingMode
+            glyphs += Glyph(chars, text.xDirAdj, text.yDirAdj, text.widthDirAdj, ascent, descent, size, !mode.isFill && !mode.isStroke)
         }
 
         override fun processOperator(operator: Operator, operands: List<COSBase>) {
