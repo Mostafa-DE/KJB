@@ -2868,18 +2868,16 @@ class Camp(
             // to a new host (cf2).
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
             // A dedication its host added plain (design 2.3) shows as the song by this member, or as another's dedication of it
-            // that the add moved, in its next songs, or playing once newly placed (a Camp that ran out plays it at once, a new
-            // entry even of the song it ended on). Not on a new host's first state, from before the dedication went to it, nor a
-            // song playing or queued before, maybe an earlier add of theirs.
+            // that the add moved, in its next songs, or as the song by this member playing once newly placed (a Camp that ran
+            // out plays it at once, a new entry even of the song it ended on). Not on a new host's first state, from before the
+            // dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
             val old = v.real ?: v.state
-            val landed = state.next.map { Triple(it.hash, it.by, it.dedication) } +
-                listOfNotNull(
-                    state.hash?.takeIf { hash ->
-                        old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
-                    }?.let { Triple(it, state.by, state.dedication) },
-                )
+            val newlyPlaying = state.hash?.takeIf { hash ->
+                old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
+            }
             fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) } ||
-                v.hostId == friend.id && own != null && landed.any { (hash, by, dedication) -> hash == song.hash && (by == own || dedication != null) }
+                v.hostId == friend.id && own != null &&
+                (state.next.any { it.hash == song.hash && (it.by == own || it.dedication != null) } || newlyPlaying == song.hash && state.by == own)
             unplaced.removeAll { placed(it.first) }
             letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
