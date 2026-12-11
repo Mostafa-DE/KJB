@@ -37,8 +37,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlaysDbRowsTest {
     private val db = PlaysDb(ApplicationProvider.getApplicationContext(), name = null)
-    private val plays = SqlPlayLog(OpenHelperSql(db), Dispatchers.Unconfined)
-    private val huddle = SqlHuddleLog(OpenHelperSql(db), Dispatchers.Unconfined)
+    private val sql = OpenHelperSql(db)
+    private val plays = SqlPlayLog(sql, Dispatchers.Unconfined)
+    private val huddle = SqlHuddleLog(sql, Dispatchers.Unconfined)
 
     @After
     fun close() = db.close()
@@ -115,6 +116,8 @@ class PlaysDbRowsTest {
         huddle.keepCampSong(KeptCampSong("c-2", T0 + HOUR, "h-2", bell))
         huddle.keepMoment(KeptMoment("c-1", T0 + 7, CampRecap.DEDICATED, "f-wren", code = "own", note = "for you", hash = "h-1"))
         huddle.keepMoment(KeptMoment("c-1", T0 + 8, CampRecap.JOINED, "f-wren"))
+        // A Camp of moments alone has no recap to fold into, so folding drops its moments.
+        huddle.keepMoment(KeptMoment("c-3", T0 + 9, CampRecap.JOINED, "f-auk"))
         huddle.closeCamps()
 
         val answers = reads(
@@ -134,9 +137,23 @@ class PlaysDbRowsTest {
         val kept = rows("huddle_cards", "friend_plays", "camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments", "camp_recaps")
         huddle.foldCamps(setOf("c-2"))
         val folded = reads("folded but c-2" to listOfNotNull(huddle.campHistorySince(0)))
+        // A recap naming Wren that no longer reads: letting Wren go drops it.
+        db.writableDatabase.execSQL(PlaysSchema.CAMP_RECAP, arrayOf<Any?>("c-9", T0 - DAY, T0 - DAY + HOUR, 0L, """{"friends":{"f-wren":1}"""))
         huddle.forget("f-wren")
         val left = rows("huddle_cards", "friend_plays", "camp_visits", "camp_friends", "camp_reactions", "camp_songs", "camp_moments", "camp_recaps")
         assertEquals(HUDDLE, listOf(kept, answers, folded, left).joinToString("\n"))
+    }
+
+    @Test
+    fun `a transaction that throws keeps none of its writes and throws on`() {
+        val thrown = runCatching {
+            sql.transaction {
+                sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+                error("stopped")
+            }
+        }.exceptionOrNull()
+        assertEquals("stopped", thrown?.message)
+        assertEquals("interactions:", rows("interactions"))
     }
 
     /** Each read, named, with what it gave, one line each. */
@@ -231,6 +248,7 @@ class PlaysDbRowsTest {
             |camp_moments:
             |  'c-1',1800000000007,'dedicated','f-wren','own','for you','h-1'
             |  'c-1',1800000000008,'joined','f-wren',NULL,NULL,NULL
+            |  'c-3',1800000000009,'joined','f-auk',NULL,NULL,NULL
             |camp_recaps:
             |card m-4:
             |  Received(id=m-4, friend=f-auk, at=1800000003000, card=Card(kind=SONG, songs=[CardSong(title=Brass Bell, artist=Kit Calloway, album=Harbour Glass, durationMs=187500)], name=null, note=null, file=SongFile(hash=audio-mp3:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1, ext=mp3, fileId=Zm9vYmFyYmF6cXV4MTIzNA, host=kjb-huddle.up.railway.app, size=8400000, parts=9, expiresAt=1800086400000, key=null, token=null, campId=QQQQQQQQQQQQQQQQQQQQQQ, onRequest=false)), opened=false, dismissed=false)
