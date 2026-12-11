@@ -51,6 +51,13 @@ class FakeServer : HuddleServer {
     var answerDelay: Long = 0
     var slowMs: Long = 0
     var clock: () -> Long = { 0 }
+
+    /** The phones' clock since boot (nanos) its clock answers are timed on: a Camp's clock reads them on it. */
+    var ticks: () -> Long = { 0 }
+
+    /** Sends this picks (by box and data) are taken and kept back in [heldBack], delivered later ([replay]) or never. */
+    var holdBack: (box: String, data: String) -> Boolean = { _, _ -> false }
+    val heldBack = ArrayList<Pair<String, String>>()
     /** Invite id to its owner id and the accept's data, null while waiting. */
     val invites = HashMap<String, Pair<String, String?>>()
 
@@ -80,7 +87,7 @@ class FakeServer : HuddleServer {
     override suspend fun acceptInvite(invite: String, data: String): JoinAnswer {
         requests += "acceptInvite"
         if (acceptDelay > 0) delay(acceptDelay)
-        if (!online) return JoinAnswer.NO_ANSWER
+        if (!online || "acceptInvite" in silent) return JoinAnswer.NO_ANSWER
         used[invite]?.let { return if (it == data) JoinAnswer.JOINED else JoinAnswer.USED }
         val (owner, accepted) = invites[invite] ?: return JoinAnswer.GONE
         if (accepted != null) return if (accepted == data) JoinAnswer.JOINED else JoinAnswer.TAKEN
@@ -128,6 +135,10 @@ class FakeServer : HuddleServer {
         sendDelays[box]?.let { delay(it) }
         if (!online || "send" in silent) return PostAnswer.NO_ANSWER
         if ("send" in refusing) return PostAnswer.REFUSED
+        if (holdBack(box, data)) {
+            heldBack += box to data
+            return PostAnswer.POSTED
+        }
         val next = ++seq
         val posted = boxes.getOrPut(box) { ArrayList() }
         if (kind == Kind.NOW || kind == Kind.CAMP) posted.removeAll { kinds[it.seq] == kind }
@@ -168,7 +179,7 @@ class FakeServer : HuddleServer {
 
     override suspend fun serverClock(): ClockSample? {
         requests += "clock"
-        return if (online) ClockSample(0, clock().toDouble(), 0) else null
+        return if (online) ClockSample(ticks(), clock().toDouble(), ticks()) else null
     }
 
     /** Puts [data] in [box] again as a card, as a server replaying an old message would. */
