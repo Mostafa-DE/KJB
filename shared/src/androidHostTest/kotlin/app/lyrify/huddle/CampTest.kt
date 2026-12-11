@@ -5502,7 +5502,7 @@ class CampTest {
     }
 
     @Test
-    fun `a member's dedicated songs still waiting go to a new host as it hands over each with its own dedication, one an ADD`() = runTest {
+    fun `a member's songs still waiting go to a new host as it hands over with only its newest dedication, the one the member means, as a host keeps one at a time, the others plain`() = runTest {
         val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true))
         val auk = net["auk"]
         val kit = net["kit"]
@@ -5522,10 +5522,19 @@ class CampTest {
         assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
         wait(5_000)
         assertEquals(CampPhase.HOSTING, kit.view.phase)
-        val adds = net.signals(CampSignalType.ADD, "kit").map { it.message as Message.CampSignal }
-        assertTrue("one dedication an ADD, as the wire carries", adds.all { add -> add.songs.count { it.dedication != null } <= 1 })
-        val sent = adds.flatMap { add -> add.songs.ifEmpty { listOf(CampSong(add.song!!, add.hash!!, dedication = add.dedication)) } }
-        assertEquals(setOf("h-tin" to toRook, "h-tin" to toKit, "h-copper" to toKit), sent.map { it.hash to it.dedication }.toSet())
+        // The plain ones first in the order picked, the dedicated one last in an ADD of its own, each as a 4.5.0 host reads it.
+        val adds = net.signals(CampSignalType.ADD, "kit").filter { it.from == "auk" }.map { it.message as Message.CampSignal }
+        assertEquals(listOf(listOf("h-tin" to null), listOf("h-copper" to toKit)), adds.map { add -> add.songs.ifEmpty { listOf(CampSong(add.song!!, add.hash!!, dedication = add.dedication)) }.map { it.hash to it.dedication } })
+        assertTrue(adds.last().songs.isEmpty())
+        val entries = kit.camp.timeline!!.entries.filter { !it.gone && it.hash in setOf("h-tin", "h-copper") }.map { Triple(it.hash, it.by, it.dedication) }
+        assertEquals(listOf(Triple("h-tin", "s-auk", null), Triple("h-copper", "s-auk", toKit)), entries.sortedBy { it.third != null })
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals("only the two let go before", listOf(CampSaid.NotAdded(tin), CampSaid.NotAdded(tin)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+        // All placed as Auk keeps them: nothing goes again to the next host.
+        assertTrue(kit.camp.leave(handTo = "f-rook"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, net["rook"].view.phase)
+        assertTrue(net.signals(CampSignalType.ADD, "rook").none { it.from == "auk" })
     }
 
     @Test
