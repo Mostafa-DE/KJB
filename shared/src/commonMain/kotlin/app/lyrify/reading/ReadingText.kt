@@ -244,10 +244,10 @@ fun visualOrder(levels: IntArray): IntArray {
 private fun charBidiClass(cp: Int): BidiClass = when {
     classOf(cp) == CharClass.MARK -> BidiClass.NSM
     cp in 0x0660..0x0669 || cp == 0x066B || cp == 0x066C || cp in 0x0600..0x0605 || cp == 0x06DD -> BidiClass.AN
-    cp in '0'.code..'9'.code || cp in 0x06F0..0x06F9 -> BidiClass.EN
+    cp in '0'.code..'9'.code || cp in 0x06F0..0x06F9 || cp == 0x00B2 || cp == 0x00B3 || cp == 0x00B9 || cp == 0x2070 || cp in 0x2074..0x2079 || cp in 0x2080..0x2089 -> BidiClass.EN
     cp == 0x060C -> BidiClass.CS
-    cp == 0x066A -> BidiClass.ET
-    cp == 0x060E || cp == 0x060F || cp == 0x06DE || cp == 0x06E9 -> BidiClass.ON
+    cp == 0x066A || cp == 0x0609 || cp == 0x060A -> BidiClass.ET
+    cp == 0x0606 || cp == 0x0607 || cp == 0x060E || cp == 0x060F || cp == 0x06DE || cp == 0x06E9 -> BidiClass.ON
     cp in 0x0600..0x07BF || cp in 0x0860..0x08FF || cp in 0xFB50..0xFDFF || cp in 0xFE70..0xFEFF -> BidiClass.AL
     cp in 0x0590..0x05FF || cp in 0x07C0..0x085F || cp in 0xFB1D..0xFB4F || cp in 0x10800..0x10FFF || cp in 0x1E800..0x1EFFF -> BidiClass.R
     classOf(cp) == CharClass.LETTER -> BidiClass.L
