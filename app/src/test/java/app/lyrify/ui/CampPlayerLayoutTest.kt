@@ -176,6 +176,8 @@ import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -4393,7 +4395,7 @@ class CampPlayerLayoutTest {
                     }
                 },
             )
-            runBlocking { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) }
+            runBlocking { withTimeout(30.seconds) { assertTrue(storage.change { it.copy(name = "Wren", self = "s-wren", friends = friends) }) } }
             val sent = SystemClock.elapsedRealtimeNanos()
             assertTrue(clock.add(ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)))
             compose.waitForIdle()
@@ -4401,7 +4403,8 @@ class CampPlayerLayoutTest {
         } finally {
             heard.cancel()
             camp.attach(null)
-            runBlocking { storage.change { before } }
+            // Bounded: a write stuck on the main looper fails the test instead of holding the shared Gradle lock.
+            runBlocking { withTimeout(30.seconds) { storage.change { before } } }
             server.set(huddle, real)
             clock.clear()
             Camp::class.java.getDeclaredMethod("reset").apply { isAccessible = true }.invoke(camp)
