@@ -199,22 +199,27 @@ class MainActivity : ComponentActivity() {
             is Launch.Plays -> {
                 val single = (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null }
                 if (single == null) launch.value = asked
-                // The opener's provider is asked off the main thread: a slow one never holds the open, and one that can't say
-                // leaves it to the audio path, as before.
-                else lifecycleScope.launch(logFailures) {
-                    val type = withContext(Dispatchers.IO) {
-                        try {
-                            contentResolver.getType(single.toUri())
-                        } catch (e: RuntimeException) {
-                            Log.w(LOG_TAG, "open: no type (${e.javaClass.simpleName})")
-                            null
-                        }
-                    }
-                    if (type == PDF_TYPE) read(single) else launch.value = asked
-                }
+                // Its type is asked below, and it stays on the intent until known: a turn of the phone asks again.
+                else intent.putExtra(EXTRA_UNTYPED, single)
             }
             is Launch.Invite -> invite.value = asked.link
             is Launch.Read -> read(asked.uri)
+        }
+        // The opener's provider is asked off the main thread: a slow one never holds the open, and one that can't say
+        // leaves it to the audio path, as before.
+        intent.getStringExtra(EXTRA_UNTYPED)?.let { uri ->
+            lifecycleScope.launch(logFailures) {
+                val type = withContext(Dispatchers.IO) {
+                    try {
+                        contentResolver.getType(uri.toUri())
+                    } catch (e: RuntimeException) {
+                        Log.w(LOG_TAG, "open: no type (${e.javaClass.simpleName})")
+                        null
+                    }
+                }
+                intent.removeExtra(EXTRA_UNTYPED)
+                if (type == PDF_TYPE) read(uri) else launch.value = Launch.Open(listOf(uri))
+            }
         }
         // A Camp invite's Join (huddle/HuddlePush.kt): its notification goes, the Camp is joined and the player shows.
         intent.getStringExtra(HuddlePush.EXTRA_CAMP)?.let { campId ->
@@ -613,3 +618,6 @@ fun storedDisplay(theme: String?, pureBlack: Boolean): DisplaySettings =
 /** Lines of the AI's run log its dialog shows: a night or two. */
 private const val RUN_LOG_LINES = 300
 
+
+/** A View's file with no type from its opener, on the intent while KJB asks the opener for it. */
+private const val EXTRA_UNTYPED = "app.lyrify.untyped"

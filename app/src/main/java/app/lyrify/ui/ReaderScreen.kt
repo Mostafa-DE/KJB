@@ -141,10 +141,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
@@ -216,9 +218,9 @@ internal class RenderMarks(private val dir: File, private val process: String) {
         }
     }
 
-    /** The reader on [key] closed: with no death in this process, its count starts over. */
+    /** The reader on [key] closed: with no death in this reading, its count starts over; with one, the next reading's close can. */
     fun closed(key: String) {
-        if (File(dir, name(key)).path !in died && deaths(key).first > 0) counted(key, 0, emptySet())
+        if (!died.remove(File(dir, name(key)).path) && deaths(key).first > 0) counted(key, 0, emptySet())
     }
 
     /** [key]'s deaths and the pages they died on, from its `.deaths` file: the count, then the pages. */
@@ -250,7 +252,7 @@ internal class RenderMarks(private val dir: File, private val process: String) {
     companion object {
         const val MAX_DEATHS: Int = 2
 
-        // The books a render died on in this process, by their files: a reader made after a turn of the phone has marks of
+        // The books a render died on in this reading, by their files: a reader made after a turn of the phone has marks of
         // its own, and its close must not start the count over either.
         private val died = ConcurrentHashMap.newKeySet<String>()
     }
@@ -405,7 +407,10 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     val activity = LocalActivity.current
     DisposableEffect(key) { onDispose { if (activity?.isChangingConfigurations != true) Lyrify.background.launch(RENDER) { marks.closed(key) } } }
     val member = shelf.pathMember(members, key) ?: members.first()
-    val place = remember(key) { shelf.groupPlace(members)?.place as? Place.Page }
+    // The place this reader is at, written yet or not: a turn of the phone comes back to it, not to the shelf's, which may
+    // not have the last write yet.
+    var here by rememberSaveable(key, stateSaver = Saver<Place.Page?, String>({ it?.toJson()?.toString() }, { Place.of(Json.parseToJsonElement(it).jsonObject) as? Place.Page })) { mutableStateOf(null) }
+    val place = remember(key) { here ?: shelf.groupPlace(members)?.place as? Place.Page }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = place?.page?.toInt() ?: 0)
     val zoom = remember(key) { mutableFloatStateOf(place?.zoom?.toFloat()?.coerceIn(1f, MAX_ZOOM) ?: 1f) }
     val texts = remember(key) { mutableStateMapOf<Int, PageText>() }
@@ -482,7 +487,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     // yet, so an older one never lands last; one still settling is written when the reader goes, a turn of the phone too.
     val unsaved = remember { AtomicReference<Place.Page?>(null) }
     val placeWrites = remember { Mutex() }
-    val writePlace = {
+    val writePlace by rememberUpdatedState {
         Lyrify.background.launch { placeWrites.withLock { unsaved.getAndSet(null)?.let { at -> ShelfGraph.change(context, rerun = false) { stored, clock -> stored.moved(members, stored.pathMember(members, key), at, clock) } } } }
     }
     DisposableEffect(Unit) { onDispose { writePlace() } }
@@ -493,7 +498,10 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
             list.scrollToItem(at.page.toInt(), (at.top * tall).roundToInt())
         }
         snapshotFlow { Triple(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, zoom.floatValue) }.collectLatest { (page, offset, zoomed) ->
-            list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size?.takeIf { it > 0 }?.let { tall -> unsaved.set(Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble())) }
+            list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size?.takeIf { it > 0 }?.let { tall ->
+                here = Place.Page(page.toLong(), offset.toDouble() / tall, zoomed.toDouble())
+                unsaved.set(here)
+            }
             delay(PLACE_DELAY_MS)
             time.touch(System.currentTimeMillis())
             seen += page
