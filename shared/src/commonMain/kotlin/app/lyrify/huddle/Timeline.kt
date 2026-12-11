@@ -588,7 +588,7 @@ data class Timeline(
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
      * next songs, a song already coming moving there. A member's or a dedicated add takes it over as the adder's, no more
-     * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it as it is. One already
+     * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it, its credit kept, a pick now. One already
      * coming with a dedication keeps it, moving up as it is, and a dedicated add goes in as its own entry right after it.
      * Else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but a
      * member's song always fits: the songs played go first, the oldest first, then Autoplay's still to come, the last
@@ -612,7 +612,7 @@ data class Timeline(
             when {
                 twin != null && !next -> null
                 twin != null && twin.dedication == null && (song.by != host || song.dedication != null) -> twin.copy(by = song.by, dedication = song.dedication, fed = false, playNext = true) to null
-                twin != null && song.dedication == null -> twin.copy(playNext = true) to null
+                twin != null && song.dedication == null -> twin.copy(playNext = true, fed = twin.fed && song.fed) to null
                 room-- > 0 || song.by != null && song.by != host && !song.fed && (spare.hasNext() && dropped.add(spare.next().id) || over-- > 0) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
                 else -> null
             }
