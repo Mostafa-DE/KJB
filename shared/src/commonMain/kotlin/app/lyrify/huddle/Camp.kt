@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -1319,7 +1320,7 @@ data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, v
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
 
-/** Huddle as a Camp uses it (huddle/HuddleGraph.kt; a fake in tests). */
+/** Huddle as a Camp uses it ([campLink]; a fake in CampTest). */
 interface CampLink {
     /** Sends a Camp's state, signal or reactions at once ([Huddle.post]). */
     suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer?
@@ -1349,6 +1350,32 @@ interface CampLink {
 
     /** Stop requests from the member [self], or its Undo ([on] false; [Huddle.stopRequests]). */
     suspend fun stopRequests(self: String, on: Boolean): Boolean
+}
+
+/**
+ * [huddle] as its Camp uses it, in the app (HuddleGraph) and on CampSimTest's phones: a friend request's code that does
+ * not parse is accepted as Expired.
+ */
+fun campLink(huddle: Huddle): CampLink = object : CampLink {
+    override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+
+    override suspend fun serverClock(): ClockSample? = huddle.serverClock()
+
+    override fun hold(): Job = huddle.syncWhileInFront()
+
+    override suspend fun huddle(): HuddleState = huddle.state.first()
+
+    override suspend fun requestFriend(forSelf: String, campId: String): String? = huddle.requestFriend(forSelf, campId)
+
+    override suspend fun cancelRequest(forSelf: String): Cancelled = huddle.cancelRequest(forSelf)
+
+    override suspend fun endRequests(keepCampId: String?) = huddle.endRequests(keepCampId)
+
+    override fun parse(code: String): Invite? = huddle.parse(code)
+
+    override suspend fun accept(code: String): Accepted = huddle.parse(code)?.let { huddle.accept(it, code) } ?: Accepted.Expired
+
+    override suspend fun stopRequests(self: String, on: Boolean): Boolean = huddle.stopRequests(self, on)
 }
 
 /**
