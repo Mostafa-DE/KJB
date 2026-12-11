@@ -1320,7 +1320,7 @@ interface CampFiles {
     /** Sends [song]'s file to [friendIds] for the Camp [campId]: a host's answer to a NEED, a member's to its addition. */
     suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean
 
-    /** Whether this phone's upload of the song of [hash] is under way: not done, some of it gone up within a while. */
+    /** Whether this phone's upload of the song of [hash] is under way: from its file's make till done, but not once a stall end went by with no part gone up. */
     fun uploading(hash: String): Boolean
 
     /** Whether a received song of [size] bytes can be saved: false when the disk is full. */
