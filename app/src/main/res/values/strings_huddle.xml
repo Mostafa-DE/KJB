@@ -472,7 +472,7 @@
     <string name="camp_request_left">%1$s left the Camp</string>
     <string name="camp_request_ended">This request ended</string>
     <string name="camp_request_taken">Someone else took this request</string>
-    <string name="camp_requests_full" tools:ignore="PluralsCandidate">You have %1$d requests waiting until accepted or one of you leaves.</string>
+    <string name="camp_requests_full" tools:ignore="PluralsCandidate">You have %1$d friend requests waiting. Add more when one ends.</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>
     <string name="camp_everyone">Everyone</string>
