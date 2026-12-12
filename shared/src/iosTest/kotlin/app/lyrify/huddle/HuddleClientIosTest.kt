@@ -214,7 +214,8 @@ class HuddleClientIosTest {
         }
     }) { port ->
         val closed = serve({}) { it }
-        val answers = listOf(ask(port, "/late", readMs = 300), ask(port, "/stall", readMs = 300), ask(port, "/x", url = "http://127.0.0.1:$closed/x", readMs = 300), ask(port, "/cut", readMs = 300)).map { request ->
+        // G2: readMs alone bounds the wait, with connectMs above the server's 2 s.
+        val answers = listOf(ask(port, "/late", connectMs = 5_000, readMs = 300), ask(port, "/stall", readMs = 300), ask(port, "/x", url = "http://127.0.0.1:$closed/x", readMs = 300), ask(port, "/cut", readMs = 300)).map { request ->
             KtorHttp().exchange(request) as HttpAnswer.Failed
         }
         assertEquals(listOf(true to null, true to 200, false to null, false to 200), answers.map { it.timedOut to it.status })
@@ -283,8 +284,8 @@ class HuddleClientIosTest {
         error("cut")
     }
 
-    private fun ask(port: Int, path: String, method: String = "GET", body: ByteArray? = null, url: String = "http://127.0.0.1:$port$path", maxBytes: Int = 1_024, readMs: Int = 1_000, reads: (Int) -> Boolean = { true }) =
-        HttpRequest(method, url, emptyMap(), body, 1_000, readMs, maxBytes, reads)
+    private fun ask(port: Int, path: String, method: String = "GET", body: ByteArray? = null, url: String = "http://127.0.0.1:$port$path", maxBytes: Int = 1_024, connectMs: Int = 1_000, readMs: Int = 1_000, reads: (Int) -> Boolean = { true }) =
+        HttpRequest(method, url, emptyMap(), body, connectMs, readMs, maxBytes, reads)
 }
 
 /** [use] with the port of a stand-in server on 127.0.0.1 made by [module], stopped after. */

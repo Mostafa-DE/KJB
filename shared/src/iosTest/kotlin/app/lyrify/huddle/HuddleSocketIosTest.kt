@@ -13,14 +13,19 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocketRaw
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
+import io.ktor.websocket.FrameType
 import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -37,9 +42,15 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals(PROTOCOL, peer.headers[HttpHeaders.SecWebSocketProtocol])
         assertEquals("KJB/test", peer.headers[HttpHeaders.UserAgent])
+        // huddle-server refuses an upgrade with an Origin (API.md, Opening), and NSURLSession adds none.
+        assertNull(peer.headers[HttpHeaders.Origin])
         assertEquals("opened", events.next(link))
         peer.session.outgoing.send(Frame.Text("""{"t":"ready"}"""))
         assertEquals("""text {"t":"ready"}""", events.next(link))
+        // Past NSURLSession's own 1 MiB message limit, as a replay of msgs can be.
+        val replay = """{"t":"msgs","data":"${"a".repeat(2 * 1024 * 1024)}"}"""
+        peer.session.outgoing.send(Frame.Text(replay))
+        assertEquals("text $replay", events.next(link))
         peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
         assertEquals("""closing 4429 {"retryAfter":1}""", events.next(link))
 
@@ -49,7 +60,7 @@ class HuddleSocketIosTest {
     }
 
     @Test
-    fun `the socket port takes a burst of sends under 16 MiB at once and none once closed`() = standIn { port ->
+    fun `the socket port takes a burst of sends under 16 MiB at once and sends them all before its close and none after`() = standIn { port ->
         val events = Events()
         val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
         val peer = withTimeout(5_000) { peers.receive() }
@@ -57,9 +68,9 @@ class HuddleSocketIosTest {
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
         // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
         assertTrue((1..64).all { link.send(frame) })
-        repeat(64) { assertEquals(frame, (withTimeout(5_000) { peer.session.incoming.receive() } as Frame.Text).readText()) }
         link.close(1000)
         assertFalse(link.send(frame))
+        repeat(64) { assertEquals(frame, (withTimeout(5_000) { peer.session.incoming.receive() } as Frame.Text).readText()) }
         assertEquals(1000, closeOf(peer.session))
     }
 
@@ -71,6 +82,46 @@ class HuddleSocketIosTest {
         assertEquals("opened", events.next(link))
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
         assertEquals(1001, closeOf(peer.session))
+    }
+
+    @Test
+    fun `the socket port refuses sends once a peer that stopped reading leaves 16 MiB queued and closes with 1001 after them`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        // The peer reads nothing, so the frames wait in the queue; a pause after each lets it drain if the socket takes them.
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
+        val read = mutableListOf<Frame>()
+        withTimeout(30_000) {
+            for (next in peer.session.incoming) {
+                read += next
+                if (next is Frame.Close) break
+            }
+        }
+        assertEquals(List(taken) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
+        assertEquals(1001, (read.last() as Frame.Close).readReason()?.code?.toInt())
+    }
+
+    @Test
+    fun `the socket port pings every pingMs and fails a socket whose pongs stop coming and never pings at 0`() = standIn { port ->
+        val events = Events()
+        val quiet = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val quietPeer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(quiet))
+        // The stand-in is raw, so it never pongs: Ktor gives up 2 x pingMs after its ping (D7).
+        val pinging = KtorSockets(200).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(pinging))
+        assertIs<Frame.Ping>(withTimeout(1_000) { peer.session.incoming.receive() })
+        assertEquals("failed null null", events.next(pinging))
+        assertNull(withTimeoutOrNull(500) { quietPeer.session.incoming.receive() })
     }
 
     @Test
@@ -133,9 +184,12 @@ class HuddleSocketIosTest {
         code
     }
 
-    /** [use] with a stand-in huddle-server: `/ws` takes the subprotocol, `/refused` answers 503 and `/limited` 429. */
+    /**
+     * [use] with a stand-in huddle-server: `/ws` takes the subprotocol, `/refused` answers 503 and `/limited` 429. Its
+     * sockets hold one frame the test has not read, so a peer that stops reading stops taking frames.
+     */
     private fun standIn(use: suspend (port: Int) -> Unit) = serve({
-        install(WebSockets)
+        install(WebSockets) { channels { incoming = bounded(1) } }
         routing {
             webSocketRaw("/ws", protocol = PROTOCOL) {
                 peers.send(Peer(this, call.request.headers))
