@@ -46,7 +46,7 @@ class OcrJobTest {
         // Page 1, then the layer check's OCR of the scan (page 0), which is the page's own reading when its layer fails.
         assertEquals(listOf(1, 0), drawn)
         val pages = ReadingService.cached(out).associateBy { it.page }
-        assertEquals(listOf(PageSource.OCR to Ocr.LAYER, PageSource.TEXT to PdfText.LAYER, PageSource.OCR to Ocr.LAYER), (0..2).map { pages.getValue(it).let { page -> page.source to page.layer } })
+        assertEquals(listOf(PageSource.OCR to Ocr.LAYER, PageSource.OCR to Ocr.LAYER, PageSource.TEXT to PdfText.LAYER), (0..2).map { pages.getValue(it).let { page -> page.source to page.layer } })
         assertFalse(File(out.path + ".page").exists())
     }
 

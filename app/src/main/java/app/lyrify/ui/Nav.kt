@@ -589,8 +589,18 @@ fun destinationPage(destination: String?): Page? = when (destination) {
 /** A tap on the home-screen widget opens the player (widget/, A3; anywhere on it from 4.1.1). */
 const val DESTINATION_PLAYER: String = "player"
 
+/** The background reading's notification (reading/ReadingService.kt ReadingWorker): this, then the record's id ([readerDestination]). */
+private const val DESTINATION_READER: String = "reader/"
+
+/** Where the notification of a book read in the background opens KJB: that book's reader. */
+fun readerDestination(recordId: String): String = DESTINATION_READER + recordId
+
 /** The full-screen view [destination] names; null for none. */
-fun destinationView(destination: String?): FullScreen? = if (destination == DESTINATION_PLAYER) FullScreen.Player else null
+fun destinationView(destination: String?): FullScreen? = if (destination == DESTINATION_PLAYER) {
+    FullScreen.Player
+} else {
+    destination?.removePrefix(DESTINATION_READER)?.takeIf { it != destination && it.isNotEmpty() }?.let { FullScreen.Reader(it) }
+}
 
 /** The saved-state key of the page at the top of [stack] on [tab], or of the tab's root when it is empty. */
 fun pageKey(tab: DockTab, stack: List<Page>): String =

@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.text.format.Formatter
 import android.util.Log
 import android.util.LruCache
 import androidx.activity.compose.LocalActivity
@@ -95,6 +96,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.work.WorkManager
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -102,6 +104,9 @@ import app.lyrify.SecureRandom
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.reading.Annotation
 import app.lyrify.reading.Contents
+import app.lyrify.reading.Ocr
+import app.lyrify.reading.OcrModels
+import app.lyrify.reading.PageSource
 import app.lyrify.reading.PageText
 import app.lyrify.reading.PageWords
 import app.lyrify.reading.PdfText
@@ -110,6 +115,7 @@ import app.lyrify.reading.ReaderLook
 import app.lyrify.reading.ReaderSettingsStore
 import app.lyrify.reading.ReadingClient
 import app.lyrify.reading.ReadingService
+import app.lyrify.reading.ReadingWorker
 import app.lyrify.reading.SearchHit
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfGraph
@@ -117,6 +123,7 @@ import app.lyrify.reading.ShelfId
 import app.lyrify.reading.Stamp
 import app.lyrify.reading.TextBox
 import app.lyrify.reading.TextDir
+import app.lyrify.reading.TextHash
 import app.lyrify.reading.TextQuote
 import app.lyrify.reading.groupField
 import app.lyrify.reading.filesOf
@@ -442,12 +449,31 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     val cover = produceState<File?>(null, coverSha) { value = coverSha?.let { withContext(Dispatchers.IO) { ShelfGraph.store(context).coverOf(it) } } }.value
     val count = document?.count ?: 0
 
+    // The OCR models (6.1), once here: read again when their download ends.
+    var downloading by remember { mutableStateOf(false) }
+    var askedModels by rememberSaveable(key) { mutableStateOf(false) }
+    val models by produceState<File?>(null) {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(OcrModels.WORK).collect { infos ->
+            downloading = infos.any { !it.state.isFinished }
+            value = withContext(Dispatchers.IO) { OcrModels.folder(context.filesDir).takeIf { OcrModels.ready(it, OcrModels.release) } }
+        }
+    }
+    // Rotate page on a scanned page reads it turned (6.2); a page turned back is KJB's own reading again.
+    val turns = loaded?.turns.orEmpty().filterValues { it != 0 }
+    // The pages the open reader asks for come first: the background reading waits for the next leave (5.4).
+    LaunchedEffect(key) { WorkManager.getInstance(context).cancelUniqueWork(ReadingWorker.WORK) }
+    val pageCount by rememberUpdatedState(count)
+    DisposableEffect(key) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true && reading) ReadingWorker.start(context.applicationContext, file, key, view.recordId, title, pageCount)
+        }
+    }
     // The text and outline: the cache first, then `:reading` for the rest, the page shown first (5.4).
-    LaunchedEffect(document) {
+    LaunchedEffect(document, models, turns) {
         val doc = document ?: return@LaunchedEffect
-        val out = File(context.filesDir, "shelf/text/${key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
+        val out = ReadingService.textFile(context.filesDir, key)
         withContext(Dispatchers.IO) { ReadingService.cached(out) }.forEach { texts[it.page] = it }
-        reading = texts.size < doc.count
+        reading = texts.size < doc.count || models != null && texts.values.any { it.source == PageSource.OCR && (it.layer != Ocr.LAYER || it.page in turns) }
         client.read(file, out, list.firstVisibleItemIndex, reading, object : ReadingClient.Reader {
             override fun contents(entries: List<Contents>) {
                 contents = entries
@@ -455,6 +481,10 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
 
             override fun page(text: PageText) {
                 texts[text.page] = text
+            }
+
+            override fun hashed(layer: String, hash: String, letters: Long) {
+                Lyrify.background.launch { ShelfGraph.change(context) { stored, _ -> stored.copy(textHashes = stored.textHashes + TextHash(key, layer, hash, letters)) } }
             }
 
             override fun ended(failed: PdfText.Refusal?) {
@@ -471,7 +501,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                     withContext(Dispatchers.Main) { more.forEach { texts.putIfAbsent(it.page, it) } }
                 }
             }
-        })
+        }, models, turns)
     }
     // The pages and the cover copy, once the document says them (4.1: a PDF's cover is its page 1).
     LaunchedEffect(document) {
@@ -608,7 +638,8 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                     LyrifyButton(stringResource(R.string.reader_note), { noting = selection!! to null }, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_edit_note, compact = true)
                     LyrifyButton(stringResource(R.string.lyrics_quote), {
                         val quoted = annotate(selection!!, QUOTE, null, null)
-                        quote = Quote(quoted.exact, file.path, title, (shelf.groupField(members, "author") as? JsonPrimitive)?.contentOrNull, cover)
+                        // Until the cover copy is stored, the first page as drawn is the card's art (a PDF has no song art).
+                        quote = Quote(quoted.exact, file.path, title, (shelf.groupField(members, "author") as? JsonPrimitive)?.contentOrNull, cover ?: document?.cached(0))
                         selection = null
                     }, kind = ButtonKind.SECONDARY, compact = true)
                     LyrifyButton(stringResource(R.string.reader_copy), {
@@ -684,6 +715,22 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         }
     }
     quote?.let { QuoteSheet(it) { quote = null } }
+    // 6.1 and Q5: the models on first need, after one prompt with the size, on any network.
+    if (models == null && !downloading && !askedModels && texts.values.any { it.source == PageSource.OCR }) {
+        ConfirmDialog(
+            title = stringResource(R.string.reader_models_title, Formatter.formatShortFileSize(context, OcrModels.BYTES)),
+            confirm = stringResource(R.string.reader_download),
+            dismiss = stringResource(R.string.reader_not_now),
+            onConfirm = {
+                askedModels = true
+                OcrModels.download(context.applicationContext)
+            },
+            onDismiss = { askedModels = true },
+            text = stringResource(R.string.reader_models_text),
+            icon = R.drawable.ic_download,
+            destructive = false,
+        )
+    }
     searching?.let { query ->
         val hits = produceState(emptyList<SearchHit>(), query, texts.size) {
             delay(SEARCH_DELAY_MS)
@@ -955,6 +1002,10 @@ internal fun ReaderPages(
                         },
                 ) {
                     bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.FillBounds, colorFilter = filter, modifier = Modifier.fillMaxSize()) }
+                    // 4.4: an OCR page under the confidence line.
+                    if (text?.source == PageSource.OCR && text.lines.isNotEmpty() && (text.confidence ?: 0f) < Ocr.IMPERFECT) {
+                        StatusPill(stringResource(R.string.reader_imperfect), null, Modifier.align(Alignment.BottomStart).padding(8.dp))
+                    }
                     if (failed) {
                         Column(Modifier.align(Alignment.Center).padding(ScreenPadding), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(stringResource(R.string.reader_page_failed), style = MaterialTheme.typography.bodyLarge, color = if (look.night) Color.White else Color.Black)

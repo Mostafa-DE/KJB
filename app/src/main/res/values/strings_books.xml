@@ -110,4 +110,13 @@
     <string name="reader_crop">Crop margins</string>
     <string name="reader_night">Night</string>
     <string name="reader_rotate">Rotate page</string>
+    <!-- OCR (design 4.4, 5.4, 6.1) -->
+    <string name="reader_models_title">Download %1$s to read scanned pages?</string>
+    <string name="reader_models_text">KJB reads the words on scanned pages right here on your phone, so you can search, highlight and copy them.</string>
+    <string name="reader_download">Download</string>
+    <string name="reader_not_now">Not now</string>
+    <string name="reader_imperfect">Text may be imperfect</string>
+    <string name="reader_channel">Reading books</string>
+    <string name="reader_reading">Reading %1$s: page %2$d of %3$d</string>
+    <string name="reader_stop">Stop</string>
 </resources>

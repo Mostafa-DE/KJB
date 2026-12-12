@@ -41,7 +41,7 @@ class OcrTextHashTest {
         assertNotEquals(sha(scan), sha(resaved))
         val books = listOf(scan, resaved).mapIndexed { i, bytes -> sha(bytes) to ShelfId("b${i + 1}".repeat(16)) }
         fun hashes(withModels: Boolean) = books.mapIndexedNotNull { i, (key, _) ->
-            val done = readPdf("kinds-$i", File(context.filesDir, "shelf/text/2b0$i-$withModels.json.gz"), 0, service = service(), bytes = listOf(scan, resaved)[i], models = models.takeIf { withModels }).last()
+            val done = readPdf("kinds-$i", File(context.filesDir, "shelf/text/2b0$i-$withModels.json.gz"), 0, service = service(), bytes = listOf(scan, resaved)[i], models = models.takeIf { withModels }).first { it.what == ReadingService.DONE || it.what == ReadingService.FAILED }
             assertEquals(ReadingService.DONE, done.what)
             done.data.getString(ReadingService.HASH)?.let { TextHash(key, done.data.getString(ReadingService.LAYER)!!, it, done.data.getLong(ReadingService.LETTERS)) }
         }
@@ -68,15 +68,15 @@ class OcrTextHashTest {
     fun `the hash ignores Rotate page and the source override`() {
         fun read(out: String, turns: Map<Int, Int> = emptyMap(), override: PdfText.Override = PdfText.Override.NONE) =
             readPdf("kinds", File(context.filesDir, "shelf/text/$out.json.gz"), 0, service = service(blank = true), models = models, turns = turns, override = override)
-        val own = read("2c01").last()
+        val own = read("2c01").first { it.what == ReadingService.DONE }
         val turned = read("2c02", turns = mapOf(1 to 1))
         assertNotNull(own.data.getString(ReadingService.HASH))
-        assertEquals(own.data.getString(ReadingService.HASH), turned.last().data.getString(ReadingService.HASH))
+        assertEquals(own.data.getString(ReadingService.HASH), turned.first { it.what == ReadingService.DONE }.data.getString(ReadingService.HASH))
         // The turned page is sent turned, and the text kept (and hashed) is KJB's own reading of it.
         assertEquals(90, Json.decodeFromString(PageText.serializer(), checkNotNull(turned.first { it.what == ReadingService.PAGE && it.arg1 == 1 }.text)).rotation)
         assertEquals(0, ReadingService.cached(File(context.filesDir, "shelf/text/2c02.json.gz")).single { it.page == 1 }.rotation)
         for ((out, override) in listOf("2c03" to PdfText.Override.SCANS, "2c04" to PdfText.Override.FILE)) {
-            assertEquals(ReadingService.DONE to null, read(out, override = override).last().let { it.what to it.data.getString(ReadingService.HASH) })
+            assertEquals(ReadingService.DONE to null, read(out, override = override).first { it.what == ReadingService.DONE || it.what == ReadingService.FAILED }.let { it.what to it.data.getString(ReadingService.HASH) })
         }
     }
 

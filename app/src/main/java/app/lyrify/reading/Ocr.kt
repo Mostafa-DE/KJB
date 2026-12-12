@@ -108,6 +108,7 @@ internal object Ocr {
         var img = if (quarter != null) turn(image, quarter) else image
         var turns = quarter ?: 0
         fun recognize(nets: Nets, img: Rgb, box: Box, which: Int, flipped: Boolean): Read {
+            if (System.nanoTime() > deadline) throw TimeoutException("page ${index + 1}")
             return this@Ocr.recognize(nets, img, box, which, flipped)
         }
         fun detected() = detSize(img.height, img.width).let { (rh, rw) -> boxes(nets.detect(detInput(img), rh, rw), img.height, img.width) }
@@ -181,8 +182,17 @@ internal object Ocr {
      * normalised text), and none of its lines is reversed (its CER to the nearest OCR line falls by more than half when
      * reversed), as lyrify-bench's score.py measures them.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun agrees(layer: PageText, ocr: PageText): Boolean = true // S3 red: the OCR half comes with the service.
+    fun agrees(layer: PageText, ocr: PageText): Boolean {
+        fun texts(page: PageText) = page.lines.map { line -> normal(line.words.joinToString(" ") { it.text }) }
+        fun cer(text: String, truth: String) = distance(text, truth).toDouble() / max(truth.length, 1)
+        val read = texts(ocr)
+        val file = texts(layer)
+        if (cer(normal(file.joinToString("\n")), normal(read.joinToString("\n"))) > LAYER_CER) return false
+        return read.isEmpty() || file.none { text ->
+            val near = read.minOf { cer(text, it) }
+            near > 0 && read.minOf { cer(text.reversed(), it) } < near / 2
+        }
+    }
 
     /** 6.5's text for CER: NFKC, bidi controls and tatweel removed, spaces collapsed. */
     private fun normal(text: String): String =
