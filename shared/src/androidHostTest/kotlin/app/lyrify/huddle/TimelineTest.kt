@@ -427,6 +427,104 @@ class TimelineTest {
     }
 
     @Test
+    fun `a member's Play next of a song already coming takes it over with their dedication, its favourite kept, whether the host's own, Autoplay's or another member's plain add`() {
+        val dedication = CampDedication(ROOK, "for you")
+        for ((twin, next) in listOf(Entry(0, FERN, "h-f", by = ROOK, favourite = true) to false, Entry(0, FERN, "h-f", by = ROOK, fed = true) to false, Entry(0, FERN, "h-f", by = AUK) to true)) {
+            val coming = camp().does(Command.Add(listOf(twin), next), 5_000)
+            val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN, dedication = dedication)), next = true), 5_100)
+            assertEquals("moved, not twice: $twin", listOf(1L, 6L, 2L, 3L, 4L, 5L), added.ids)
+            val moved = added.entries[1]
+            assertEquals(WREN, moved.by)
+            assertEquals(dedication, moved.dedication)
+            assertEquals(twin.favourite, moved.favourite)
+            assertFalse("the member's now, not Autoplay's: $twin", moved.fed)
+            assertTrue(moved.playNext)
+        }
+    }
+
+    @Test
+    fun `a member's Play next of Autoplay's song already coming makes it theirs, so a full Camp never drops it for a later add`() {
+        val dedication = CampDedication(ROOK, "for you")
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0 || it == 499) ROOK else AUK, fed = it == 499) }, playing = 0, positionMs = 0, serverNow = 0)
+        val taken = full.does(Command.Add(listOf(Entry(0, FERN, "h-499", by = WREN, dedication = dedication)), next = true), 5_000)
+        val later = taken.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = AUK)), next = true), 5_100)
+        val kept = later.entries.firstOrNull { it.id == 500L }
+        assertEquals(WREN to dedication, kept?.by to kept?.dedication)
+    }
+
+    @Test
+    fun `the host's plain Play next of Autoplay's song already coming makes it a pick, so a full Camp never drops it`() {
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0 || it == 499) ROOK else AUK, fed = it == 499) }, playing = 0, positionMs = 0, serverNow = 0)
+        val picked = full.does(Command.Add(listOf(Entry(0, FERN, "h-499", by = ROOK)), next = true), 5_000)
+        val later = picked.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = AUK)), next = true), 5_100)
+        assertTrue(500L in later.ids)
+    }
+
+    @Test
+    fun `the host's plain Play next or Play now of a member's song already coming moves it as it is, the member's credit kept`() {
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK)), next = false), 5_000)
+        val next = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = ROOK)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), next.ids)
+        assertEquals(AUK, next.entries[1].by)
+        val now = coming.does(Command.PlayNow(Tapped(ROOK, 1), null, listOf(Entry(0, FERN, "h-f", by = ROOK))), 5_100)
+        assertEquals(6L, now.pending?.entryId)
+        assertEquals(AUK, now.entries.single { it.id == 6L }.by)
+    }
+
+    @Test
+    fun `a member's dedicated Play next of a song already coming with someone else's dedication goes in as its own entry right after it, that dedication left with its giver`() {
+        val theirs = CampDedication(ROOK, "from Auk")
+        val mine = CampDedication(ROOK, "from Wren")
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK, dedication = theirs)), next = true), 5_000)
+        val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN, dedication = mine)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 7L, 2L, 3L, 4L, 5L), added.ids)
+        assertEquals(listOf(AUK to theirs, WREN to mine), added.entries.slice(1..2).map { it.by to it.dedication })
+    }
+
+    @Test
+    fun `a member's plain Play next of a song already coming with someone else's dedication moves it up as it is, so it plays once`() {
+        val theirs = CampDedication(ROOK, "from Auk")
+        val coming = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = AUK, dedication = theirs)), next = false), 5_000)
+        val added = coming.does(Command.Add(listOf(Entry(0, FERN, "h-f", by = WREN)), next = true), 5_100)
+        assertEquals(listOf(1L, 6L, 2L, 3L, 4L, 5L), added.ids)
+        val moved = added.entries[1]
+        assertEquals(AUK to theirs, moved.by to moved.dedication)
+        assertTrue(moved.playNext)
+    }
+
+    @Test
+    fun `a member's add to a full Camp drops the oldest played song first, then Autoplay's last song to come, never a song someone picked, and with none of them goes past it`() {
+        val dedication = CampDedication(AUK, "for you")
+        val full = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it in 400..489) AUK else ROOK, fed = it in 490..491, dedication = if (it == 492) dedication else null) }, playing = 2, positionMs = 0, serverNow = 0)
+        fun Timeline.added(hash: String, by: String = WREN, fed: Boolean = false) = does(Command.Add(listOf(Entry(0, GORSE, hash, by = by, fed = fed)), next = !fed), 5_000)
+        val played = full.added("h-a").added("h-b")
+        assertEquals(Timeline.CAMP_QUEUE_MAX, played.entries.size)
+        assertEquals("the two played first", listOf(3L, 501L, 502L), played.ids.take(3))
+        assertEquals("the host's own add keeps what fits", played.ids, played.added("h-x", by = ROOK).ids)
+        assertEquals("and Autoplay's", played.ids, played.added("h-y", fed = true).ids)
+        val one = played.added("h-c")
+        assertEquals(Timeline.CAMP_QUEUE_MAX, one.entries.size)
+        assertTrue("then Autoplay's last", 492L !in one.ids && 491L in one.ids)
+        val both = one.added("h-d")
+        assertFalse(491L in both.ids)
+        val over = both.added("h-e")
+        assertEquals("then past it", Timeline.CAMP_QUEUE_MAX + 1, over.entries.size)
+        assertTrue("never a song someone picked", ((3L..490L) + (493L..500L)).all { it in over.ids })
+    }
+
+    @Test
+    fun `a member's add to a full Camp with nothing to make room for it goes past CAMP_QUEUE_MAX up to CAMP_QUEUE_CEILING, then nowhere`() {
+        val members = Timeline.started(ROOK, List(Timeline.CAMP_QUEUE_MAX) { Entry(it + 1L, FERN, "h-$it", by = if (it == 0) ROOK else AUK) }, playing = 0, positionMs = 0, serverNow = 0)
+        val over = members.does(Command.Add(listOf(Entry(0, GORSE, "h-a", by = WREN)), next = true), 5_000)
+        assertEquals(Timeline.CAMP_QUEUE_MAX + 1, over.entries.size)
+        assertEquals(501L, over.ids[1])
+        val ceiling = over.does(Command.Add(List(Timeline.CAMP_QUEUE_CEILING) { Entry(0, GORSE, "h-b$it", by = WREN) }, next = true), 5_100)
+        assertEquals(Timeline.CAMP_QUEUE_CEILING, ceiling.entries.size)
+        assertEquals("past it, nowhere", ceiling.ids, ceiling.does(Command.Add(listOf(Entry(0, GORSE, "h-c", by = WREN)), next = true), 5_200).ids)
+        assertEquals("the host's own add keeps what fits", members.ids, members.does(Command.Add(listOf(Entry(0, GORSE, "h-d", by = ROOK)), next = true), 5_300).ids)
+    }
+
+    @Test
     fun `from run out, a Next from the run-out face goes one song on to the first song added, ALREADY_THERE while the room walks there or plays it (18_23 item 4, council r7 Opus F5)`() {
         val added = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f"), Entry(0, GORSE, "h-g")), next = false), 10 * SONG_MS)
         for (at in listOf(10 * SONG_MS + 100, 10 * SONG_MS + 1_000)) {
@@ -1434,6 +1532,7 @@ class TimelineTest {
         const val ROOK = "rook"
         const val WREN = "wren"
         const val KIT = "kit"
+        const val AUK = "auk"
         const val SONG_MS: Long = 20_000
 
         /** A start's lead; with COALESCE_MS a start is stamped 450 ms after its command. */

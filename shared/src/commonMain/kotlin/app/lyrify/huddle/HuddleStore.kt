@@ -90,16 +90,30 @@ data class PastFriend(val id: String, val name: String, val leftAt: Long)
 /**
  * An invite no friend joined yet: its key pair and token (base64url), its [owner] id on the server (only this phone
  * knows it: it reads and deletes the invite), when it was made, and a [card] to send once joined; [linked]: the card the
- * link itself carries, kept in the history as sent once a friend joins.
+ * link itself carries, kept in the history as sent once a friend joins. A friend request in a Camp (F2) is one for the
+ * member [forSelf] only ([Friend.self]) in the Camp [campId]; [ended] once that Camp stay is over, kept until the server
+ * says its slot is gone.
  */
 @Serializable
-data class PendingInvite(val publicKey: String, val privateKey: String, val token: String, val owner: String, val madeAt: Long, val card: Card? = null, val linked: Card? = null)
+data class PendingInvite(
+    val publicKey: String,
+    val privateKey: String,
+    val token: String,
+    val owner: String,
+    val madeAt: Long,
+    val card: Card? = null,
+    val linked: Card? = null,
+    val forSelf: String? = null,
+    val campId: String? = null,
+    val ended: Boolean = false,
+)
 
 /**
  * An invite this phone is joining: its join mailbox [joinId], the exact accept [data] posted there (sent again as it is
  * when the answer was lost, so the server knows it), the friendship's keys from this side, and the inviter's [name],
  * first [card], who they are ([self]) and what their KJB speaks ([level]); [madeAt] when it was kept (0 for one kept
- * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered.
+ * before KJB 4.4, read as older than a week). Kept before the accept goes, gone once it is answered. A Camp join
+ * (F2), one with a member's friend request [code], is sent again at each sync until the server answers.
  */
 @Serializable
 data class PendingJoin(
@@ -114,6 +128,7 @@ data class PendingJoin(
     val self: String? = null,
     val level: Int = 1,
     val madeAt: Long = 0,
+    val code: String? = null,
 )
 
 /**
@@ -222,10 +237,15 @@ data class HuddleState(
      * again starts a new one. Read only while they play; in memory only, as [live].
      */
     @Transient val playingSince: Map<String, Long> = emptyMap(),
+    /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
+    val stopped: List<String> = emptyList(),
 ) {
     companion object {
         /** Listen privately until turned back on. */
         const val FOREVER: Long = Long.MAX_VALUE
+
+        /** The most [stopped] kept: the oldest go. */
+        const val STOPPED_MAX: Int = 200
     }
 }
 
@@ -494,7 +514,7 @@ object HuddleBackup {
 /**
  * This phone's state with [backup]'s restored into it: friends, invites and joins it does not have yet (a join whose
  * answer was lost, sent again as it was, makes the same friend on both phones), each friend's latest play of the two,
- * its own name and Listen privately kept when set, and [key] (the passphrase the restore was opened with) kept for the
+ * its own name and Listen privately kept when set, the members stopped on either ([HuddleState.stopped]), and [key] (the passphrase the restore was opened with) kept for the
  * next backups. The backup's past friends it does not know come back as past friends, and a friend who left this phone
  * stays left, their latest play too (a backup made before). The backup's cards and plays go to the history
  * (Huddle.restore).
@@ -509,10 +529,12 @@ fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
         self = self ?: backup.self,
         friends = friends + backup.friends.filter { it.inBox !in boxes && it.id !in left },
         past = past + backup.past.filter { gone -> gone.id !in left && friends.none { it.id == gone.id } },
-        invites = invites + backup.invites.filter { it.token !in tokens },
+        // A Camp is kept in memory only: none of a backup's friend requests is current.
+        invites = invites + backup.invites.filter { it.token !in tokens }.map { if (it.forSelf != null) it.copy(ended = true) else it },
         joins = joins + backup.joins.filter { it.joinId !in joinIds },
         plays = latestPlays(plays + backup.plays.filter { it.friend !in left }),
         privateUntil = privateUntil ?: backup.privateUntil,
+        stopped = (backup.stopped.filter { it !in stopped } + stopped).takeLast(HuddleState.STOPPED_MAX),
         // A plain backup brings no key: the phone keeps its own.
         backupKey = key ?: backupKey,
     )

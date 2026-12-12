@@ -430,7 +430,8 @@ data class SuggestionSettings(
  * [reactionsSent]: how many times this phone sent each of [CAMP_REACTION_EMOJIS] (4.4, rx2), for the
  * picker's first row, and of [CAMP_HEART_EMOJIS] (4.5, social); never sent to anyone, kept in KJB's
  * backup like the other settings. [cleanWords]: "Clean words" (4.5, design 2.2), this phone's own: its picker offers the
- * clean lines, and a friend's swear line reads as its clean twin.
+ * clean lines, and a friend's swear line reads as its clean twin. [membersInvite]: "Friends can invite" (4.6, F1): a
+ * member's ask for a friend of the host's sends the host's invite at once; off, the host chooses.
  */
 data class CampSettings(
     val control: CampControl = CampControl.HOST,
@@ -442,6 +443,7 @@ data class CampSettings(
     val join: CampJoin = CampJoin.INVITE,
     val reactionsSent: Map<String, Int> = emptyMap(),
     val cleanWords: Boolean = false,
+    val membersInvite: Boolean = false,
 ) {
     companion object {
         /** "My speaker is late": 0 to 500 ms in 10 ms steps. */
@@ -661,6 +663,7 @@ object SettingsJson {
                         "join" to it.join.name,
                         "reactionsSent" to JsonObject(it.reactionsSent.mapValues { (_, sent) -> JsonPrimitive(sent) }),
                         "cleanWords" to it.cleanWords,
+                        "membersInvite" to it.membersInvite,
                     )
                 },
                 "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
@@ -811,6 +814,7 @@ object SettingsJson {
                     join = it.choice("join", d.camp.join),
                     reactionsSent = (it["reactionsSent"] as? JsonObject)?.let(::reactionsSent) ?: d.camp.reactionsSent,
                     cleanWords = it.flag("cleanWords", d.camp.cleanWords),
+                    membersInvite = it.flag("membersInvite", d.camp.membersInvite),
                 )
             } ?: d.camp,
             huddle = root.section("huddle")?.let {

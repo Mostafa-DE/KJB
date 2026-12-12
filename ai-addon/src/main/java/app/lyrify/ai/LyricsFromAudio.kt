@@ -24,11 +24,6 @@ class NpuUnavailableException(cause: Throwable) : Exception("the NPU is not avai
  */
 data class AiSong(val audio: FileDescriptor, val durationMs: Long)
 
-/** Called after each piece of a stage (an MDX segment, an aligner window); throws to stop it. */
-fun interface Progress {
-    fun step(done: Int, total: Int)
-}
-
 /**
  * The heavy steps of [LyricsFromAudio]: on the phone [NpuStages], in tests fakes. Their models stay loaded from first
  * use until the caller closes them (a night's run); a model that does not load throws [ModelLoadException]. All block.
