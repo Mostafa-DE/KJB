@@ -581,7 +581,8 @@ interface HuddlePhotos {
  * [HuddleStorage] on DataStore over Okio, `huddle.json` at [file] as HuddleFiles keeps it on Android: the same JSON; one a
  * newer KJB wrote left as it is and read as an empty Huddle; one that is not Huddle's state at all first copied to
  * [backupDir] as `huddle-corrupt-<epochMillis>.json` (the newest copy only), its started-over note made beside it, then
- * started over; a failed write tried again a few times, then false. One per file and process.
+ * started over; a failed write tried again a few times, then false. One per file and process. [syncFile] syncs by path, so
+ * [fileSystem]'s paths are FileSystem.SYSTEM's (or a forwarding one's over it).
  */
 internal class OkioHuddleFiles(
     private val fileSystem: FileSystem,
@@ -663,7 +664,8 @@ internal class OkioHuddleFiles(
 
 /**
  * [HuddlePhotos] as files over Okio, as HuddlePhotoFiles keeps them on Android: a small JPEG each in [dir] (never in
- * huddle.json, which is written often; KJB's own backup carries them, [HuddleBackup]).
+ * huddle.json, which is written often; KJB's own backup carries them, [HuddleBackup]). [syncFile] syncs by path, so
+ * [fileSystem]'s paths are FileSystem.SYSTEM's (or a forwarding one's over it).
  */
 internal class OkioHuddlePhotos(
     private val fileSystem: FileSystem,
@@ -723,15 +725,20 @@ internal class OkioHuddlePhotos(
     private suspend fun loaded(): Map<String, NowCover> {
         if (!read) {
             held.value = withContext(io) {
-                // A folder that cannot be listed holds no photos, as Android's listFiles gives none.
+                // A folder that cannot be listed holds no photos, as Android's listFiles gives none, and a file whose
+                // metadata cannot be read is none, as Android's isFile is false for it.
                 val listed = try {
-                    fileSystem.listOrNull(dir).orEmpty().filter { path ->
-                        val metadata = fileSystem.metadataOrNull(path)
-                        metadata?.isRegularFile == true && path.name.endsWith(SUFFIX) && (metadata.size ?: 0) in 1..Messages.PHOTO_MAX_BYTES
-                    }
+                    fileSystem.listOrNull(dir).orEmpty()
                 } catch (e: IOException) {
                     log("huddle: photos not listed (${e::class.simpleName})")
                     emptyList()
+                }.filter { path ->
+                    val metadata = try {
+                        fileSystem.metadataOrNull(path)
+                    } catch (_: IOException) {
+                        null
+                    }
+                    metadata?.isRegularFile == true && path.name.endsWith(SUFFIX) && (metadata.size ?: 0) in 1..Messages.PHOTO_MAX_BYTES
                 }
                 listed.mapNotNull { path ->
                     try {

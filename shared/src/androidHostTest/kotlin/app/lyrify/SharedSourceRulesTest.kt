@@ -6,13 +6,14 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1, rules 1
- * and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests do), save
- * androidx.sqlite (not its Android-only db and framework packages) and DataStore core, which are multiplatform and back
- * the iPhone's stores (I2a, G1), and no `@Synchronized` or JVM `@Volatile`, which compile in common code but do nothing on
- * Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments left out, as
- * ProfileKeysTest reads the profile journeys. And no public name in commonMain or iosMain that the iPhone's Objective-C
- * header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10 header, ios/spike CI cb3a1095).
+ * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1,
+ * rules 1 and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests
+ * do), save androidx.sqlite (not its Android-only db and framework packages) and DataStore core, which are multiplatform
+ * and back the iPhone's stores (I2a, G1), and no `@Synchronized` or JVM `@Volatile`, which compile in common code but do
+ * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
+ * left out, as ProfileKeysTest reads the profile journeys. And no public name in commonMain or iosMain that the iPhone's
+ * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
+ * header, ios/spike CI cb3a1095).
  */
 class SharedSourceRulesTest {
     @Test

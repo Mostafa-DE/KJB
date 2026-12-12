@@ -266,10 +266,12 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
             connection.execSQL("PRAGMA journal_mode=WAL")
             // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
             connection.execSQL("PRAGMA synchronous=NORMAL")
-            // Android's too: every connection's busy timeout (SQLiteConnection.cpp BUSY_TIMEOUT_MS) and a file's journal
-            // limit (config.xml db_journal_size_limit), so a WAL file does not keep its peak size.
+            // Android's too: every connection's busy timeout (SQLiteConnection.cpp BUSY_TIMEOUT_MS), a file's journal
+            // limit (config.xml db_journal_size_limit), so a WAL file does not keep its peak size, and a checkpoint every
+            // 100 pages (db_wal_autocheckpoint; SQLite's own is 1000).
             connection.execSQL("PRAGMA busy_timeout=2500")
             connection.execSQL("PRAGMA journal_size_limit=524288")
+            connection.execSQL("PRAGMA wal_autocheckpoint=100")
             val version = connection.prepare("PRAGMA user_version").use { it.step(); it.getLong(0).toInt() }
             if (version != PlaysSchema.VERSION) {
                 connection.execSQL("BEGIN EXCLUSIVE")

@@ -16,9 +16,11 @@ import platform.Foundation.localizedCompare
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
+import platform.posix.F_FULLFSYNC
 import platform.posix.O_RDONLY
 import platform.posix.close
 import platform.posix.errno
+import platform.posix.fcntl
 import platform.posix.fsync
 import platform.posix.open
 import platform.posix.strerror
@@ -108,20 +110,27 @@ private class LocalizedKey(private val name: String) : CollationKey() {
     override fun compareTo(other: CollationKey): Int = LocalizedCollator.compare(name, (other as LocalizedKey).name)
 }
 
-// In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
-// non-base characters M.
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun syncFile(path: Path) {
-    // Okio's flush here is fflush only. fsync is Android's level; F_FULLFSYNC would also flush the drive's cache.
+    // Okio's flush here is fflush only, and fsync leaves the data in the drive's cache (fsync(2)): F_FULLFSYNC flushes
+    // that too, as Android's sync does. fsync where the file system has no F_FULLFSYNC (fcntl(2)).
     val fd = open(path.toString(), O_RDONLY)
-    if (fd < 0) throw IOException("$path not opened to sync: ${strerror(errno)?.toKString()}")
+    if (fd < 0) {
+        val error = errno
+        throw IOException("$path not opened to sync: ${strerror(error)?.toKString()}")
+    }
     try {
-        if (fsync(fd) != 0) throw IOException("$path not synced: ${strerror(errno)?.toKString()}")
+        if (fcntl(fd, F_FULLFSYNC) == -1 && fsync(fd) != 0) {
+            val error = errno
+            throw IOException("$path not synced: ${strerror(error)?.toKString()}")
+        }
     } finally {
         close(fd)
     }
 }
 
+// In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
+// non-base characters M.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().isLetter()
 } else {

@@ -76,7 +76,8 @@ firebaseBom = "35.2.0"
 composeMultiplatform = "1.13.0"
 # The iPhone's plays.db (lyrify-bench handoff/ios/design.md, row I2 and section 5): androidx.sqlite's common driver API
 # in :shared, the bundled SQLite on the iPhone and in :shared's JVM tests only. Android keeps its SQLiteOpenHelper. 2.5.0,
-# the version WorkManager's Room already brings to the app, so the app's own SQLite libraries do not move.
+# the version WorkManager's Room already brings to the app, so the app's own SQLite libraries do not move. It moves only
+# together with the app's WorkManager and Room, never alone (design.md F-K5).
 sqlite = "2.5.0"
 
 [libraries]

@@ -63,13 +63,13 @@ expect abstract class CollationKey : Comparable<CollationKey> {
 /** A new [Collator] in the phone's language; one per sort, as one is used on one thread. */
 expect fun newCollator(): Collator
 
-/** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
 /**
- * [path]'s data on storage (fsync), at the level of Android's SYNC writes, for a file written through FileSystem.SYSTEM
+ * [path]'s data on stable storage, as Android's FileDescriptor.sync puts it, for a file written through FileSystem.SYSTEM
  * and flushed. An IOException when it cannot be.
  */
 internal expect fun syncFile(path: Path)
 
+/** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
 expect fun isLetterCodePoint(codePoint: Int): Boolean
 
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */
