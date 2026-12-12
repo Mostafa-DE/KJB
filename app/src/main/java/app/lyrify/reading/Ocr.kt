@@ -59,7 +59,6 @@ internal object Ocr {
     const val IMPERFECT = 0.85f
 
     private const val DET_LIMIT = 960
-    private const val DET_MAX = 4000
     private const val DET_MULTIPLE = 32
     private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
     private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
@@ -208,10 +207,9 @@ internal object Ocr {
         return previous[b.length]
     }
 
-    /** Paddle's rule for this detector (PaddleX DetResizeForTest, limit_type min): height and width of its input. */
+    /** Paddle's rule for this detector (PaddleX 3.8.0 DetResizeForTest, limit_type max, longer side at most 960): height and width of its input. */
     fun detSize(h: Int, w: Int): Pair<Int, Int> {
-        var ratio = if (min(h, w) < DET_LIMIT) DET_LIMIT.toDouble() / min(h, w) else 1.0
-        if (max(h, w) * ratio > DET_MAX) ratio = DET_MAX.toDouble() / max(h, w)
+        val ratio = if (max(h, w) > DET_LIMIT) DET_LIMIT.toDouble() / max(h, w) else 1.0
         fun side(n: Int) = max((Math.rint((n * ratio).toInt().toDouble() / DET_MULTIPLE) * DET_MULTIPLE).toInt(), DET_MULTIPLE)
         return side(h) to side(w)
     }
