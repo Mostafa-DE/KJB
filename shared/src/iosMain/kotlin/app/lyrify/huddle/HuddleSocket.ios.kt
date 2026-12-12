@@ -104,8 +104,8 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
         const val TIMEOUT_MS = 10_000L
 
         /**
-         * Ktor's pinger closes with this (PingPong.kt:99); its close can end `incoming` with no cause when Darwin's
-         * `didClose` wins the race, so it is told as failed, as OkHttp tells a ping that failed (D7).
+         * Ktor's pinger closes with this (PingPong.kt:99); a server close frame reaching Darwin's `didClose` in that
+         * moment ends `incoming` with no cause, so it is told as failed, as OkHttp tells a ping that failed (D7).
          */
         val PING_TIMEOUT = CloseReason(CloseReason.Codes.INTERNAL_ERROR, "Ping timeout")
     }

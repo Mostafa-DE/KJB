@@ -71,17 +71,19 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
-        val read = coroutineScope {
+        val read = mutableListOf<Frame>()
+        val ended = coroutineScope {
             // The peer reads on a thread of its own from before the first send.
-            val reading = async(Dispatchers.Default) { withTimeout(30_000) { framesTo(peer.session) } }
+            val reading = async(Dispatchers.Default) { runCatching { withTimeout(30_000) { framesTo(peer.session, read) } } }
             // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
             assertTrue((1..64).all { link.send(frame) })
             link.close(1000)
             assertFalse(link.send(frame))
             reading.await()
         }
-        // D11 (pending CI): how many of the 64 came, and the close.
-        println("read ${read.count { it is Frame.Text }} texts, close ${(read.lastOrNull() as? Frame.Close)?.readReason()?.code}")
+        // D11 (pending CI): how many of the 64 came, and the close, also when the reading ended with a cause.
+        println("read ${read.count { it is Frame.Text }} texts, close ${(read.lastOrNull() as? Frame.Close)?.readReason()?.code}${ended.exceptionOrNull()?.let { ", ended by $it" }.orEmpty()}")
+        ended.getOrThrow()
         assertEquals(List(64) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
         assertEquals(List(64) { frame }, read.dropLast(1).map { (it as Frame.Text).readText() })
         assertEquals(1000, (read.last() as Frame.Close).readReason()?.code?.toInt())
@@ -111,7 +113,8 @@ class HuddleSocketIosTest {
             delay(5)
         }
         assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
-        val read = withTimeout(30_000) { framesTo(peer.session) }
+        val read = mutableListOf<Frame>()
+        withTimeout(30_000) { framesTo(peer.session, read) }
         assertEquals(List(taken) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
         assertEquals(1001, (read.last() as Frame.Close).readReason()?.code?.toInt())
     }
@@ -240,10 +243,10 @@ class HuddleSocketIosTest {
 
     private val peers = Channel<Peer>(Channel.UNLIMITED)
 
-    /** The frames [session]'s client sent, up to its close. */
-    private suspend fun framesTo(session: WebSocketServerSession): List<Frame> = buildList {
+    /** The frames [session]'s client sent, up to its close, added to [read] as they come. */
+    private suspend fun framesTo(session: WebSocketServerSession, read: MutableList<Frame>) {
         for (next in session.incoming) {
-            add(next)
+            read += next
             if (next is Frame.Close) break
         }
     }
