@@ -7,7 +7,8 @@ import java.io.File
 
 /**
  * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1, rules 1
- * and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests do), and no
+ * and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests do), save
+ * androidx.sqlite and DataStore core, which are multiplatform and back the iPhone's stores (I2a, G1), and no
  * `@Synchronized` or JVM `@Volatile`, which compile in common code but do nothing on Kotlin/Native (atomicfu's
  * `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments left out, as ProfileKeysTest reads the
  * profile journeys. And no public name in commonMain or iosMain that the iPhone's Objective-C header would export as a
@@ -62,6 +63,8 @@ class SharedSourceRulesTest {
         """.trimMargin()
         assertEquals(listOf(IMPORTS, SYNCHRONIZED, JVM_VOLATILE, BARE_VOLATILE).map { it.pattern }, broken(bad))
         assertEquals(emptyList<String>(), broken("@file:kotlin.jvm.JvmName(\"WrenShared\")\nimport kotlin.concurrent.Volatile\nclass Auk { @Volatile var ticks = 0 }"))
+        assertEquals(emptyList<String>(), broken("import androidx.sqlite.SQLiteDriver\nimport androidx.datastore.core.okio.OkioStorage"))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.core.content.ContextCompat"))
     }
 
     private fun sources(vararg roots: String): List<File> {
@@ -88,7 +91,7 @@ class SharedSourceRulesTest {
     private fun codeOf(text: String): String = text.replace(Regex("""/\*[\s\S]*?\*/"""), "").lines().joinToString("\n") { it.substringBefore("//") }
 
     private companion object {
-        val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx|org\.junit)\.""")
+        val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.|\.datastore\.core\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
