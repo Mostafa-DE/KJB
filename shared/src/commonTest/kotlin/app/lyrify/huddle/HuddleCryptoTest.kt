@@ -61,19 +61,23 @@ class HuddleCryptoTest {
         assertNull(HuddleCrypto.agree(a, ByteArray(65).also { it[0] = 0x04 }))
     }
 
-    /** T-I2-1: the edges P256FieldTest checks against BigInteger on the JVM, through agree on every phone. */
+    /** T-I2-1: the field edges on every phone, through the shared field check and through agree. */
     @Test
-    fun `agree refuses each point the field check refuses including a coordinate at or past p and a 33-byte encoding`() {
+    fun `the field check and agree refuse each bad point including a coordinate at or past p and a 33-byte encoding`() {
         val own = HuddleCrypto.keyPair(random)
         val p = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
         val refused = listOf(
             "04$p$GY", "04$GX$p", "04ffffffff00000001000000000000000000000001000000000000000000000000$GY", "04" + "ff".repeat(64),
             "02$GX", "03$GX", "05$GX$GY", "04$GX$GY" + "00", "04" + "${p.dropLast(2)}fe" + "00".repeat(32),
-            // (0, √b) is on the curve, so (p, √b) is refused by the range check alone.
-            "04$p$ROOT_B",
+            // (0, √b) and (X5, 5) are on the curve, so (p, √b) and (X5, p + 5) are refused by the range checks alone.
+            "04$p$ROOT_B", "04${X5}ffffffff00000001000000000000000000000001000000000000000000000004",
         )
-        refused.forEach { point -> assertNull(HuddleCrypto.agree(own, hex(point)), point) }
-        listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a", "04" + "00".repeat(32) + ROOT_B).forEach { point ->
+        refused.forEach { point ->
+            assertFalse(P256Field.isPublicKey(hex(point)), point)
+            assertNull(HuddleCrypto.agree(own, hex(point)), point)
+        }
+        listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a", "04" + "00".repeat(32) + ROOT_B, "04$X5" + "00".repeat(31) + "05").forEach { point ->
+            assertTrue(P256Field.isPublicKey(hex(point)), point)
             assertEquals(32, HuddleCrypto.agree(own, hex(point))?.size, point)
         }
     }
@@ -261,6 +265,9 @@ class HuddleCryptoTest {
 
         /** A square root of P-256's b: the y of the curve's point with x = 0. */
         const val ROOT_B = "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+
+        /** The x of a curve point whose y is 5. */
+        const val X5 = "d7325d7646cd60d80a92738ceb345f844cffaf35841022cab176f692de8de1d7"
 
         /** A P-256 PKCS#8 up to its 32-byte scalar, in the layout with the public key and no curve. */
         const val PKCS8_HEAD = "308187020100${ALGORITHM}046d306b0201010420"
