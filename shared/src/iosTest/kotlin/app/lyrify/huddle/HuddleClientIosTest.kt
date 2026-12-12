@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -91,22 +92,30 @@ class HuddleClientIosTest {
     }
 
     @Test
-    fun `an exchange never blocks the caller's thread`() = serve({
-        routing { route("/slow") { handle { delay(500); call.respondText("ok") } } }
-    }) { port ->
-        // P1 on the iPhone (D5): no dispatcher, as NSURLSession never blocks; a ticker on this one thread goes on meanwhile.
-        var ticks = 0
-        coroutineScope {
-            val ticker = launch {
-                while (true) {
-                    delay(10)
-                    ticks++
+    fun `an exchange never blocks the caller's thread`() {
+        val arrived = CompletableDeferred<Unit>()
+        val ticked = CompletableDeferred<Unit>()
+        serve({
+            routing {
+                route("/slow") {
+                    handle {
+                        arrived.complete(Unit)
+                        if (withTimeoutOrNull(5_000) { ticked.await() } == null) call.respond(HttpStatusCode.ServiceUnavailable) else call.respondText("ok")
+                    }
                 }
             }
-            assertEquals(200, (KtorHttp().exchange(ask(port, "/slow")) as HttpAnswer.Answered).status)
-            ticker.cancel()
+        }) { port ->
+            // P1 on the iPhone (D5): no dispatcher, as NSURLSession never blocks; the server answers only once this one
+            // thread has ticked ten times with the request at the server, so a slow runner makes no false failure.
+            coroutineScope {
+                launch {
+                    arrived.await()
+                    repeat(10) { delay(10) }
+                    ticked.complete(Unit)
+                }
+                assertEquals(200, (KtorHttp().exchange(ask(port, "/slow", readMs = 10_000)) as HttpAnswer.Answered).status)
+            }
         }
-        assertTrue(ticks >= 10, "ticks $ticks")
     }
 
     @Test
