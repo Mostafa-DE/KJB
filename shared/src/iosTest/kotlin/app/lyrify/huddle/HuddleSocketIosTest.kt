@@ -22,12 +22,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.TimeSource
 
 /**
  * T-A7-1 for the iPhone's [SocketPort], [KtorSockets], against a stand-in huddle-server `/ws` in the test process (design
@@ -125,6 +127,48 @@ class HuddleSocketIosTest {
     }
 
     @Test
+    fun `the socket port fails a socket whose sends stop going within 2 x pingMs`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(200).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        // The peer reads nothing, so a send waits, and Ktor's own ping close waits behind it.
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        assertEquals("failed null null", events.next(link, waitMs = 3_000))
+    }
+
+    @Test
+    fun `a server close that comes while frames wait in Ktor is told without its code`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        // D10: Ktor's sender, cancelled while it waits, closes with 1000 before the 4429 is seen.
+        peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
+        assertContains(setOf("closing 1000 ", "failed null null"), events.next(link, waitMs = 12_000))
+    }
+
+    @Test
+    fun `the socket port gives up an upgrade not answered in 10 s`() = standIn { port ->
+        val events = Events()
+        val from = TimeSource.Monotonic.markNow()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/hang", emptyMap(), PROTOCOL, events)
+        assertEquals("failed null null", events.next(link, waitMs = 12_000))
+        assertTrue(from.elapsedNow().inWholeMilliseconds >= 9_000, "gave up at ${from.elapsedNow()}")
+    }
+
+    @Test
     fun `a cancelled socket is dropped at once with no close`() = standIn { port ->
         // P4 and P5 at the port: a network change and a ready timeout cancel, so nothing waits on a dead network.
         val events = Events()
@@ -162,9 +206,9 @@ class HuddleSocketIosTest {
             told.trySend("failed $status $retryAfter" to link)
         }
 
-        /** The next event, checked to come with [link]. */
-        suspend fun next(link: SocketLink): String {
-            val (event, from) = withTimeout(5_000) { told.receive() }
+        /** The next event within [waitMs], checked to come with [link]. */
+        suspend fun next(link: SocketLink, waitMs: Long = 5_000): String {
+            val (event, from) = withTimeout(waitMs) { told.receive() }
             assertSame(link, from, event)
             return event
         }
@@ -185,8 +229,8 @@ class HuddleSocketIosTest {
     }
 
     /**
-     * [use] with a stand-in huddle-server: `/ws` takes the subprotocol, `/refused` answers 503 and `/limited` 429. Its
-     * sockets hold one frame the test has not read, so a peer that stops reading stops taking frames.
+     * [use] with a stand-in huddle-server: `/ws` takes the subprotocol, `/refused` answers 503, `/limited` 429 and `/hang`
+     * never. Its sockets hold one frame the test has not read, so a peer that stops reading stops taking frames.
      */
     private fun standIn(use: suspend (port: Int) -> Unit) = serve({
         install(WebSockets) { channels { incoming = bounded(1) } }
@@ -197,6 +241,7 @@ class HuddleSocketIosTest {
             }
             route("/refused") { handle { call.respond(HttpStatusCode.ServiceUnavailable) } }
             route("/limited") { handle { call.response.header(HttpHeaders.RetryAfter, "30"); call.respond(HttpStatusCode.TooManyRequests) } }
+            route("/hang") { handle { awaitCancellation() } }
         }
     }, use)
 

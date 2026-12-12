@@ -190,9 +190,7 @@ class HuddleClientIosTest {
             val exchange = launch { KtorHttp().exchange(ask(port, "/stuck", maxBytes = 1_048_576)) }
             withTimeout(5_000) { started.await() }
             delay(300)
-            val from = TimeSource.Monotonic.markNow()
             withTimeout(1_000) { exchange.cancelAndJoin() }
-            assertTrue(from.elapsedNow().inWholeMilliseconds < 1_000)
         }
         withTimeout(5_000) { dropped.await() }
     }
