@@ -26,26 +26,24 @@ class NativeYieldTest {
     }
 
     @Test
-    fun `an encode slowed to about 30 s never goes 20 s without progress`() = withModel(1) { handle ->
+    fun `a read whose encode is slowed to 20 s or more never goes 20 s without progress`() = withModel(1) { handle ->
         val page = HostFiles.page()
         val done = AtomicBoolean(false)
         var longest = 0L
         var encodeMs = 0L
+        val started = System.nanoTime()
         val watch = thread {
             var last = Nuqta.progress(handle)
-            var moved = System.nanoTime()
-            var started = 0L
+            var moved = started
             while (!done.get()) {
                 val now = System.nanoTime()
                 val progress = Nuqta.progress(handle)
-                val yields = Nuqta.counts(handle)[YIELDS]
-                if (started == 0L && yields > 0) started = now
                 if (progress != last) {
-                    if (yields in 1..LAYERS) longest = maxOf(longest, (now - moved) / 1_000_000)
+                    longest = maxOf(longest, (now - moved) / 1_000_000)
                     last = progress
                     moved = now
                 }
-                if (yields == LAYERS && encodeMs == 0L) encodeMs = (now - started) / 1_000_000
+                if (encodeMs == 0L && Nuqta.counts(handle)[YIELDS] == LAYERS) encodeMs = (now - started) / 1_000_000
                 Thread.sleep(5)
             }
         }

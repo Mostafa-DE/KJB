@@ -20,7 +20,8 @@ import kotlin.concurrent.thread
  * runs it when -PnuqtaHost names that build). A stop during the image encode, the image's decode into the model or the
  * text ends the read as STOPPED with no text, the encode's stop within one encoder layer; a stop during either load makes
  * the load return false and keeps no model. The native callbacks never call into Kotlin: pieces come only from the read's
- * own thread. A read left alone ends at its end with the text the scored host harness wrote for the same page.
+ * own thread, one a token. A read left alone ends at its end with the text and token counts the scored host harness
+ * wrote for the same page.
  */
 class NuqtaCancelTest {
     @get:Rule
@@ -28,13 +29,17 @@ class NuqtaCancelTest {
 
     @Test
     fun `a read left alone ends at its end with the host harness's text`() {
-        val expected = System.getProperty("nuqtaHostText")?.let { File(it).readText() }
+        val expected = File(System.getProperty("nuqtaHostText") ?: error("gate h passes -PnuqtaHostText")).readText()
+        val (tokens, imageTokens) = File(System.getProperty("nuqtaHostTokens") ?: error("gate h passes -PnuqtaHostTokens"))
+            .readText().trim().split(" ").map(String::toInt)
         val pieces = mutableListOf<String>()
         val read = Nuqta.read(handle, page.rgb, page.width, page.height) { pieces += it } ?: error(Nuqta.lastError())
         assertEquals(Nuqta.End.EOS, read.end)
+        assertEquals(expected, read.text)
         assertEquals(pieces.joinToString(""), read.text)
-        assertTrue(read.tokens > 0 && read.imageTokens in 1..2048)
-        if (expected != null) assertEquals(expected, read.text)
+        assertEquals(tokens, read.tokens)
+        assertEquals(read.tokens, pieces.size)
+        assertEquals(imageTokens, read.imageTokens)
     }
 
     @Test
@@ -113,13 +118,16 @@ class NuqtaCancelTest {
         }
     }
 
-    /** A read of the page that calls [Nuqta.stop] from another thread once [whenCounts] holds for [Nuqta.counts]. */
+    /** A read of the page that calls [Nuqta.stop] from another thread once [whenCounts] holds for this read's [Nuqta.counts]. */
     private fun readStoppingWhen(whenCounts: (LongArray) -> Boolean, stopped: (LongArray) -> Unit = {}, text: Nuqta.Text): Nuqta.Read {
         val done = AtomicBoolean(false)
         val stopper = thread {
+            // The handle is shared, so the counts first read as the last read left them, until this read sets them to 0.
+            var fresh = false
             while (!done.get()) {
                 val counts = Nuqta.counts(handle)
-                if (whenCounts(counts)) {
+                fresh = fresh || counts[YIELDS] == 0L
+                if (fresh && whenCounts(counts)) {
                     Nuqta.stop(handle)
                     stopped(counts)
                     return@thread

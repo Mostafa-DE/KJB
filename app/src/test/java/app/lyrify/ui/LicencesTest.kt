@@ -191,6 +191,9 @@ class LicencesTest {
         }
         // The TagLib module, and what it builds into libtaglib.so.
         listOf("TagLib", "Kyant0/taglib", "utfcpp", "LLVM libc++").forEach { name -> assertTrue(name, THIRD_PARTY.any { it.name == name }) }
+        // The llama module, and what it builds into libnuqta.so (llama/README.md).
+        listOf("llama.cpp", "stb_image", "miniaudio", "xxHash", "rotate-bits").forEach { name -> assertTrue(name, THIRD_PARTY.any { it.name == name }) }
+        assertTrue(THIRD_PARTY.single { it.name == "LLVM libc++" }.parts.contains("libnuqta.so"))
     }
 
     @Test

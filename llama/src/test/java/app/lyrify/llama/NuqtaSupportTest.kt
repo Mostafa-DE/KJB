@@ -2,6 +2,7 @@ package app.lyrify.llama
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,9 +59,9 @@ class NuqtaSupportTest {
     }
 
     @Test
-    fun `asking on this machine reads its auxv and loads no library`() {
+    fun `this machine's auxv reads to its AT_NULL with an AT_HWCAP, and asking loads no library`() {
         // A plain unit run has no libnuqta.so on java.library.path, so any load would throw UnsatisfiedLinkError here.
-        val answer = Nuqta.supported()
-        assertEquals(Nuqta.supported(File("/proc/self/auxv")), answer)
+        assertNotNull(Nuqta.hwcap(File("/proc/self/auxv")))
+        assertEquals(Nuqta.supported(File("/proc/self/auxv")), Nuqta.supported())
     }
 }

@@ -1,6 +1,7 @@
 package app.lyrify.llama
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -24,6 +25,13 @@ class NuqtaPromptTest {
         assertEquals(210, Nuqta.PROMPT.size)
         val sha = MessageDigest.getInstance("SHA-256").digest(Nuqta.PROMPT).joinToString("") { "%02x".format(it) }
         assertEquals("024060520fbcfb67f57720281ec849d78b4f8373595eb3a564c7a65494da93f6", sha)
+    }
+
+    @Test
+    fun `the image is exactly width times height times 3 bytes, R, G, B, and a read refuses anything else`() {
+        listOf(Triple(11, 2, 2), Triple(13, 2, 2), Triple(0, 0, 0), Triple(12, -2, -2)).forEach { (size, width, height) ->
+            assertThrows(IllegalArgumentException::class.java) { Nuqta.read(0L, ByteArray(size), width, height) { } }
+        }
     }
 
     /** A cpu folder as /sys/devices/system/cpu has it, one cpu<n> per entry of [khz], null for a core with no cpufreq. */

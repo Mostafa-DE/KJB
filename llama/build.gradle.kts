@@ -46,7 +46,7 @@ tasks.withType<Test>().configureEach {
         filter.includeTestsMatching("*.NuqtaCancelTest")
         filter.includeTestsMatching("*.NativeYieldTest")
         systemProperty("java.library.path", nuqtaHost.get())
-        listOf("nuqtaModels", "nuqtaPage", "nuqtaHostText").forEach { key ->
+        listOf("nuqtaModels", "nuqtaPage", "nuqtaHostText", "nuqtaHostTokens").forEach { key ->
             providers.gradleProperty(key).orNull?.let { systemProperty(key, it) }
         }
     } else {

@@ -131,8 +131,21 @@ Third-party software built into the app (tags)
   Copyright Kyant. Vendored in taglib/ with KJB's changes, which taglib/README.md lists; its licence is taglib/LICENSE.
 - utfcpp 4.2.0 (https://github.com/nemtrif/utfcpp), Boost Software License 1.0, Copyright Nemanja Trifunovic. Used
   by TagLib; licence text in taglib/src/main/cpp/taglib/3rdparty/utfcpp/LICENSE.
-- LLVM libc++ (https://libcxx.llvm.org), the Android NDK's C++ library, linked into libtaglib.so, Apache License 2.0
-  with LLVM Exceptions, The LLVM Project.
+- LLVM libc++ (https://libcxx.llvm.org), the Android NDK's C++ library, linked into libtaglib.so and libnuqta.so,
+  Apache License 2.0 with LLVM Exceptions, The LLVM Project.
+
+Third-party software built into the app (reader, Arabic scans)
+
+- llama.cpp b13171 with ggml (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml
+  authors. Built from source in llama/src/main/cpp/llama.cpp (unchanged; licence text in LICENSE there; what is kept
+  and left out is in llama/README.md) into libnuqta.so, which reads Arabic scans with the Nuqta model.
+- Built into libnuqta.so with llama.cpp, from its vendor/ folder: stb_image 2.34 (public domain or MIT, KJB takes MIT,
+  Copyright (c) 2017 Sean Barrett), miniaudio 0.11.26 (public domain or MIT No Attribution, KJB takes MIT-0, Copyright
+  2026 David Reid), xxHash 0.8.3 (BSD 2-Clause License, Copyright (c) 2012-2021 Yann Collet), rotate-bits (MIT License,
+  Copyright (c) 2021 William Casarin), and SHA-1 (Steve Reid) and SHA-256 (Igor Pavlov), both public domain.
+- The reader's thread choice and strip cuts follow the Nuqta app, nuqta-ocr
+  (https://github.com/SalahAlHaismawi/nuqta-ocr, commit 7993ea46) by Salah AlHaismawi, Apache License 2.0; no code
+  from it is copied.
 
 Third-party software built into the app (sound analysis, for Keep this mood)
 
