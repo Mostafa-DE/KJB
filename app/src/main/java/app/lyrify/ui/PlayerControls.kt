@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
 import app.lyrify.library.LibraryGraph
@@ -382,7 +383,14 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val (favourite, heart) = rememberHeart(ui.item.song)
+    val context = LocalContext.current
+    // A friend's Listen first copy (`kjbfile://`) is no song of the library: the heart asks "Keep this song?" first, then
+    // loves the kept song, as the cover's double tap does.
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val own = campOwnSong(ui.item.song, incoming)
+    val (favourite, heart) = rememberHeart(own ?: ui.item.song)
+    var keeping by remember(ui.item.song) { mutableStateOf(false) }
+    val taps = LocalDoubleTaps.current
     val step = ui.queue.shuffleStep
     val suggestions = rememberSuggestions()
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
@@ -407,7 +415,11 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 PlayerButton.CHAPTERS -> RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.books_chapters), onClick = onChapters)
                 PlayerButton.QUEUE -> RoundButton(R.drawable.ic_queues, stringResource(R.string.player_queue), onClick = onQueue)
-                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
+                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = if (own == null && incoming[ui.item.song.path.substringAfter("://")]?.listen == true) {
+                    { keeping = true }
+                } else {
+                    heart
+                })
                 PlayerButton.LIBRARY -> RoundButton(DockTab.LIBRARY.icon, stringResource(DockTab.LIBRARY.label), onClick = onLibrary)
                 PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat, stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
                     val next = connection.cycleRepeat()
@@ -417,6 +429,7 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
             }
         }
     }
+    if (keeping) CampSaveAsk(ui.item.song, onDismiss = { keeping = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
 }
 
 /**
