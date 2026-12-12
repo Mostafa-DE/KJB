@@ -18,6 +18,7 @@ import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.LyrifyApplication
+import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.ai.api.Wire
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -71,6 +72,15 @@ class ReadingProcessTest {
     @Test
     fun `in the main process the same start launches its follows`() {
         assertTrue(started(context.packageName) >= 3)
+    }
+
+    @Test
+    fun `only reading's code uses the Nuqta module, so its model lives only in the reading process`() {
+        val reading = File("src/main/java/app/lyrify/reading").canonicalFile
+        val users = (listOf("src/main/java", "src/debug/java") + SHARED_SOURCE_ROOTS).flatMap { root ->
+            File(root).walkTopDown().filter { it.isFile && it.extension == "kt" && "app.lyrify.llama" in it.readText() }.toList()
+        }
+        assertEquals(emptyList<String>(), users.filterNot { it.canonicalFile.parentFile == reading }.map { it.path })
     }
 
     @Test

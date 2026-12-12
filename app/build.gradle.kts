@@ -488,6 +488,7 @@ dependencies {
     implementation(libs.media3.common)
     implementation(libs.media3.inspector)
     implementation(project(":taglib"))
+    implementation(project(":llama"))
     implementation(libs.glance.appwidget)
     implementation(libs.androidx.profileinstaller)
     // Huddle's live link to its server (huddle/HuddleSocket.kt).
