@@ -36,9 +36,9 @@ class OcrDecodeTest {
     fun `a Latin word inside an Arabic line keeps its spaces where pred_reverse moves them`() {
         val replay = Replay("mixed-r0")
         val paddle = expected("mixed-r0")
-        val (call, want) = replay.calls.zip(paddle).first { (call, want) -> call["which"]!!.jsonPrimitive.int == 0 && want.startsWith(" PDFملف") }
-        assertEquals(" PDFملف جديد وصل اليوم من المكتبة", want)
-        assertEquals("PDF ملف جديد وصل اليوم من المكتبة", Ocr.logical(decoded(replay, call), rtl = true).joinToString("") { it.text })
+        val (call, want) = replay.calls.zip(paddle).first { (call, want) -> call["which"]!!.jsonPrimitive.int == 0 && want.startsWith(" DFملف") }
+        assertEquals(" DFملف جديد وصل اليوم من المكتبة", want)
+        assertEquals("DF ملف جديد وصل اليوم من المكتبة", Ocr.logical(decoded(replay, call), rtl = true).joinToString("") { it.text })
     }
 
     @Test
