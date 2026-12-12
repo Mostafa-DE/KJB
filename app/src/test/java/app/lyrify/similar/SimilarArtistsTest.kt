@@ -66,7 +66,7 @@ class SimilarArtistsTest {
         userAgent = TEST_AGENT,
         gate = MetaGate(now = { testScheduler.currentTime }, log = { logs += it }),
         io = StandardTestDispatcher(testScheduler),
-        open = web::open,
+        http = web.http(StandardTestDispatcher(testScheduler)),
         log = { logs += it },
     )
 

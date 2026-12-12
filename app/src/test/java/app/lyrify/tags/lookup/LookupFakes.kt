@@ -1,5 +1,7 @@
 package app.lyrify.tags.lookup
 
+import app.lyrify.huddle.HttpPort
+import app.lyrify.huddle.UrlConnectionHttp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -45,6 +47,9 @@ internal val JPEG_BYTES: ByteArray = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0
  * [latencyMs] blocks each answer that long in real time (the timing probe); none by default.
  */
 internal class FakeWeb(private val now: () -> Long = { 0L }, private val latencyMs: (URI) -> Long = { 0L }) {
+    /** The Android port over this web, blocking on [io] and keeping connections, as MetaClient's own. */
+    fun http(io: CoroutineDispatcher): HttpPort = UrlConnectionHttp(io, keepsConnections = true, open = ::open)
+
     class Reply(
         val code: Int,
         val body: ByteArray = ByteArray(0),
@@ -94,6 +99,8 @@ internal class FakeWeb(private val now: () -> Long = { 0L }, private val latency
         }
 
         override fun getHeaderField(name: String?): String? = if (name.equals("Location", ignoreCase = true)) reply.location else null
+
+        override fun getHeaderFields(): Map<String?, List<String>> = reply.location?.let { mapOf<String?, List<String>>("Location" to listOf(it)) }.orEmpty()
 
         override fun getContentLengthLong(): Long = reply.contentLength ?: reply.body.size.toLong()
 

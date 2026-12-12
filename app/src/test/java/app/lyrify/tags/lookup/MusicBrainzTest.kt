@@ -234,7 +234,7 @@ class MusicBrainzTest {
             userAgent = TEST_AGENT,
             gate = MetaGate(now = { testScheduler.currentTime }),
             io = StandardTestDispatcher(testScheduler),
-            open = web::open,
+            http = web.http(StandardTestDispatcher(testScheduler)),
         ),
     )
 

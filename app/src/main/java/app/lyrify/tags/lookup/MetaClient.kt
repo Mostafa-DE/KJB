@@ -1,11 +1,12 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.USER_AGENT
-import app.lyrify.lyrics.readCapped
+import app.lyrify.huddle.HttpAnswer
+import app.lyrify.huddle.HttpPort
+import app.lyrify.huddle.HttpRequest
+import app.lyrify.huddle.UrlConnectionHttp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +21,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -231,22 +231,22 @@ class MetaCache(
 }
 
 /**
- * MusicBrainz and the Cover Art Archive over [HttpURLConnection]: MusicBrainz through its [gate]; covers and their
+ * MusicBrainz and the Cover Art Archive over [http]: MusicBrainz through its [gate]; covers and their
  * redirect hops [COVER_REQUESTS] at a time and never behind that gate, as the Cover Art Archive sets no rate limit
  * (https://musicbrainz.org/doc/Cover_Art_Archive/API: "There are currently no rate limiting rules in place"), and a
  * cover's 503 is a cover that could not load. ListenBrainz's labs (similar/) goes outside that gate too, among the
  * covers' requests; Similar artists paces its own. Https to [MetaHosts] only, redirects followed by hand and each one
  * checked, every body capped ([Body]), connect and read timeouts with one more try after a timeout, successes cached
  * ([cache], on disk) unless [fresh][get] ("Check again"). An answer read to its end keeps its connection for the next
- * request. Logs carry only status codes, exception class names and counts, never a URL or a name.
+ * request (the default [http] keeps connections). Logs carry only status codes, exception class names and counts, never
+ * a URL or a name.
  */
 class MetaClient(
     private val cache: MetaCache,
     private val userAgent: String = USER_AGENT,
     private val gate: MetaGate = MetaGate(now = { System.nanoTime() / NANOS_PER_MILLI }),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    /** Makes the connection for a URI without connecting yet; tests pass a fake. */
-    private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
+    private val http: HttpPort = UrlConnectionHttp(io, keepsConnections = true),
     private val log: (String) -> Unit = {},
 ) {
     /** True while MusicBrainz is busy and a 503 is being waited out. */
@@ -349,51 +349,20 @@ class MetaClient(
         }
     }
 
-    /**
-     * One request. An answer read to its end leaves its connection to the next request to that host (keep-alive): no
-     * new TLS handshake. Any other answer, and a cancelled request, is disconnected at once, which also frees the gate.
-     */
+    /** One request, at most [Body.maxBytes] of its answer read, and only a 200's: an error page says nothing its status does not. */
     private suspend fun request(uri: URI, body: Body): Hop {
-        val connection = try {
-            open(uri)
-        } catch (e: IOException) {
-            return Hop.Stop(e.javaClass.simpleName)
-        }
-        return coroutineScope {
-            val answer = async(io) { exchange(connection, body) }
-            var reusable = false
-            try {
-                answer.await().also { reusable = it is Hop.Content }
-            } finally {
-                if (!reusable) connection.disconnect()
+        val headers = mapOf("User-Agent" to userAgent, "Accept" to body.accept)
+        val request = HttpRequest("GET", uri.toString(), headers, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, body.maxBytes) { it == HttpURLConnection.HTTP_OK }
+        return when (val answer = http.exchange(request)) {
+            is HttpAnswer.Answered -> when (answer.status) {
+                in REDIRECTS -> answer.headers["location"]?.let { Hop.Redirect(it) } ?: Hop.Stop("redirect without a location")
+                HttpURLConnection.HTTP_OK -> answer.body?.let { Hop.Content(it) } ?: Hop.Stop("answer over ${body.maxBytes} bytes")
+                else -> Hop.Status(answer.status)
             }
+            HttpAnswer.Unsent -> Hop.Stop("unsent")
+            // A cause is an exception's class name, never its message: that can hold the address, which holds the names.
+            is HttpAnswer.Failed -> Hop.Stop(answer.cause.toString(), answer.timedOut)
         }
-    }
-
-    /** Blocking: sends the request and reads the answer, at most [Body.maxBytes]. */
-    private fun exchange(connection: HttpURLConnection, body: Body): Hop = try {
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
-        connection.useCaches = false
-        connection.instanceFollowRedirects = false
-        connection.setRequestProperty("User-Agent", userAgent)
-        connection.setRequestProperty("Accept", body.accept)
-        val code = connection.responseCode
-        when {
-            code in REDIRECTS -> connection.getHeaderField("Location")?.let { Hop.Redirect(it) } ?: Hop.Stop("redirect without a location")
-            code != HttpURLConnection.HTTP_OK -> {
-                // Closed unread: an error page says nothing the status code does not.
-                connection.errorStream?.close()
-                Hop.Status(code)
-            }
-            connection.contentLengthLong > body.maxBytes -> Hop.Stop("answer over ${body.maxBytes} bytes")
-            else -> connection.inputStream.use { input -> readCapped(input, body.maxBytes) }
-                ?.let { Hop.Content(it) }
-                ?: Hop.Stop("answer over ${body.maxBytes} bytes")
-        }
-    } catch (e: IOException) {
-        // Never the message: it can hold the address, and the address holds the names.
-        Hop.Stop(e.javaClass.simpleName, timedOut = e is SocketTimeoutException)
     }
 
     private sealed interface Hop {

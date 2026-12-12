@@ -1,6 +1,7 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.USER_AGENT
+import app.lyrify.huddle.UrlConnectionHttp
 import app.lyrify.lyrics.StuckConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,9 +47,9 @@ class MetaClientTest {
 
     private fun TestScope.client(web: FakeWeb, cache: MetaCache = MetaCache(folder.newFolder()), gate: MetaGate = gate(), agent: String? = TEST_AGENT) =
         if (agent == null) {
-            MetaClient(cache, gate = gate, io = StandardTestDispatcher(testScheduler), open = web::open, log = { logs += it })
+            MetaClient(cache, gate = gate, io = StandardTestDispatcher(testScheduler), http = web.http(StandardTestDispatcher(testScheduler)), log = { logs += it })
         } else {
-            MetaClient(cache, userAgent = agent, gate = gate, io = StandardTestDispatcher(testScheduler), open = web::open, log = { logs += it })
+            MetaClient(cache, userAgent = agent, gate = gate, io = StandardTestDispatcher(testScheduler), http = web.http(StandardTestDispatcher(testScheduler)), log = { logs += it })
         }
 
     private suspend fun MetaClient.text(uri: URI, fresh: Boolean = false, keep: (String) -> Boolean = { true }): MetaAnswer<String> =
@@ -265,7 +266,7 @@ class MetaClientTest {
         web.on(json, ok("""{"a":1}"""))
         val io = namedThread("meta-io")
         try {
-            val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = io, open = web::open)
+            val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = io, http = web.http(io))
             val readers = mutableListOf<String>()
             val read: (ByteArray) -> String = { bytes -> synchronized(readers) { readers += Thread.currentThread().name }; bytes.decodeToString() }
 
@@ -608,7 +609,7 @@ class MetaClientTest {
         val other = URI("https://musicbrainz.org/ws/2/release/$ID_B?fmt=json")
         web.on(other, ok("{}"))
         val stuck = StuckConnection()
-        val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = Dispatchers.IO, open = { if (it == json) stuck else web.open(it) })
+        val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = Dispatchers.IO, http = UrlConnectionHttp(Dispatchers.IO, keepsConnections = true) { if (it == json) stuck else web.open(it) })
         val dropped = launch { client.text(json, fresh = true) }
         runCurrent()
         assertTrue(stuck.reading.await(10, TimeUnit.SECONDS))

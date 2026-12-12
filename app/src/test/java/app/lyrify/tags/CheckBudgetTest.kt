@@ -58,7 +58,7 @@ class CheckBudgetTest {
             userAgent = TEST_AGENT,
             gate = MetaGate(now = { testScheduler.currentTime }),
             io = StandardTestDispatcher(testScheduler),
-            open = web::open,
+            http = web.http(StandardTestDispatcher(testScheduler)),
         )
         val lookup = AlbumLookup(MusicBrainz(client), compute = StandardTestDispatcher(testScheduler))
         return CoversTags(
