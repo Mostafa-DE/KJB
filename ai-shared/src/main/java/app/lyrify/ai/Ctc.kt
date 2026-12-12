@@ -116,7 +116,7 @@ object Ctc {
     const val MAX_CELLS: Long = 1_000_000_000
 
     /** What one alignment may cost: [tableCells] back-pointers kept at once, at most [maxCells] frames x states in all. */
-    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS)
+    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS, val maxBytes: Long = Long.MAX_VALUE)
 
     /**
      * [skipAlign]'s skip states, log scale: [frame] per frame in a state between two words, [edge] per frame before the

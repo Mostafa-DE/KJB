@@ -8,7 +8,9 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.double
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,8 +21,8 @@ import kotlin.math.sin
 /**
  * Book timing against lyrify-bench R1's frozen candidate B. The golden (book_slice.*, made by the bench's own run_b and
  * finish through the sealed harness) is the first 300 s slice of a T2 dev chapter: its float32 log-probabilities, byte j
- * of value i at j x n + i, and the words as token ids; no book text. The output rule's expectations come from
- * candidates.output.
+ * of value i at j x n + i, and the chapter's text as letter ids, from a public-domain book (Lost Man's Lane). The output
+ * rule's expectations come from candidates.output.
  */
 class BookTimingTest {
     private fun resource(name: String) = checkNotNull(javaClass.getResourceAsStream("/ai/$name")) { "missing $name" }
@@ -42,12 +44,22 @@ class BookTimingTest {
     private fun JsonObject.ints(key: String) = getValue(key).jsonArray.map { it.jsonPrimitive.int }
 
     @Test
-    fun `the frozen numbers are r1-freeze-1's B-4-10-e1`() {
-        assertEquals(Ctc.SkipCosts(frame = -4.0, edge = -1.0, word = -10.0, freeEnd = true), BookTiming.FROZEN.skip)
-        assertEquals(300.0, BookTiming.FROZEN.sliceSec, 0.0)
-        assertEquals(5.0, BookTiming.FROZEN.overlapSec, 0.0)
-        assertEquals(4.5, BookTiming.FROZEN.wordsPerSec, 0.0)
-        assertEquals(50, BookTiming.FROZEN.extraWords)
+    fun `the frozen numbers are r1-freeze-1's B-4-10-e1, as the golden copied them from FREEZE_json and candidates_py`() {
+        val freeze = golden.getValue("freeze").jsonObject
+        val costs = freeze.getValue("costs").jsonObject
+        fun JsonObject.num(key: String) = getValue(key).jsonPrimitive.double
+        assertEquals(
+            Ctc.SkipCosts(costs.num("frame"), costs.num("edge"), costs.num("word"), costs.getValue("free_end").jsonPrimitive.boolean),
+            BookTiming.FROZEN.skip,
+        )
+        assertEquals(freeze.num("slice_sec"), BookTiming.FROZEN.sliceSec, 0.0)
+        assertEquals(freeze.num("overlap_sec"), BookTiming.FROZEN.overlapSec, 0.0)
+        assertEquals(freeze.num("words_per_sec"), BookTiming.FROZEN.wordsPerSec, 0.0)
+        assertEquals(freeze.getValue("extra_words").jsonPrimitive.int, BookTiming.FROZEN.extraWords)
+        // BookTiming has no confidence, E1 or E3: the freeze must have them at 0 and off.
+        assertEquals(listOf(0.0, false, false), listOf(freeze.num("theta"), freeze.getValue("e1").jsonPrimitive.boolean, freeze.getValue("e3").jsonPrimitive.boolean))
+        assertEquals("B-4-10-e1, lyrify-bench r1-freeze-1 (bench ${freeze.getValue("bench").jsonPrimitive.content.take(8)})", BookTiming.FROZEN.source)
+        assertEquals("B-4-10-e1", freeze.getValue("config").jsonPrimitive.content)
     }
 
     @Test
@@ -69,10 +81,45 @@ class BookTimingTest {
             },
         )
 
+        // The sentence the cursor cuts: the words this slice owns have the bench's starts.
+        val (open, firstWord, openStarts) = golden.getValue("open_sentence").jsonArray
+        assertEquals(lengths.size, open.jsonPrimitive.int)
+        assertEquals(counts.take(lengths.size).sum(), firstWord.jsonPrimitive.int)
+        assertEquals(word - firstWord.jsonPrimitive.int, openStarts.jsonArray.size)
+        assertEquals(
+            openStarts.jsonArray.map { it.jsonPrimitive.intOrNull },
+            (firstWord.jsonPrimitive.int until word).map { slice.words[it]?.start?.times(20) },
+        )
+        assertEquals((0 until word).filter { it in slice.words }, slice.words.keys.sorted())
+
         val lit = golden.getValue("lit").jsonArray.map { it.jsonArray }
         val sure = golden.getValue("sure").jsonArray.map { it.jsonPrimitive.boolean }
         assertEquals(lit.indices.toList(), lit.map { it[1].jsonPrimitive.int })
         assertEquals(lit.indices.map { BookTiming.Lit(lit[it][0].jsonPrimitive.int.toLong(), sure[it]) }, BookTiming.lit(times, lengths))
+    }
+
+    @Test
+    fun `a slice whose trellis is past the byte budget gets no times and moves on, never a crash`() {
+        val slice = BookTiming.slice(goldenEmissions, goldenWords, BookTiming.Cursor(0, 0), final = true, budget = Ctc.Budget(maxBytes = 1_000_000))
+        assertEquals(BookTiming.Slice(emptyMap(), BookTiming.Cursor(goldenEmissions.frames, 0)), slice)
+    }
+
+    @Test
+    fun `words not in the encoder's form fail the part at entry, before any audio is read`() {
+        for (bad in listOf("", "BOYS'", "TWO-WAY", "Two", "1820", "A B")) {
+            val words = listOf("A", "TALE", bad, "OF")
+            val asked = mutableListOf<Int>()
+            val frames = BookTiming.Frames { from, to -> asked += from; goldenEmissions.slice(from, to) }
+            val error = assertThrows(IllegalArgumentException::class.java) { BookTiming.part(words, frames) }
+            assertEquals("word 2 is not one encoder word", error.message)
+            assertEquals(emptyList<Int>(), asked)
+            assertThrows(IllegalArgumentException::class.java) { BookTiming.slice(goldenEmissions, words, BookTiming.Cursor(0, 0), final = true) }
+        }
+    }
+
+    @Test
+    fun `lit takes one text length per sentence`() {
+        assertThrows(IllegalArgumentException::class.java) { BookTiming.lit(listOf(null, null), listOf(4)) }
     }
 
     @Test
@@ -103,7 +150,7 @@ class BookTimingTest {
             val stream = BookTiming.Stream(reader(stem), ::model)
             var from = 0
             while (from <= whole.frames) {
-                assertSame("$seconds s from $from", whole.slice(from, from + 15_001), stream.get(from, from + 15_001))
+                assertEmissionsEqual("$seconds s from $from", whole.slice(from, from + 15_001), stream.get(from, from + 15_001))
                 from += 4_321
             }
         }
@@ -115,7 +162,7 @@ class BookTimingTest {
         val whole = Ctc.wholeSong(stem, emissions = ::model)
         val runs = mutableListOf<Int>()
         val stream = BookTiming.Stream(reader(stem)) { x -> runs += x.size; model(x) }
-        assertSame("resume", whole.slice(7_000, 8_000), stream.get(7_000, 8_000))
+        assertEmissionsEqual("resume", whole.slice(7_000, 8_000), stream.get(7_000, 8_000))
         // Window 4's kept frames end at 6375 and window 5's at 7625: windows 5 and 6 run.
         assertEquals(listOf(480_000, 480_000), runs)
     }
@@ -141,7 +188,7 @@ class BookTimingTest {
         assertEquals(emptyList<BookTiming.Lit>(), lit(listOf(null, null), listOf(4, 4)))
     }
 
-    private fun assertSame(message: String, expected: Emissions, actual: Emissions) {
+    private fun assertEmissionsEqual(message: String, expected: Emissions, actual: Emissions) {
         assertEquals("$message frames", expected.frames, actual.frames)
         for (t in 0 until expected.frames) for (c in 0 until Ctc.CLASSES) assertEquals("$message $t $c", expected[t, c], actual[t, c], 0.0)
     }

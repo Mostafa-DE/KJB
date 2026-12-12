@@ -243,20 +243,21 @@ class CtcTest {
     // Skip states (book timing: lyrify-bench R1 candidate B, harness/HarnessTest.kt at r1-freeze-1)
 
     @Test
-    fun `with no skip costs the skip aligner gives forcedAlign's path, also in blocks`() {
+    fun `with no skip costs the skip aligner gives the bench's stored path, each span at its target position, also in blocks`() {
+        // forcedAlign is this trellis with no costs, so the lyrics path is held by PlainLyricsTimingTest's pin, not here.
         val window = Fixtures.load("ctc_viterbi.json").getValue("window").jsonObject
         val fixture = Emissions.of(window.getValue("log_probs").jsonArray.map { row -> row.jsonArray.map { it.jsonPrimitive.content.toDouble() }.toDoubleArray() })
         val tokens = window.ints("tokens").toIntArray()
-        val path = requireNotNull(Ctc.forcedAlign(fixture, tokens))
-        assertEquals(Ctc.mergeTokens(path).mapIndexed { k, s -> SkipSpan(s.token, s.start, s.end, k) }, Ctc.skipAlign(fixture, tokens, Ctc.SkipCosts()))
+        val stored = Ctc.mergeTokens(window.ints("expected_path").toIntArray()).mapIndexed { k, s -> SkipSpan(s.token, s.start, s.end, k) }
+        assertEquals(stored, Ctc.skipAlign(fixture, tokens, Ctc.SkipCosts()))
         val rnd = java.util.Random(7)
         repeat(30) { round ->
             val frames = 20 + rnd.nextInt(200)
             val em = random(rnd, frames)
             val target = IntArray(1 + rnd.nextInt(frames / 3)) { 5 + rnd.nextInt(4) }
-            val app = Ctc.forcedAlign(em, target)?.let(Ctc::mergeTokens)?.mapIndexed { k, s -> SkipSpan(s.token, s.start, s.end, k) }
-            assertEquals("round $round", app, Ctc.skipAlign(em, target, Ctc.SkipCosts()))
-            assertEquals("round $round blocks", app, Ctc.skipAlign(em, target, Ctc.SkipCosts(), Ctc.Budget(tableCells = 3L * (2 * target.size + 1))))
+            val whole = Ctc.skipAlign(em, target, Ctc.SkipCosts())
+            whole?.let { spans -> assertEquals("round $round", target.indices.map { target[it] to it }, spans.map { it.token to it.pos }) }
+            assertEquals("round $round blocks", whole, Ctc.skipAlign(em, target, Ctc.SkipCosts(), Ctc.Budget(tableCells = 3L * (2 * target.size + 1))))
         }
     }
 
@@ -338,6 +339,20 @@ class CtcTest {
         // 3 tokens: 7 states, and the 3 skip states.
         assertNotNull(Ctc.skipAlign(em, intArrayOf(7, Ctc.SEPARATOR, 8), costs, Ctc.Budget(maxCells = 100)))
         assertNull(Ctc.skipAlign(em, intArrayOf(7, Ctc.SEPARATOR, 8), costs, Ctc.Budget(maxCells = 99)))
+    }
+
+    @Test
+    fun `a trellis past the byte budget gives no path, as one past the CPU cap`() {
+        val em = uniform(10)
+        val tokens = intArrayOf(7, Ctc.SEPARATOR, 8)
+        // 7 token states and 3 skip states, one block of 10 frames: back-pointers 10 x (7 + 4 x 3), the scores of the
+        // block and three rows 4 x 10 x 8, the labels and links 9 x 10, the path and states 8 x 10.
+        val costs = Ctc.SkipCosts(frame = -1.0, edge = -1.0)
+        assertNotNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 680)))
+        assertNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 679)))
+        // With no skip states: 10 x 7 + 4 x 7 x 8 + 9 x 7 + 8 x 10.
+        assertNotNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 437)))
+        assertNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 436)))
     }
 
     private fun random(rnd: java.util.Random, frames: Int): Emissions = Emissions.of(
