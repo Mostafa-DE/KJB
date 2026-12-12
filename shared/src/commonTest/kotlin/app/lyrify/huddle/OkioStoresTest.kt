@@ -48,20 +48,25 @@ class OkioStoresTest {
     private fun names(): Set<String> = files.list(folder).map { it.name }.toSet()
 
     @Test
-    fun `huddle_json keeps each change as the JSON Android writes and reads what is there`() = runBlocking {
+    fun `huddle_json keeps each change as the JSON Android writes and reads what is there as readable`() = runBlocking {
         write(file, HuddleJson.encode(wren))
         val store = store()
+        assertFalse(store.readable)
         assertEquals(wren, store.state.first())
+        assertTrue(store.readable)
         assertTrue(store.change { it.copy(name = "Auk") })
         assertEquals(wren.copy(name = "Auk"), store.state.first())
         assertEquals(HuddleJson.encode(wren.copy(name = "Auk")), files.read(file) { readUtf8() })
     }
 
     @Test
-    fun `a huddle_json from a newer KJB reads as an empty Huddle and is left as it is`() = runBlocking {
+    fun `a huddle_json from a newer KJB reads as an empty Huddle that is not readable and is left as it is`() = runBlocking {
         val newer = """{"schemaVersion":99,"name":"Kit"}"""
         write(file, newer)
-        assertEquals(HuddleState(), store().state.first())
+        val store = store()
+        assertEquals(HuddleState(), store.state.first())
+        // So a backup leaves Huddle out rather than keep an empty one (Android's HuddleFiles.readable).
+        assertFalse(store.readable)
         assertEquals(newer, files.read(file) { readUtf8() })
         assertEquals(setOf("datastore"), names())
         assertEquals(listOf("huddle unreadable: IOException"), logged)
@@ -73,6 +78,7 @@ class OkioStoresTest {
         write(file, "not huddle")
         val store = store()
         assertEquals(HuddleState(), store.state.first())
+        assertTrue(store.readable)
         assertEquals(setOf("datastore", "huddle-started-over", "huddle-corrupt-1800000000000.json"), names())
         assertEquals("not huddle", files.read(folder / "huddle-corrupt-1800000000000.json") { readUtf8() })
         assertEquals(listOf("huddle unreadable: kept as huddle-corrupt-1800000000000.json (10 bytes), starting over"), logged)
@@ -132,6 +138,19 @@ class OkioStoresTest {
         assertContentEquals(photo(1).jpeg, OkioHuddlePhotos(files, dir).load().getValue("f-kit").jpeg)
         assertEquals(1, logged.size)
         assertTrue(logged.single().startsWith("huddle: a photo not written ("))
+    }
+
+    @Test
+    fun `a photo whose half-written file cannot be removed either is still refused with false and never throws`() = runBlocking {
+        val dir = folder / "photos"
+        val store = OkioHuddlePhotos(files, dir) { line -> log.update { it + line } }
+        // A folder with a file in it where the half-written photo goes: the write fails, and so does removing it.
+        files.createDirectories(dir / "f-kit.jpg.part" / "in")
+        assertFalse(store.put("f-kit", photo(1)))
+        assertTrue(store.shown.value.isEmpty())
+        assertEquals(2, logged.size)
+        assertTrue(logged.first().startsWith("huddle: a photo not written ("))
+        assertTrue(logged.last().startsWith("huddle: a half-written photo not removed ("))
     }
 
     private fun photo(n: Int) = NowCover(ByteArray(64) { (it * n).toByte() })

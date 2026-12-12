@@ -74,10 +74,13 @@ class HuddleCryptoTest {
         )
         refused.forEach { point ->
             assertFalse(P256Field.isPublicKey(hex(point)), point)
+            // Each phone's own check, which an invite's key goes through with nothing behind it (Invites.kt).
+            assertFalse(HuddleCrypto.isPublicKey(hex(point)), point)
             assertNull(HuddleCrypto.agree(own, hex(point)), point)
         }
         listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a", "04" + "00".repeat(32) + ROOT_B, "04$X5" + "00".repeat(31) + "05").forEach { point ->
             assertTrue(P256Field.isPublicKey(hex(point)), point)
+            assertTrue(HuddleCrypto.isPublicKey(hex(point)), point)
             assertEquals(32, HuddleCrypto.agree(own, hex(point))?.size, point)
         }
     }

@@ -208,16 +208,29 @@ class SqlRowsTest {
     }
 
     @Test
+    fun `an inner transaction that throws rolls the outer one back even when the outer work goes on`() {
+        val done = sql.transaction {
+            sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+            runCatching { sql.transaction { sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 1, InteractionKind.OPEN, 180))); error("inner") } }
+            "outer done"
+        }
+        assertEquals("outer done", done)
+        assertEquals(0, count())
+        sql.transaction { sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 2, InteractionKind.OPEN, 180))) }
+        assertEquals(1, count())
+    }
+
+    @Test
     fun `plays_db is opened in WAL mode at the schema's version once and a newer file is kept as it is`() {
         val file = folder / "plays.db"
         DriverSql(driver, file.toString()).execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
         val again = DriverSql(driver, file.toString())
         assertEquals(1, buildList { again.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
-        assertEquals(listOf("wal", PlaysSchema.VERSION.toString()), pragmas(again))
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288"), pragmas(again))
         again.execute("PRAGMA user_version = ${PlaysSchema.VERSION + 1}")
         again.execute("ALTER TABLE interactions ADD COLUMN later TEXT")
         val newer = DriverSql(driver, file.toString())
-        assertEquals(listOf("wal", PlaysSchema.VERSION.toString()), pragmas(newer))
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288"), pragmas(newer))
         assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
     }
 
@@ -246,7 +259,7 @@ class SqlRowsTest {
 
     private fun count(): Int = buildList { sql.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size
 
-    private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
+    private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version", "busy_timeout", "journal_size_limit").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
 
     /** Each read, named, with what it gave, one line each. */
     private fun reads(vararg reads: Pair<String, List<Any>?>): String = reads.joinToString("\n") { (what, read) -> "$what:" + read.orEmpty().joinToString("") { "\n  $it" } }

@@ -65,6 +65,9 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("@file:kotlin.jvm.JvmName(\"WrenShared\")\nimport kotlin.concurrent.Volatile\nclass Auk { @Volatile var ticks = 0 }"))
         assertEquals(emptyList<String>(), broken("import androidx.sqlite.SQLiteDriver\nimport androidx.datastore.core.okio.OkioStorage"))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.core.content.ContextCompat"))
+        // androidx.sqlite's Android-only parts.
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.db.SupportSQLiteDatabase"))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.sqlite.framework.FrameworkSQLiteOpenHelperFactory"))
     }
 
     private fun sources(vararg roots: String): List<File> {

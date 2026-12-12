@@ -46,6 +46,7 @@ import okio.IOException
 import okio.Path
 import okio.buffer
 import okio.use
+import kotlin.concurrent.Volatile
 
 /**
  * A friend: the [name] they gave (and changed since, through their profile), the one you gave them ([rename]), and the
@@ -593,6 +594,11 @@ internal class OkioHuddleFiles(
         corruptionHandler = ReplaceFileCorruptionHandler { HuddleState() },
         scope = scope,
     )
+
+    /** False while `huddle.json` cannot be read (an empty Huddle stands in), so a backup leaves Huddle out, as Android's HuddleFiles. */
+    @Volatile
+    var readable: Boolean = false
+        private set
 
     override val state: Flow<HuddleState> = store.data.catch { e ->
         if (e !is IOException) throw e
