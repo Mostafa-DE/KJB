@@ -23,7 +23,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
 import java.net.URI
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class) // testScheduler: virtual time
@@ -334,33 +333,18 @@ class LrclibClientTest {
 
     // Cancelling a request
 
-    /** A connection whose answer never comes: its read only ends when the connection is closed (or after 30 s). */
-    private class StuckConnection : HttpURLConnection(URI("http://127.0.0.1/").toURL()) {
-        val reading = CountDownLatch(1)
-        private val closed = CountDownLatch(1)
+    /** A connection answering [code] with [body] (a body that fails to read when null), counting its disconnects. */
+    private class AnsweringConnection(private val body: String?, private val code: Int = HTTP_OK) : HttpURLConnection(URI("http://127.0.0.1/").toURL()) {
+        var disconnects = 0
 
-        @Volatile
-        var timedOut = false
+        override fun getResponseCode(): Int = code
 
-        override fun getResponseCode(): Int {
-            reading.countDown()
-            if (!closed.await(30, TimeUnit.SECONDS)) timedOut = true
-            throw SocketException("Socket closed")
+        override fun getInputStream(): InputStream = body?.let { ByteArrayInputStream(it.encodeToByteArray()) }
+            ?: throw SocketException("Connection reset by peer: http://127.0.0.1/api/search?q=Vael")
+
+        override fun disconnect() {
+            disconnects++
         }
-
-        override fun disconnect() = closed.countDown()
-
-        override fun usingProxy(): Boolean = false
-
-        override fun connect() = Unit
-    }
-
-    private class AnsweringConnection(private val body: String) : HttpURLConnection(URI("http://127.0.0.1/").toURL()) {
-        override fun getResponseCode(): Int = HTTP_OK
-
-        override fun getInputStream(): InputStream = ByteArrayInputStream(body.encodeToByteArray())
-
-        override fun disconnect() = Unit
 
         override fun usingProxy(): Boolean = false
 
@@ -384,5 +368,34 @@ class LrclibClientTest {
 
         assertFalse(stuck.timedOut)
         assertEquals(LrclibResult.Found(listOf(LrclibJson.record(vaelJson))), client.search("Vael", "Quillmere", Lane.HIGH))
+    }
+
+    // Pinned before A12b moved the client onto HttpPort (T-A12-3)
+
+    @Test
+    fun `every request asks for JSON as KJB, gives up after 15 s, uses no cache or redirect, and is disconnected after its answer`() = runTest {
+        val answering = AnsweringConnection("[$vaelJson]")
+        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), open = { answering })
+
+        assertEquals(LrclibResult.Found(listOf(LrclibJson.record(vaelJson))), client.search("Vael", "Quillmere", Lane.HIGH))
+
+        assertEquals(listOf("KJB/test", "application/json"), listOf("User-Agent", "Accept").map(answering::getRequestProperty))
+        assertEquals(15_000 to 15_000, answering.connectTimeout to answering.readTimeout)
+        assertFalse(answering.useCaches)
+        assertFalse(answering.instanceFollowRedirects)
+        assertEquals(1, answering.disconnects)
+    }
+
+    @Test
+    fun `a failed answer is transient for its status, its size or the exception's kind, and is disconnected`() = runTest {
+        val huge = "[" + List(30_000) { vaelJson }.joinToString(",") + "]"
+        val connections = listOf(AnsweringConnection(null), AnsweringConnection("<html>busy</html>", code = 503), AnsweringConnection(huge))
+        val queue = ArrayDeque(connections)
+        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), open = { queue.removeFirst() })
+
+        val answers = List(3) { client.search("Vael", "Quillmere", Lane.HIGH) }
+
+        assertEquals(listOf("SocketException", "HTTP 503", "response over 2097152 bytes").map(LrclibResult::Transient), answers)
+        assertEquals(listOf(1, 1, 1), connections.map { it.disconnects })
     }
 }

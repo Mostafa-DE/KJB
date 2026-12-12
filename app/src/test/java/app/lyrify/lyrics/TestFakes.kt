@@ -7,6 +7,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** LRCLIB scripted per test; records every request, its duration and its lane. */
 class FakeLrclib : LrclibClient {
@@ -83,4 +88,25 @@ class MemoryLedger : LedgerStore {
     }
 
     operator fun get(path: String): LedgerEntry? = state.value.entries[path]
+}
+
+/** A connection whose answer never comes: its read only ends when the connection is closed (or after 30 s). */
+internal class StuckConnection : HttpURLConnection(URI("http://127.0.0.1/").toURL()) {
+    val reading = CountDownLatch(1)
+    private val closed = CountDownLatch(1)
+
+    @Volatile
+    var timedOut = false
+
+    override fun getResponseCode(): Int {
+        reading.countDown()
+        if (!closed.await(30, TimeUnit.SECONDS)) timedOut = true
+        throw SocketException("Socket closed")
+    }
+
+    override fun disconnect() = closed.countDown()
+
+    override fun usingProxy(): Boolean = false
+
+    override fun connect() = Unit
 }

@@ -1,13 +1,17 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.USER_AGENT
+import app.lyrify.lyrics.StuckConnection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -20,8 +24,10 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class) // testScheduler: virtual time
 class MetaClientTest {
@@ -544,5 +550,72 @@ class MetaClientTest {
         assertTrue(client.image(cover) is MetaAnswer.Ok)
 
         assertEquals(listOf(0L, 0L, 1_100L), web.requests.map { it.at })
+    }
+
+    // Pinned before A12b moved the client onto HttpPort (T-A12-3)
+
+    @Test
+    fun `a failed answer names its status or why, never an address, and is logged so`() = runTest {
+        val web = web()
+        val big = URI("https://coverartarchive.org/release/$ID_B/front-1200")
+        val long = URI("https://coverartarchive.org/release/$ID_C/front-1200")
+        web.on(json, status(500), FakeWeb.Reply(304), FakeWeb.Reply(200, error = IOException("connect to $json failed")))
+        web.on(cover, FakeWeb.Reply(307))
+        web.on(big, FakeWeb.Reply(200, ByteArray(2 * 1024 * 1024 + 1), contentLength = -1))
+        web.on(long, FakeWeb.Reply(200, JPEG_BYTES, contentLength = 3L * 1024 * 1024))
+        val client = client(web)
+
+        val answers = List(3) { client.text(json, fresh = true) } + listOf(cover, big, long).map { client.image(it) }
+
+        val over = MetaAnswer.Failed("answer over 2097152 bytes")
+        assertEquals(listOf(MetaAnswer.Failed("HTTP 500", 500), MetaAnswer.Failed("HTTP 304", 304), MetaAnswer.Failed("IOException"), MetaAnswer.Failed("redirect without a location"), over, over), answers)
+        val failures = listOf("tags: answered HTTP 500", "tags: answered HTTP 304", "tags: request failed: IOException", "tags: request failed: redirect without a location")
+        assertEquals(failures + List(2) { "tags: request failed: answer over 2097152 bytes" }, logs)
+    }
+
+    @Test
+    fun `a body that fails to read after its status fails with no status and is disconnected, and one that timed out is tried once more`() = runTest {
+        val web = web()
+        val slow = URI("https://musicbrainz.org/ws/2/release/$ID_B?fmt=json")
+        web.on(json, FakeWeb.Reply(200, bodyError = IOException("reset by $json")))
+        web.on(slow, FakeWeb.Reply(200, bodyError = SocketTimeoutException("timed out")), ok("{}"))
+        val client = client(web)
+
+        assertEquals(MetaAnswer.Failed("IOException"), client.text(json))
+        assertEquals(MetaAnswer.Ok("{}"), client.text(slow))
+
+        assertEquals(listOf(1, 2), listOf(json, slow).map(web::count))
+        assertEquals(listOf(json, slow).map(URI::toString), web.disconnected.toList())
+        assertEquals(listOf("tags: request failed: IOException", "tags: request timed out, trying once more"), logs)
+    }
+
+    @Test
+    fun `each request accepts only its body's type`() = runTest {
+        val web = web()
+        web.on(json, ok("{}"))
+        web.on(cover, redirect(307, archive))
+        web.on(archive, ok(JPEG_BYTES))
+        val client = client(web)
+        client.text(json)
+        client.image(cover)
+
+        assertEquals(listOf("application/json", "image/*", "image/*"), web.requests.map { it.accept })
+    }
+
+    @Test
+    fun `a cancelled request is disconnected at once and frees MusicBrainz's gate`() = runTest {
+        val web = web()
+        val other = URI("https://musicbrainz.org/ws/2/release/$ID_B?fmt=json")
+        web.on(other, ok("{}"))
+        val stuck = StuckConnection()
+        val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = Dispatchers.IO, open = { if (it == json) stuck else web.open(it) })
+        val dropped = launch { client.text(json, fresh = true) }
+        runCurrent()
+        assertTrue(stuck.reading.await(10, TimeUnit.SECONDS))
+
+        dropped.cancelAndJoin()
+
+        assertFalse(stuck.timedOut)
+        assertEquals(MetaAnswer.Ok("{}"), client.text(other, fresh = true))
     }
 }

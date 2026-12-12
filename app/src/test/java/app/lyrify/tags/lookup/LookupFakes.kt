@@ -53,9 +53,11 @@ internal class FakeWeb(private val now: () -> Long = { 0L }, private val latency
         val contentLength: Long? = null,
         /** Thrown when the response code is read: a dropped connection. */
         val error: IOException? = null,
+        /** Thrown when the body is opened, after the response code came. */
+        val bodyError: IOException? = null,
     )
 
-    data class Request(val uri: String, val userAgent: String?, val at: Long, val connectTimeout: Int = 0, val readTimeout: Int = 0)
+    data class Request(val uri: String, val userAgent: String?, val at: Long, val connectTimeout: Int = 0, val readTimeout: Int = 0, val accept: String? = null)
 
     val requests = mutableListOf<Request>()
 
@@ -85,7 +87,7 @@ internal class FakeWeb(private val now: () -> Long = { 0L }, private val latency
 
     private inner class Connection(private val uri: URI, private val reply: Reply) : HttpURLConnection(uri.toURL()) {
         override fun getResponseCode(): Int {
-            synchronized(requests) { requests += Request(uri.toString(), getRequestProperty("User-Agent"), now(), connectTimeout, readTimeout) }
+            synchronized(requests) { requests += Request(uri.toString(), getRequestProperty("User-Agent"), now(), connectTimeout, readTimeout, getRequestProperty("Accept")) }
             latencyMs(uri).takeIf { it > 0 }?.let(Thread::sleep)
             reply.error?.let { throw it }
             return reply.code
@@ -95,8 +97,10 @@ internal class FakeWeb(private val now: () -> Long = { 0L }, private val latency
 
         override fun getContentLengthLong(): Long = reply.contentLength ?: reply.body.size.toLong()
 
-        override fun getInputStream(): InputStream =
-            if (reply.code < HTTP_BAD_REQUEST) ByteArrayInputStream(reply.body) else throw IOException("HTTP ${reply.code}")
+        override fun getInputStream(): InputStream {
+            reply.bodyError?.let { throw it }
+            return if (reply.code < HTTP_BAD_REQUEST) ByteArrayInputStream(reply.body) else throw IOException("HTTP ${reply.code}")
+        }
 
         override fun getErrorStream(): InputStream? = if (reply.code >= HTTP_BAD_REQUEST) ByteArrayInputStream(reply.body) else null
 
