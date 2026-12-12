@@ -93,9 +93,7 @@ object BookTiming {
                 if (n <= 0) ended = true else samples.addAll(chunk, 0, n)
             }
             val total = samplesFrom + samples.size
-            // Ctc.songWindows' last window, once the part's length is known.
-            val durationSec = total.toDouble() / Rates.SPEECH
-            val last = ended && min(durationSec, startSec + Ctc.SONG_WINDOW_SEC) >= durationSec - 1e-6
+            val last = ended && Ctc.lastWindow(startSec, total.toDouble() / Rates.SPEECH)
             val nextKept = (window + 1) * Ctc.SONG_HOP_FRAMES + Ctc.SONG_TRIM_FRAMES
             if (kept.isEmpty() && !last && nextKept <= firstAsked) {
                 keptFrom = nextKept
@@ -115,8 +113,9 @@ object BookTiming {
     }
 
     /**
-     * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words (each one
-     * [Ctc.wordsOf] word); [final] when the part ends in this slice, which then owns every word left.
+     * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words, each one word
+     * as [Ctc.wordsOf] gives it; [final] when the part ends in this slice, which then owns every word left. No times
+     * when the trellis is past [budget].
      */
     fun slice(
         emissions: Emissions,
@@ -131,9 +130,10 @@ object BookTiming {
         val f1 = f0 + emissions.frames
         val w0 = at.word
         val w1 = if (final) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
+        requireWords(words, w0, w1)
         val ws = words.subList(w0, w1)
         val target = Ctc.encode(ws)
-        val first = target.firstTokenOfLine.map { requireNotNull(it) { "a word without letters" } }
+        val first = target.firstTokenOfLine.map { checkNotNull(it) }
         val spans = Ctc.skipAlign(emissions, target.tokens, params.skip, budget, progress) ?: return Slice(emptyMap(), Cursor(f1, w0))
         val starts = IntArray(target.tokens.size) { -1 }
         val ends = IntArray(target.tokens.size) { -1 }
@@ -166,6 +166,7 @@ object BookTiming {
         progress: Progress = Progress { _, _ -> },
         checkpoint: (Slice) -> Unit = {},
     ): Map<Int, WordTime> {
+        requireWords(words, 0, words.size)
         val sliceFrames = (params.sliceSec / Ctc.FRAME_SEC).toInt()
         val times = HashMap<Int, WordTime>()
         var at = from
@@ -181,6 +182,10 @@ object BookTiming {
             at = slice.next
         }
         return times
+    }
+
+    private fun requireWords(words: List<String>, from: Int, to: Int) {
+        for (i in from until to) require(Ctc.wordsOf(words[i]) == listOf(words[i])) { "word $i is not one encoder word" }
     }
 
     /** Each sentence's times from its words' ([wordCounts]: words per sentence, in order); null when its first word has no time. */
@@ -201,6 +206,7 @@ object BookTiming {
      * timed and in the chain. Empty when no sentence is timed.
      */
     fun lit(times: List<SentenceTime?>, textLengths: List<Int>): List<Lit> {
+        require(times.size == textLengths.size) { "${times.size} sentences, ${textLengths.size} lengths" }
         val n = textLengths.size
         val sec = times.map { it?.let { t -> t.start * Ctc.FRAME_SEC } }
         // The longest chain rising in both sentence and ms, as candidates.lis_pairs finds it.
@@ -244,7 +250,7 @@ object BookTiming {
             }
             val rounded = BigDecimal(max(t, lit)).setScale(3, RoundingMode.HALF_EVEN)
             lit = rounded.toDouble()
-            Lit(rounded.movePointRight(3).toLong(), times[i] != null && i in keep)
+            Lit(rounded.movePointRight(3).toLong(), i in keep)
         }
     }
 }

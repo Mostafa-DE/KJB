@@ -99,7 +99,7 @@ object Ctc {
     const val SONG_HOP_SEC: Double = 25.0
 
     /**
-     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state: 64 MB, so that a 20-minute song's
+     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state ([skipAlign]'s skip states take 4): 64 MB, so that a 20-minute song's
      * timing (its 16 kHz stem, its emissions and this table) stays far below the heap ([AiMemory]). The largest song of
      * the bench's set A needs 17357 frames x 3245 states = 56 M, one table as the bench makes it. A longer song's table
      * is made a block of frames at a time ([blockFrames]): the same path, for one more forward pass.
@@ -115,8 +115,18 @@ object Ctc {
      */
     const val MAX_CELLS: Long = 1_000_000_000
 
-    /** What one alignment may cost: [tableCells] back-pointers kept at once, at most [maxCells] frames x states in all. */
-    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS, val maxBytes: Long = Long.MAX_VALUE)
+    /**
+     * The most bytes one alignment's arrays may take: the back-pointers, the scores kept before each block, the score
+     * rows, the labels and links, the path. 128 MiB: a song's trellis within [MAX_CELLS] and the decoder's 20 minutes
+     * stays under 72 MB, and a book slice's (with its 300 s of emissions and the app's 32 MB) within 0.8 of a 256 MB heap.
+     */
+    const val MAX_TRELLIS_BYTES: Long = 128L shl 20
+
+    /**
+     * What one alignment may cost: [tableCells] back-pointers kept at once (states x frames of a block, so a skip trellis
+     * holds more bytes), at most [maxCells] frames x states in all and [maxBytes] bytes of arrays.
+     */
+    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS, val maxBytes: Long = MAX_TRELLIS_BYTES)
 
     /**
      * [skipAlign]'s skip states, log scale: [frame] per frame in a state between two words, [edge] per frame before the
@@ -233,6 +243,9 @@ object Ctc {
         val gs = if (gCost.any { !it.isNaN() }) words + 1 else 0
         val states = base + gs
         if (frames.toLong() * (base + gCost.count { !it.isNaN() }) > budget.maxCells) return null
+        val block = blockFrames(frames, states, budget.tableCells)
+        val blocks = (frames + block - 1) / block
+        if (block.toLong() * (base + 4L * gs) + (blocks + 3L) * states * 8 + 9L * states + 8L * frames > budget.maxBytes) return null
         val labels = IntArray(states) { s -> if (s >= base) -(1 + s - base) else if (s % 2 == 1) tokens[s / 2] else BLANK }
         val canSkip = BooleanArray(base) { s -> s >= 3 && s % 2 == 1 && labels[s] != labels[s - 2] }
         val has = BooleanArray(gs) { !gCost[it].isNaN() }
@@ -253,11 +266,10 @@ object Ctc {
             }
             if (has[words]) gFrom[words] = (if (costs.freeEnd) seps.flatMap { listOf(2 * it - 1, 2 * it) } else emptyList()).toIntArray() + intArrayOf(base - 2, base - 1)
         }
-        val block = blockFrames(frames, states, budget.tableCells)
         val back = ByteArray(block * base)
         val backG = IntArray(block * gs)
         // The scores of the frame before each block (none for the first: it starts from frame 0's).
-        val before = arrayOfNulls<DoubleArray>((frames + block - 1) / block)
+        val before = arrayOfNulls<DoubleArray>(blocks)
 
         fun first(): DoubleArray = DoubleArray(states) { Double.NEGATIVE_INFINITY }.also {
             it[0] = emissions[0, labels[0]]
@@ -422,12 +434,14 @@ object Ctc {
         var k = 0
         while (true) {
             val w0 = k * SONG_HOP_SEC
-            val w1 = min(durationSec, w0 + SONG_WINDOW_SEC)
-            add(w0 to w1)
-            if (w1 >= durationSec - 1e-6) return@buildList
+            add(w0 to min(durationSec, w0 + SONG_WINDOW_SEC))
+            if (lastWindow(w0, durationSec)) return@buildList
             k++
         }
     }
+
+    /** Whether the window from [startSec] is [songWindows]' last for a stem of [durationSec]. */
+    fun lastWindow(startSec: Double, durationSec: Double): Boolean = min(durationSec, startSec + SONG_WINDOW_SEC) >= durationSec - 1e-6
 
     /** `wav[int(round(w0 * SR)): int(round(w1 * SR))]`, as the timing re-validation (`npu_timing.py`) slices the 16 kHz stem. */
     fun samples(stem: FloatArray, startSec: Double, endSec: Double): FloatArray {
