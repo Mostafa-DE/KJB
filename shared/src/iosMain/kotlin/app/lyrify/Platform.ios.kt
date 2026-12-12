@@ -4,6 +4,10 @@ import app.lyrify.reading.Utf16
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.toKString
+import okio.IOException
+import okio.Path
 import platform.Foundation.NSCharacterSet
 import platform.Foundation.NSString
 import platform.Foundation.decomposedStringWithCanonicalMapping
@@ -12,6 +16,12 @@ import platform.Foundation.localizedCompare
 import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
+import platform.posix.O_RDONLY
+import platform.posix.close
+import platform.posix.errno
+import platform.posix.fsync
+import platform.posix.open
+import platform.posix.strerror
 
 // Foundation's four mappings are Unicode's NFC, NFD, NFKC and NFKD (design.md A-8); PlatformTest's table runs on the
 // simulator from A10.
@@ -100,6 +110,18 @@ private class LocalizedKey(private val name: String) : CollationKey() {
 
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
 // non-base characters M.
+@OptIn(ExperimentalForeignApi::class)
+internal actual fun syncFile(path: Path) {
+    // Okio's flush here is fflush only. fsync is Android's level; F_FULLFSYNC would also flush the drive's cache.
+    val fd = open(path.toString(), O_RDONLY)
+    if (fd < 0) throw IOException("$path not opened to sync: ${strerror(errno)?.toKString()}")
+    try {
+        if (fsync(fd) != 0) throw IOException("$path not synced: ${strerror(errno)?.toKString()}")
+    } finally {
+        close(fd)
+    }
+}
+
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().isLetter()
 } else {

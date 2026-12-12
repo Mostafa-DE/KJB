@@ -1,5 +1,6 @@
 package app.lyrify
 
+import okio.Path
 import java.text.Normalizer
 
 actual fun normalize(text: String, form: NormalForm): String = Normalizer.normalize(
@@ -46,6 +47,9 @@ actual typealias Collator = java.text.Collator
 actual typealias CollationKey = java.text.CollationKey
 
 actual fun newCollator(): Collator = java.text.Collator.getInstance()
+
+// Nothing more: on the JVM, Okio's FileHandle.flush is already FileDescriptor.sync.
+internal actual fun syncFile(path: Path) = Unit
 
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
 

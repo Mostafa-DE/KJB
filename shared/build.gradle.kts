@@ -65,7 +65,6 @@ kotlin {
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
-            implementation(libs.sqlite.jdbc)
             // The bundled SQLite the iPhone runs, built for the laptop: DriverSql's tests run here too.
             implementation(libs.androidx.sqlite.bundled.jvm)
         }

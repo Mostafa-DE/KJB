@@ -16,6 +16,7 @@ import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.Sql
+import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -600,8 +602,9 @@ internal class OkioHuddleFiles(
     var readable: Boolean = false
         private set
 
-    override val state: Flow<HuddleState> = store.data.catch { e ->
+    override val state: Flow<HuddleState> = store.data.onEach { readable = true }.catch { e ->
         if (e !is IOException) throw e
+        readable = false
         log("huddle unreadable: ${e::class.simpleName}")
         emit(HuddleState())
     }
@@ -699,8 +702,12 @@ internal class OkioHuddlePhotos(
                 }
                 true
             } catch (e: IOException) {
-                fileSystem.delete(aside, mustExist = false)
                 log("huddle: a photo not written (${e::class.simpleName})")
+                try {
+                    fileSystem.delete(aside, mustExist = false)
+                } catch (left: IOException) {
+                    log("huddle: a half-written photo not removed (${left::class.simpleName})")
+                }
                 false
             }
         }
@@ -716,10 +723,17 @@ internal class OkioHuddlePhotos(
     private suspend fun loaded(): Map<String, NowCover> {
         if (!read) {
             held.value = withContext(io) {
-                fileSystem.listOrNull(dir).orEmpty().filter { path ->
-                    val metadata = fileSystem.metadataOrNull(path)
-                    metadata?.isRegularFile == true && path.name.endsWith(SUFFIX) && (metadata.size ?: 0) in 1..Messages.PHOTO_MAX_BYTES
-                }.mapNotNull { path ->
+                // A folder that cannot be listed holds no photos, as Android's listFiles gives none.
+                val listed = try {
+                    fileSystem.listOrNull(dir).orEmpty().filter { path ->
+                        val metadata = fileSystem.metadataOrNull(path)
+                        metadata?.isRegularFile == true && path.name.endsWith(SUFFIX) && (metadata.size ?: 0) in 1..Messages.PHOTO_MAX_BYTES
+                    }
+                } catch (e: IOException) {
+                    log("huddle: photos not listed (${e::class.simpleName})")
+                    emptyList()
+                }
+                listed.mapNotNull { path ->
                     try {
                         path.name.removeSuffix(SUFFIX) to NowCover(fileSystem.read(path) { readByteArray() })
                     } catch (e: IOException) {
@@ -741,13 +755,17 @@ internal class OkioHuddlePhotos(
     }
 }
 
-/** [bytes] written to [path] and on storage before this returns (a file there already is replaced, unless [mustCreate]). */
+/**
+ * [bytes] written to [path] and synced to storage ([syncFile]) before this returns, as Android's SYNC writes (a file there
+ * already is replaced, unless [mustCreate]).
+ */
 private fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
     fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
         handle.resize(0)
         handle.write(0, bytes, 0, bytes.size)
         handle.flush()
     }
+    syncFile(path)
 }
 
 /**

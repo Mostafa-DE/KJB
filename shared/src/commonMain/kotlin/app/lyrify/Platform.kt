@@ -3,6 +3,8 @@ package app.lyrify
 // What shared code needs from each platform (lyrify-bench handoff/ios/design.md 5.7): one expect per need, its Android
 // and iPhone actuals in Platform.android.kt and Platform.ios.kt.
 
+import okio.Path
+
 /** The Unicode normal forms KJB folds text with. */
 enum class NormalForm { NFC, NFD, NFKC, NFKD }
 
@@ -62,6 +64,12 @@ expect abstract class CollationKey : Comparable<CollationKey> {
 expect fun newCollator(): Collator
 
 /** Whether [codePoint] is a letter (general category L), as Character.isLetter(int). */
+/**
+ * [path]'s data on storage (fsync), at the level of Android's SYNC writes, for a file written through FileSystem.SYSTEM
+ * and flushed. An IOException when it cannot be.
+ */
+internal expect fun syncFile(path: Path)
+
 expect fun isLetterCodePoint(codePoint: Int): Boolean
 
 /** [codePoint]'s simple upper case, one code point in and one out, as Character.toUpperCase(int): "ß" stays "ß". */

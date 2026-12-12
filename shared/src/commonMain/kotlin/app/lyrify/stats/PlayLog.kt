@@ -193,7 +193,8 @@ interface Sql {
  * [Sql] over an androidx.sqlite [driver] (the iPhone's bundled SQLite), `plays.db` at [fileName], kept as PlaysDb keeps
  * it on Android: opened at the first call in WAL mode and taken to [PlaysSchema.VERSION] (a newer file kept as it is),
  * then one connection that one thread at a time holds, a [transaction] for all of its length, so another thread's read
- * waits for it and sees only what was committed. A file that does not open is tried again at the next call.
+ * waits for it and sees only what was committed. A file that does not open is tried again at the next call. One per file
+ * and process.
  */
 internal class DriverSql(private val driver: SQLiteDriver, private val fileName: String) : Sql {
     private val lock = SynchronizedObject()
@@ -201,6 +202,9 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
 
     /** How deep the running [transaction] is: an inner one is part of the outer, as Android nests them. */
     private var depth = 0
+
+    /** An inner [transaction] threw: the outer one then rolls back even if its own work goes on, as Android's. */
+    private var childFailed = false
 
     override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit): Unit = synchronized(lock) {
         connection().prepare(sql).use { statement ->
@@ -230,11 +234,11 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
         val connection = connection()
         if (depth > 0) return@synchronized nested(work)
         connection.execSQL("BEGIN EXCLUSIVE")
+        childFailed = false
         try {
-            nested(work).also { connection.execSQL("COMMIT") }
+            nested(work).also { connection.execSQL(if (childFailed) "ROLLBACK" else "COMMIT") }
         } catch (e: Throwable) {
-            connection.execSQL("ROLLBACK")
-            throw e
+            rollBack(connection, e)
         }
     }
 
@@ -242,9 +246,18 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
         depth++
         try {
             return work()
+        } catch (e: Throwable) {
+            if (depth > 1) childFailed = true
+            throw e
         } finally {
             depth--
         }
+    }
+
+    /** ROLLBACK, then [failure] thrown on: a ROLLBACK that fails too (SQLite may have rolled back already) is kept with it. */
+    private fun rollBack(connection: SQLiteConnection, failure: Throwable): Nothing {
+        runCatching { connection.execSQL("ROLLBACK") }.exceptionOrNull()?.let(failure::addSuppressed)
+        throw failure
     }
 
     /** The open connection; under [lock]. */
@@ -253,6 +266,10 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
             connection.execSQL("PRAGMA journal_mode=WAL")
             // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
             connection.execSQL("PRAGMA synchronous=NORMAL")
+            // Android's too: every connection's busy timeout (SQLiteConnection.cpp BUSY_TIMEOUT_MS) and a file's journal
+            // limit (config.xml db_journal_size_limit), so a WAL file does not keep its peak size.
+            connection.execSQL("PRAGMA busy_timeout=2500")
+            connection.execSQL("PRAGMA journal_size_limit=524288")
             val version = connection.prepare("PRAGMA user_version").use { it.step(); it.getLong(0).toInt() }
             if (version != PlaysSchema.VERSION) {
                 connection.execSQL("BEGIN EXCLUSIVE")
@@ -261,8 +278,7 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
                     connection.execSQL("PRAGMA user_version = ${PlaysSchema.VERSION}")
                     connection.execSQL("COMMIT")
                 } catch (e: Throwable) {
-                    connection.execSQL("ROLLBACK")
-                    throw e
+                    rollBack(connection, e)
                 }
             }
         } catch (e: Throwable) {
@@ -278,7 +294,11 @@ internal class DriverSql(private val driver: SQLiteDriver, private val fileName:
         buildSet { while (statement.step()) add(statement.getText(name)) }
     }
 
-    /** The row [statement] is at, as Android's SQLiteCursor reads it: a name the query has twice is its last column. */
+    /**
+     * The row [statement] is at. A column is found by its exact name, case and all, and a name the query has twice is its
+     * last column, as Android's SQLiteCursor.getColumnIndex finds it (a HashMap); unlike it, a `table.` prefix is not
+     * dropped. The plain Cursor.getColumnIndex (any case, the first match) differs; no statement here meets either.
+     */
     private class StatementRow(private val statement: SQLiteStatement) : PlayRow {
         private val places = (0 until statement.getColumnCount()).associateBy(statement::getColumnName)
 
