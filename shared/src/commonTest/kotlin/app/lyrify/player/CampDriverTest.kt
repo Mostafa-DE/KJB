@@ -1,10 +1,13 @@
 package app.lyrify.player
 
+import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSaid
 import app.lyrify.huddle.CampSeek
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampSim
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
@@ -16,6 +19,7 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -30,6 +34,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** T-A9-1 (design.md 13, row A9): CampPart's pure rules, shared since A9, deciding as they did in the app. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class CampDriverTest {
     private val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
     private val copy = Queue("q1", QueueSource(SourceKind.CAMP, "c1", "Wren"), refs.mapIndexed { i, ref -> QueueItem(10L + i, ref) }, index = 1)
@@ -250,5 +255,157 @@ class CampDriverTest {
         runCurrent()
         assertEquals(listOf<HostMove?>(HostMove(9, 5, 1_000)), follow.ends)
         assertTrue(follow.applied.isNotEmpty())
+    }
+
+    /** Long enough for wren's Timeline to run dry: both its songs played out, every player waiting silent in the Camp. */
+    private val dryMs = 6 * 60_000L
+
+    @Test
+    fun `a phone holds with its live Camp while its player is silent and not once the Camp is over or left`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        val wren = sim.drivers.getValue("wren")
+        val kit = sim.drivers.getValue("kit")
+        val auk = sim.drivers.getValue("auk")
+        assertFalse(kit.holds, "it plays")
+        assertFalse(wren.holds, "it plays")
+        sim.follows.getValue("kit").held = true
+        sim.stirred.getValue("kit").value++
+        runCurrent()
+        assertTrue(kit.holds, "held for a start")
+        wait(CampFollower.STEP_MS)
+        assertFalse(kit.holds, "its start played")
+        sim.follows.getValue("kit").pause(PausedBy.CAMP)
+        sim.stirred.getValue("kit").value++
+        runCurrent()
+        assertTrue(kit.holds, "paused at its song's end")
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(1_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertTrue(wren.holds, "a host's own Pause")
+        assertTrue(sim["auk"].camp.leave())
+        runCurrent()
+        assertFalse(auk.holds, "left")
+        sim["wren"].camp.end()
+        runCurrent()
+        assertFalse(kit.holds, "the Camp's end")
+        assertFalse(wren.holds, "the Camp's end")
+    }
+
+    @Test
+    fun `a member's own Pause steps out and holds on and a Timeline run dry holds every phone listening`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim.follows.getValue("kit").pause()
+        sim.stirred.getValue("kit").value++
+        wait(1_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        assertTrue(sim.drivers.getValue("kit").holds)
+        assertFalse(sim.drivers.getValue("auk").holds)
+        wait(dryMs)
+        assertEquals(CampPhase.LISTENING, sim["auk"].view.phase)
+        assertTrue(sim.drivers.getValue("auk").holds)
+        assertTrue(sim.drivers.getValue("wren").holds)
+    }
+
+    @Test
+    fun `a member held in the background leaves its Camp at the cap listening or stepped out`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim.follows.getValue("auk").pause()
+        sim.stirred.getValue("auk").value++
+        wait(dryMs)
+        assertEquals(CampPhase.STEPPED_OUT, sim["auk"].view.phase)
+        val kit = sim.drivers.getValue("kit")
+        val auk = sim.drivers.getValue("auk")
+        kit.front(false)
+        auk.front(false)
+        assertTrue(kit.held)
+        assertTrue(auk.held)
+        wait(CampDriver.HOLD_CAP_MS - 1_000)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertEquals(CampPhase.STEPPED_OUT, sim["auk"].view.phase)
+        assertTrue(kit.held)
+        wait(2_000)
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+        assertEquals(CampPhase.LEFT, sim["auk"].view.phase)
+        assertEquals(setOf("kit", "auk"), sim.net.signals(CampSignalType.LEAVE, to = "wren").map { it.from }.toSet())
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+    }
+
+    @Test
+    fun `the cap counts time held in the background only and starts over each time the phone comes back to the front`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        wait(dryMs)
+        val kit = sim.drivers.getValue("kit")
+        assertTrue(kit.holds)
+        assertFalse(kit.held, "in front")
+        wait(20 * 60_000)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase, "a hold in front has no cap")
+        kit.front(false)
+        wait(10 * 60_000)
+        kit.front(true)
+        kit.front(false)
+        wait(CampDriver.HOLD_CAP_MS - 1_000)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase, "a new hold from its last lock")
+        wait(2_000)
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a member made host while held starts a new hold and a host at the cap is not held again till it plays or is in front`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        wait(dryMs)
+        sim.drivers.getValue("kit").front(false)
+        wait(10 * 60_000)
+        assertTrue(sim["wren"].camp.leave(handTo = "f-kit"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
+        val kit = sim.drivers.getValue("kit")
+        kit.front(false)
+        wait(CampDriver.HOLD_CAP_MS - 5_000)
+        assertTrue(kit.held, "15 minutes from its first lock, but a host for less")
+        wait(7_000)
+        assertFalse(kit.held, "the cap")
+        assertTrue(kit.holds)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "a host's Rule D is A11b's")
+        kit.front(false)
+        wait(60_000)
+        assertFalse(kit.held, "the latch")
+        kit.front(true)
+        kit.front(false)
+        assertTrue(kit.held, "back from the front")
+        wait(CampDriver.HOLD_CAP_MS + 1_000)
+        assertFalse(kit.held)
+        val player = sim.follows.getValue("kit")
+        player.play()
+        sim.stirred.getValue("kit").value++
+        runCurrent()
+        assertFalse(kit.holds, "it plays")
+        player.pause()
+        sim.stirred.getValue("kit").value++
+        runCurrent()
+        assertTrue(kit.held, "a new hold once it played")
+    }
+
+    @Test
+    fun `an empty Camp its host paused ends by its own 15 minutes while the host's cap leaves it be`() = runTest {
+        val sim = CampSim(this, listOf("wren", "kit"))
+        sim["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1])
+        sim["wren"].player.now = playing
+        assertTrue(sim["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        wait(CampFollower.STEP_MS)
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        sim.drivers.getValue("wren").front(false)
+        wait(Camp.EMPTY_PAUSED_MS + 2_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(listOf<CampSaid>(CampSaid.EndedEmpty), sim["wren"].said)
+    }
+
+    @Test
+    fun `the hold's cap is 15 minutes as an empty Camp's`() {
+        assertEquals(15 * 60_000L, CampDriver.HOLD_CAP_MS)
+        assertEquals(Camp.EMPTY_PAUSED_MS, CampDriver.HOLD_CAP_MS)
     }
 }

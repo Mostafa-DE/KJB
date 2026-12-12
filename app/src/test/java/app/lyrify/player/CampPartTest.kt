@@ -20,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.audio.ALBUM
 import app.lyrify.audio.CrossfadeEngine
@@ -547,6 +548,11 @@ class CampPartTest {
         assertFalse("not known yet", campEnded(playerState(Player.STATE_BUFFERING), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
         assertFalse("the user's Pause", campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST), positionMs = 201_000, durationMs = 201_000))
         assertFalse(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+    }
+
+    @Test
+    fun `a call holds the player as long as Media3 does before it counts as the phone's own pause on every phone`() {
+        assertEquals(ExoPlayer.DEFAULT_STUCK_SUPPRESSED_DETECTION_TIMEOUT_MS.toLong(), CampDriver.SUPPRESS_LIMIT_MS)
     }
 
     @Test

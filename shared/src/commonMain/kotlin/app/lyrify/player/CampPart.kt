@@ -17,11 +17,13 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.filler
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -581,7 +583,8 @@ interface FollowPort {
 /**
  * A live Camp's follower loop over [port] ([run]): [turns] decides each turn from [camp]'s view and clock, the output's "My
  * speaker is late" ([lateMs]) and the player now, and the next turn comes a [CampMoves.wakeMs] on, or at once as the Camp's
- * view wakes it ([campWakes]) or the player moved.
+ * view wakes it ([campWakes]) or the player moved. And whether the phone [holds] with its Camp, kept running in the
+ * background with a silent player (state table S3h), up to [HOLD_CAP_MS] of that time on [bootMs] (F-25).
  */
 class CampDriver(
     private val camp: Camp,
@@ -590,6 +593,30 @@ class CampDriver(
     private val lateMs: () -> Long,
     private val bootMs: () -> Long,
 ) {
+    /** The player as the last turn read it. */
+    private var player: CampPlayerNow? = null
+    private var front = true
+
+    /** Since when ([bootMs]) the phone is held in the background, hosting or not ([hosting]); and whether the cap was reached since it was last in front or played (the latch). */
+    private var heldSince: Long? = null
+    private var hosting = false
+    private var latched = false
+
+    /** The Camp live on this phone ([Camp.LIVE]) and its player silent: held at a start, a song's end, a Pause, or a timeline run dry (S3h). */
+    val holds: Boolean get() = camp.view.value.phase in Camp.LIVE && player?.playing != true
+
+    /** Held in the background now (S3h): it [holds] away from the front, and its last hold there did not reach the cap. */
+    val held: Boolean get() = !front && holds && !latched
+
+    /** The phone left the front ([on] false, E11) or came back to it (E12): back in front, a hold's cap starts over. */
+    fun front(on: Boolean) {
+        front = on
+        if (on) {
+            heldSince = null
+            latched = false
+        }
+    }
+
     /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
     suspend fun run(stirred: StateFlow<Long>) {
         try {
@@ -598,8 +625,9 @@ class CampDriver(
                 // The start first: its lock may wait on a state going out, and the clock and the player are read after it,
                 // never that much old (council round 4).
                 val startMs = turns.hostMove?.let { camp.startOf(it.number) }
-                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now(), startMs)
+                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now().also { player = it }, startMs)
                 turns.applied(port.apply(moves, view.phase == CampPhase.HOSTING))
+                capped()
                 // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
                 // song is found here, or the player moved.
                 withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
@@ -607,5 +635,32 @@ class CampDriver(
         } finally {
             port.end(turns.letGo())
         }
+    }
+
+    /**
+     * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
+     * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
+     * as a first member nobody can wake; a host's end or hand-over at the cap is A11b's (lyrify-bench handoff/ios/design.md row A11). The phone is
+     * not held again till it is back in front or its player plays.
+     */
+    private suspend fun capped() {
+        if (player?.playing == true) latched = false
+        val hostingNow = camp.view.value.phase == CampPhase.HOSTING
+        val boot = bootMs()
+        val since = heldSince?.takeIf { hostingNow == hosting } ?: boot
+        heldSince = since.takeIf { held }
+        hosting = hostingNow
+        if (!held || boot - since < HOLD_CAP_MS) return
+        latched = true
+        heldSince = null
+        if (!hostingNow) withContext(NonCancellable) { camp.leave() }
+    }
+
+    companion object {
+        /** The most a phone holds with its Camp in the background (F-25; owner question Q7, 15 minutes as Camp.EMPTY_PAUSED_MS). */
+        const val HOLD_CAP_MS: Long = 15 * 60_000
+
+        /** How long a phone's player stays suppressed (a call) before it counts as paused by the phone (Media3 1.11.1, F-M1). */
+        const val SUPPRESS_LIMIT_MS: Long = 600_000
     }
 }

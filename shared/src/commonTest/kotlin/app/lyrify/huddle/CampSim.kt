@@ -12,6 +12,7 @@ import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
 import app.lyrify.player.campPlay
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -120,9 +121,10 @@ internal class FakeFollow(private val clock: () -> Long, private val camp: Camp,
 
 /**
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
- * Android (design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on the JVM and on the iOS
+ * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on the JVM and on the iOS
  * simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class CampSim(private val scope: TestScope, names: List<String>, iphones: Set<String> = emptySet()) {
     val net = Net(scope, names, iphones = iphones)
     val follows = names.associateWith { FakeFollow({ scope.currentTime }, net[it].camp, scope.backgroundScope) }
