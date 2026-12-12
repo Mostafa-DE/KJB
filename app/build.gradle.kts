@@ -443,15 +443,15 @@ composeCompiler {
 
 // Unit tests run in parallel JVMs, each test class whole in one of them: a quarter of the cores (4 on a 16-core
 // machine), so two or three builds on one machine still fit. Not a cache input, so cached results stay shared.
+@Suppress("UNCHECKED_CAST")
+val testReads = (rootProject.extra["testReads"] as Map<String, Map<String, FileCollection>>)[path].orEmpty()
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
-    // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
-    inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
-    // The tests that walk the source folders (LogPrivacyTest and more) read :shared's main sources too (SourceRoots.kt): a
-    // change there runs them again, a change to :shared's own tests does not.
-    for (root in listOf("commonMain", "androidMain", "iosMain")) {
-        inputs.dir(rootProject.file("shared/src/$root")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources.$root")
-    }
+    // What the tests read as files (gradle/test-reads.txt): a change there runs them again instead of reusing a result.
+    testReads.forEach { (read, files) -> inputs.files(files).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("reads.$read") }
+    // MoodReplayTest's replay of a log copy runs only with these set: a result is reused only with the same ones.
+    inputs.property("moodReplayDb", providers.environmentVariable("KJB_MOOD_REPLAY_DB").orElse(""))
+    inputs.property("moodReplaySessions", providers.environmentVariable("KJB_MOOD_REPLAY_SESSIONS").orElse(""))
 }
 
 dependencies {

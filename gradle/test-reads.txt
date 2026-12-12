@@ -1,0 +1,29 @@
+# What each module's unit tests read as files, from the repo's root. The root build reads this list and each module's Test
+# task declares its own lines as inputs, so a change to one of them runs those tests again instead of reusing a cached
+# result; a folder counts without its test source sets (test/, *Test/). The gate's read check holds every path the tests
+# name to this list.
+:app app/src
+:app app/src/androidTest
+:app app/build.gradle.kts
+:app shared/src
+:app baselineprofile/src/main
+:app dl-addon/src/androidTest
+:app ai-addon/src/main/assets
+:app dl-addon/src/main/assets
+:app ai-shared/src/main/java
+:app taglib/src/main/java
+:app NOTICE
+:app LICENSE
+:app README.md
+:app huddle-server/API.md
+:app tools/make-dl-sources.sh
+:app gradle/libs.versions.toml
+:shared shared/src
+:ai-addon ai-addon/src/main
+:ai-shared ai-shared/src/main
+:dl-addon dl-addon/src/main
+:addon-shared addon-shared/src/main
+
+# Named by the tests but not read as files, so not inputs (the read check accepts them):
+-:app ai-addon  LicencesTest names the add-on folders; it reads only their assets, above
+-:app dl-addon  as ai-addon
