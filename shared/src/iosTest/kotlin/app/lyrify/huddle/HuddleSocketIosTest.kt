@@ -16,6 +16,7 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.FrameType
 import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -71,14 +72,16 @@ class HuddleSocketIosTest {
         assertEquals("opened", events.next(link))
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
         val read = coroutineScope {
-            // The peer reads as the frames come, as huddle-server does, so none wait unread while the close goes.
-            val reading = async { withTimeout(30_000) { framesTo(peer.session) } }
+            // The peer reads on a thread of its own from before the first send.
+            val reading = async(Dispatchers.Default) { withTimeout(30_000) { framesTo(peer.session) } }
             // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
             assertTrue((1..64).all { link.send(frame) })
             link.close(1000)
             assertFalse(link.send(frame))
             reading.await()
         }
+        // D11 (pending CI): how many of the 64 came, and the close.
+        println("read ${read.count { it is Frame.Text }} texts, close ${(read.lastOrNull() as? Frame.Close)?.readReason()?.code}")
         assertEquals(List(64) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
         assertEquals(List(64) { frame }, read.dropLast(1).map { (it as Frame.Text).readText() })
         assertEquals(1000, (read.last() as Frame.Close).readReason()?.code?.toInt())
@@ -115,11 +118,11 @@ class HuddleSocketIosTest {
 
     @Test
     fun `the socket port pings every pingMs and fails a socket whose pongs stop coming and never pings at 0`() = standIn { port ->
-        val quietEvents = Events()
+        val quietEvents = Events("quiet")
         val quiet = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, quietEvents)
         val quietPeer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", quietEvents.next(quiet))
-        val events = Events()
+        val events = Events("pinged")
         // The stand-in is raw, so it never pongs: Ktor gives up 2 x pingMs after its ping (D7).
         val pinging = KtorSockets(200).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
         val peer = withTimeout(5_000) { peers.receive() }
@@ -160,7 +163,7 @@ class HuddleSocketIosTest {
             taken++
             delay(5)
         }
-        assertEquals("failed null null", events.next(link, waitMs = 12_000))
+        assertEquals("failed null null", events.next(link, waitMs = 22_000 - from.elapsedNow().inWholeMilliseconds))
         assertTrue(from.elapsedNow().inWholeMilliseconds >= 9_500, "failed at ${from.elapsedNow()}")
     }
 
@@ -210,7 +213,7 @@ class HuddleSocketIosTest {
     private class Peer(val session: WebSocketServerSession, val headers: Headers)
 
     /** Each event the port told, with its link. */
-    private class Events : SocketEvents {
+    private class Events(private val name: String = "link") : SocketEvents {
         private val told = Channel<Pair<String, SocketLink>>(Channel.UNLIMITED)
 
         override fun opened(link: SocketLink) = tell("opened", link)
@@ -223,7 +226,7 @@ class HuddleSocketIosTest {
 
         /** CI's log shows a test's output but not its assertion messages, so each event is printed too. */
         private fun tell(printed: String, link: SocketLink, event: String = printed) {
-            println("told $printed")
+            println("told $name ${link.hashCode()}: $printed")
             told.trySend(event to link)
         }
 

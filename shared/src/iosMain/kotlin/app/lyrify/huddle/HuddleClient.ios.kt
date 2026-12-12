@@ -65,8 +65,9 @@ internal class KtorHttp : HttpPort {
                         else -> response.bodyAsChannel().let { channel ->
                             channel.readBuffer(request.maxBytes + 1L).also { channel.closedCause?.let { throw it } }
                         }.readByteArray().also { body ->
-                            // NSURLSession can end a body cut short with no error, so its length decides, as Ktor's checkContentLength
-                            // does; a HEAD and a 304 carry a length with no body.
+                            // NSURLSession can end a body cut short with no error, so its length decides, as Ktor's
+                            // checkContentLength does, which skips a HEAD; a 304 is skipped too (RFC 9110 8.6), which
+                            // Android's stack does not, and no call here gets one.
                             response.contentLength()?.let {
                                 if (request.method != "HEAD" && status != 304 && body.size < it) throw EOFException("$it bytes said, ${body.size} came")
                             }
