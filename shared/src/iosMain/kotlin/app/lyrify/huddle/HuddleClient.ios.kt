@@ -19,6 +19,7 @@ import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.io.EOFException
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import platform.Foundation.NSURL
@@ -29,9 +30,11 @@ import platform.Foundation.NSURL
  * reads it for, none whose length header is over the request's maxBytes, and each header by its lower-case name. The read
  * timeout is the request's timeoutInterval, an idle timeout that bounds the connect too: Darwin has no connect timeout
  * (ktor.io client-timeout.html, Limitations), so connectMs goes unused. Named deviations (design 5.4, D1 to D5): the
- * status comes with the body's first byte, so a body that fails before it is Failed with no status; a header sent twice
- * comes joined with ", "; every body goes with its length. Ktor hands a body that fails on as a cancel or as a channel
- * closed with a cause (design 5.4, F-K19), so anything but the caller's own cancel is a failure after the status.
+ * status comes with the body's first byte or the task's end, so a body whose task fails before it is Failed with no
+ * status; a header sent twice comes joined with ", "; every body goes with its length. Ktor hands a body that fails on as
+ * a cancel or as a channel closed with a cause, and NSURLSession can end a body shorter than its length header with no
+ * error (design 5.4, F-K19), so anything but the caller's own cancel, or a body short of its length, is a failure after
+ * the status.
  */
 internal class KtorHttp : HttpPort {
     private val client = HttpClient(Darwin) {
@@ -61,7 +64,10 @@ internal class KtorHttp : HttpPort {
                         // readBuffer stops with no throw at a channel closed with a cause, so a cut body is not read as whole.
                         else -> response.bodyAsChannel().let { channel ->
                             channel.readBuffer(request.maxBytes + 1L).also { channel.closedCause?.let { throw it } }
-                        }.readByteArray().takeIf { it.size <= request.maxBytes }
+                        }.readByteArray().also { body ->
+                            // NSURLSession can end a body cut short with no error, so its length decides, as Ktor's checkContentLength does.
+                            response.contentLength()?.let { if (body.size < it) throw EOFException("$it bytes said, ${body.size} came") }
+                        }.takeIf { it.size <= request.maxBytes }
                     }
                     HttpAnswer.Answered(status, headers, body)
                 } catch (e: Throwable) {

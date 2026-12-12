@@ -33,8 +33,8 @@ import kotlin.time.TimeSource
 
 /**
  * T-A7-1 for the iPhone's [SocketPort], [KtorSockets], against a stand-in huddle-server `/ws` in the test process (design
- * row I2): HuddleSocketTest's port tests in :app, and P4 and P5's drop with no close at the port. An upgrade that fails
- * comes without its status (D3, design 5.4). They run on CI only, on the simulator.
+ * row I2): HuddleSocketTest's port tests in :app, and P4 and P5's drop at once at the port, with NSURLSession's close of
+ * no code (D6). An upgrade that fails comes without its status (D3, design 5.4). They run on CI only, on the simulator.
  */
 class HuddleSocketIosTest {
     @Test
@@ -143,6 +143,23 @@ class HuddleSocketIosTest {
     }
 
     @Test
+    fun `the socket port with no ping fails a socket whose sends stop going within 10 s`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        // With no ping only the send timer can end it.
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        assertNull(withTimeoutOrNull(5_000) { events.next(link, waitMs = 6_000) })
+        assertEquals("failed null null", events.next(link, waitMs = 12_000))
+    }
+
+    @Test
     fun `a server close that comes while frames wait in Ktor is told without its code`() = standIn { port ->
         val events = Events()
         val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
@@ -180,7 +197,8 @@ class HuddleSocketIosTest {
         withTimeout(5_000) {
             while (true) frames += peer.session.incoming.receiveCatching().getOrNull() ?: break
         }
-        assertEquals(emptyList(), frames.filterIsInstance<Frame.Close>().map { it.readReason() })
+        // D6: the task's cancel sends a close with no code; Ktor's own close (1000) never goes.
+        assertEquals(listOf(null), frames.filterIsInstance<Frame.Close>().map { it.readReason() })
     }
 
     /** One socket the stand-in server took, with its upgrade's [headers]. */
