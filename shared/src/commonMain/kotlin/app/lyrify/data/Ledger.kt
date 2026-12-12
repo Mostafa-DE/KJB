@@ -2,7 +2,9 @@
 
 package app.lyrify.data
 
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
+import okio.IOException
 
 /** What happened to a track's lyrics. */
 @Serializable
@@ -75,4 +77,66 @@ enum class LyricsStatus {
 
     /** LRCLIB had no lyrics to write and the AI has not settled the song (a failed run is tried again): the AI may try it. */
     val waitsForAi: Boolean get() = this == PLAIN_ONLY || this == NOT_FOUND || this == AI_FAILED
+}
+
+/** When to ask LRCLIB again. */
+object Retry {
+    /** Attempts per request within one lookup before the lookup is recorded as an error. */
+    const val SESSION_ATTEMPTS: Int = 4
+    const val ERROR_FIRST_DELAY_MS: Long = 30 * 60_000L
+    const val ERROR_MAX_DELAY_MS: Long = 24 * 60 * 60_000L
+
+    /** Not found, plain only, another version, instrumental, no artist, to check: LRCLIB (and the tags) change, so look again after 30 days. */
+    const val RECHECK_AFTER_MS: Long = 30 * 24 * 60 * 60_000L
+
+    /** A first miss (not found, no artist) is looked up again sooner, once: LRCLIB grows every day. */
+    const val FIRST_MISS_RECHECK_AFTER_MS: Long = 7 * 24 * 60 * 60_000L
+
+    /** AI runs that failed are tried again after a day (the next night), doubling, at most 30 days. */
+    const val AI_FIRST_DELAY_MS: Long = 24 * 60 * 60_000L
+    const val AI_MAX_DELAY_MS: Long = 30 * AI_FIRST_DELAY_MS
+
+    /** Tries of a failed ledger write after the first one, 100, 200 and 400 ms apart. */
+    const val LEDGER_RETRIES: Int = 3
+    const val LEDGER_FIRST_DELAY_MS: Long = 100
+    private const val SESSION_FIRST_DELAY_MS: Long = 2_000
+    private const val JITTER: Double = 0.2
+
+    /** Wait before session retry [retry] (1-based): 2 s, 4 s, 8 s, each moved up to ±20% by [jitter] in [0, 1). */
+    fun sessionDelayMs(retry: Int, jitter: Double): Long {
+        val base = SESSION_FIRST_DELAY_MS shl (retry - 1).coerceIn(0, 16)
+        return (base * (1 - JITTER + 2 * JITTER * jitter)).toLong()
+    }
+
+    /** Wait after the [errors]th failed lookup in a row: 30 min, doubling, at most a day. */
+    fun errorDelayMs(errors: Int): Long {
+        val doublings = (errors - 1).coerceIn(0, 16)
+        return (ERROR_FIRST_DELAY_MS shl doublings).coerceAtMost(ERROR_MAX_DELAY_MS)
+    }
+
+    /** Wait after the [failures]th failed AI run in a row: a day, doubling, at most 30 days. */
+    fun aiDelayMs(failures: Int): Long {
+        val doublings = (failures - 1).coerceIn(0, 16)
+        return (AI_FIRST_DELAY_MS shl doublings).coerceAtMost(AI_MAX_DELAY_MS)
+    }
+}
+
+/**
+ * Runs [write] until it works, at most [Retry.LEDGER_RETRIES] more times after an
+ * IOException, waiting a little longer each time. False when every try failed; [onFailure]
+ * hears each failure.
+ */
+suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend () -> Unit): Boolean {
+    var retry = 0
+    while (true) {
+        try {
+            write()
+            return true
+        } catch (e: IOException) {
+            onFailure(e)
+            if (retry == Retry.LEDGER_RETRIES) return false
+            delay(Retry.LEDGER_FIRST_DELAY_MS shl retry)
+            retry++
+        }
+    }
 }
