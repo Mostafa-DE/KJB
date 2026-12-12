@@ -742,16 +742,6 @@ class SongFiles(
      * at once, not at the job's backoff.
      */
     suspend fun resume() {
-        // Listen first copies not kept go [LISTEN_MS] after they came, their rows saying so, and any file of the listen folder
-        // no Listen first copy here names (one Kept, or left by a stop part way). Only that folder: never a song kept.
-        val now = clock()
-        change { book -> book.copy(incoming = book.incoming.map { if (it.listen && it.stage == FileStage.SAVED && now - it.at >= LISTEN_MS) it.copy(stage = FileStage.EXPIRED, saved = null, lyrics = null) else it }) }
-        landing.withLock {
-            lock.withLock {
-                val listening = (loaded() ?: return@withLock).incoming.filter { it.listen && it.stage == FileStage.SAVED }.mapTo(HashSet()) { it.fileId }
-                withContext(Dispatchers.IO) { listenDir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in listening }.forEach { it.delete() } }
-            }
-        }
         val wifiOnly = phone.wifiOnly()
         // Off the main thread, which calls this as KJB comes to the front: WorkManager's look-up waits for its database (fx17).
         // One all here already is only saved, on any network (council).
@@ -759,6 +749,17 @@ class SongFiles(
             val book = book()
             book.incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) }
             book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
+        }
+        // After the jobs are queued, as it may wait for a landing: Listen first copies not kept go [LISTEN_MS] after they
+        // came, their rows saying so, and any file of the listen folder no Listen first copy here names (one Kept, or left by
+        // a stop part way). Only that folder: never a song kept.
+        val now = clock()
+        change { book -> book.copy(incoming = book.incoming.map { if (it.listen && it.stage == FileStage.SAVED && now - it.at >= LISTEN_MS) it.copy(stage = FileStage.EXPIRED, saved = null, lyrics = null) else it }) }
+        landing.withLock {
+            lock.withLock {
+                val listening = (loaded() ?: return@withLock).incoming.filter { it.listen && it.stage == FileStage.SAVED }.mapTo(HashSet()) { it.fileId }
+                withContext(Dispatchers.IO) { listenDir.listFiles().orEmpty().filter { it.name.substringBefore('.') !in listening }.forEach { it.delete() } }
+            }
         }
     }
 
