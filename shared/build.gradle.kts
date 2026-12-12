@@ -55,4 +55,7 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
     // SharedSourceRulesTest reads commonMain's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
+    // TimelineCheckTest's size comes from these (gate f's full run sets them): a result is reused only for the same size.
+    inputs.property("timelineDepth", providers.environmentVariable("TIMELINE_DEPTH").orElse(""))
+    inputs.property("timelineTraces", providers.environmentVariable("TIMELINE_TRACES").orElse(""))
 }
