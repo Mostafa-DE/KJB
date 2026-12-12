@@ -88,9 +88,10 @@ fun interface SocketPort {
 }
 
 /**
- * A [SocketLink]'s frames before its socket takes them, for a port whose socket keeps no queue like OkHttp's (design 5.4,
- * A4 6.3): [offer] never suspends, and refuses only when closed or when the frame would put more than 16 MiB of UTF-8 in
- * it, which also closes it with 1001, as OkHttp's send does; [drain] hands each frame on in order, then the close's code.
+ * A [SocketLink]'s frames before its socket takes them, for a port whose socket keeps no queue like OkHttp's but takes a
+ * frame only as it can send it (design 5.4, A4 6.3): [offer] never suspends, and refuses only when closed or when the
+ * frame would put more than 16 MiB of UTF-8 in it, which also closes it with 1001, as OkHttp's send does; [drain] hands
+ * each frame on in order, then the close's code.
  */
 internal class SendQueue {
     private val lock = SynchronizedObject()

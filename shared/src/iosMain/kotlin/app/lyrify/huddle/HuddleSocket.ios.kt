@@ -20,13 +20,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * [SocketPort] over Ktor's Darwin engine (NSURLSessionWebSocketTask), pinging every [pingMs] (0: never), each socket's
- * events on its own coroutine. Its session keeps no queue like OkHttp's, so a [SendQueue] in front of it is the 16 MiB
- * [SocketLink.send] keeps to. Named deviation (design 5.4, D3): Darwin's failed upgrade carries no status, so
- * [SocketEvents.failed] never has one.
+ * [SocketPort] over Ktor's Darwin engine (NSURLSessionWebSocketTask), pinging every [pingMs] (0: never). Each socket's
+ * events come in order from one coroutine: opened and text on Ktor's Dispatchers.IO, closing and failed on
+ * Dispatchers.Default. Ktor's frame channels hold one frame each, so a send waits for NSURLSession to take the one before,
+ * and the [SendQueue] in front is the 16 MiB [SocketLink.send] keeps to, plus the few frames Ktor holds. A cancel cancels
+ * the call before Ktor's own close can go (design 5.4, F-K19). Named deviations (design 5.4): Darwin's failed upgrade
+ * carries no status, so [SocketEvents.failed] never has one (D3); a socket whose pongs stop is failed 2 x [pingMs] after
+ * its ping (D7); the upgrade waits NSURLRequest's own 60 s (D8).
  */
-class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
-    private val client = HttpClient(Darwin) { install(WebSockets) { pingIntervalMillis = pingMs } }
+internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
+    private val client = HttpClient(Darwin) {
+        install(WebSockets) {
+            pingIntervalMillis = pingMs
+            channels { outgoing = bounded(1) }
+        }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink {

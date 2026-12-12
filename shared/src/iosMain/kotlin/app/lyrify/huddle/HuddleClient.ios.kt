@@ -17,6 +17,8 @@ import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.contentLength
 import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import platform.Foundation.NSURL
@@ -28,9 +30,10 @@ import platform.Foundation.NSURL
  * timeout is the request's timeoutInterval, an idle timeout that bounds the connect too: Darwin has no connect timeout
  * (ktor.io client-timeout.html, Limitations), so connectMs goes unused. Named deviations (design 5.4, D1 to D5): the
  * status comes with the body's first byte, so a body that fails before it is Failed with no status; a header sent twice
- * comes joined with ", "; every body goes with its length.
+ * comes joined with ", "; every body goes with its length. Ktor hands a body that fails on as a cancel or as a channel
+ * closed with a cause (design 5.4, F-K19), so anything but the caller's own cancel is a failure after the status.
  */
-class KtorHttp : HttpPort {
+internal class KtorHttp : HttpPort {
     private val client = HttpClient(Darwin) {
         followRedirects = false
         expectSuccess = false
@@ -55,20 +58,31 @@ class KtorHttp : HttpPort {
                     val body = when {
                         !request.readsBodyOf(status) -> ByteArray(0)
                         (response.contentLength() ?: 0) > request.maxBytes -> null
-                        else -> response.bodyAsChannel().readBuffer(request.maxBytes + 1L).readByteArray().takeIf { it.size <= request.maxBytes }
+                        // readBuffer stops with no throw at a channel closed with a cause, so a cut body is not read as whole.
+                        else -> response.bodyAsChannel().let { channel ->
+                            channel.readBuffer(request.maxBytes + 1L).also { channel.closedCause?.let { throw it } }
+                        }.readByteArray().takeIf { it.size <= request.maxBytes }
                     }
                     HttpAnswer.Answered(status, headers, body)
-                } catch (e: IOException) {
-                    HttpAnswer.Failed(e::class.simpleName, status, headers, timedOut = e is SocketTimeoutException)
+                } catch (e: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    failed(e, status, headers)
                 }
             }
-        } catch (e: IOException) {
-            HttpAnswer.Failed(e::class.simpleName, timedOut = e is SocketTimeoutException)
         } catch (e: CancellationException) {
-            throw e
+            currentCoroutineContext().ensureActive()
+            failed(e)
+        } catch (e: IOException) {
+            failed(e)
         } catch (_: Exception) {
-            // Anything else is thrown before the request went: a method, URL or content type Ktor refuses.
+            // Thrown before the request went: a method, URL or content type Ktor refuses.
             HttpAnswer.Unsent
         }
+    }
+
+    /** [e] as a failure, named by its root cause and timed out when a timeout is anywhere in its chain. */
+    private fun failed(e: Throwable, status: Int? = null, headers: Map<String, String> = emptyMap()): HttpAnswer.Failed {
+        val chain = generateSequence(e) { it.cause }
+        return HttpAnswer.Failed(chain.last()::class.simpleName, status, headers, timedOut = chain.any { it is SocketTimeoutException })
     }
 }
