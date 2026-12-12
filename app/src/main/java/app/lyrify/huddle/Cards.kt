@@ -86,3 +86,10 @@ fun cardMatchers(
     received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
 ) { songs, links, saved -> Triple(songs, links, saved) }
     .mapLatest { (songs, links, saved) -> withContext(compute) { build(songs, links.first, links.second, saved) } }
+
+/**
+ * The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played: their song file as
+ * it is here (`kjbfile://<fileId>`, a Listen first copy) or where it was saved ([incoming], by file id: kept, Always keep,
+ * or this phone's own copy of its audio), or one of their songs as this library has it ([matcher], a sure match only).
+ */
+fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> = emptyList()

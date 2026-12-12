@@ -631,10 +631,11 @@ fun campMemberIds(view: CampView, huddle: HuddleState): Set<String> = when (view
 /**
  * The song a Camp's heart and Add to act on (fx5): this phone's own copy of what plays here ([playing]). A song file
  * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
- * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
+ * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed. A Listen
+ * first copy has none till Keep.
  */
 fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = if (playing.path.startsWith("${SongFiles.SCHEME}://")) {
-    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary }?.saved?.let(::SongRef)
+    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary && !it.listen }?.saved?.let(::SongRef)
 } else {
     playing
 }
@@ -644,7 +645,7 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host
- * lets members keep songs, else says the host keeps them temporary.
+ * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?".
  */
 @StringRes
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): Int {
@@ -654,6 +655,7 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
         entry?.stage == FileStage.EXPIRED -> R.string.huddle_file_expired
         entry?.stage == FileStage.NO_ROOM -> R.string.camp_not_saved_room
         entry?.temporary == true -> if (view.state?.membersKeep == false) R.string.camp_temp_host else R.string.camp_save_ask
+        entry?.listen == true -> R.string.huddle_keep_ask
         entry == null && playing.path.substringAfter("://") in streaming -> R.string.camp_not_saved_room
         else -> R.string.camp_wait_download
     }

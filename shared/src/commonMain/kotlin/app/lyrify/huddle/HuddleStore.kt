@@ -147,10 +147,19 @@ sealed interface KeptCard {
 
 /**
  * A card [friend] (their id) sent, [at] when, under its message [id]; [opened] once you played it, looked at it or put it
- * away, [dismissed] once you put it away from the start screen.
+ * away, [dismissed] once you put it away from the start screen. [played] once a play of its song counted ("Not played yet"
+ * till then): false only for a card that comes now, so every card kept before, or in a backup from before, reads played.
  */
 @Serializable
-data class Received(override val id: String, override val friend: String, override val at: Long, override val card: Card, val opened: Boolean = false, val dismissed: Boolean = false) : KeptCard
+data class Received(
+    override val id: String,
+    override val friend: String,
+    override val at: Long,
+    override val card: Card,
+    val opened: Boolean = false,
+    val dismissed: Boolean = false,
+    val played: Boolean = true,
+) : KeptCard
 
 /**
  * A card you sent [friend] (their id), [at] when, under its message [id], kept once the server took it; [delivered] false
@@ -609,6 +618,12 @@ interface HuddleLog {
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
     suspend fun opened(ids: List<String>): Boolean
+
+    /** The cards friends sent not played yet ([Received.played]), the newest first. */
+    suspend fun unplayed(): List<Received>?
+
+    /** The cards [ids] friends sent were played: a play of their song counted. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean
 
     /**
      * Every card and play of [friend] let go, and who they were in Camps: their time in each, their name on reactions, as

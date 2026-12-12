@@ -831,6 +831,14 @@ class Huddle(
     /** The card [id], either way: the card opened from a list; null for none. */
     suspend fun card(id: String): KeptCard? = moved().card(id)
 
+    /** The cards friends sent not played yet; empty when the history cannot be read. */
+    suspend fun unplayed(): List<Received> = moved().unplayed().orEmpty()
+
+    /** The cards [ids] played ("Not played yet" goes): one write, so the cards are read again once. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean = withContext(NonCancellable) {
+        moved().cardsPlayed(ids).also { if (it) _cardsWritten.update { count -> count + 1 } }
+    }
+
     /** The friend [friendId]'s plays of the last year, the newest first: [limit] from the [from]th ("What <name> played"). */
     suspend fun friendPlays(friendId: String, from: Int, limit: Int): List<FriendPlay> = moved().plays(friendId, from, limit).orEmpty()
 

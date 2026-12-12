@@ -10,6 +10,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.lyrics.LrcFormat
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.Settings
 import app.lyrify.ui.PanelLyrics
 import app.lyrify.ui.readLrc
@@ -1063,7 +1064,7 @@ class SongFilesTest {
         val (fileId, card) = sent(server, Random(30).nextBytes(10_000), backgroundScope)
         val (otherId, other) = sent(server, Random(31).nextBytes(10_000), backgroundScope)
         val receiver = Side("receiver", server, listOf(juniper), clock = { now })
-        receiver.phone.autoDownload = false
+        receiver.phone.receivedSongs = ReceivedSongs.ASK_FIRST
         receiver.phone.wifiOnly = true
         val files = receiver.files(backgroundScope)
         files.received(juniper, Message.Share("m1", 2_000, card))
@@ -1099,6 +1100,174 @@ class SongFilesTest {
         again.start()
         assertEquals(FileStage.EXPIRED, again.incoming.value.getValue(heldId).stage)
         assertFalse("never fetched by itself", receiver.phone.receives.any { it.first == heldId })
+    }
+
+    // Songs friends send me: Listen first
+
+    @Test
+    fun `on Listen first a friend's song comes into the app's own folder and plays from its card, the library and All files access untouched`() = runTest {
+        val bytes = Random(34).nextBytes(10_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        // Neither All files access nor a library read is needed: nothing goes into the library.
+        receiver.phone.access = false
+        receiver.phone.unreadable = true
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertTrue(files.incoming.value.getValue(fileId).listen)
+        assertEquals("fetched at once", listOf(fileId to false), receiver.phone.receives)
+
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        val here = files.incoming.value.getValue(fileId)
+        assertEquals(FileStage.SAVED, here.stage)
+        assertTrue(here.listen)
+        assertEquals(File(receiver.root, "listen"), File(here.saved!!).parentFile)
+        assertArrayEquals(bytes, File(here.saved!!).readBytes())
+        assertTrue("nothing saved into the library", receiver.phone.saves.isEmpty())
+        assertTrue("no lyrics lookup for it", receiver.phone.pipeline.isEmpty())
+        assertTrue("acked as any song", fileId !in server.files)
+        // It plays from its card, never as a song of the library.
+        val playing = files.playable(card.file!!.hash)!!
+        assertEquals("${SongFiles.SCHEME}://$fileId", playing.path)
+        assertEquals("Paper Lantern", files.arriving.value.getValue(playing.path).title)
+        val first = ByteArray(1_000)
+        assertEquals(first.size, files.source(fileId)!!.read(0, first, 0, first.size))
+        assertArrayEquals(bytes.copyOf(first.size), first)
+        // A Camp's end leaves it.
+        files.ended()
+        assertEquals(playing, files.playable(card.file!!.hash))
+
+        // Keep: saved into the kjb folder as Always keep saves it, its listen copy gone.
+        receiver.phone.access = true
+        receiver.phone.unreadable = false
+        assertEquals(KeepAnswer.SAVED, files.keep(fileId))
+        val kept = files.incoming.value.getValue(fileId)
+        assertFalse(kept.listen)
+        assertEquals(listOf(kept.saved), receiver.phone.saves)
+        assertArrayEquals(bytes, File(kept.saved!!).readBytes())
+        assertFalse("the listen copy goes", File(here.saved!!).exists())
+        assertEquals(SongRef(kept.saved!!), files.playable(card.file!!.hash))
+        assertEquals("nothing to keep twice", KeepAnswer.NOT_SAVED, files.keep(fileId))
+    }
+
+    @Test
+    fun `on Listen first a song asked for goes straight to the library, and Always keep saves at once`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (askedId, asked) = sent(server, Random(35).nextBytes(10_000), backgroundScope)
+        val (keptId, kept) = sent(server, Random(36).nextBytes(10_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val files = receiver.files(backgroundScope)
+        assertTrue(files.getCopy(juniper.id, asked.songs.single()))
+        files.received(juniper, Message.Share("m1", 2_000, asked))
+        assertFalse(files.incoming.value.getValue(askedId).listen)
+        assertEquals(FileStep.DONE, files.receive(askedId))
+        assertEquals(listOf(files.incoming.value.getValue(askedId).saved), receiver.phone.saves)
+
+        receiver.phone.receivedSongs = ReceivedSongs.ALWAYS_KEEP
+        files.received(juniper, Message.Share("m2", 2_000, kept))
+        assertFalse(files.incoming.value.getValue(keptId).listen)
+        assertEquals(FileStep.DONE, files.receive(keptId))
+        assertEquals(2, receiver.phone.saves.size)
+        assertEquals(emptyList<String>(), File(receiver.root, "listen").list().orEmpty().toList())
+
+        // The same audio only as a Listen first copy is no copy here: Always keep still saves it.
+        val (listenId, listen) = sent(server, Random(42).nextBytes(10_000), backgroundScope)
+        val (againId, again) = sent(server, Random(42).nextBytes(10_000), backgroundScope)
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        files.received(juniper, Message.Share("m3", 2_000, listen))
+        assertEquals(FileStep.DONE, files.receive(listenId))
+        receiver.phone.receivedSongs = ReceivedSongs.ALWAYS_KEEP
+        files.received(juniper, Message.Share("m4", 2_000, again))
+        assertEquals(FileStep.DONE, files.receive(againId))
+        assertFalse(files.incoming.value.getValue(againId).had)
+        assertEquals(3, receiver.phone.saves.size)
+        assertEquals(receiver.phone.saves.last(), files.incoming.value.getValue(againId).saved)
+    }
+
+    @Test
+    fun `Keep on a Listen first copy whose audio came here since saves nothing and lets the copy go, and another version asks first`() = runTest {
+        val theirs = Random(37).nextBytes(10_000)
+        val server = FakeFiles { 1_000L }
+        val (sameId, same) = sent(server, theirs, backgroundScope)
+        val (otherId, other) = sent(server, Random(38).nextBytes(10_000), backgroundScope)
+        val (ownId, owned) = sent(server, Random(41).nextBytes(10_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, same))
+        files.received(juniper, Message.Share("m2", 2_000, other))
+        assertEquals(FileStep.DONE, files.receive(sameId))
+        assertEquals(FileStep.DONE, files.receive(otherId))
+        val listenPath = files.incoming.value.getValue(sameId).saved!!
+        // This phone's own copy of the first since, under its own tags, and so another version of the second (u6).
+        val own = receiver.song("TAG|Track 07|".toByteArray() + theirs, at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.library += own
+
+        assertEquals(KeepAnswer.HAD, files.keep(sameId))
+        val had = files.incoming.value.getValue(sameId)
+        assertEquals(own.path, had.saved)
+        assertTrue(had.had)
+        assertFalse(had.listen)
+        assertTrue("nothing saved", receiver.phone.saves.isEmpty())
+        assertFalse("the listen copy goes", File(listenPath).exists())
+        assertTrue("this phone's song stays", File(own.path).exists())
+
+        assertEquals(KeepAnswer.OTHER_COPY, files.keep(otherId))
+        assertTrue("still a Listen first copy", files.incoming.value.getValue(otherId).listen)
+        assertEquals(KeepAnswer.SAVED, files.keep(otherId, other = true))
+        assertEquals(1, receiver.phone.saves.size)
+        assertFalse(files.incoming.value.getValue(otherId).listen)
+
+        // Its audio here as it comes: this phone's copy plays, nothing to download.
+        receiver.phone.library += receiver.song(Random(41).nextBytes(10_000), at = "Music/Rips/Own.mp3")
+        files.received(juniper, Message.Share("m3", 2_000, owned))
+        val found = files.incoming.value.getValue(ownId)
+        assertEquals(FileStage.SAVED, found.stage)
+        assertTrue(found.had)
+        assertFalse(found.listen)
+    }
+
+    @Test
+    fun `a Listen first copy not kept goes 7 days after it came, with any stray file of its folder, and never a song kept`() = runTest {
+        var now = 2_000L
+        val server = FakeFiles { 1_000L }
+        val (goneId, gone) = sent(server, Random(39).nextBytes(10_000), backgroundScope)
+        val (keptId, kept) = sent(server, Random(40).nextBytes(10_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, gone))
+        files.received(juniper, Message.Share("m2", 2_000, kept))
+        assertEquals(FileStep.DONE, files.receive(goneId))
+        assertEquals(FileStep.DONE, files.receive(keptId))
+        val listenPath = files.incoming.value.getValue(goneId).saved!!
+        assertEquals(KeepAnswer.SAVED, files.keep(keptId))
+        val keptPath = files.incoming.value.getValue(keptId).saved!!
+        val stray = File(receiver.root, "listen/${"s".repeat(22)}.mp3").apply { writeText("left by a stop part way") }
+
+        // A day short: still here, the stray file gone.
+        now = 2_000 + SongFiles.LISTEN_MS - 1
+        val before = receiver.files(backgroundScope)
+        before.start()
+        assertEquals(FileStage.SAVED, before.incoming.value.getValue(goneId).stage)
+        assertTrue(File(listenPath).exists())
+        assertFalse(stray.exists())
+
+        // 7 days on: gone at the next start or return to the front, the row saying so.
+        now = 2_000 + SongFiles.LISTEN_MS
+        before.resume()
+        val after = before.incoming.value.getValue(goneId)
+        assertEquals(FileStage.EXPIRED, after.stage)
+        assertTrue(after.listen)
+        assertNull(after.saved)
+        assertFalse(File(listenPath).exists())
+        assertNull(before.playable(gone.file!!.hash))
+        assertTrue("a song kept stays", File(keptPath).exists())
+        assertEquals(FileStage.SAVED, before.incoming.value.getValue(keptId).stage)
+        assertEquals(emptyList<String>(), File(receiver.root, "listen").list().orEmpty().toList())
     }
 
     // The full disk, and the player reading a file still arriving
@@ -3165,7 +3334,7 @@ class SongFilesTest {
         val server = FakeFiles { 1_000L }
         val (fileId, card) = sent(server, Random(34).nextBytes(300_000), backgroundScope)
         val receiver = Side("receiver", server, listOf(juniper))
-        receiver.phone.autoDownload = false
+        receiver.phone.receivedSongs = ReceivedSongs.ASK_FIRST
         val files = receiver.files(backgroundScope)
         files.received(juniper, Message.Share("m1", 2_000, card))
         assertTrue("held: no job yet", receiver.phone.queuedOn.isEmpty())
@@ -5005,7 +5174,7 @@ class SongFilesTest {
         var free = Long.MAX_VALUE
         var wifiOnly = false
         var askFirst = false
-        var autoDownload = true
+        var receivedSongs = ReceivedSongs.ALWAYS_KEEP
         var unreadable = false
         val library = ArrayList<Song>()
         val saves = ArrayList<String>()
@@ -5079,7 +5248,7 @@ class SongFilesTest {
 
         override suspend fun askFirst(): Boolean = askFirst
 
-        override suspend fun autoDownload(): Boolean = autoDownload
+        override suspend fun receivedSongs(): ReceivedSongs = receivedSongs
 
         override suspend fun songs(): List<Song>? = library.takeUnless { unreadable }
 

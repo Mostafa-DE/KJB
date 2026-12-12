@@ -151,6 +151,25 @@ class HuddleTest {
     }
 
     @Test
+    fun `a card a friend sends, or the song an invite brings, says not played till a play of it counts, and the lists read again then`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper, song)
+        val brought = juniper.cards().single()
+        assertFalse(brought.played)
+        assertNotNull(wren.send(juniperOnWren.id, Card(CardKind.SONG, listOf(bell))))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(juniper.sync())
+        val sent = juniper.cards().first { it.id != brought.id }
+        assertEquals(listOf(sent.id, brought.id), juniper.unplayed().map { it.id })
+        val written = juniper.cardsWritten.value
+        assertTrue(juniper.cardsPlayed(listOf(brought.id)))
+        assertEquals(written + 1, juniper.cardsWritten.value)
+        assertEquals(listOf(sent.id), juniper.unplayed().map { it.id })
+        assertTrue(juniper.cards().single { it.id == brought.id }.played)
+    }
+
+    @Test
     fun `Undo before the card goes leaves nothing on the server`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")

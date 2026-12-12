@@ -190,6 +190,14 @@ object HuddleGraph {
             scope.launch { songs.start() }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
+            // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes.
+            scope.launch {
+                StatsGraph.counter(app).closed.collect { play ->
+                    if (!play.counted) return@collect
+                    val ids = playedCards(play.song.path, made.unplayed(), songs.incoming.value, matcher(app).value)
+                    if (ids.isNotEmpty()) made.cardsPlayed(ids)
+                }
+            }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.

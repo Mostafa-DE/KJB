@@ -1431,9 +1431,10 @@ internal fun CampAnswerSheets(view: CampView) {
  * says why on the heart instead; Cancel leaves it temporary. The wait is on the activity's scope, so a love asked for lands
  * even once the player is closed. The same audio here already saves nothing and says so, [then] acting on this phone's
  * copy; another version here asks first, as a friend's card does: Get it saves theirs, No thanks leaves it temporary (u6).
+ * A friend's Listen first copy asks "Keep this song?" in its place; [asked]: Keep was tapped already, so it keeps at once.
  */
 @Composable
-internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {
+internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, asked: Boolean = false, then: (SongRef) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -1472,10 +1473,15 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
         )
         return
     }
+    if (asked) {
+        LaunchedEffect(playing) { save(false) }
+        return
+    }
+    val listen = HuddleGraph.files(context).incoming.collectAsStateWithLifecycle().value[playing.path.substringAfter("://")]?.listen == true
     ConfirmDialog(
-        title = stringResource(R.string.camp_save_ask),
-        text = stringResource(R.string.camp_save_ask_text),
-        confirm = stringResource(R.string.camp_save),
+        title = stringResource(if (listen) R.string.huddle_keep_ask else R.string.camp_save_ask),
+        text = stringResource(if (listen) R.string.huddle_keep_ask_text else R.string.camp_save_ask_text),
+        confirm = stringResource(if (listen) R.string.camp_keep else R.string.camp_save),
         dismiss = stringResource(R.string.remove_cancel),
         icon = R.drawable.ic_download,
         destructive = false,

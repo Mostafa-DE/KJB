@@ -467,8 +467,12 @@ data class HuddleSettings(
      * <name>'s copy" waits for your Send (the owner, fx13; it was sent at once before).
      */
     val askFirst: Boolean = true,
-    /** "Download songs friends send me": on, so a song's file comes at once; off, it waits on the server for Download (fx13). */
-    val autoDownload: Boolean = true,
+    /**
+     * "Songs friends send me": Listen first (the default), a song's file comes into the app's own folder, plays from its card
+     * and goes 7 days after it came unless kept; Always keep, saved into the kjb folder at once; Ask before downloading, it
+     * waits on the server for Download (fx13).
+     */
+    val received: ReceivedSongs = ReceivedSongs.LISTEN_FIRST,
     /** "Friends' open Camps" (cm1): a notification when a friend opens a Camp anyone can join; off, it shows in KJB only. */
     val openCamps: Boolean = false,
 )
@@ -481,6 +485,9 @@ data class HeldSong(val song: SongRef, val at: Long)
  * new one; Mix (the default): about 1 suggestion in 3 a rediscovery or a new song; Discover: more of both.
  */
 enum class Adventure { FAMILIAR, MIX, DISCOVER }
+
+/** Settings > Huddle > "Songs friends send me" ([HuddleSettings.received]). */
+enum class ReceivedSongs { LISTEN_FIRST, ALWAYS_KEEP, ASK_FIRST }
 
 /**
  * Settings > Display > Widget (4.1.1, items 93, 116 and 119; the mockup the user chose, handoff/widget/preview-widget-v1.html,
@@ -534,10 +541,11 @@ enum class WidgetControl(val optional: Boolean = true) { LOVE, QUEUE, ADD, SHUFF
  * there is no choice and reads as a missing one does (on for `settings.json`, the phone's own for a backup); from version
  * 5 off is kept. Version 6 made "Song requests from friends" Ask me by default (fx13) the same way: every file before wrote
  * Send automatically, so it reads as a missing one does; from version 6 Send automatically is kept. "Download songs friends
- * send me" came with it as a new key: a file without it reads on.
+ * send me" came with it as a new key: a file without it reads on. Version 7 made it "Songs friends send me", Listen first by
+ * default: before it, off reads as Ask before downloading and on, its default then and so no choice, as a missing one does.
  */
 object SettingsJson {
-    const val VERSION: Int = 6
+    const val VERSION: Int = 7
 
     fun encode(settings: Settings): String = Json.encodeToString(
         JsonObject.serializer(),
@@ -666,7 +674,7 @@ object SettingsJson {
                         "membersInvite" to it.membersInvite,
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to it.autoDownload, "openCamps" to it.openCamps) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "received" to it.received.name, "openCamps" to it.openCamps) },
             ),
         ),
     )
@@ -823,7 +831,7 @@ object SettingsJson {
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
                     sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = askFirst(it, version, d.huddle.askFirst),
-                    autoDownload = it.flag("autoDownload", d.huddle.autoDownload),
+                    received = received(it, version, d.huddle.received),
                     openCamps = it.flag("openCamps", d.huddle.openCamps),
                 )
             } ?: d.huddle,
@@ -1005,6 +1013,16 @@ object SettingsJson {
         val stored = huddle.flag("askFirst", base)
         return if (version < ASK_FIRST_ON && !stored) base else stored
     }
+
+    /** The version from which "Songs friends send me" is stored by name, Listen first the default. */
+    private const val LISTEN_FIRST_DEFAULT: Int = 7
+
+    /**
+     * "Songs friends send me" as stored: before [LISTEN_FIRST_DEFAULT] it was "Download songs friends send me", whose off is
+     * Ask before downloading, and whose on was its default, written into every file, so no choice: it reads as [base].
+     */
+    private fun received(huddle: JsonObject, version: Int, base: ReceivedSongs): ReceivedSongs =
+        base
 
     /** The picked devices: entries with a whole positive id and a name, the first one of each id. */
     private fun connectDevices(stored: JsonArray): List<ConnectDevice> = stored.mapNotNull { item ->

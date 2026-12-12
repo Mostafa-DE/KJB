@@ -558,7 +558,8 @@ internal fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, n
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
- * [had]: its file's audio was here already, as [HaveChip].
+ * [had]: its file's audio was here already, as [HaveChip]. [unplayed]: a friend's song not played yet, a dot in the accent
+ * colour that TalkBack reads "Not played yet".
  * Sent to you's picking ([cardPicking]): held, [onHold] starts it; while it picks ([onPick] not null) a tap picks the card
  * and the play button's place shows whether it is picked, [pick] its place in the pick order ([PickMark]).
  */
@@ -584,6 +585,7 @@ internal fun Postcard(
     onHold: (() -> Unit)? = null,
     onPick: (() -> Unit)? = null,
     pick: Int? = null,
+    unplayed: Boolean = false,
 ) {
     val paper = if (LocalDarkTheme.current) DarkPaper else LightPaper
     val colors = MaterialTheme.colorScheme
@@ -639,6 +641,10 @@ internal fun Postcard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = lerp(color, colors.onSurface, 0.38f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (fresh) NewMark()
+                    if (unplayed) {
+                        val notPlayed = stringResource(R.string.huddle_not_played)
+                        DotBadge(Modifier.semantics { contentDescription = notPlayed })
+                    }
                 }
                 Text(title, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 SongLength(lengthMs)
@@ -670,7 +676,8 @@ internal fun Postcard(
 /**
  * A card [kept] in the history as a postcard ([Postcard]), its songs matched in this library ([matcher], null while it is
  * read): with [name]'s face in [color] and "From <name>", or for one you sent "From you" (and Not delivered when it never
- * got there); New until a friend's is opened, and where the song's own file is while it is not here (fx8). The Huddle
+ * got there); New until a friend's is opened, a dot till a play of it counts ([Received.played]), and where the song's own
+ * file is while it is not here (fx8). The Huddle
  * page's Sent to you, its View all and "You and <name>" show them.
  */
 @Composable
@@ -702,6 +709,7 @@ internal fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: C
         onHold = onHold,
         onPick = onPick,
         pick = pick,
+        unplayed = (kept as? Received)?.played == false,
     )
 }
 

@@ -84,6 +84,8 @@ class HuddleBackupTest {
         override suspend fun playsSince(from: Long): List<FriendPlay>? = error("not read by seal")
         override suspend fun opened(id: String, dismissed: Boolean): Boolean = error("not read by seal")
         override suspend fun opened(ids: List<String>): Boolean = error("not read by seal")
+        override suspend fun unplayed(): List<Received>? = error("not read by seal")
+        override suspend fun cardsPlayed(ids: List<String>): Boolean = error("not read by seal")
         override suspend fun forget(friend: String): Boolean = error("not read by seal")
     }
 

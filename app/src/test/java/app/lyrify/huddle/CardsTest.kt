@@ -142,6 +142,42 @@ class CardsTest {
     }
 
     @Test
+    fun `a counted play marks played the cards whose song it was, their file here or saved, or their song in the library`() {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val withFile = { id: String, fileId: String -> Received(id, "f-kit", 1_000, Card(CardKind.SONG, listOf(salt), file = received(salt, null, fileId = fileId).file)) }
+        val have = Received("c-have", "f-kit", 1_000, Card(CardKind.SONG, listOf(bell)))
+        val album = Received("c-album", "f-kit", 1_000, Card(CardKind.ALBUM, listOf(salt.copy(title = "Tin Roof"), rooms), name = "Harbour Glass"))
+        val cards = listOf(withFile("c-listen", "listen-file"), withFile("c-kept", "kept-file"), withFile("c-had", "had-file"), have, album)
+        val keptFile = song("Music/kjb/Auk - Salt Road.mp3", title = "Track 01", artist = null)
+        val own = song("Music/Rips/Track 07.mp3", title = "Track 07", artist = null)
+        val bellHere = song("Music/Kit Calloway - Brass Bell.mp3", title = "Brass Bell", album = "Harbour Glass", durationMs = 187_500)
+        val roomsHere = song("Music/Glass Rooms - Paper Lantern.mp3", title = "Paper Lantern", artist = "Glass Rooms", album = "Harbour Glass", durationMs = 201_000)
+        val incoming = mapOf(
+            "listen-file" to received(salt, "/data/listen/listen-file.mp3", fileId = "listen-file"),
+            "kept-file" to received(salt, keptFile.path, fileId = "kept-file"),
+            "had-file" to received(salt, own.path, fileId = "had-file").copy(had = true),
+        )
+        val matcher = cardMatcher(listOf(keptFile, own, bellHere, roomsHere))
+        fun played(path: String) = playedCards(path, cards, incoming, matcher)
+
+        // A Listen first copy plays at kjbfile://<its file id>.
+        assertEquals(listOf("c-listen"), played("${SongFiles.SCHEME}://listen-file"))
+        // Kept, or saved at once on Always keep: the path it was saved at.
+        assertEquals(listOf("c-kept"), played(keptFile.path))
+        // Its audio here already: this phone's own copy.
+        assertEquals(listOf("c-had"), played(own.path))
+        // A card without a file, for a song you have: the library's copy of it, by its path; any song of an album's card.
+        assertEquals(listOf("c-have"), played(bellHere.path))
+        assertEquals(listOf("c-album"), played(roomsHere.path))
+        // Another song: nothing.
+        assertEquals(emptyList<String>(), played("${SongFiles.SCHEME}://another-file"))
+        assertEquals(emptyList<String>(), played(song("Music/Other.mp3").path))
+        // The library not read yet: only the files say so.
+        assertEquals(listOf("c-kept"), playedCards(keptFile.path, cards, incoming, null))
+        assertEquals(emptyList<String>(), playedCards(bellHere.path, cards, incoming, null))
+    }
+
+    @Test
     fun `a video's title and tags still find the friend's song, asking first, whatever YouTube added to them`() {
         fun asks(title: String, artist: String?, durationMs: Long = 214_000) {
             val video = song("Music/KJB Downloads/x.mp3", title = title, artist = artist, durationMs = durationMs)
