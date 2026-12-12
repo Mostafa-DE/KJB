@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
@@ -26,6 +25,7 @@ import android.os.Process
 import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import androidx.core.os.BundleCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -378,7 +378,7 @@ class ReadingService : Service() {
 
         override fun page(index: Int): Ocr.Rgb = renderer.openPage(index).use { open ->
             val scale = Ocr.RENDER_SIDE.toFloat() / max(open.width, open.height).coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap((open.width * scale).roundToInt().coerceAtLeast(1), (open.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap((open.width * scale).roundToInt().coerceAtLeast(1), (open.height * scale).roundToInt().coerceAtLeast(1))
             try {
                 bitmap.eraseColor(Color.WHITE)
                 open.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
