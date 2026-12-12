@@ -8,6 +8,8 @@ import android.graphics.drawable.Animatable
 import android.graphics.drawable.AnimatedImageDrawable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.geometry.Rect
 import coil3.BitmapImage
 import coil3.DrawableImage
 import coil3.gif.AnimatedImageDecoder
@@ -1111,8 +1113,8 @@ class CampPlayerLayoutTest {
     /** The title as drawn: basicMarquee moves the drawing alone, its node stays put. */
     private fun titleFrame() = compose.onNodeWithText(marqueeSong.title).captureToImage().asAndroidBitmap()
 
-    /** "Artist · Album"'s node, the words TalkBack reads; its layout scrolls, so its bounds move. */
-    private fun line() = compose.onNodeWithText(meta(), useUnmergedTree = true).fetchSemanticsNode()
+    /** Where "Artist · Album"'s words are laid out, unclipped (boundsInRoot stops at the line's edge): its layout scrolls. */
+    private fun line() = compose.onNodeWithText(meta(), useUnmergedTree = true).fetchSemanticsNode().let { Rect(it.positionInRoot, it.size.toSize()) }
 
     private fun band() = compose.onNodeWithTag(BAND).fetchSemanticsNode().boundsInRoot
 
@@ -1133,20 +1135,20 @@ class CampPlayerLayoutTest {
         titleLines()
         for (round in 1..2) {
             val still = titleFrame()
-            val left = line().boundsInRoot.left
+            val left = line().left
             compose.mainClock.advanceTimeBy(1_200)
             assertTrue("round $round: the title waits 1.5 s", still.sameAs(titleFrame()))
-            assertEquals("round $round: the line waits 1.5 s", left, line().boundsInRoot.left, 0.5f)
+            assertEquals("round $round: the line waits 1.5 s", left, line().left, 0.5f)
             compose.mainClock.advanceTimeBy(1_000)
             assertFalse("round $round: the title scrolls by 2.2 s", still.sameAs(titleFrame()))
-            assertTrue("round $round: the line scrolls toward its end by 2.2 s, at ${line().boundsInRoot.left} from $left", line().boundsInRoot.left < left - 30)
+            assertTrue("round $round: the line scrolls toward its end by 2.2 s, at ${line().left} from $left", line().left < left - 30)
             // The next song, its words as long: still again for 1.5 s.
             marqueeSong = song("Music/Made up/next.mp3", title = "Another Made-up Song Whose Long Title Also Runs Well Past the Player's Width", artist = MARQUEE_ARTIST, album = "Another Album Whose Name Runs On")
             settle()
         }
         // Past basicMarquee's own three loops, both lines still go round.
         compose.mainClock.advanceTimeBy(200_000)
-        val samples = List(3) { (titleFrame() to line().boundsInRoot.left).also { compose.mainClock.advanceTimeBy(1_250) } }
+        val samples = List(3) { (titleFrame() to line().left).also { compose.mainClock.advanceTimeBy(1_250) } }
         assertFalse("the title still scrolls after 200 s", samples.zipWithNext().all { (a, b) -> a.first.sameAs(b.first) })
         assertFalse("the line still scrolls after 200 s", samples.zipWithNext().all { (a, b) -> abs(a.second - b.second) < 0.5f })
     }
@@ -1159,10 +1161,10 @@ class CampPlayerLayoutTest {
             marqueeCamp = camp
             settle()
             val still = titleFrame()
-            val words = line().boundsInRoot
+            val words = line()
             compose.mainClock.advanceTimeBy(6_000)
             assertTrue("camp $camp: the title holds still", still.sameAs(titleFrame()))
-            assertEquals("camp $camp: the line holds still", words.left, line().boundsInRoot.left, 0.5f)
+            assertEquals("camp $camp: the line holds still", words.left, line().left, 0.5f)
             val title = layoutOf(marqueeSong.title)
             assertEquals("camp $camp: the title is centred", title.size.width / 2f, (title.getLineLeft(0) + title.getLineRight(0)) / 2, 1f)
             assertEquals("camp $camp: the line is centred", band().center.x, words.center.x, 1f)
@@ -1180,10 +1182,10 @@ class CampPlayerLayoutTest {
             settle()
             val at = "camp $camp, Reduce motion $reduced, showing $headed"
             val still = titleFrame()
-            val left = line().boundsInRoot.left
+            val left = line().left
             compose.mainClock.advanceTimeBy(6_000)
             assertTrue("$at: the title holds still", still.sameAs(titleFrame()))
-            assertEquals("$at: the line holds still", left, line().boundsInRoot.left, 0.5f)
+            assertEquals("$at: the line holds still", left, line().left, 0.5f)
             val title = layoutOf(marqueeSong.title)
             assertEquals(at, if (camp) 1 else 2, title.lineCount)
             assertTrue("$at: the title ends in dots", title.isLineEllipsized(title.lineCount - 1))
@@ -1205,11 +1207,11 @@ class CampPlayerLayoutTest {
     fun theArtistAndTheAlbumOpenWhereTheyAreDrawnWhileTheLineScrolls() {
         // basicMarquee moves only the drawing: a tap would land on the words that were there before.
         titleLines()
-        val start = line().boundsInRoot.left
+        val start = line().left
         compose.mainClock.advanceTimeBy(4_500)
-        assertTrue("the line has scrolled, at ${line().boundsInRoot.left} from $start", line().boundsInRoot.left < start - 150)
+        assertTrue("the line has scrolled, at ${line().left} from $start", line().left < start - 150)
         for ((words, page) in listOf("An Album" to Page.Album(albumKey(marqueeSong)!!), "Names" to Page.Artist(MARQUEE_ARTIST))) {
-            val bounds = line().boundsInRoot
+            val bounds = line()
             val letter = layoutOf(meta()).getBoundingBox(meta().indexOf(words) + 1)
             val at = Offset(bounds.left + letter.center.x, bounds.top + letter.center.y)
             assertTrue("$words at $at shows in ${band()}", at.x > band().left && at.x < band().right)
@@ -1231,7 +1233,7 @@ class CampPlayerLayoutTest {
                     val heights = listOf(true, false).map { reduced ->
                         reducedMotion = reduced
                         settle()
-                        band().height to line().boundsInRoot.height
+                        band().height to line().height
                     }
                     val at = "short $short, font $scale, camp $camp: with Reduce motion ${heights[0]}, scrolling ${heights[1]}"
                     if (camp || short) assertEquals(at, heights[0].first, heights[1].first, 0.5f) else assertTrue(at, heights[1].first <= heights[0].first + 0.5f)
@@ -1250,16 +1252,16 @@ class CampPlayerLayoutTest {
                 marqueeSong = if (arabic) song("Music/Made up/arabic.mp3", title = ARABIC_TITLE, artist = ARABIC_ARTIST, album = "ألبوم البحر") else song("Music/Made up/long.mp3", title = MARQUEE_TITLE, artist = MARQUEE_ARTIST, album = "An Album")
                 settle()
                 val at = "an ${if (rtlPhone) "Arabic" else "English"} phone, ${if (arabic) "Arabic" else "English"} words"
-                val words = line().boundsInRoot
+                val words = line()
                 // Still, each line shows its start: an Arabic one's right end, an English one's left.
                 if (arabic) assertEquals(at, band().right - 4 * compose.density.density, words.right, 1f) else assertEquals(at, band().left + 4 * compose.density.density, words.left, 1f)
                 compose.mainClock.advanceTimeBy(2_000)
                 val before = titleFrame()
-                val left = line().boundsInRoot.left
+                val left = line().left
                 compose.mainClock.advanceTimeBy(600)
                 val shift = drift(before, titleFrame())
                 assertTrue("$at: the title moves ${if (arabic) "right" else "left"}, $shift px", if (arabic) shift > 20 else shift < -20)
-                val moved = line().boundsInRoot.left - left
+                val moved = line().left - left
                 assertTrue("$at: the line moves ${if (arabic) "right" else "left"}, $moved px", if (arabic) moved > 20 else moved < -20)
             }
         }
