@@ -538,23 +538,23 @@ class CampPartTest {
 
     @Test
     fun `a player is at its song's end once it paused there by itself or ended, and no more once a song is put on`() {
-        val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-        assertTrue(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
-        assertTrue("the queue's end", campEnded(Player.STATE_ENDED, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        val end = pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        assertTrue(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        assertTrue("the queue's end", campEnded(playerState(Player.STATE_ENDED), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
         // The next song put on at the Camp's place, waiting to play: its pause is still the one at the song's end.
-        assertFalse(campEnded(Player.STATE_BUFFERING, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
-        assertFalse(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
-        assertFalse("not known yet", campEnded(Player.STATE_BUFFERING, atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
-        assertFalse("the user's Pause", campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = false, pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, positionMs = 201_000, durationMs = 201_000))
-        assertFalse(campEnded(Player.STATE_READY, atItemEnd = false, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse(campEnded(playerState(Player.STATE_BUFFERING), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
+        assertFalse("not known yet", campEnded(playerState(Player.STATE_BUFFERING), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 0, durationMs = C.TIME_UNSET))
+        assertFalse("the user's Pause", campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST), positionMs = 201_000, durationMs = 201_000))
+        assertFalse(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = true, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
     }
 
     @Test
     fun `a player is at its song's end from its own pause there till it moves, though its place reads short of the length (cs1 item 17)`() = runTest {
         // Council round 2: the end was read from the place alone, and ExoPlayer's place at its pause at a song's end can
         // read a moment short of the decoded length.
-        val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-        assertTrue(campEnded(Player.STATE_READY, atItemEnd = true, playWhenReady = false, pausedFor = end, positionMs = 200_960, durationMs = 201_000))
+        val end = pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+        assertTrue(campEnded(playerState(Player.STATE_READY), atItemEnd = true, playWhenReady = false, pausedFor = end, positionMs = 200_960, durationMs = 201_000))
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.setPauseAtEndOfItems(true)
         rig.runToLeft(100)
@@ -903,7 +903,7 @@ class CampPartTest {
             override fun ended() {}
         }
         val turns = CampTurns(CampFollower { 0 }, files, { _, _, _, _ -> null }, wanted = true)
-        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false, false)
+        val playing = CampPlayerNow(true, PausedBy.USER, false, false, true, false, 30_000, 1f, 60_000, false, queue, queue.items[0].uid, queue.items[1].uid, 1f, false, false)
         // Each turn also tells the Camp this phone's time from a move to its sound, and from a seek in its song (sync441), and
         // lets a start's fade go (ss1).
         val prepares = CampFollower { 0 }.let { it.leadMs(CampSeek.PREPARE) + it.leadMs(CampSeek.START) }
@@ -2210,7 +2210,7 @@ class CampPartTest {
             override fun ended() {}
         }, { _, _, _, _ -> null }, wanted = true)
         val (a, b, c) = queue.items.map { it.uid }
-        val playing = CampPlayerNow(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST, false, false, true, false, 30_000, 1f, 60_000, false, queue, a, b, 1f, false, false)
+        val playing = CampPlayerNow(true, PausedBy.USER, false, false, true, false, 30_000, 1f, 60_000, false, queue, a, b, 1f, false, false)
         assertTrue(turns.takes(view, b, 0, playWhenReady = true, left = false) { 1 })
         turns.turn(view, Loop.SERVER, 0, playing, hostStartMs = Loop.SERVER + 1_500)
         // B out of the book's queue; the engine still has it after A.
