@@ -223,7 +223,7 @@ internal fun keptCardArgs(card: KeptCard): Array<Any?> = arrayOf(
     if ((card as? Received)?.opened == true) 1L else 0L,
     if ((card as? Received)?.dismissed == true) 1L else 0L,
     if ((card as? Sent)?.delivered == false) 0L else 1L,
-    1L,
+    if ((card as? Received)?.played == false) 0L else 1L,
 )
 
 /** [play]'s values in [PlaysSchema.KEEP_FRIEND_PLAY]'s order. */

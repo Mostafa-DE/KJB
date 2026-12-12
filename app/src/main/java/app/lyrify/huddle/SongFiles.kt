@@ -1090,7 +1090,7 @@ class SongFiles(
                     // Listen first: into the listen folder, unless it was asked for, which is saved as Always keep saves it.
                     val made = IncomingFile(
                         file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted,
-                        listen = false,
+                        listen = how == ReceivedSongs.LISTEN_FIRST && !wanted && next == FileStage.WAITING,
                     )
                     book.copy(incoming = if (parked) book.incoming.map { if (it.fileId == file.fileId) it.copy(card = made) else it } else book.incoming.filterNot { it.fileId == file.fileId } + made, wants = wants)
                 } ?: return // Not kept: nothing to fetch (Grok review).

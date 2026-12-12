@@ -352,7 +352,7 @@ class Huddle(
         val now = clock()
         photos.load()
         var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, join.joinId).copy(self = join.self, level = join.level)
-        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
+        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it, played = false) }
         var asked = false
         // The same join answered twice (a second tap, the sheet again after a turn of the phone): one friend.
         var already: Friend? = null
@@ -1283,7 +1283,7 @@ class Huddle(
                 if (kept > 0) log("huddle: inbox kept $kept that did not open, to read again (not_opened)")
                 if (dropped > 0) log("huddle: inbox dropped $dropped that did not open (not_opened)")
                 // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
-                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
+                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card, played = false) } }
                 val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
                 // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
                 // again long after the newest seen, or one read again after huddle.json could not be written, is there already

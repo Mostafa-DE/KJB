@@ -1022,7 +1022,7 @@ object SettingsJson {
      * Ask before downloading, and whose on was its default, written into every file, so no choice: it reads as [base].
      */
     private fun received(huddle: JsonObject, version: Int, base: ReceivedSongs): ReceivedSongs =
-        base
+        if (version >= LISTEN_FIRST_DEFAULT) huddle.choice("received", base) else if (huddle.flag("autoDownload", true)) base else ReceivedSongs.ASK_FIRST
 
     /** The picked devices: entries with a whole positive id and a name, the first one of each id. */
     private fun connectDevices(stored: JsonArray): List<ConnectDevice> = stored.mapNotNull { item ->

@@ -92,4 +92,8 @@ fun cardMatchers(
  * it is here (`kjbfile://<fileId>`, a Listen first copy) or where it was saved ([incoming], by file id: kept, Always keep,
  * or this phone's own copy of its audio), or one of their songs as this library has it ([matcher], a sure match only).
  */
-fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> = emptyList()
+fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> = cards.filter { received ->
+    val fileId = received.card.file?.fileId
+    (fileId != null && (path == "${SongFiles.SCHEME}://$fileId" || incoming[fileId]?.saved == path)) ||
+        received.card.songs.any { (matcher?.match(it) as? Match.Found)?.song?.path == path }
+}.map { it.id }
