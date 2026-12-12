@@ -69,9 +69,11 @@ class HuddleCryptoTest {
         val refused = listOf(
             "04$p$GY", "04$GX$p", "04ffffffff00000001000000000000000000000001000000000000000000000000$GY", "04" + "ff".repeat(64),
             "02$GX", "03$GX", "05$GX$GY", "04$GX$GY" + "00", "04" + "${p.dropLast(2)}fe" + "00".repeat(32),
+            // (0, √b) is on the curve, so (p, √b) is refused by the range check alone.
+            "04$p$ROOT_B",
         )
         refused.forEach { point -> assertNull(HuddleCrypto.agree(own, hex(point)), point) }
-        listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a").forEach { point ->
+        listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a", "04" + "00".repeat(32) + ROOT_B).forEach { point ->
             assertEquals(32, HuddleCrypto.agree(own, hex(point))?.size, point)
         }
     }
@@ -256,6 +258,9 @@ class HuddleCryptoTest {
         /** P-256's base point, a point on the curve. */
         const val GX = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
         const val GY = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+
+        /** A square root of P-256's b: the y of the curve's point with x = 0. */
+        const val ROOT_B = "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
 
         /** A P-256 PKCS#8 up to its 32-byte scalar, in the layout with the public key and no curve. */
         const val PKCS8_HEAD = "308187020100${ALGORITHM}046d306b0201010420"
