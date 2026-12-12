@@ -1,14 +1,28 @@
 package app.lyrify.player
 
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampFollower
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSeek
+import app.lyrify.huddle.CampSim
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FakeFollow
+import app.lyrify.huddle.Net
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.settings.CampSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -156,5 +170,85 @@ class CampDriverTest {
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h3", pausedOn = "h2", hashOf = hashOf))
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h9", pausedOn = "h1", hashOf = hashOf))
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h3", pausedOn = null) { null })
+    }
+
+    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
+    private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
+    private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(lantern to refs[0], bell to refs[1]))
+
+    /** Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all. */
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit")): CampSim {
+        val sim = CampSim(this, listOf("wren") + members)
+        (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
+        sim["wren"].player.now = playing
+        assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
+        runCurrent()
+        members.forEach { member ->
+            assertTrue(sim[member].camp.join(sim["wren"].view.campId!!))
+            wait(2_000)
+        }
+        return sim
+    }
+
+    private fun TestScope.wait(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    @Test
+    fun `a CampDriver applies each turn to its player a step apart at most and tells it whether it hosts`() = runTest {
+        val sim = camped()
+        val wren = sim.follows.getValue("wren")
+        val turns = wren.applied.size
+        assertTrue(turns > 0)
+        wait(CampFollower.STEP_MS * 4)
+        assertTrue(wren.applied.size >= turns + 4, "${wren.applied.size} turns")
+        assertTrue(wren.hosting.all { it })
+        assertTrue(sim.follows.getValue("kit").hosting.none { it })
+    }
+
+    @Test
+    fun `a CampDriver turns at once when its player moves by itself or the Camp's view wakes it`() = runTest {
+        val sim = camped()
+        val wren = sim.follows.getValue("wren")
+        val before = wren.applied.size
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        assertEquals(before + 1, wren.applied.size, "stirred")
+        sim["wren"].camp.control(CampAction.PAUSE)
+        runCurrent()
+        assertTrue(wren.applied.size > before + 1, "the Camp paused for everyone")
+    }
+
+    @Test
+    fun `a CampDriver's turns hear the player's playWhenReady as the moves left it`() = runTest {
+        val sim = camped()
+        val wren = sim.follows.getValue("wren")
+        wait(CampFollower.STEP_MS)
+        assertTrue(wren.playing)
+        assertFalse(CampCall.PLAYED in wren.applied.last().calls)
+        wren.answers = false
+        repeat(2) {
+            sim.stirred.getValue("wren").value++
+            runCurrent()
+        }
+        assertTrue(CampCall.PLAYED in wren.applied.last().calls)
+    }
+
+    @Test
+    fun `a CampDriver stopped lets its player play as outside a Camp with the host's own move waiting made`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val follow = FakeFollow({ currentTime }, net["wren"].camp, backgroundScope)
+        val turns = CampTurns(CampFollower { currentTime * 1_000_000 }, net["wren"].files, { _, _, _, _ -> null }, follow.playWhenReady)
+        val loop = backgroundScope.launch { CampDriver(net["wren"].camp, turns, follow, { 0 }, { currentTime }).run(MutableStateFlow(0L)) }
+        runCurrent()
+        assertTrue(turns.takes(net["wren"].view.copy(ownQueue = true), uid = 5, positionMs = 1_000, playWhenReady = true, left = false) { 9 })
+        loop.cancel()
+        runCurrent()
+        assertEquals(listOf<HostMove?>(HostMove(9, 5, 1_000)), follow.ends)
+        assertTrue(follow.applied.isNotEmpty())
     }
 }

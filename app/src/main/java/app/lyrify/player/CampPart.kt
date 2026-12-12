@@ -67,7 +67,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -231,7 +230,7 @@ internal class CampFront(private val main: Handler, private val wake: Handler) :
 }
 
 /**
- * CampPart's hands on its [engine] and the queues of [core] for a live Camp's loop ([CampTurns]): the player [now], and a
+ * CampPart's hands on its [engine] and the queues of [core] for a live Camp's loop ([CampDriver]): the player [now], and a
  * turn's moves [apply]d in their order, what they ask of the Camp going to [camp], each in [scope]; [crossfadeMs], how long
  * the Camp's song comes in over music that played on for it; the Camp's [speed] and whether the follower drives the
  * player ([following]) set; [end] once the Camp ends or the player stops. The phone kept [awake] while a start holds the
@@ -250,7 +249,7 @@ internal class CampHands(
     private val awake: (Boolean) -> Unit,
     private val speed: (Speed?) -> Unit,
     private val following: (Boolean) -> Unit,
-) {
+) : FollowPort {
     /** A catch-up seek's dip, or the gain coming back up, under way ([campDip]). */
     private var dip: Job? = null
 
@@ -263,7 +262,7 @@ internal class CampHands(
     private var sounding: Job? = null
 
     /** The player now, as a turn reads it (a Pause noted while it waited at a song's end is taken). */
-    fun now(): CampPlayerNow = CampPlayerNow(
+    override fun now(): CampPlayerNow = CampPlayerNow(
         playWhenReady = engine.playWhenReady,
         pausedFor = pausedBy(engine.pausedFor),
         waitPause = engine.takeWaitPause(),
@@ -283,7 +282,7 @@ internal class CampHands(
     )
 
     /** A turn's [moves] done ([CampMoves], in its order), this phone [hosting] or not: the player's playWhenReady after them. */
-    fun apply(moves: CampMoves, hosting: Boolean): Boolean {
+    override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
         val holding = engine.campHolding
         // A start's first sound is no more to be timed once the player moves again.
         if (moves.hold == true || moves.make != null || moves.step?.let { it.play != null || it.seekTo != null } == true) sounding?.cancel()
@@ -397,7 +396,8 @@ internal class CampHands(
      * The Camp over, or the player stopping (mid-dip, mid-fade or with a start waiting, too): the player as it plays outside a
      * Camp, the host's own move waiting ([waiting]) made now.
      */
-    fun end(waiting: HostMove?) {
+    override fun end(waiting: HostMove?) {
+        engine.campMoves = null
         dip?.cancel()
         fade?.cancel()
         preparing?.cancel()
@@ -542,7 +542,7 @@ class CampPart : ServicePart, CampPlayer {
                 }
         }
         // The live Camp's id: only its own queue keeps the Camp's order (Shuffle, Keep this mood).
-        scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
+        scope.launch { camp.view.map { view -> view.campId?.takeIf { view.phase in Camp.LIVE } }.distinctUntilChanged().collect { _liveCamp.value = it } }
         // What a turn of the loop asks of the Camp.
         val side = object : CampSide {
             override suspend fun played() = camp.played()
@@ -563,7 +563,7 @@ class CampPart : ServicePart, CampPlayer {
         // The follower, woken off the main thread and stepping ahead of the UI work queued there (mt1).
         val front = CampFront(Handler.createAsync(service.mainLooper), Handler(HandlerThread("camp-wake").apply { start() }.looper)).also { this.front = it }
         scope.launch(front) {
-            camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
+            camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collectLatest { on ->
                 _live.value = on
                 if (!on) {
                     _speed.value = null
@@ -591,22 +591,8 @@ class CampPart : ServicePart, CampPlayer {
                     }
                 }
                 try {
-                    while (true) {
-                        val view = camp.view.value
-                        // The start first: its lock may wait on a state going out, and the clock and the player are read
-                        // after it, never that much old (council round 4).
-                        val startMs = turns.hostMove?.let { camp.startOf(it.number) }
-                        val moves = turns.turn(view, camp.serverNow(), lateMs(), hands.now(), startMs)
-                        turns.applied(hands.apply(moves, view.phase == CampPhase.HOSTING))
-                        // The next turn, or at once when the Camp's state changes (a host's state, a member's own control),
-                        // a Camp song is found here, or the player moved.
-                        withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
-                    }
+                    CampDriver(camp, turns, hands, { lateMs() }, SystemClock::elapsedRealtime).run(stirred)
                 } finally {
-                    // The Camp over, or the player stopping, mid-dip, mid-fade or with a start waiting: it plays as it is, the
-                    // host's own move made now.
-                    engine.campMoves = null
-                    hands.end(turns.letGo())
                     this@CampPart.turns = null
                 }
             }
@@ -811,8 +797,6 @@ class CampPart : ServicePart, CampPlayer {
         internal suspend fun picked(queue: Queue, song: (String) -> Song?, hashOf: suspend (Song) -> String?, hash: String, nth: Int): Long? =
             queue.items.drop(queue.index + 1).mapNotNull { item -> song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
                 .filter { (_, next) -> hashOf(next) == hash }.asReversed().getOrNull(nth)?.first?.uid
-
-        private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
 
         private val _live = MutableStateFlow(false)
 

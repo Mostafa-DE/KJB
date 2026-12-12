@@ -128,7 +128,7 @@ class CampPartTest {
         wake.quitSafely()
         // CampPart's follower is the loop that runs on it (Grok review).
         val part = java.io.File("src/main/java/app/lyrify/player/CampPart.kt").readText()
-        assertTrue(part.contains("scope.launch(front) {\n            camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->"))
+        assertTrue(part.contains("scope.launch(front) {\n            camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collectLatest { on ->"))
     }
 
     @Test

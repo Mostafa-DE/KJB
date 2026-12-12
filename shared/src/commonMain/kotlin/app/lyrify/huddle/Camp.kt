@@ -5094,7 +5094,8 @@ class Camp(
         private const val SUGGEST_KEEP_MS: Long = 600_000
         private const val SUGGEST_WAIT_MS: Long = 120_000
 
-        private val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
+        /** A live Camp on this phone: it plays along, or it is held by it (CampPart, [app.lyrify.player.CampDriver]). */
+        val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
         private val MEMBER = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT)
         private val IDLE = setOf(CampPhase.NONE, CampPhase.INVITED, CampPhase.LEFT, CampPhase.ENDED)
     }

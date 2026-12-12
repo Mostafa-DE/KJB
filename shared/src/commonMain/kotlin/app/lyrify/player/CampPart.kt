@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAt
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
@@ -16,6 +17,12 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.filler
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Whether a controller's moves on this phone (the notification, a headset, the car) are its Camp's taps (5.3): a host that
@@ -555,5 +562,50 @@ class CampTurns(
     /** The moves of the last turn done: the player's [playWhenReady] now, as asked by the user or the Camp. */
     fun applied(playWhenReady: Boolean) {
         wanted = playWhenReady
+    }
+}
+
+/**
+ * A following phone's player as a live Camp's loop drives it ([CampDriver]): the player [now], a turn's moves [apply]d in
+ * their order, this phone hosting or not, its playWhenReady after them, and [end] once the Camp ends or the loop stops, the
+ * host's own move waiting made then. [CampHands] in the app.
+ */
+interface FollowPort {
+    fun now(): CampPlayerNow
+
+    fun apply(moves: CampMoves, hosting: Boolean): Boolean
+
+    fun end(waiting: HostMove?)
+}
+
+/**
+ * A live Camp's follower loop over [port] ([run]): [turns] decides each turn from [camp]'s view and clock, the output's "My
+ * speaker is late" ([lateMs]) and the player now, and the next turn comes a [CampMoves.wakeMs] on, or at once as the Camp's
+ * view wakes it ([campWakes]) or the player moved.
+ */
+class CampDriver(
+    private val camp: Camp,
+    private val turns: CampTurns,
+    private val port: FollowPort,
+    private val lateMs: () -> Long,
+    private val bootMs: () -> Long,
+) {
+    /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
+    suspend fun run(stirred: StateFlow<Long>) {
+        try {
+            while (true) {
+                val view = camp.view.value
+                // The start first: its lock may wait on a state going out, and the clock and the player are read after it,
+                // never that much old (council round 4).
+                val startMs = turns.hostMove?.let { camp.startOf(it.number) }
+                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now(), startMs)
+                turns.applied(port.apply(moves, view.phase == CampPhase.HOSTING))
+                // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
+                // song is found here, or the player moved.
+                withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
+            }
+        } finally {
+            port.end(turns.letGo())
+        }
     }
 }
