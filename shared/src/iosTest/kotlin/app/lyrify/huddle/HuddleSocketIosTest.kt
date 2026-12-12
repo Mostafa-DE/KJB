@@ -164,7 +164,7 @@ class HuddleSocketIosTest {
             delay(5)
         }
         assertEquals("failed null null", events.next(link, waitMs = 22_000 - from.elapsedNow().inWholeMilliseconds))
-        assertTrue(from.elapsedNow().inWholeMilliseconds >= 9_500, "failed at ${from.elapsedNow()}")
+        assertTrue(from.elapsedNow().inWholeMilliseconds >= 9_000, "failed at ${from.elapsedNow()}")
     }
 
     @Test

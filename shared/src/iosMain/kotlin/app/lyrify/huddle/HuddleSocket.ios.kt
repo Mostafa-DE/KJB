@@ -66,7 +66,7 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
                             }?.let { code -> withTimeoutOrNull(sendMs) { close(CloseReason(code.toShort(), "")) } ?: this@attempt.cancel() }
                         }
                         for (frame in incoming) if (frame is Frame.Text) events.text(link, frame.readText())
-                        closed = closeReason.await()
+                        closed = closeReason.await()?.takeUnless { it == PING_TIMEOUT }
                     }
                 } catch (_: Exception) {
                     // Told below, once the socket ended.
@@ -102,5 +102,11 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
     private companion object {
         /** OkHttp's default connect, read and write timeout. */
         const val TIMEOUT_MS = 10_000L
+
+        /**
+         * Ktor's pinger closes with this (PingPong.kt:99); its close can end `incoming` with no cause when Darwin's
+         * `didClose` wins the race, so it is told as failed, as OkHttp tells a ping that failed (D7).
+         */
+        val PING_TIMEOUT = CloseReason(CloseReason.Codes.INTERNAL_ERROR, "Ping timeout")
     }
 }
