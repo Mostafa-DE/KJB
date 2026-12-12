@@ -13,6 +13,7 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
+import okio.utf8Size
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -91,16 +93,50 @@ fun interface SocketPort {
  * it, which also closes it with 1001, as OkHttp's send does; [drain] hands each frame on in order, then the close's code.
  */
 internal class SendQueue {
-    fun offer(text: String): Boolean = true
+    private val lock = SynchronizedObject()
+    private val frames = Channel<String>(Channel.UNLIMITED)
+
+    /** UTF-8 bytes in [frames], under [lock]. */
+    private var queued = 0L
+    private var code: Int? = null
+    private var cancelled = false
+
+    fun offer(text: String): Boolean = synchronized(lock) {
+        val size = text.utf8Size()
+        if (queued + size > MAX_QUEUED_BYTES) {
+            close(HuddleSocket.GOING_AWAY)
+            return@synchronized false
+        }
+        frames.trySend(text).isSuccess.also { if (it) queued += size }
+    }
 
     /** No frame is queued after this; [code] goes once what is queued went, and the first close's code stays. */
-    fun close(code: Int): Unit = Unit
+    fun close(code: Int): Unit = synchronized(lock) {
+        if (this.code != null || cancelled) return@synchronized
+        this.code = code
+        frames.close()
+    }
 
     /** What is queued is dropped and the rest refused: [drain] ends with no close. */
-    fun cancel(): Unit = Unit
+    fun cancel(): Unit = synchronized(lock) {
+        cancelled = true
+        frames.close()
+    }
 
     /** Each frame to [send], in order, as the socket takes it, then the close's code; null once cancelled. */
-    suspend fun drain(send: suspend (String) -> Unit): Int? = null
+    suspend fun drain(send: suspend (String) -> Unit): Int? {
+        for (text in frames) {
+            if (synchronized(lock) { cancelled }) return null
+            send(text)
+            synchronized(lock) { queued -= text.utf8Size() }
+        }
+        return synchronized(lock) { code.takeUnless { cancelled } }
+    }
+
+    private companion object {
+        /** OkHttp's bound on a socket's queue (RealWebSocket.MAX_QUEUE_SIZE). */
+        const val MAX_QUEUED_BYTES = 16L * 1024 * 1024
+    }
 }
 
 /**
@@ -569,7 +605,7 @@ class HuddleSocket(
         /** The server keeps a hello's app name to this many characters. */
         private const val APP_MAX = 64
         private const val NORMAL = 1000
-        private const val GOING_AWAY = 1001
+        internal const val GOING_AWAY = 1001
 
         /** The longest a retryAfter keeps a frame waiting: a day, as HuddleClient's. */
         private const val MAX_QUIET_S = 24 * 60 * 60L
