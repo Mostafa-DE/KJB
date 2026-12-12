@@ -139,6 +139,13 @@ class Huddle(
 
     private val one = Mutex()
 
+    /**
+     * Friend requests in a Camp (F2), taken before [one] and never inside it: [requestFriend], [accept]'s guard and the
+     * take-backs ([cancelRequest], [endRequests]), so an accept of a member's code goes only once no request of yours to
+     * them is left (R-CROSS).
+     */
+    private val requests = Mutex()
+
     /** Your nows told so far ([listening]): one goes only while it is the newest. */
     private val nows = AtomicLong(0)
 
@@ -232,15 +239,16 @@ class Huddle(
 
     /**
      * A new invite's link, with [card] in it when it fits ([LINK_CARD_MAX_BYTES]), else sent once a friend joins. The
-     * server gets the invite's slot first, so a friend can accept it.
+     * server gets the invite's slot first, so a friend can accept it. With [forSelf], a friend request in the Camp [campId]
+     * (F2): only that member's accept makes a friend ([accepted]), and it ends with the Camp stay ([endRequests]).
      */
-    suspend fun invite(card: Card?): Invited {
+    suspend fun invite(card: Card?, forSelf: String? = null, campId: String? = null): Invited {
         val name = now().name ?: return Invited.NoName
         val self = self() ?: return Invited.NoAnswer
         val pair = HuddleCrypto.keyPair(random)
         val token = ByteArray(Invites.TOKEN_BYTES).also(random::nextBytes)
         val inLink = card?.takeIf { Messages.cardJson(it).toString().encodeToByteArray().size <= LINK_CARD_MAX_BYTES }
-        val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink)
+        val pending = PendingInvite(HuddleCrypto.encode(pair.public), HuddleCrypto.encode(pair.private), HuddleCrypto.encode(token), newId(OWNER_ID_BYTES), clock(), card.takeIf { inLink == null }, inLink, forSelf, campId)
         if (!server.createInvite(Invites.joinId(token, pair.public), pending.owner)) return Invited.NoAnswer
         // The link tells what this KJB speaks: with no friend yet, every friend knows it from their invite or join on.
         // Past the newest INVITES_MAX, the oldest go at the next sync ([joins]), once the server says nobody joined them.
@@ -268,52 +276,89 @@ class Huddle(
      * and sent again as it was when the answer was lost or the friend could not be written, so the server knows it and both
      * phones keep the same keys. Sent again and gone from the server: within [INVITE_KEPT_MS] of the join the server still
      * answers an accept it kept as joined (huddle-server/API.md), so the first never landed and nobody is added; past
-     * that, it most likely reached the inviter and the server let the used invite go: this phone joins too.
+     * that, it most likely reached the inviter and the server let the used invite go: this phone joins too. A Camp's
+     * friend request's [code] (F2) makes it a Camp join: sent again at each sync until the server answers ([joins]), gone
+     * ends it whenever, and it is never one of the oldest let go. A request of yours to the inviter is taken back first
+     * (R-CROSS): theirs accepted makes you friends already, and with no answer nothing is sent.
      */
-    suspend fun accept(invite: Invite): Accepted {
+    suspend fun accept(invite: Invite, code: String? = null): Accepted {
+        requests.withLock {
+            invite.self?.let { inviter ->
+                when (val ended = one.withLock { cancelRequestNow { it.forSelf == inviter } }) {
+                    is Cancelled.Joined -> return Accepted.Already(ended.friend)
+                    Cancelled.NoAnswer -> return Accepted.NoAnswer
+                    Cancelled.Done -> Unit
+                }
+            }
+            val state = now()
+            val joinId = Invites.joinId(invite.token, invite.publicKey)
+            state.friendBy(invite)?.let { return Accepted.Already(it) }
+            if (state.invites.any { it.token == HuddleCrypto.encode(invite.token) }) return Accepted.Own
+            val name = state.name ?: return Accepted.NoName
+            val earlier = state.joins.firstOrNull { it.joinId == joinId }
+            val join = earlier ?: run {
+                val self = self() ?: return Accepted.NoAnswer
+                // A parsed invite's key is a point of the curve (Invites.parse), so this joins; one that is not cannot be joined by anyone.
+                val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
+                val keys = joining.keys
+                val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock(), code)
+                // A second tap read no join before the first kept one: it sends the first's (council c2, Grok).
+                var kept = made
+                if (!storage.change { state -> state.joins.firstOrNull { it.joinId == joinId }?.let { stored -> state.also { kept = stored } } ?: state.copy(joins = (state.joins + made).let { joins -> joins - joins.filter { it.code == null }.dropLast(JOINS_MAX).toSet() }).also { kept = made } }) return Accepted.NoAnswer
+                kept
+            }
+            when (server.acceptInvite(joinId, join.data)) {
+                JoinAnswer.NO_ANSWER -> return Accepted.NoAnswer
+                JoinAnswer.TAKEN -> {
+                    endJoin(join)
+                    return Accepted.Taken
+                }
+                JoinAnswer.USED -> {
+                    endJoin(join)
+                    return Accepted.Used
+                }
+                JoinAnswer.GONE -> if (join.code != null || clock() - join.madeAt <= INVITE_KEPT_MS) {
+                    endJoin(join)
+                    return Accepted.Expired
+                }
+                JoinAnswer.JOINED -> Unit
+            }
+            return joined(join)
+        }
+    }
+
+    /**
+     * Your friend request to the Camp member [forSelf] in the Camp [campId] (F2): a [Invited.Link] whose text is its code,
+     * the link's part after `#`. None to a friend, while your accept of theirs waits for the server, or while one of yours
+     * to them is still open, ended or not (R-CROSS); [Invited.Full] while [Camp.REQUESTS_MAX] are; else as [invite]
+     * answers. One made takes them off your stop list.
+     */
+    suspend fun requestFriend(forSelf: String, campId: String): Invited? = requests.withLock {
         val state = now()
-        val joinId = Invites.joinId(invite.token, invite.publicKey)
-        state.friendBy(invite)?.let { return Accepted.Already(it) }
-        if (state.invites.any { it.token == HuddleCrypto.encode(invite.token) }) return Accepted.Own
-        val name = state.name ?: return Accepted.NoName
-        val earlier = state.joins.firstOrNull { it.joinId == joinId }
-        val join = earlier ?: run {
-            val self = self() ?: return Accepted.NoAnswer
-            // A parsed invite's key is a point of the curve (Invites.parse), so this joins; one that is not cannot be joined by anyone.
-            val joining = Invites.join(invite, name, self, random) ?: return Accepted.Taken
-            val keys = joining.keys
-            val made = PendingJoin(joinId, HuddleCrypto.encode(joining.publicKey + joining.hello), keys.outBox, keys.inBox, HuddleCrypto.encode(keys.outKey), HuddleCrypto.encode(keys.inKey), invite.name, invite.card, invite.self, invite.level, clock())
-            // A second tap read no join before the first kept one: it sends the first's (council c2, Grok).
-            var kept = made
-            if (!storage.change { state -> state.joins.firstOrNull { it.joinId == joinId }?.let { stored -> state.also { kept = stored } } ?: state.copy(joins = (state.joins + made).takeLast(JOINS_MAX)).also { kept = made } }) return Accepted.NoAnswer
-            kept
-        }
-        when (server.acceptInvite(joinId, join.data)) {
-            JoinAnswer.NO_ANSWER -> return Accepted.NoAnswer
-            JoinAnswer.TAKEN -> {
-                endJoin(join)
-                return Accepted.Taken
-            }
-            JoinAnswer.USED -> {
-                endJoin(join)
-                return Accepted.Used
-            }
-            JoinAnswer.GONE -> if (clock() - join.madeAt <= INVITE_KEPT_MS) {
-                endJoin(join)
-                return Accepted.Expired
-            }
-            JoinAnswer.JOINED -> Unit
-        }
+        if (state.friends.any { it.self == forSelf } || state.joins.any { it.self == forSelf } || state.invites.any { it.forSelf == forSelf }) return@withLock null
+        if (state.invites.count { it.forSelf != null } >= Camp.REQUESTS_MAX) return@withLock Invited.Full
+        val made = invite(null, forSelf, campId)
+        if (made !is Invited.Link) return@withLock made
+        if (forSelf in now().stopped) stopRequests(forSelf, on = false)
+        Invited.Link(made.text.substringAfter('#'))
+    }
+
+    /**
+     * The [join] the server took ([accept], or a Camp join sent again at a sync, [joins]): the inviter is added with the
+     * song that came with the invite, in the write that lets the join go; one a friend already (a second tap, or the join
+     * read twice) is not added again.
+     */
+    private suspend fun joined(join: PendingJoin): Accepted {
         val now = clock()
         photos.load()
-        var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, joinId).copy(self = join.self, level = join.level)
+        var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, join.joinId).copy(self = join.self, level = join.level)
         val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
         var asked = false
         // The same join answered twice (a second tap, the sheet again after a turn of the phone): one friend.
         var already: Friend? = null
         val kept = storage.change { state ->
-            already = state.friendBy(invite)
-            if (already != null) return@change state.copy(joins = state.joins.filterNot { it.joinId == joinId })
+            already = state.friends.firstOrNull { it.joinId == join.joinId || (join.self != null && it.self == join.self) }
+            if (already != null) return@change state.copy(joins = state.joins.filterNot { it.joinId == join.joinId })
             // The inviter is the newcomer to this phone's list: a name taken here is asked for again, as on theirs, and this
             // phone's wake-up address and photo are told.
             friend = newcomer(friend, state.friends)
@@ -322,7 +367,7 @@ class Huddle(
             state.copy(
                 friends = state.friends + friend,
                 inbox = listOfNotNull(card) + state.inbox,
-                joins = state.joins.filterNot { it.joinId == joinId },
+                joins = state.joins.filterNot { it.joinId == join.joinId },
                 outbox = state.outbox + listOfNotNull(ask),
                 // The join told the inviter what this KJB speaks: with no other friend, every friend knows it.
                 level = if (state.friends.isEmpty()) Messages.LEVEL else state.level,
@@ -631,19 +676,45 @@ class Huddle(
     /**
      * Cancels your invite with [token] (base64url): it goes from the phone and the server, so the link no longer works. One a
      * friend accepted meanwhile is not taken back: they are added as at the next sync, never a friendship only their phone
-     * keeps (council c2).
+     * keeps (council c2). A server before `invites/cancel` is asked the way it was then: the status, then the delete.
      */
     suspend fun cancel(token: String): Cancelled = one.withLock {
-        val invite = now().invites.firstOrNull { it.token == token } ?: return@withLock Cancelled.NoAnswer
-        val done = when (val status = server.inviteStatus(invite.owner)) {
-            null -> false
-            is InviteStatus.Accepted -> {
-                accepted(invite, status.data)?.let { return@withLock Cancelled.Joined(it) }
-                now().invites.none { it.token == token }
+        val invite = now().invites.firstOrNull { it.token == token && it.forSelf == null } ?: return@withLock Cancelled.NoAnswer
+        val data = when (val answer = server.cancelInvite(invite.owner)) {
+            null -> return@withLock Cancelled.NoAnswer
+            CancelAnswer.NoRoute -> when (val status = server.inviteStatus(invite.owner)) {
+                null -> return@withLock Cancelled.NoAnswer
+                is InviteStatus.Accepted -> status.data
+                else -> return@withLock if (server.deleteInvite(invite.owner) && forget(listOf(invite))) Cancelled.Done else Cancelled.NoAnswer
             }
-            else -> server.deleteInvite(invite.owner) && forget(listOf(invite))
+            is CancelAnswer.Accepted -> answer.data
+            else -> return@withLock if (forget(listOf(invite))) Cancelled.Done else Cancelled.NoAnswer
         }
-        if (done) Cancelled.Done else Cancelled.NoAnswer
+        accepted(invite, data)?.let { return@withLock Cancelled.Joined(it) }
+        if (now().invites.none { it.token == token }) Cancelled.Done else Cancelled.NoAnswer
+    }
+
+    /**
+     * Ends your friend requests (F2) but those in the Camp [keepCampId]: each is taken back on the server ([takeBack]), and
+     * one without an answer stays, ended, until a sync hears it ([joins]); an accept that beat the end still makes the friend.
+     */
+    suspend fun endRequests(keepCampId: String? = null) {
+        requests.withLock { one.withLock { cancelRequestNow { it.campId != keepCampId } } }
+    }
+
+    /**
+     * Takes back your friend requests to the member [forSelf]: Done once the server says nobody accepted them (none left is
+     * done too), Joined when they had (added now, or a friend already), NoAnswer while it does not answer: ended, it is
+     * asked again at each sync.
+     */
+    suspend fun cancelRequest(forSelf: String): Cancelled = requests.withLock {
+        val answer = one.withLock { cancelRequestNow { it.forSelf == forSelf } }
+        now().friends.firstOrNull { it.self == forSelf }?.takeIf { answer == Cancelled.Done }?.let { Cancelled.Joined(it) } ?: answer
+    }
+
+    /** Stop requests: the member [self] ([Friend.self]) sends you no friend request in a Camp any more; [on] false is its Undo. */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean = withContext(NonCancellable) {
+        storage.change { state -> state.copy(stopped = (state.stopped - self + listOfNotNull(self.takeIf { on })).takeLast(HuddleState.STOPPED_MAX)) }
     }
 
     /**
@@ -904,30 +975,82 @@ class Huddle(
     /**
      * Pending invites: the server says waiting, accepted (the friend is added, with the card that did not fit the link, and
      * the slot deleted) or gone (it expired there). Asked also past their week by this phone's clock, so a join late in
-     * the week is still seen; the server ends them by its own. Past the newest [INVITES_MAX] still waiting, the oldest go
-     * from the server first, so nobody joins one this phone stopped asking about; one whose delete it did not hear stays.
+     * the week is still seen; the server ends them by its own. Past the newest [INVITES_MAX] plain invites still waiting,
+     * the oldest go from the server first, so nobody joins one this phone stopped asking about; one whose delete it did not
+     * hear stays. An ended friend request is asked only by its take-back ([takeBack]), never a delete that could wipe an
+     * accept. Then the Camp joins without an answer are sent again as they were (1.7). One without an answer never keeps
+     * the others from being asked. Under [one].
      */
     private suspend fun joins(): Boolean {
+        var answered = true
         val waiting = ArrayList<PendingInvite>()
         for (invite in now().invites) {
-            val status = server.inviteStatus(invite.owner) ?: run {
-                log("huddle: invites not checked (no_answer)")
-                return false
+            if (invite.ended) {
+                if (takeBack(invite) == Cancelled.NoAnswer) answered = false
+                continue
             }
-            when (status) {
-                InviteStatus.Waiting -> waiting += invite
+            when (val status = server.inviteStatus(invite.owner)) {
+                null -> answered = false
+                InviteStatus.Waiting -> if (invite.forSelf == null) waiting += invite
                 InviteStatus.Gone -> forget(listOf(invite))
                 is InviteStatus.Accepted -> accepted(invite, status.data)
             }
         }
         forget(waiting.dropLast(INVITES_MAX).filter { server.deleteInvite(it.owner) })
-        return true
+        // Gone ends a Camp join whenever: the server lets an accepted invite go only at its expiry.
+        for (join in now().joins.filter { it.code != null }) {
+            when (server.acceptInvite(join.joinId, join.data)) {
+                JoinAnswer.NO_ANSWER -> answered = false
+                JoinAnswer.JOINED -> joined(join)
+                else -> endJoin(join)
+            }
+        }
+        if (!answered) log("huddle: invites not checked (no_answer)")
+        return answered
+    }
+
+    /**
+     * Your friend requests that [ends] picks, ended ([PendingInvite.ended]) and each taken back ([takeBack]), under [one]:
+     * Joined when a member had accepted one, else NoAnswer when one is left for a sync, else Done (none at all at once).
+     */
+    private suspend fun cancelRequestNow(ends: (PendingInvite) -> Boolean): Cancelled {
+        val ending = now().invites.filter { it.forSelf != null && ends(it) }
+        if (ending.isEmpty()) return Cancelled.Done
+        val tokens = ending.map { it.token }.toSet()
+        // Not written: a later NoAnswer would leave it unended, never taken back at a sync.
+        if (!storage.change { state -> state.copy(invites = state.invites.map { if (it.token in tokens) it.copy(ended = true) else it }) }) return Cancelled.NoAnswer
+        val answers = ending.map { takeBack(it) }
+        return answers.firstOrNull { it is Cancelled.Joined } ?: answers.firstOrNull { it == Cancelled.NoAnswer } ?: Cancelled.Done
+    }
+
+    /**
+     * Your friend request [invite] taken back on the server (`invites/cancel`), under [one]: Done once its slot is gone
+     * there (nobody accepted it, or it expired), Joined when its member had accepted it (added now, or a friend already),
+     * NoAnswer while the server does not answer or the friend could not be written: it stays, for the next sync. A server
+     * before the route is no answer: a request never falls back to a delete, which could wipe an accept.
+     */
+    private suspend fun takeBack(invite: PendingInvite): Cancelled {
+        when (val answer = server.cancelInvite(invite.owner)) {
+            null, CancelAnswer.NoRoute -> return Cancelled.NoAnswer
+            CancelAnswer.Gone -> forget(listOf(invite))
+            // Read here already: a slot a restore brought back, refused then or its member a friend since.
+            CancelAnswer.Used -> {
+                forget(listOf(invite))
+                now().friends.firstOrNull { it.self == invite.forSelf }?.let { return Cancelled.Joined(it) }
+            }
+            is CancelAnswer.Accepted -> {
+                accepted(invite, answer.data)?.let { return Cancelled.Joined(it) }
+                if (now().invites.any { it.token == invite.token }) return Cancelled.NoAnswer
+                now().friends.firstOrNull { it.self == invite.forSelf }?.let { return Cancelled.Joined(it) }
+            }
+        }
+        return Cancelled.Done
     }
 
     /**
      * [invite], which a friend accepted with [data] ([joins], or [cancel] too late): they are added, with the card that did
-     * not fit the link, and the slot deleted; an accept that does not open, or one from a friend already, ends the invite
-     * with nobody added. The friend added, as written; null when nobody was.
+     * not fit the link, and the slot deleted; an accept that does not open, one from a friend already, or a friend request's
+     * from another than its member, ends the invite with nobody added. The friend added, as written; null when nobody was.
      */
     private suspend fun accepted(invite: PendingInvite, data: String): Friend? {
         val now = clock()
@@ -943,6 +1066,11 @@ class Huddle(
             // A friend already, whose KJB did not know the invite was yours (user 2026-11-25): the slot is used up and
             // nobody is added; their KJB lets its new one go once it learns who you are ([twinless]).
             log("huddle: an accept from a friend already, invite ended")
+            if (forget(listOf(invite))) server.deleteInvite(invite.owner)
+            return null
+        } else if (invite.forSelf != null && joined.self != invite.forSelf) {
+            // A friend request is the member's it was for: the host who relayed its code, or anyone, takes it from nobody.
+            log("huddle: an accept from another than the one asked, invite ended")
             if (forget(listOf(invite))) server.deleteInvite(invite.owner)
             return null
         } else {

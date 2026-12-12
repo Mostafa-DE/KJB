@@ -137,7 +137,8 @@ fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
         val here = state.friends.mapTo(HashSet()) { it.id }
         EntryRow(ToolLine.Count(R.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
     }
-    state.invites.isNotEmpty() -> EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null)
+    // A friend request in a Camp (F2) is not one of yours waiting.
+    state.invites.any { it.forSelf == null } -> EntryRow(ToolLine.Text(R.string.huddle_tool_waiting), null)
     else -> EntryRow(ToolLine.Text(R.string.huddle_tool_none), null)
 }
 
@@ -869,9 +870,9 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                     ) { nav.open(Page.HuddlePast) }
                 }
             }
-            if (shown.invites.isNotEmpty()) {
+            if (shown.invites.any { it.forSelf == null }) {
                 item(key = "invites", contentType = "heading") { HuddleHeading(stringResource(R.string.huddle_waiting_title)) }
-                items(shown.invites, key = { "invite " + it.token }, contentType = { "invite" }) { waiting ->
+                items(shown.invites.filter { it.forSelf == null }, key = { "invite " + it.token }, contentType = { "invite" }) { waiting ->
                     // Asked for, it is done even if the page closes meanwhile.
                     InviteRow(waiting, now) {
                         scope.launch {
@@ -901,7 +902,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     if (passphrase) PassphraseDialog(onDismiss = { passphrase = false })
-    if (privacy) HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), onDismiss = { privacy = false })
+    if (privacy) HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })
     pasted?.let {
         AcceptInviteSheet(it, onDismiss = { pasted = null }) { received ->
             playNow = true

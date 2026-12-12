@@ -31,7 +31,6 @@ import app.lyrify.suggestions.FriendsSource
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -193,18 +192,7 @@ object HuddleGraph {
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
-            val campLink = object : CampLink {
-                override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
-
-                override suspend fun serverClock(): ClockSample? = made.serverClock()
-
-                override fun hold(): Job = made.syncWhileInFront()
-
-                override suspend fun huddle(): HuddleState = made.state.first()
-
-                override suspend fun sync(): Boolean = made.sync()
-            }
-            camp = Camp(campLink, songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
+            camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.
                 watchCamp(plugged.view, plugged.reactions, made.state, history, scope, System::currentTimeMillis)
             }

@@ -104,9 +104,9 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
  * cm1; a KJB before passes over both and reads the member as it was). Whether they are grabbing a [drink], as their HERE
  * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
- * both).
+ * both). Whether they take friend requests in the Camp ([meets], F2): their KJB is at [Messages.MEET_LEVEL].
  */
-data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false, val drink: Boolean = false, val lost: Boolean = false)
+data class CampMember(val name: String, val state: CampMemberState, val self: String? = null, val getting: Boolean = false, val controls: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meets: Boolean = false)
 
 /**
  * A song a Camp plays next ([Message.CampState.next]), with its audio's [hash]: who added it ([by], their
@@ -150,8 +150,12 @@ data class CampSuggestAnswer(val id: String, val added: Boolean)
  * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
  * [PICK] (4.3, pk1): a member who controls taps a song of the Camp queue, to play now for everyone, at the same level.
  * [REMOVE] (4.4, tl2a): a member takes a song out of the Camp queue, by its entry id.
+ * [BRING] (F1): a member asks its host to invite a friend of theirs; [HEARD], the host's ack of a member's ask. Each only
+ * to a phone at [Messages.BRING_LEVEL]. [MEET_ASK] (F2): a member asks its host to pass its friend request to another
+ * member; [MEET], the host passing it on; the host's [HEARD] names that member. Each only to a phone at
+ * [Messages.MEET_LEVEL].
  */
-enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE }
+enum class CampSignalType { INVITE, JOIN, LEAVE, STEP_OUT, REJOIN, END, ASK_SKIP, ADD, NEED, CONTROL, RESEND, HAND_OVER, WANT, NOT_HERE, NOT_NOW, HERE, NOT_IN, PICK, HAVE, REMOVE, BRING, HEARD, MEET_ASK, MEET }
 
 /** What a member's control asks the host's player to do, while everyone controls ([CampSignalType.CONTROL]). */
 enum class CampAction { PLAY, PAUSE, SEEK, NEXT, PREVIOUS }
@@ -233,7 +237,8 @@ sealed interface Message {
      * Timeline host (4.4, tl2a, Timeline.Sent): the song's entry [c] in its start [cn], the [rev], and this member's last
      * answer [k]; none from a host on its own queue. From a host on 4.5 (social; a KJB before passes over them): the song's
      * [dedication], everyone's [cues] of the last moments, the [gone] list, an ended Camp's [closing] line
-     * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]).
+     * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]). Whether members' asks to
+     * invite go out at once ([membersInvite], F1; a KJB before passes over it).
      */
     data class CampState(
         override val id: String,
@@ -267,6 +272,7 @@ sealed interface Message {
         val gone: List<CampGone> = emptyList(),
         val closing: String? = null,
         val suggestAnswer: CampSuggestAnswer? = null,
+        val membersInvite: Boolean = false,
     ) : Message
 
     /**
@@ -294,7 +300,12 @@ sealed interface Message {
      * screen showed; a CONTROL the [seq] it saw, a PICK's or a REMOVE's [entry], and a HERE the [length] it heard of a song
      * (4.4, tl2a). From 4.5 (social; a KJB before passes over them): an ADD's [dedication] of its first song and whether it
      * is a [suggest]ion (only to a host at [Messages.SOCIAL_LEVEL]); a LEAVE's or a HAND_OVER's [bye]
-     * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. One without the extras its type takes does not open.
+     * ([Messages.CAMP_BYES]); an END's [closing]; a HERE's [drink]. From 4.6 (F1): a BRING's [who], the friend asked for
+     * (their [HuddleState.self]), and the HEARD that acks it names them too; it reads as none when it does not read,
+     * never the signal. From 4.7 (F2): a MEET_ASK's or a MEET's [who], the member the request is for or from, and its
+     * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way; the HEARD that acks a MEET_ASK
+     * names its code too, so a member never takes it for a BRING's, nor a late one for a newer request's. Any other without
+     * the extras its type takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -324,6 +335,8 @@ sealed interface Message {
         val bye: String? = null,
         val closing: String? = null,
         val drink: Boolean = false,
+        val who: String? = null,
+        val code: String? = null,
     ) : Message
 }
 
@@ -353,6 +366,8 @@ class NowCover(val jpeg: ByteArray)
  * dedication ("t" to whom, "m" its note), "xs" cues ("i" id, "c" code, "r" time, "w" who), "gn" the gone list ("w" who,
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
+ * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi". From 4.7 (F2): a MEET_ASK's or a MEET's "wh" and "iv",
+ * and a HEARD's that acks a MEET_ASK, a member's "mt".
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -371,9 +386,10 @@ object Messages {
      * What this KJB speaks, told in its profile, invite link and join ([Message.Profile.level]): 2 from KJB 4.2 (song
      * files, Camp, [FILE_LEVEL]), 3 from 4.3 (a song file's synced lyrics, [LYRICS_LEVEL]), 4 from 4.4 (a Camp's moves
      * start at one time on every phone, [CAMP_LEVEL]), 5 from 4.5 (a Camp's cues, dedications, suggestions and goodbyes,
-     * [SOCIAL_LEVEL]). A friend's KJB tells its own.
+     * [SOCIAL_LEVEL]), 6 from 4.6 (a member's asks to invite, [BRING_LEVEL]), 7 from 4.7 (friend requests in a Camp,
+     * [MEET_LEVEL]). A friend's KJB tells its own.
      */
-    const val LEVEL: Int = 5
+    const val LEVEL: Int = 7
 
     /** A friend's KJB at this level or more gets a song's file and Camp invites: KJB 4.2. */
     const val FILE_LEVEL: Int = 2
@@ -393,6 +409,18 @@ object Messages {
      * goodbyes; a member gets today's Camp from one below it ([campSocial]), and a phone below it still joins.
      */
     const val SOCIAL_LEVEL: Int = 5
+
+    /** A Camp's member asks a host at this level to invite a friend ([CampSignalType.BRING], F1). */
+    const val BRING_LEVEL: Int = 6
+
+    /** A Camp's member and its host at this level pass friend requests ([CampSignalType.MEET_ASK], F2). */
+    const val MEET_LEVEL: Int = 7
+
+    /**
+     * The longest invite code a friend request carries, in characters: an honest one is about 440. A longer one reads as
+     * none, so a hostile code never holds a mailbox.
+     */
+    const val MEET_CODE_MAX: Int = 512
 
     /**
      * The longest synced lyrics a song's file carries, in bytes of UTF-8 as sent and once rendered ([lyrics]): 16 KiB, five
@@ -618,6 +646,7 @@ object Messages {
                     // Who controls as a newer KJB tells it: only the host, as far as this one knows.
                     control = CampControl.entries.firstOrNull { it.name.lowercase() == camp.text(CONTROL_KEY) } ?: CampControl.HOST,
                     membersAdd = camp.flag(MEMBERS_ADD_KEY) == true,
+                    membersInvite = camp.flag(MEMBERS_INVITE_KEY) == true,
                     autoSend = camp.flag(AUTO_SEND_KEY) ?: true,
                     membersKeep = camp.flag(MEMBERS_KEEP_KEY) ?: true,
                     // A member in a state a newer KJB tells is left out.
@@ -625,7 +654,7 @@ object Messages {
                         val member = element as? JsonObject ?: return@mapNotNull null
                         val state = CampMemberState.entries.firstOrNull { it.name.lowercase() == member.text(STATE_KEY) } ?: return@mapNotNull null
                         member.text(NAME_KEY)?.let(Invites::cleanName)?.let {
-                            CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true, controls = member.flag(CONTROLS_KEY) == true, drink = member.flag(DRINK_KEY) == true, lost = member.flag(LOST_KEY) == true)
+                            CampMember(it, state, member.text(SELF_KEY)?.takeIf(Invites.SELF::matches), getting = member.flag(GETTING_KEY) == true, controls = member.flag(CONTROLS_KEY) == true, drink = member.flag(DRINK_KEY) == true, lost = member.flag(LOST_KEY) == true, meets = member.flag(MEETS_KEY) == true)
                         }
                     }?.take(CAMP_MEMBERS_MAX).orEmpty(),
                     ended = camp.flag(ENDED_KEY) == true,
@@ -716,6 +745,8 @@ object Messages {
                     CampSignalType.HAVE -> Message.CampSignal(id, at, null, type, fileId = signal.text(FILE_ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return null)
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
+                    CampSignalType.BRING -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
+                    CampSignalType.MEET_ASK, CampSignalType.MEET, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), code = signal.text(MEET_CODE_KEY)?.takeIf(MEET_CODE::matches))
                 }
             }
             else -> null
@@ -847,6 +878,7 @@ object Messages {
                                 }
                                 put(CONTROL_KEY, JsonPrimitive(message.control.name.lowercase()))
                                 if (message.membersAdd) put(MEMBERS_ADD_KEY, JsonPrimitive(true))
+                                if (message.membersInvite) put(MEMBERS_INVITE_KEY, JsonPrimitive(true))
                                 if (!message.autoSend) put(AUTO_SEND_KEY, JsonPrimitive(false))
                                 if (!message.membersKeep) put(MEMBERS_KEEP_KEY, JsonPrimitive(false))
                                 if (message.members.isNotEmpty()) {
@@ -859,6 +891,7 @@ object Messages {
                                                         NAME_KEY to JsonPrimitive(member.name), STATE_KEY to JsonPrimitive(member.state.name.lowercase()), member.self?.let { SELF_KEY to JsonPrimitive(it) },
                                                         (GETTING_KEY to JsonPrimitive(true)).takeIf { member.getting }, (CONTROLS_KEY to JsonPrimitive(true)).takeIf { member.controls },
                                                         (DRINK_KEY to JsonPrimitive(true)).takeIf { member.drink }, (LOST_KEY to JsonPrimitive(true)).takeIf { member.lost },
+                                                        (MEETS_KEY to JsonPrimitive(true)).takeIf { member.meets },
                                                     ).toMap(),
                                                 )
                                             },
@@ -918,6 +951,8 @@ object Messages {
                                 message.bye?.let { put(BYE_KEY, JsonPrimitive(it)) }
                                 message.closing?.let { put(CLOSING_KEY, JsonPrimitive(it)) }
                                 if (message.drink) put(DRINK_KEY, JsonPrimitive(true))
+                                message.who?.let { put(WHO_KEY, JsonPrimitive(it)) }
+                                message.code?.let { put(MEET_CODE_KEY, JsonPrimitive(it)) }
                             },
                         ),
                     )
@@ -1057,6 +1092,9 @@ object Messages {
     /** A Camp's members besides the host, at most (spec 2.1). */
     const val CAMP_MEMBERS_MAX: Int = 9
 
+    /** A member's asks to invite a friend ([CampSignalType.BRING]) its host acks in one Camp, one a friend, at most (F1). */
+    const val CAMP_BRINGS_MAX: Int = 5
+
     /** A Camp's or a song file's id: 16 random bytes, base64url. */
     private val RANDOM_ID = Regex("[A-Za-z0-9_-]{22}")
 
@@ -1065,6 +1103,9 @@ object Messages {
 
     /** An audio's hash as ContentHasher.full makes it ("audio:<format>:<sha256>", "bytes:<size>:<sha256>"), or a test's. */
     private val HASH = Regex("[A-Za-z0-9:._-]{1,128}")
+
+    /** A friend request's invite code (F2): base64url, as long as an honest one can be. */
+    private val MEET_CODE = Regex("[A-Za-z0-9_-]{100,$MEET_CODE_MAX}")
 
     /** A wake-up address as Firebase's look (spec 4, the server's own check). */
     private val PUSH = Regex("[A-Za-z0-9_:-]{100,4096}")
@@ -1147,6 +1188,14 @@ object Messages {
     private const val BYE_KEY = "by"
     private const val DRINK_KEY = "dk"
     private const val LOST_KEY = "lc"
+
+    /** A member's asks to invite (F1): who, and Friends can invite. */
+    private const val WHO_KEY = "wh"
+    private const val MEMBERS_INVITE_KEY = "mi"
+
+    /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
+    private const val MEET_CODE_KEY = "iv"
+    private const val MEETS_KEY = "mt"
     private const val TO_KEY = "t"
     private const val CODE_KEY = "c"
     private const val GONE_BYE_KEY = "b"

@@ -723,6 +723,8 @@ class CampPartTest {
                 override val files: CampFiles = object : CampFiles {
                     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
 
+                    override fun uploading(hash: String): Boolean = false
+
                     override fun room(size: Long): Boolean = true
 
                     override fun fetch(file: SongFile, how: CampFetch) {}
@@ -885,6 +887,8 @@ class CampPartTest {
         val view = CampView(phase = CampPhase.LISTENING, campId = Loop.CAMP, hostId = "f-wren", hostName = "Wren", state = state, copies = mapOf(songs[0].path to songs[0].ref), lookedUp = setOf(songs[0].path))
         val files = object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun uploading(hash: String): Boolean = false
 
             override fun room(size: Long): Boolean = true
 
@@ -2190,6 +2194,8 @@ class CampPartTest {
         val view = CampView(phase = CampPhase.HOSTING, campId = Loop.CAMP, state = state, ownQueue = true)
         val turns = CampTurns(CampFollower { 0 }, object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override fun uploading(hash: String): Boolean = false
 
             override fun room(size: Long): Boolean = true
 

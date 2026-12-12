@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -25,7 +26,7 @@ internal const val RESUME_GAP_MS: Long = 5_000
 
 internal class Delivered(val from: String, val to: String, val wake: Boolean, val message: Message)
 
-internal class FakeLink(private val me: () -> HuddleState, private val ticks: () -> Long, private val server: () -> Long, private val deliver: (String, Boolean, Message) -> Unit) : CampLink {
+internal class FakeLink(private val me: () -> HuddleState, private val ticks: () -> Long, private val server: () -> Long, private val change: ((HuddleState) -> HuddleState) -> Unit, private val deliver: (String, Boolean, Message) -> Unit) : CampLink {
     var online = true
     var rttMs = 40L
 
@@ -124,6 +125,56 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var huddleReads = 0
 
     override suspend fun huddle(): HuddleState = me().also { huddleReads++ }
+
+    /**
+     * Friend requests (F2), as Huddle answers them: each call in order ("request s-auk", "cancel s-auk", "end null",
+     * "accept <code>", "stop s-kit true"); a request makes its slot ([PendingInvite.forSelf]) and a code naming this
+     * phone ("iv-<self>.<n>"), no answer while [noCodes], none past [Camp.REQUESTS_MAX] open; a take-back answers the
+     * next of [cancels] (Done when none left), and all but no answer let the slot go; an accept the next of [accepts] (no
+     * answer when none left). Requests and take-backs wait for the server till [requesting] and [cancelling]. A code
+     * parses to an invite from the self it names, or as [parsed] says.
+     */
+    val calls = mutableListOf<String>()
+    var noCodes = false
+    val cancels = ArrayDeque<Cancelled>()
+    val accepts = ArrayDeque<Accepted>()
+    val parsed = HashMap<String, Invite?>()
+    var requesting = CompletableDeferred(Unit)
+    var cancelling = CompletableDeferred(Unit)
+
+    override suspend fun requestFriend(forSelf: String, campId: String): Invited? {
+        calls += "request $forSelf"
+        requesting.await()
+        if (noCodes) return Invited.NoAnswer
+        if (me().invites.count { it.forSelf != null } >= Camp.REQUESTS_MAX) return Invited.Full
+        change { it.copy(invites = it.invites + PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = campId)) }
+        return Invited.Link("iv-${me().self}.${calls.size}")
+    }
+
+    override suspend fun cancelRequest(forSelf: String): Cancelled {
+        calls += "cancel $forSelf"
+        cancelling.await()
+        val answer = cancels.removeFirstOrNull() ?: Cancelled.Done
+        change { it.copy(invites = it.invites.map { invite -> if (invite.forSelf == forSelf) invite.copy(ended = true) else invite }.filterNot { invite -> invite.forSelf == forSelf && answer != Cancelled.NoAnswer }) }
+        return answer
+    }
+
+    override suspend fun endRequests(keepCampId: String?) {
+        calls += "end $keepCampId"
+    }
+
+    override fun parse(code: String): Invite? = if (code in parsed) parsed[code] else Invite(ByteArray(32), ByteArray(16), "", null, self = code.removePrefix("iv-").substringBefore('.'))
+
+    override suspend fun accept(code: String): Accepted {
+        calls += "accept $code"
+        return accepts.removeFirstOrNull() ?: Accepted.NoAnswer
+    }
+
+    override suspend fun stopRequests(self: String, on: Boolean): Boolean {
+        calls += "stop $self $on"
+        change { it.copy(stopped = it.stopped - self + listOfNotNull(self.takeIf { on })) }
+        return true
+    }
 }
 
 /**
@@ -260,6 +311,11 @@ internal class FakeFiles : CampFiles {
 
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = sent.add(Triple(song, friendIds, campId))
 
+    /** Songs whose upload this phone has under way. */
+    val uploading = mutableSetOf<String>()
+
+    override fun uploading(hash: String): Boolean = hash in uploading
+
     override fun room(size: Long): Boolean = room
 
     override fun fetch(file: SongFile, how: CampFetch) {
@@ -327,7 +383,7 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         val boot = { at() + asleepMs }
         lateinit var link: FakeLink
         // Clock samples are taken on the clock since boot (SystemClock.elapsedRealtimeNanos), as the Camp reads them.
-        link = FakeLink(me, { boot() * 1_000_000 }, { SERVER_START_MS + scope.currentTime + asleepMs }) { friendId, wake, message ->
+        link = FakeLink(me, { boot() * 1_000_000 }, { SERVER_START_MS + scope.currentTime + asleepMs }, { change(name, it) }) { friendId, wake, message ->
             if (name !in v43 && (message as? Message.CampSignal)?.type == CampSignalType.HERE) return@FakeLink
             val to = friendId.removePrefix("f-")
             sent += Delivered(name, to, wake, message)
@@ -364,6 +420,11 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         val ms = scope.currentTime - frozenAt.remove(name)!!
         stood[name] = (stood[name] ?: 0) + ms - (awakeMs ?: ms)
         this[name].link.frozen.value = false
+    }
+
+    /** [name]'s Huddle as [how] changes it: a friend let go, a request of theirs kept, a stop list. */
+    fun change(name: String, how: (HuddleState) -> HuddleState) {
+        huddles[name] = how(huddles.getValue(name))
     }
 
     /** Every other phone knows [name]'s KJB at [level] from now on, as a profile from it tells. */

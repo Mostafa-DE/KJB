@@ -4,11 +4,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,12 +69,14 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.SLEEP_FADE_MS
 import app.lyrify.player.SleepTimer
+import app.lyrify.player.Suggested
 import app.lyrify.player.bookmarkTicks
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.withEnd
 import app.lyrify.player.withStart
-import app.lyrify.suggestions.MoodChip
 import app.lyrify.suggestions.MoodGraph
+import app.lyrify.suggestions.ReasonKind
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
@@ -155,16 +160,26 @@ internal fun RowScope.SleepTile(ui: PlayerUi, onOpen: () -> Unit) {
 // The chips row
 
 /**
- * The chips row while something is on: the speed (not 1×, or a moved pitch), the part repeating, and the sleep timer
- * running. In a [camp] neither the speed nor the part: a live Camp plays at its own speed and never moves to or loops a part.
+ * The chips row while something is on: the song's suggestion ([SuggestedPill]; not in a [camp]) or Keep this mood, the
+ * speed (not 1×, or a moved pitch), the part repeating, and the sleep timer running; and Why this?, which is Keep this
+ * mood's drawer while the queue keeps one. In a [camp] neither the speed nor the part: a live Camp plays at its own speed
+ * and never moves to or loops a part.
  */
 @Composable
 internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     val context = LocalContext.current
+    val toasts = LocalToasts.current
+    val suggestions = rememberSuggestions()
+    // Not now and Never from Why this? finish here, on the player's scope, after the sheet and the row have gone.
+    val scope = rememberCoroutineScope()
     val state = extras.extras.state.collectAsStateWithLifecycle().value
-    // Keep this mood (4.2): its chip stops it; the recovery chips show after early skips in a row.
+    // Keep this mood (4.2): one chip, "Not feeling it?" after early skips in a row; its words open its drawer, its cross stops it.
     val mood = ui.queue.mood != null
-    val lost = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }?.chips == true
+    val keeping = MoodGraph.keeper(context).now.collectAsStateWithLifecycle().value?.takeIf { it.queueId == ui.queue.id }
+    val lost = keeping?.chips == true
+    // Never beside the mood's chip (the owner on 4.5).
+    val pill = !camp && !mood && ui.song != null && ui.queue.suggests(ui.item)
+    var why by remember(ui.item.uid) { mutableStateOf(false) }
     val timer = extras.extras.sleep.collectAsStateWithLifecycle().value
     val path = ui.path()
     // A book's own speed (BooksScreen.kt).
@@ -175,26 +190,28 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
     val kept = remember { Kept(timer) }
     if (timer != null) kept.value = timer
     // The row opens its room and each chip pops in and out on its own, so the title and the bar never jump.
-    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
+    AnimatedVisibility(speed.shows && !camp || part || timer != null || mood || pill, enter = expandIn(reduced), exit = shrinkOut(reduced)) {
         ChipsRow {
+            AnimatedVisibility(pill, enter = chipIn(reduced), exit = chipOut(reduced)) {
+                SuggestedPill(ui.item.suggested) { why = true }
+            }
             AnimatedVisibility(mood, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                val stop = stringResource(R.string.suggest_keep_mood_stop)
-                LyrifyChip(
-                    selected = true,
-                    onClick = { PlayerGraph.connection(context).keepMood(false) },
-                    role = Role.Button,
-                    icon = R.drawable.ic_graphic_eq,
-                    modifier = Modifier.semantics { contentDescription = stop },
-                ) {
-                    Text(stringResource(R.string.suggest_keep_mood))
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                Box {
+                    // Before the song is known there is no drawer to open, and none opens later by itself.
+                    LyrifyChip(selected = true, onClick = { why = ui.song != null }, role = Role.Button, icon = R.drawable.ic_graphic_eq) {
+                        Text(stringResource(if (lost) R.string.suggest_mood_lost else R.string.suggest_keep_mood))
+                        Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    // The cross's own 48 dp target over the chip's end, in the room the chip's touch area already takes.
+                    val stop = stringResource(R.string.suggest_keep_mood_stop)
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(TOUCH)
+                            .clickable(interactionSource = null, indication = null, role = Role.Button) { PlayerGraph.connection(context).keepMood(false) }
+                            .semantics { contentDescription = stop },
+                    )
                 }
-            }
-            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.FIRST_SONG) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_first)) }
-            }
-            AnimatedVisibility(mood && lost, enter = chipIn(reduced), exit = chipOut(reduced)) {
-                LyrifyChip(selected = false, onClick = { MoodGraph.chip(MoodChip.CHANGE_IT_UP) }, role = Role.Button) { Text(stringResource(R.string.suggest_mood_change)) }
             }
             AnimatedVisibility(speed.shows && !camp, enter = chipIn(reduced), exit = chipOut(reduced)) {
                 val number = speedNumber(speed.speed)
@@ -212,18 +229,41 @@ internal fun ExtrasChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) {
             }
         }
     }
+    val song = ui.song
+    if (why && song != null) {
+        val before = ui.queue.items.getOrNull(ui.queue.items.indexOfFirst { it.uid == ui.item.uid } - 1)
+        // Keep this mood's songs say which song they are like (4.2): "Because you kept Harbour Glass".
+        val reason = keeping?.reasons?.get(song.path)?.takeIf { ui.item.suggested == Suggested.MOOD }
+        val like = reason?.path?.let { ui.library?.song(it)?.title }
+        WhySheet(
+            song,
+            before?.let { ui.library?.resolver?.find(it.song) },
+            ui.item.suggested,
+            onDismiss = { why = false },
+            reason = when {
+                reason?.kind == ReasonKind.KEPT && like != null -> stringResource(R.string.suggest_mood_kept, like)
+                reason?.kind == ReasonKind.STARTED && like != null -> stringResource(R.string.suggest_mood_started, like)
+                reason?.kind == ReasonKind.EXPLORE -> stringResource(R.string.suggest_mood_explore)
+                reason?.kind == ReasonKind.CHANGED -> stringResource(R.string.suggest_mood_changed)
+                else -> null
+            },
+            keeping = mood,
+            lost = lost,
+            onHold = if (ui.queue.suggests(ui.item)) ({ never -> scope.launch { toasts.hold(context, suggestions, song.ref, never) } }) else null,
+        )
+    }
 }
 
 /**
- * The chips row's room: the chips side by side in the middle; on a narrow phone or at a large font the ones that do not
- * fit go on a line under them, never squeezed and cut (three chips since the sleep timer's joined speed and A-B).
+ * The chips row's room: one line under the artist, the chips side by side in the middle; on a narrow phone or at a large
+ * font the ones that do not fit scroll sideways, never a second line taken from the cover (the owner on 4.5).
  */
 @Composable
-internal fun ChipsRow(content: @Composable FlowRowScope.() -> Unit) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+internal fun ChipsRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).wrapContentWidth().horizontalScroll(rememberScrollState()),
         content = content,
     )
 }

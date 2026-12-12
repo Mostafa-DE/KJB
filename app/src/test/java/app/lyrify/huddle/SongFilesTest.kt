@@ -592,6 +592,30 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp song this phone sends is uploading till it is done, or till none of it went up for half an hour`() = runTest {
+        val server = FakeFiles { 1_000L }
+        var now = 1_000L
+        val sender = Side("sender", server, listOf(wren), clock = { now })
+        val song = sender.song(Random(107).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99))
+        sender.phone.library += song
+        val files = sender.files(backgroundScope)
+        assertTrue(files.send(song.ref, listOf(wren.id), "c".repeat(22)))
+        val file = sender.friends.cards.single().second.file!!
+        now += 29 * 60_000
+        assertTrue("its job not run yet", files.uploading(file.hash))
+        // A run cut short: a part went up, so its half hour again.
+        server.putsLeft = 1
+        assertEquals(FileStep.RETRY, files.upload(file.fileId))
+        now += 29 * 60_000
+        assertTrue(files.uploading(file.hash))
+        now += 2 * 60_000
+        assertFalse("stalled", files.uploading(file.hash))
+        server.putsLeft = Int.MAX_VALUE
+        assertEquals(FileStep.DONE, files.upload(file.fileId))
+        assertFalse("done", files.uploading(file.hash))
+    }
+
+    @Test
     fun `a member granted a file already uploaded whose card could not go gets a file of their own, never none (Grok review)`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))

@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -26,6 +27,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
@@ -35,6 +39,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -1022,6 +1028,9 @@ data class CampInvite(val campId: String, val hostId: String, val hostName: Stri
 /** A friend [friendId] ([name]) asks to join the host's Ask to join Camp (cm1): Let in or Not now. */
 data class CampKnock(val friendId: String, val name: String)
 
+/** The member [byId] ([byName]) asks the host to invite [friendId] ([name]), a friend of both (F1): Invite or Not now. */
+data class CampBring(val byId: String, val byName: String, val friendId: String, val name: String)
+
 /** A member [friendId] ([name]) asks the host to skip the song of state [seq], the [song] playing then: Skip or Keep, for [Camp.ASK_MS]. */
 data class CampAsk(val friendId: String, val name: String, val seq: Long, val song: CampSong? = null)
 
@@ -1042,6 +1051,12 @@ sealed interface CampSaid {
     /** The host: "<name> asks to join" (cm1). */
     data class AsksToJoin(val name: String) : CampSaid
 
+    /** The host, Friends can invite on: "<by> invited <name>" (F1). */
+    data class Brought(val by: String, val name: String) : CampSaid
+
+    /** A member whose host acked an ask to invite: "Asked <host>" (F1). */
+    data class Asked(val host: String) : CampSaid
+
     /** "<host> didn't let you in this time" (cm1). */
     data class NotLetIn(val name: String) : CampSaid
 
@@ -1051,9 +1066,46 @@ sealed interface CampSaid {
     /** "<host> isn't sending songs": a song this phone lacks plays a filler. */
     data class NotSending(val name: String) : CampSaid
 
+    /** A member: "Couldn't add <song> to the Camp", one of its adds no state of its host's had for [Camp.UNPLACED_MS]. */
+    data class NotAdded(val song: CardSong) : CampSaid
+
     /** The host: "Your Camp ended because no one was in it" (no one but the host, away or the Camp ran out, for [Camp.EMPTY_PAUSED_MS]). */
     data object EndedEmpty : CampSaid
+
+    /** A member whose host passed its friend request on: "Request sent to <name>" (F2). */
+    data class RequestSent(val name: String) : CampSaid
+
+    /** Huddle's server did not answer a friend request in the Camp, or its host never passed it on (F2): `huddle_no_answer`. */
+    data object NoAnswer : CampSaid
+
+    /** "<name> is your friend now": a member's friend request accepted (F2). */
+    data class Friends(val name: String) : CampSaid
+
+    /** "Someone else took this request" (F2). */
+    data object RequestTaken : CampSaid
+
+    /** "<name> left the Camp": their friend request went with them (F2). */
+    data class RequestLeft(val name: String) : CampSaid
+
+    /** "This request ended": its member took it back or it ran out (F2). */
+    data object RequestEnded : CampSaid
+
+    /** "No more requests from <name>", its Undo taking [self] off the stop list again (F2). */
+    data class RequestsStopped(val self: String, val name: String) : CampSaid
+
+    /** This member's friend request not made: [Camp.REQUESTS_MAX] are open already (F2, [Invited.Full]). */
+    data object RequestsFull : CampSaid
 }
+
+/**
+ * A Camp member's friend request to this phone (F2, design 3.5): who sent it ([self], [name] as the Camp names them) and
+ * its invite [code]. [held] unseen while this phone's own request to them is open (R-CROSS); shown again as [also] asked
+ * once that one is taken back. [declined] waits behind its row's Accept, which opens it again.
+ */
+data class CampMeet(val self: String, val name: String, val code: String, val held: Boolean = false, val also: Boolean = false, val declined: Boolean = false)
+
+/** What a member's row offers for a friend request (F2, design 1.5): Add friend, Requested, or Accept. */
+enum class MeetState { ADD, REQUESTED, ACCEPT }
 
 /**
  * What happened in a Camp, as this phone saw it (4.5, social; [Camp.moments]): each of the Camp [campId], whoever it was
@@ -1115,7 +1167,10 @@ sealed interface CampMoment {
  * are [lookedUp] (by hash): one not looked for yet is no song missing (cs1 item 7). While a member's own control shows
  * ahead of the host's answer, the host's last [real] state ([timeline]). The latest [answer] to this phone's own tap that
  * says why it did nothing (once per tap, 18.26 item 3). The friend this phone passed the mic to as it left, by name
- * ([micTo], 4.5), till its next Camp or no invite is left.
+ * ([micTo], 4.5), till its next Camp or no invite is left. The host's members' asks to invite a friend ([brings], F1);
+ * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves. A member's friend
+ * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
+ * making now ([adding]), so their rows read Requested from the tap.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1144,6 +1199,10 @@ data class CampView(
     val suggestions: List<CampSuggestion> = emptyList(),
     val suggestAnswer: CampSuggestAnswer? = null,
     val micTo: String? = null,
+    val brings: List<CampBring> = emptyList(),
+    val brought: Set<String> = emptySet(),
+    val meets: List<CampMeet> = emptyList(),
+    val adding: Set<String> = emptySet(),
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -1188,6 +1247,39 @@ fun campAddsMany(view: CampView, huddle: HuddleState): Boolean =
  */
 fun campSocial(view: CampView, huddle: HuddleState): Boolean =
     view.phase == CampPhase.HOSTING || huddle.friends.any { it.id == view.hostId && it.level >= Messages.SOCIAL_LEVEL }
+
+/**
+ * Whether a member of [view]'s Camp asks its host to invite friends (F1): an Invite only Camp whose host is on 4.6
+ * ([huddle]'s friend at [Messages.BRING_LEVEL]).
+ */
+fun campBrings(view: CampView, huddle: HuddleState): Boolean =
+    (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && view.state?.join == CampJoin.INVITE &&
+        huddle.friends.any { it.id == view.hostId && it.level >= Messages.BRING_LEVEL }
+
+/** How many more friends a member of [view]'s Camp asks its host to invite (F1): its acked asks and the room left, none at least. */
+fun campBringRoom(view: CampView): Int =
+    minOf(Messages.CAMP_BRINGS_MAX - view.brought.size, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size).coerceAtLeast(0)
+
+/**
+ * What the row of [member] offers a member of [view]'s Camp (F2, design 1.5), first that applies: none for a friend, the
+ * host or this phone; Accept while [huddle]'s accept of theirs waits for the server with its code still here (a tap sends
+ * it again); Requested while that accept waits otherwise, or a request of this phone's to them is open or being made
+ * ([CampView.adding]); Accept for their request shown; Add friend when they take requests ([CampMember.meets]), the host
+ * is on 4.7 and this phone has fewer than [Camp.REQUESTS_MAX] open.
+ */
+fun campMeet(view: CampView, huddle: HuddleState, member: CampMember): MeetState? {
+    val self = member.self ?: return null
+    val host = huddle.friends.firstOrNull { it.id == view.hostId }
+    if (view.phase != CampPhase.LISTENING && view.phase != CampPhase.STEPPED_OUT || self == huddle.self || self == host?.self || huddle.friends.any { it.self == self }) return null
+    val meet = view.meets.firstOrNull { it.self == self }
+    return when {
+        huddle.joins.any { it.self == self && it.code != null && it.code == meet?.code } -> MeetState.ACCEPT
+        huddle.joins.any { it.self == self } || huddle.invites.any { it.forSelf == self } || self in view.adding -> MeetState.REQUESTED
+        meet != null && !meet.held -> MeetState.ACCEPT
+        member.meets && (host?.level ?: 0) >= Messages.MEET_LEVEL && huddle.invites.count { it.forSelf != null } < Camp.REQUESTS_MAX -> MeetState.ADD
+        else -> null
+    }
+}
 
 /**
  * Whether this phone joins [invite]'s Camp (ss1): its host is on KJB 4.4 ([huddle]'s friend at [Messages.CAMP_LEVEL]), so
@@ -1241,7 +1333,7 @@ data class CampNow(val song: CardSong, val hash: String, val positionMs: Long, v
 /** This phone's copies of a song: the [same] audio, or [other] tags-alike version (another hash). */
 data class CampCopy(val same: SongRef? = null, val other: SongRef? = null)
 
-/** Huddle as a Camp uses it (huddle/HuddleGraph.kt; a fake in tests). */
+/** Huddle as a Camp uses it ([campLink]; a fake in CampTest). */
 interface CampLink {
     /** Sends a Camp's state, signal or reactions at once ([Huddle.post]). */
     suspend fun post(friendId: String, wake: Boolean = false, make: (id: String, at: Long) -> Message): PostAnswer?
@@ -1256,6 +1348,52 @@ interface CampLink {
 
     /** Every mailbox read now, each message handed to the Camp before it returns ([Huddle.sync]); false with no answer. */
     suspend fun sync(): Boolean
+
+    /** A friend request to the member [forSelf] of the Camp [campId] (F2, [Huddle.requestFriend]): its code as a link's text. */
+    suspend fun requestFriend(forSelf: String, campId: String): Invited?
+
+    /** Your friend request to the member [forSelf] taken back ([Huddle.cancelRequest]). */
+    suspend fun cancelRequest(forSelf: String): Cancelled
+
+    /** Your friend requests ended but those of the Camp [keepCampId] ([Huddle.endRequests]). */
+    suspend fun endRequests(keepCampId: String?)
+
+    /** The invite in a member's friend request [code] ([Huddle.parse]); null for none. */
+    fun parse(code: String): Invite?
+
+    /** A member's friend request [code] accepted, as a Camp join ([Huddle.accept]). */
+    suspend fun accept(code: String): Accepted
+
+    /** Stop requests from the member [self], or its Undo ([on] false; [Huddle.stopRequests]). */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean
+}
+
+/**
+ * [huddle] as its Camp uses it, in the app (HuddleGraph) and on CampSimTest's phones: a friend request's code that does
+ * not parse is accepted as Expired.
+ */
+fun campLink(huddle: Huddle): CampLink = object : CampLink {
+    override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+
+    override suspend fun serverClock(): ClockSample? = huddle.serverClock()
+
+    override fun hold(): Job = huddle.syncWhileInFront()
+
+    override suspend fun huddle(): HuddleState = huddle.state.first()
+
+    override suspend fun sync(): Boolean = huddle.sync()
+
+    override suspend fun requestFriend(forSelf: String, campId: String): Invited? = huddle.requestFriend(forSelf, campId)
+
+    override suspend fun cancelRequest(forSelf: String): Cancelled = huddle.cancelRequest(forSelf)
+
+    override suspend fun endRequests(keepCampId: String?) = huddle.endRequests(keepCampId)
+
+    override fun parse(code: String): Invite? = huddle.parse(code)
+
+    override suspend fun accept(code: String): Accepted = huddle.parse(code)?.let { huddle.accept(it, code) } ?: Accepted.Expired
+
+    override suspend fun stopRequests(self: String, on: Boolean): Boolean = huddle.stopRequests(self, on)
 }
 
 /**
@@ -1323,6 +1461,9 @@ enum class CampFetch { KEEP, TEMPORARY, STREAM }
 interface CampFiles {
     /** Sends [song]'s file to [friendIds] for the Camp [campId]: a host's answer to a NEED, a member's to its addition. */
     suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean
+
+    /** Whether this phone's upload of the song of [hash] is under way: from its file's make till done, but not once a stall end went by with no part gone up. */
+    fun uploading(hash: String): Boolean
 
     /** Whether a received song of [size] bytes can be saved: false when the disk is full. */
     fun room(size: Long): Boolean
@@ -1410,6 +1551,16 @@ class Camp(
 ) : HuddleFeatures {
     private val _view = MutableStateFlow(CampView())
     val view: StateFlow<CampView> = _view.asStateFlow()
+
+    init {
+        // A member's acked asks live for one stay: any way out of MEMBER (a hand-over to this phone too), or another Camp,
+        // ends them (F1).
+        scope.launch {
+            _view.map { view -> view.campId.takeIf { view.phase in MEMBER } }.distinctUntilChanged().drop(1).collect {
+                _view.update { it.copy(brought = emptySet()) }
+            }
+        }
+    }
 
     private val _said = MutableSharedFlow<CampSaid>(extraBufferCapacity = SAID_BUFFER)
     val said: SharedFlow<CampSaid> = _said.asSharedFlow()
@@ -1550,11 +1701,15 @@ class Camp(
      * stops asking ([CampView.knocks]).
      */
     private var joined: List<Joined> = emptyList()
+        set(value) {
+            field = value
+            relays.keys.retainAll { (from, to) -> value.any { it.friendId == from } && value.any { it.self == to } }
+        }
     // Each change of who has an invite lists them for the host's Invite a friend ([CampView.invitedFriends], cj1).
     private var invited: Set<String> = emptySet()
         set(value) {
             field = value
-            _view.update { it.copy(invitedFriends = value + opened) }
+            _view.update { it.copy(invitedFriends = value + opened, brings = it.brings.filterNot { bring -> bring.friendId in value }) }
         }
     private var opened: Set<String> = emptySet()
         set(value) {
@@ -1562,6 +1717,9 @@ class Camp(
             _view.update { it.copy(invitedFriends = invited + value) }
         }
     private val knockUntil = HashMap<String, Long>()
+
+    /** The friends each member asked the host to invite this Camp, by their self (F1, [Messages.CAMP_BRINGS_MAX]). */
+    private val bringAsks = HashMap<String, Set<String>>()
     private var rules = CampSettings()
     private var seq = 0L
     private var pausedAll = false
@@ -1679,10 +1837,14 @@ class Camp(
     private val unreadAdds = ArrayList<UnreadAdd>()
 
     /**
-     * A member's songs added, in their order, none of its host's states has had yet (waiting on their file, or on one
-     * before them): they go again to a new host, which the old one's wait never reaches (cf2).
+     * A member's songs added, in their order, once each song and dedication, none of its host's states has had yet (waiting on their file, or on one
+     * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went, or
+     * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go ([letGo]), said not added.
      */
-    private val unplaced = ArrayList<CampSong>()
+    private val unplaced = ArrayList<Pair<CampSong, Long>>()
+
+    /** A member's songs let go from [unplaced]: waited on no more, they still go again to a new host till a state has one (cf2). */
+    private val letGo = ArrayList<CampSong>()
 
 
     /**
@@ -1741,6 +1903,40 @@ class Camp(
     private var skipAskedFor: Pair<Timeline.Start?, String?>? = null
 
     /**
+     * Friend requests (F2): this member's own on their way to its host ([MeetAsk]), by the member asked; those being taken
+     * back now ([endRequest]); ones to this phone whose sender was not on its members' list yet, looked at once more
+     * with the next state; and the newest from each member on its stop list, out of sight till this phone asks them too.
+     * A host's relays, by sender (friend id) and the member asked, with their code's SHA-256: one per pair while both are
+     * in its Camp ([joined]). Under [lock].
+     */
+    private val asks = HashMap<String, MeetAsk>()
+    private val ending = HashSet<String>()
+    private val early = HashMap<String, Message.CampSignal>()
+    private val stopped = HashMap<String, Message.CampSignal>()
+    private val relays = HashMap<Pair<String, String>, ByteString>()
+
+    init {
+        // Friend requests live for one stay (F2, R-LIFE): those left from a KJB before end at its start, and any way out of
+        // MEMBER (a hand-over to this phone too), or another Camp, ends this phone's and drops the ones to it.
+        scope.launch { link.endRequests(null) }
+        scope.launch {
+            var stay: String? = null
+            _view.map { view -> view.campId.takeIf { view.phase in MEMBER } }.distinctUntilChanged().collect { now ->
+                if (stay != null) {
+                    lock.withLock {
+                        asks.clear()
+                        early.clear()
+                        stopped.clear()
+                    }
+                    _view.update { it.copy(meets = emptyList()) }
+                    scope.launch { link.endRequests(null) }
+                }
+                stay = now
+            }
+        }
+    }
+
+    /**
      * A member's addition the host waits for ([adds]): its [song] and who added it ([name]), when its ADD came ([at], ms),
      * the one before it in that ADD it waits for ([after]), and the host's [copy] when it had one. Each its own, never
      * equal to another (the same song may be added twice).
@@ -1755,9 +1951,13 @@ class Camp(
      * none yet, so never away for being quiet); the song they are [getting], by hash, as their last HERE said; whether the
      * host lets them [control][campControls] (cm1); and how long a move takes to reach and start on their phone, as their
      * last HERE said ([leadMs], ss1; null before one) and a seek in the song playing ([seekLeadMs], sync441; null from a
-     * 4.4.0 phone), and when (ms) it said so ([leadAt]); whether they grab a [drink] (4.5).
+     * 4.4.0 phone), and when (ms) it said so ([leadAt]); whether they grab a [drink] (4.5); whether they take friend
+     * requests ([meets], F2: their KJB at [Messages.MEET_LEVEL]).
      */
-    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null, val drink: Boolean = false)
+    private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null, val drink: Boolean = false, val meets: Boolean = false)
+
+    /** A member's friend request on its way to its host (F2): its [code], the [sends] made, the last [sentAt] (ms), and whether the host [heard] it. */
+    private data class MeetAsk(val code: String, val sends: Int, val sentAt: Long, val heard: Boolean = false)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     fun putView(view: CampView) {
@@ -1805,13 +2005,15 @@ class Camp(
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
             rules = settings.copy(join = join)
-            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = join)) }
+            _view.update { it.copy(state = it.state?.copy(control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = join, membersInvite = settings.membersInvite)) }
             if (join != was && join == CampJoin.INVITE) {
                 closed = opened - invited
                 opened = emptySet()
                 knockUntil.clear()
                 _view.update { it.copy(knocks = emptyList()) }
             } else if (join != was) {
+                // An open Camp invites every friend who can join: no member's ask is left to answer.
+                _view.update { it.copy(brings = emptyList()) }
                 opening = able.filterNot { id -> id in invited || joined.any { it.friendId == id } }
                 new = opening.filterNotTo(HashSet()) { it in opened }
                 opened = opened + opening
@@ -1887,7 +2089,7 @@ class Camp(
         if (lock.withLock { clockRoom.take(bootMs()) }) link.serverClock()?.let(clock::add)
         val serverNow = serverNow() ?: return false
         val campId = HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes))
-        val base = Message.CampState("", 0, campId, 0, serverNow, now.placeMs(), true, now.song, now.hash, by = huddle.self, favourite = now.favourite, control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = settings.join)
+        val base = Message.CampState("", 0, campId, 0, serverNow, now.placeMs(), true, now.song, now.hash, by = huddle.self, favourite = now.favourite, control = settings.control, membersAdd = settings.membersAdd, autoSend = settings.autoSend, membersKeep = settings.membersKeep, join = settings.join, membersInvite = settings.membersInvite)
         // Its queue's music around the song playing: the hashes read with it kept, the rest left to the hasher (5.1); its
         // place the speaker's.
         val self = huddle.self.orEmpty()
@@ -2308,6 +2510,114 @@ class Camp(
         sendState()
     }
 
+    /**
+     * A member asks its host on 4.6 to invite [friendIds] (F1, [campBrings]): one BRING each, up to five acked asks a
+     * Camp and the room left in it. Each counts once the host acks it ([CampView.brought]); one lost costs nothing.
+     */
+    suspend fun bring(friendIds: List<String>) {
+        val v = _view.value
+        val host = v.hostId ?: return
+        val huddle = link.huddle()
+        if (!campBrings(v, huddle)) return
+        val members = v.state?.members.orEmpty().mapNotNullTo(HashSet()) { it.self }
+        huddle.friends.filter { it.id in friendIds && it.id != host && it.level >= Messages.CAMP_LEVEL && it.self != null && it.self !in members && it.self !in v.brought }
+            .take(campBringRoom(v)).forEach { friend -> link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.BRING, who = friend.self) } }
+    }
+
+    /**
+     * The host's answer to a member's ask to invite [friendId] ([CampView.brings], F1): Invite sends the host's own invite
+     * ([invite]) while there is room, and none to one invited or in the Camp by then. False when nothing went: no longer
+     * hosting, the ask gone, a Camp full by then or the invite not sent.
+     */
+    suspend fun answerBring(friendId: String, yes: Boolean): Boolean {
+        val room = lock.withLock {
+            val v = _view.value
+            if (v.phase != CampPhase.HOSTING || v.brings.none { it.friendId == friendId }) return false
+            _view.update { it.copy(brings = it.brings.filterNot { bring -> bring.friendId == friendId }) }
+            if (!yes || friendId in invited || friendId in opened || friendId in knockUntil || joined.any { it.friendId == friendId }) return true
+            joined.size < Messages.CAMP_MEMBERS_MAX
+        }
+        return room && invite(friendId)
+    }
+
+    /**
+     * This member asks the member [self] to be friends (F2, design 3.1) when its row offers Add friend ([campMeet]): the
+     * request is made ([CampLink.requestFriend]) and goes to the host, again with a new id while no ack came in
+     * [ASK_HEARD_MS], [ASK_TRIES] sends in all ([tick]). Its row reads Requested from the tap ([CampView.adding]); it runs
+     * on the Camp's scope, so a caller that goes (a turned screen) leaves no request unasked. False when it could not:
+     * nothing to ask, [REQUESTS_MAX] open ([CampSaid.RequestsFull]), or no answer ([CampSaid.NoAnswer]).
+     */
+    suspend fun addFriend(self: String): Boolean = scope.async {
+        val v = _view.value
+        val member = v.state?.members?.firstOrNull { it.self == self } ?: return@async false
+        val campId = v.campId ?: return@async false
+        if (campMeet(v, link.huddle(), member) != MeetState.ADD || self in _view.getAndUpdate { it.copy(adding = it.adding + self) }.adding) return@async false
+        try {
+            val made = link.requestFriend(self, campId)
+            if (made !is Invited.Link) {
+                when (made) {
+                    Invited.Full -> _said.tryEmit(CampSaid.RequestsFull)
+                    Invited.NoAnswer -> _said.tryEmit(CampSaid.NoAnswer)
+                    else -> Unit
+                }
+                return@async false
+            }
+            val host = lock.withLock {
+                val now = _view.value
+                now.hostId?.takeIf { now.campId == campId && now.phase in MEMBER }?.also { asks[self] = MeetAsk(made.text, 1, nowMs()) }
+            }
+            // Its stay ended while the request was made, after R-LIFE ended the others: taken back now.
+            if (host == null) {
+                link.cancelRequest(self)
+                return@async false
+            }
+            link.post(host) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.MEET_ASK, who = self, code = made.text) }
+            // Theirs, kept while they were stopped: R-CROSS weighs it now (design 1.5 rule Y lifted the stop).
+            lock.withLock { stopped.remove(self) }?.let { met(it) }
+            true
+        } finally {
+            _view.update { it.copy(adding = it.adding - self) }
+        }
+    }.await()
+
+    /**
+     * The member [self]'s friend request accepted (F2, design 3.1 step 5), as a Camp join: friends ([CampSaid.Friends]),
+     * or gone and why: taken, its member left the Camp, or it ended; a friend already says nothing. With no answer it
+     * stays, its code with it, for another tap ([CampSaid.NoAnswer]).
+     */
+    suspend fun acceptRequest(self: String) {
+        val meet = _view.value.meets.firstOrNull { it.self == self && !it.held } ?: return
+        val answer = link.accept(meet.code)
+        if (answer == Accepted.NoAnswer || answer == Accepted.NoName) {
+            _said.tryEmit(CampSaid.NoAnswer)
+            return
+        }
+        _view.update { v -> v.copy(meets = v.meets.filterNot { it.self == self && it.code == meet.code }) }
+        when (answer) {
+            is Accepted.Joined -> _said.tryEmit(CampSaid.Friends(meet.name))
+            is Accepted.Already -> Unit
+            Accepted.Taken, Accepted.Used -> _said.tryEmit(CampSaid.RequestTaken)
+            else -> _said.tryEmit(if (_view.value.state?.members.orEmpty().any { it.self == self }) CampSaid.RequestEnded else CampSaid.RequestLeft(meet.name))
+        }
+    }
+
+    /** The member [self]'s friend request put away (Decline, or its sheet swiped away): nothing goes, and its row's Accept opens it again. */
+    fun declineRequest(self: String) = _view.update { v -> v.copy(meets = v.meets.map { if (it.self == self) it.copy(declined = true) else it }) }
+
+    /**
+     * Stop requests from the member [self] (F2, design 3.6): on this phone's stop list, their request gone and later ones
+     * dropped ([CampSaid.RequestsStopped]); [on] false is its Undo, which takes them off and brings no request back.
+     */
+    suspend fun stopRequests(self: String, on: Boolean): Boolean {
+        val name = _view.value.meets.firstOrNull { it.self == self }?.name
+        if (!link.stopRequests(self, on)) return false
+        if (on) {
+            _view.update { v -> v.copy(meets = v.meets.filterNot { it.self == self }) }
+            name?.let { _said.tryEmit(CampSaid.RequestsStopped(self, it)) }
+        }
+        return true
+    }
+
     /** A member asks the host to skip the song playing. False when it could not (not in a Camp, or not sent). */
     suspend fun askSkip(): Boolean {
         val v = _view.value
@@ -2449,13 +2759,27 @@ class Camp(
         if (added.isEmpty()) return false
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
+        val going = songs.map { it to nowMs() }
+        var older = emptyList<Pair<CampSong, Long>>()
+        var olderGone = emptyList<CampSong>()
         lock.withLock {
             added.forEach { (song, camp) -> mine[camp.hash] = song }
-            unplaced += songs
+            // Added again, the same song with the same dedication waits once: a new host gets one.
+            older = unplaced.filter { (song, _) -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
+            olderGone = letGo.filter { song -> songs.any { it.hash == song.hash && it.dedication == song.dedication } }
+            unplaced.removeAll(older)
+            letGo.removeAll(olderGone)
+            unplaced += going
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
-        // One of each, so the same song added again on its way stays.
-        if (!sent) lock.withLock { songs.forEach { unplaced.remove(it) } }
+        // These very songs, however restamped or let go meanwhile; the same song added again on its way stays. The rows
+        // they replaced wait again.
+        if (!sent) lock.withLock {
+            unplaced.removeAll { (song, _) -> songs.any { it === song } }
+            letGo.removeAll { song -> songs.any { it === song } }
+            unplaced += older
+            letGo += olderGone
+        }
         return sent
     }
 
@@ -2642,7 +2966,7 @@ class Camp(
             }
             real = state
             val held = state.k?.let { it.outcome == Timeline.Outcome.HELD && it.t >= (waitingA ?: tap) } == true
-            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, startMs = if (held) STANDS else guess.startMs)
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, membersInvite = state.membersInvite, startMs = if (held) STANDS else guess.startMs)
         }
         val serverNow = serverNow() ?: state.serverMs
         val (said, guessed) = campPlace(state, serverNow) to campPlace(guess, serverNow)
@@ -2656,7 +2980,7 @@ class Camp(
         if (!same && state.serverMs < guessedAt + maxOf(GUESS_ANSWER_MS, 2 * (clock.rttMs ?: 0) + COALESCE_MS)) {
             real = state
             // The guess is of the timeline only: who is in the Camp and who controls it are the state's (cm1).
-            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions)
+            return guess.copy(seq = state.seq, control = state.control, membersAdd = state.membersAdd, autoSend = state.autoSend, membersKeep = state.membersKeep, members = state.members, join = state.join, reactions = state.reactions, membersInvite = state.membersInvite)
         }
         rollBack()
         return state
@@ -2910,6 +3234,7 @@ class Camp(
                 invited = emptySet()
                 opened = emptySet()
                 knockUntil.clear()
+                bringAsks.clear()
                 resends.values.forEach { it.cancel() }
                 resends.clear()
                 starting = null
@@ -2919,7 +3244,7 @@ class Camp(
                 line = null
                 refs.clear()
                 lineSent.clear()
-                _view.update { it.copy(knocks = emptyList(), asking = null, skipAsks = emptyList(), suggestions = emptyList()) }
+                _view.update { it.copy(knocks = emptyList(), asking = null, skipAsks = emptyList(), suggestions = emptyList(), brings = emptyList()) }
                 log("camp: its host plays on, listening")
             }
             if (state.ended) {
@@ -2986,12 +3311,41 @@ class Camp(
                     invites = it.invites.map { invite -> if (invite.campId == state.campId) invite.copy(hostId = friend.id, hostName = friend.shownName) else invite },
                 )
             }
-            // This member's songs the Camp has now are placed; the others go again to a new host (cf2).
-            val placed = listOfNotNull(state.hash).plus(state.next.map { it.hash }).toSet()
-            unplaced.removeAll { it.hash in placed }
+            // This member's songs the Camp has now are placed, a dedicated one only with its dedication; the others go again
+            // to a new host (cf2).
+            val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
+            // A dedication its host added plain (design 2.3) shows as the song by this member, or as another's dedication of it
+            // that the add moved, in its next songs, or as the song by this member playing once newly placed (a Camp that ran
+            // out plays it at once, a new entry even of the song it ended on). Not on a new host's first state, from before the
+            // dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
+            val old = v.real ?: v.state
+            val newlyPlaying = state.hash?.takeIf { hash ->
+                old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
+            }
+            fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) } ||
+                v.hostId == friend.id && own != null &&
+                (state.next.any { it.hash == song.hash && (it.by == own || it.dedication != null) } || newlyPlaying == song.hash && state.by == own)
+            unplaced.removeAll { placed(it.first) }
+            letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
                 _said.tryEmit(CampSaid.HostingNow(friend.shownName))
-                resend = unplaced.toList()
+                // A host keeps one dedication of a member's at a time (design 2.3): the newest, the one this member means, goes
+                // on, the others plain, as the new host would place them. Each still waited on has its time again with it.
+                val newest = unplaced.lastOrNull { it.first.dedication != null }?.first ?: letGo.lastOrNull { it.dedication != null }
+                // One row a song: another of the newest's song would be a second entry when both wait for its file.
+                fun kept(song: CampSong) = when {
+                    song === newest -> song
+                    song.hash == newest?.hash -> null
+                    song.dedication == null -> song
+                    else -> song.copy(dedication = null)
+                }
+                val waiting = unplaced.mapNotNull { (song, _) -> kept(song)?.let { it to nowMs() } }.distinctBy { it.first.hash to it.first.dedication }
+                val stillGone = letGo.mapNotNull(::kept).distinctBy { it.hash to it.dedication }.filter { song -> waiting.none { it.first.hash == song.hash && it.first.dedication == song.dedication } }
+                unplaced.clear()
+                unplaced += waiting
+                letGo.clear()
+                letGo += stillGone
+                resend = letGo + unplaced.map { it.first }
                 // A new host's first members' list is the baseline; its answers are to no suggestion of this member's.
                 baseline = null
                 suggesting = null
@@ -3012,7 +3366,11 @@ class Camp(
         floats.forEach(_reactions::tryEmit)
         lateHere?.let { signal -> link.post(friend.id) { id, at -> signal.copy(id = id, at = at) } }
         // Several in one ADD only to a host on 4.3, as [campAddsMany] says of the member this phone was as it heard it.
-        resend.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
+        // The dedicated one last in an ADD of its own, as every KJB reads one.
+        val (dedicated, plain) = resend.partition { it.dedication != null }
+        plain.chunked(if (friend.level >= Messages.LYRICS_LEVEL) Messages.CAMP_ADD_MAX else 1).forEach { sendAdd(friend.id, state.campId, it) }
+        dedicated.forEach { sendAdd(friend.id, state.campId, listOf(it)) }
+        meetsListed(state.members)
         resolve()
     }
 
@@ -3116,7 +3474,7 @@ class Camp(
     private fun mayDedicate(self: String?, to: String, host: String?): Boolean {
         val state = _view.value.state ?: return false
         val inCamp = to == host || state.members.any { it.self == to }
-        val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.dedication != null }
+        val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.first.dedication != null }
         return to != self && inCamp && !waiting
     }
 
@@ -3192,6 +3550,18 @@ class Camp(
             (signal.type == CampSignalType.STEP_OUT || signal.type == CampSignalType.REJOIN) && friend.id == v.hostId && v.phase in MEMBER ->
                 _view.update { it.copy(hostAway = signal.type == CampSignalType.STEP_OUT) }
             signal.type == CampSignalType.NEED && friend.id == v.hostId -> lock.withLock { mine[signal.hash] }?.let { files.send(it, listOf(friend.id), v.campId) }
+            // The host's ack: with a code, of this member's friend request with that code (F2), said once and only while it is
+            // open; else of its ask to invite (F1).
+            signal.type == CampSignalType.HEARD && friend.id == v.hostId && v.phase in MEMBER -> signal.who?.let { who ->
+                if (signal.code != null) {
+                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true) } }?.heard == false) {
+                        v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
+                    }
+                } else if (who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
+                    _said.tryEmit(CampSaid.Asked(v.hostName ?: friend.shownName))
+                }
+            }
+            signal.type == CampSignalType.MEET && friend.id == v.hostId && v.phase in MEMBER -> met(signal)
         }
     }
 
@@ -3247,6 +3617,80 @@ class Camp(
         }
     }
 
+    /**
+     * A member's friend request its host passed on (F2, design 3.5): kept when it is for this Camp, from a member not a
+     * friend yet, its code theirs and carrying no song; one whose sender is not on the members' list yet waits for the next
+     * state, then ([again]) goes. The newest from one replaces theirs. Held unseen while this phone asked them too
+     * (R-CROSS, [crossed]), weighed before Stop requests puts it out of sight ([addFriend] brings it back to be weighed).
+     */
+    private suspend fun met(signal: Message.CampSignal, again: Boolean = false) {
+        val who = signal.who ?: return
+        val code = signal.code ?: return
+        val huddle = link.huddle()
+        val v = _view.value
+        if (who == huddle.self || huddle.friends.any { it.self == who } || v.campId != signal.campId || v.phase !in MEMBER) return
+        val member = v.state?.members?.firstOrNull { it.self == who }
+        if (member == null) {
+            if (!again) lock.withLock { early[who] = signal }
+            return
+        }
+        val invite = link.parse(code)
+        if (invite == null || invite.self != who || invite.card != null) return
+        val held = huddle.invites.any { it.forSelf == who }
+        if (who !in huddle.stopped) _view.update { it.copy(meets = it.meets.filterNot { meet -> meet.self == who } + CampMeet(who, member.name, code, held)) } else lock.withLock { stopped[who] = signal }
+        if (held) crossed(listOf(who))
+    }
+
+    /**
+     * A member's new state's [members], for friend requests (F2, R-LIFE): this phone's to one no longer listed are taken
+     * back and theirs to it go ("<name> left the Camp" for one shown); one that came before its sender was listed is
+     * looked at again; ones held by R-CROSS are weighed again ([crossed]).
+     */
+    private suspend fun meetsListed(members: List<CampMember>) {
+        val selves = members.mapNotNullTo(HashSet()) { it.self }
+        val (gone, waited) = lock.withLock {
+            stopped.keys.retainAll(selves)
+            asks.keys.filter { it !in selves }.onEach { asks.remove(it) }.filter(ending::add) to early.values.toList().also { early.clear() }
+        }
+        gone.forEach { scope.launch { endRequest(it) } }
+        val left = _view.value.meets.filter { it.self !in selves }
+        if (left.isNotEmpty()) {
+            _view.update { v -> v.copy(meets = v.meets.filter { it.self in selves }) }
+            left.filter { !it.held && !it.declined }.forEach { _said.tryEmit(CampSaid.RequestLeft(it.name)) }
+        }
+        waited.forEach { met(it, again = true) }
+        crossed(_view.value.meets.filter { it.held }.map { it.self })
+    }
+
+    /**
+     * Requests from the members [selves] this phone asked too (R-CROSS, design 1.5 rule X): the higher self takes its own
+     * back at once, the lower once it gave up ([ASK_TRIES]); one whose own is gone already (a sync answered it) is settled
+     * as its take-back's answer would ([unheld]).
+     */
+    private suspend fun crossed(selves: List<String>) {
+        val huddle = link.huddle()
+        val own = huddle.self ?: return
+        selves.filter { q -> huddle.invites.none { it.forSelf == q } }.forEach { q -> unheld(q, friends = huddle.friends.any { it.self == q }) }
+        lock.withLock { selves.filter { q -> huddle.invites.any { it.forSelf == q } && (own > q || q !in asks) && ending.add(q) }.onEach { asks.remove(it) } }.forEach { scope.launch { endRequest(it) } }
+    }
+
+    /**
+     * This member's friend request to [self] taken back ([CampLink.cancelRequest]), one at a time: its caller stopped its
+     * sends and took it into [ending], both in one step under the lock. Their request held meanwhile shows or goes by the
+     * answer ([unheld]); with none it stays held, weighed again at the next state.
+     */
+    private suspend fun endRequest(self: String): Cancelled {
+        val answer = link.cancelRequest(self)
+        lock.withLock { ending -= self }
+        if (answer != Cancelled.NoAnswer) unheld(self, friends = answer is Cancelled.Joined)
+        return answer
+    }
+
+    /** The member [self]'s request held by R-CROSS, now this phone's own to them is gone: shown as also asked, or gone once they are [friends]. */
+    private fun unheld(self: String, friends: Boolean) = _view.update { v ->
+        v.copy(meets = if (friends) v.meets.filterNot { it.self == self } else v.meets.map { if (it.self == self && it.held) it.copy(held = false, also = true) else it })
+    }
+
     /** A member's signal to this phone's Camp. */
     private suspend fun hostHeard(friend: Friend, signal: Message.CampSignal) {
         // A KJB before 4.4 is never in a Camp whose moves start at one time (ss1): on 4.3 it hears Not in at once, as a
@@ -3276,7 +3720,7 @@ class Camp(
                     }
                     if (joined.none { it.friendId == friend.id }) {
                         if (joined.size >= Messages.CAMP_MEMBERS_MAX) return
-                        joined = joined + Joined(friend.id, friend.shownName, friend.self, CampMemberState.LISTENING)
+                        joined = joined + Joined(friend.id, friend.shownName, friend.self, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
                     null
@@ -3308,7 +3752,7 @@ class Camp(
                     }
                     suggestAnswers.remove(friend.id)
                     skipping = skipping.filterNot { it.friendId == friend.id }
-                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels)) }
+                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
                 }
                 changed(player = false)
             }
@@ -3336,6 +3780,53 @@ class Camp(
                         _view.update { it.copy(skipAsks = skipsShown(levels)) }
                     }
                 }
+            }
+            // A member's ask to invite a friend (F1): what the member sees anyway (the mode, a full Camp) is checked first, then
+            // the ask counted (once a friend) and acked before any look at the host's friends, so the ack tells the member
+            // nothing; then each way it cannot be is silent.
+            CampSignalType.BRING -> {
+                val who = signal.who ?: return
+                if (friend.level < Messages.BRING_LEVEL) return
+                val again = lock.withLock {
+                    val v = _view.value
+                    if (v.phase != CampPhase.HOSTING || v.campId != signal.campId || rules.join != CampJoin.INVITE || joined.size >= Messages.CAMP_MEMBERS_MAX) return
+                    val asks = bringAsks[friend.id].orEmpty()
+                    if (who !in asks && asks.size >= Messages.CAMP_BRINGS_MAX) return
+                    bringAsks[friend.id] = asks + who
+                    who in asks
+                }
+                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who) }
+                // A repeat (its ack lost) is acked again and nothing more.
+                if (again) return
+                val target = link.huddle().friends.firstOrNull { it.self == who && it.level >= Messages.CAMP_LEVEL } ?: return
+                val bring = lock.withLock {
+                    val v = _view.value
+                    if (v.phase != CampPhase.HOSTING || v.campId != signal.campId || rules.join != CampJoin.INVITE || joined.size >= Messages.CAMP_MEMBERS_MAX) return
+                    if (target.id in invited || target.id in opened || target.id in knockUntil || joined.any { it.friendId == target.id }) return
+                    // Its asker left while the ack went: counted, never listed or invited.
+                    if (joined.none { it.friendId == friend.id }) return
+                    val bring = CampBring(friend.id, member!!.name, target.id, target.shownName)
+                    if (!rules.membersInvite) {
+                        if (v.brings.none { it.friendId == target.id }) _view.update { it.copy(brings = it.brings + bring) }
+                        return
+                    }
+                    bring
+                }
+                if (invite(bring.friendId)) _said.tryEmit(CampSaid.Brought(bring.byName, bring.name))
+            }
+            // A member's friend request to another (F2, design 3.4), both on 4.7: passed on as it came, silent, and acked once the
+            // post was taken; the same code again is acked only. Silent on any failure. The host never reads the code.
+            CampSignalType.MEET_ASK -> {
+                val who = signal.who ?: return
+                val code = signal.code ?: return
+                val from = friend.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
+                val target = lock.withLock { joined.firstOrNull { it.self == who } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
+                val hash = code.encodeUtf8().sha256()
+                if (lock.withLock { relays[friend.id to who] } != hash) {
+                    if (link.post(target.friendId) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.MEET, who = from, code = code) } != PostAnswer.POSTED) return
+                    lock.withLock { if (joined.any { it.friendId == friend.id } && joined.any { it.self == who }) relays[friend.id to who] = hash }
+                }
+                link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, code = code) }
             }
             // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
             // three at most, one more answered Not now at once; none within the wait after its last answer (2.7).
@@ -3746,12 +4237,12 @@ class Camp(
             // One listed lost stays quiet here till heard, so no Found comes of the hand-over itself (design 2.6).
             joined = base.members.filter { it.self != huddle.self }.mapNotNull { member ->
                 huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let {
-                    Joined(it.id, member.name, member.self, member.state, heardAt = if (member.lost) LONG_AGO else null, controls = member.controls, drink = member.drink)
+                    Joined(it.id, member.name, member.self, member.state, heardAt = if (member.lost) LONG_AGO else null, controls = member.controls, drink = member.drink, meets = it.level >= Messages.MEET_LEVEL)
                 }
             }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
-            rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join)
+            rules = CampSettings(base.control, base.membersAdd, base.autoSend, base.membersKeep, join = base.join, membersInvite = base.membersInvite)
             // Its Timeline from the old host's last state, the members' additions it put in first (Grok review, cf2); a seq gap only
             // for a hand-over that came while that host was still heard (13.6).
             rebuild(base, huddle.self.orEmpty(), huddle.friends.firstOrNull { it.id == v.hostId }?.self, if (handedOver && nowMs() - lastHeard < HAND_OVER_MS) SEQ_HANDOVER_GAP else 0)
@@ -3768,7 +4259,9 @@ class Camp(
             tookOver = true
             // Its own songs added that the old host still waited for go on its timeline (cf2).
             told = base.song
-            Triple(v.hostId, opened, unplaced.map { it.copy(by = huddle.self) }.also { unplaced.clear() })
+            // A plain one of a song also dedicated goes in once, dedicated, as a member's would fold.
+            val ours = letGo + unplaced.map { it.first }
+            Triple(v.hostId, opened, ours.filterNot { song -> song.dedication == null && ours.any { it.hash == song.hash && it.dedication != null } }.map { it.copy(by = huddle.self) }.also { letGo.clear(); unplaced.clear() })
         }
         log("camp: hosting now, ${joined.size} members")
         _said.tryEmit(CampSaid.HostingNow(null))
@@ -3891,6 +4384,7 @@ class Camp(
                     membersKeep = rules.membersKeep,
                     members = listed(timeline.hash, nowMs()),
                     join = rules.join,
+                    membersInvite = rules.membersInvite,
                     ended = ended,
                     cues = emptyList(),
                     gone = gone,
@@ -3917,6 +4411,7 @@ class Camp(
                     it.copy(
                         state = state, addedBy = it.addedBy.filterValues { song -> song.hash !in takenOut }, asking = it.asking?.takeIf { ask -> ask.song?.hash == state.hash }, skipAsks = skipsShown(levels),
                         suggestions = it.suggestions.filter { suggestion -> joined.any { member -> member.friendId == suggestion.friendId } },
+                        brings = it.brings.filter { bring -> joined.any { member -> member.friendId == bring.byId } },
                     )
                 }
                 ride(emptyList())
@@ -3991,7 +4486,7 @@ class Camp(
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
         return joined.sortedBy { it.state != CampMemberState.LISTENING || it.heardAt?.let { at -> now - at > period + HERE_LATE_MS } == true }.map { member ->
             val quiet = member.heardAt?.let { now - it >= QUIET_HERES * period } == true
-            CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls, drink = member.drink, lost = quiet)
+            CampMember(member.name, if (quiet) CampMemberState.STEPPED_OUT else member.state, member.self, getting = !quiet && hash != null && member.getting == hash, controls = member.controls, drink = member.drink, lost = quiet, meets = member.meets)
         }
     }
 
@@ -4054,6 +4549,8 @@ class Camp(
         var here: Message.CampSignal? = null
         var rejoin: Message.CampSignal? = null
         var joinAgain: Message.CampSignal? = null
+        val meetAsks = ArrayList<Message.CampSignal>()
+        val gaveUp = ArrayList<String>()
         var hostId: String? = null
         // The song this member gets now (the Camp's, not here yet), read before the lock: its files are looked through.
         val seen = _view.value
@@ -4114,6 +4611,26 @@ class Camp(
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
                     if (suggesting?.let { now - it.second >= SUGGEST_KEEP_MS } == true) suggesting = null
+                    // One whose file this phone still uploads waits for it however long: its time runs from the upload's end.
+                    for (at in unplaced.indices) if (files.uploading(unplaced[at].first.hash)) unplaced[at] = unplaced[at].first to now
+                    // An add no state has had for a while, its file never here or no room for it, is let go and said.
+                    unplaced.filter { now - it.second >= UNPLACED_MS }.forEach { lost ->
+                        unplaced.remove(lost)
+                        letGo += lost.first
+                        // Past a full window of next songs it may be in all the same, unseen: let go unsaid.
+                        if (v.state?.next.orEmpty().size < Messages.CAMP_NEXT_MAX) _said.tryEmit(CampSaid.NotAdded(lost.first.song))
+                    }
+                    // A friend request its host did not ack goes again with a new id, ASK_TRIES sends in all, then ends (F2).
+                    asks.filterValues { !it.heard && now - it.sentAt >= ASK_HEARD_MS }.forEach { (who, ask) ->
+                        hostId = v.hostId
+                        if (ask.sends < ASK_TRIES) {
+                            asks[who] = ask.copy(sends = ask.sends + 1, sentAt = now)
+                            meetAsks += Message.CampSignal("", 0, v.campId, CampSignalType.MEET_ASK, who = who, code = ask.code)
+                        } else {
+                            asks.remove(who)
+                            if (ending.add(who)) gaveUp += who
+                        }
+                    }
                     // Only to a host on 4.3: a KJB before cannot open a HERE and would hold back what this phone sends after it.
                     if (huddle.friends.firstOrNull { it.id == v.hostId }?.level?.let { it >= Messages.LYRICS_LEVEL } == true) {
                         val getting = missing.takeIf { v.phase == CampPhase.LISTENING }
@@ -4170,7 +4687,8 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        listOfNotNull(here, rejoin, joinAgain).forEach { signal ->
+        gaveUp.forEach { who -> scope.launch { if (endRequest(who) !is Cancelled.Joined) _said.tryEmit(CampSaid.NoAnswer) } }
+        (listOfNotNull(here, rejoin, joinAgain) + meetAsks).forEach { signal ->
             val answer = link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) }
             // A length that may never have reached the server goes in the next HERE.
             if (signal.length != null && answer == PostAnswer.NO_ANSWER) lock.withLock { if (toldLength == signal.length) toldLength = null }
@@ -4293,7 +4811,7 @@ class Camp(
         sampling = null
         resampling?.cancel()
         resampling = null
-        _view.update { it.copy(filling = false, hostAway = false) }
+        _view.update { it.copy(filling = false, hostAway = false, brings = emptyList()) }
         hold?.cancel()
         hold = null
         pending?.cancel()
@@ -4330,6 +4848,7 @@ class Camp(
         invited = emptySet()
         opened = emptySet()
         knockUntil.clear()
+        bringAsks.clear()
         rules = CampSettings()
         seq = 0
         pausedAll = false
@@ -4353,6 +4872,7 @@ class Camp(
         adds.clear()
         unreadAdds.clear()
         unplaced.clear()
+        letGo.clear()
         riding = emptyList()
         senders.clear()
         reactionIds.clear()
@@ -4432,11 +4952,25 @@ class Camp(
         /** The songs of a member's ADD wait at most this long for one before them still on its way (ma1). */
         const val ADD_ORDER_MS: Long = 120_000
 
+        /**
+         * How long a member's add waits for a host's state to have it, from its ADD or the end of this phone's upload of its
+         * file (done or stalled), before it is let go and said not added.
+         */
+        const val UNPLACED_MS: Long = 2 * ADD_ORDER_MS
+
         /** A host's state goes at least this often while live. */
         const val HEARTBEAT_MS: Long = 15_000
 
         /** A member asking to skip shows the host this long. */
         const val ASK_MS: Long = 10_000
+
+        /**
+         * A member's friend request its host did not ack in this long goes again, [ASK_TRIES] sends in all, then ends (F2,
+         * design 1.3); a member has [REQUESTS_MAX] open at most.
+         */
+        const val ASK_HEARD_MS: Long = 30_000
+        const val ASK_TRIES: Int = 3
+        const val REQUESTS_MAX: Int = 3
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000

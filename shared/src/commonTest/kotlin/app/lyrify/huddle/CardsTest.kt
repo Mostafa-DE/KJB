@@ -1050,6 +1050,88 @@ class CardsTest {
         assertEquals(bell, kept.song)
     }
 
+    // A member asks its host to invite a friend (F1, level 6).
+
+    @Test
+    fun `a member's ask and the host's ack each name the friend asked for as "wh" one missing or malformed reading as none never the signal F1`() {
+        val bring = Message.CampSignal("m1", 1, campId, CampSignalType.BRING, who = auk)
+        val heard = Message.CampSignal("m2", 1, campId, CampSignalType.HEARD, who = auk)
+        assertEquals(bring, Messages.decode(Messages.encode(bring)))
+        assertEquals(heard, Messages.decode(Messages.encode(heard)))
+        assertEquals(setOf("c", "y", "wh"), qOf(bring).keys)
+        assertEquals(setOf("c", "y", "wh"), qOf(heard).keys)
+        assertEquals(1_024, Messages.encode(bring).size)
+        // Read as the signal with the field none, so a hostile one never holds a mailbox; each handler drops it.
+        for (type in listOf(CampSignalType.BRING, CampSignalType.HEARD)) {
+            assertNull(signal(type, "")!!.who)
+            assertNull(signal(type, ""","wh":"short"""")!!.who)
+            assertEquals(type, signal(type, ""","wh":7""")!!.type)
+        }
+        assertNull(Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"y":"bring","wh":"$auk"}}""")), "a Camp's signal still names its Camp")
+    }
+
+    @Test
+    fun `Friends can invite goes in the state as "mi" absent reads off a KJB 4_5 passes over it and a member's ask needs level 6 F1`() {
+        val invite = camp.copy(membersInvite = true)
+        assertEquals(invite, Messages.decode(Messages.encode(invite)))
+        assertEquals(setOf("mi"), qOf(invite).keys - qOf(camp).keys)
+        assertFalse((Messages.decode(Messages.encode(camp)) as Message.CampState).membersInvite)
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
+        assertFalse((Messages.decode(boxed("""$head,"mi":"yes"}}""")) as Message.CampState).membersInvite)
+        // A 4.5 KJB knows neither the key nor the two types: it reads the state without it and the signals as a newer KJB's.
+        assertEquals(camp, (Messages.decode(Messages.encode(invite)) as Message.CampState).copy(membersInvite = false))
+        assertEquals(6, Messages.BRING_LEVEL)
+    }
+
+    // A friend request in a Camp (F2, level 7).
+
+    @Test
+    fun `a friend request names who as "wh" and its code as "iv" the host's ack of one names who and the code it acks and a code too long too short or not base64url reads as none never the signal F2`() {
+        val code = "A".repeat(Messages.MEET_CODE_MAX)
+        val ask = Message.CampSignal("m1", 1, campId, CampSignalType.MEET_ASK, who = auk, code = code)
+        val meet = Message.CampSignal("m2", 1, campId, CampSignalType.MEET, who = auk, code = code)
+        val heard = Message.CampSignal("m3", 1, campId, CampSignalType.HEARD, who = auk, code = code)
+        listOf(ask, meet, heard).forEach { assertEquals(it, Messages.decode(Messages.encode(it))) }
+        assertEquals("meet_ask", (qOf(ask)["y"] as JsonPrimitive).content)
+        assertEquals(setOf("c", "y", "wh", "iv"), qOf(meet).keys)
+        assertEquals(setOf("c", "y", "wh", "iv"), qOf(heard).keys)
+        // A BRING's ack (F1) carries no code, and a BRING reads none; a 4.6 KJB passes over the key as over any it does not know.
+        assertNull(signal(CampSignalType.BRING, ""","wh":"$auk","iv":"$code"""")!!.code)
+        assertEquals(heard.copy(id = "m1", at = 1, code = null), signal(CampSignalType.HEARD, ""","wh":"$auk","zz":true"""))
+        assertEquals(1_024, Messages.encode(meet).size, "the longest code pads to 1 KiB")
+        val long = signal(CampSignalType.MEET, ""","wh":"$auk","iv":"${"A".repeat(Messages.MEET_CODE_MAX + 1)}"""")!!
+        assertNull(long.code)
+        assertEquals(auk, long.who)
+        assertNull(signal(CampSignalType.MEET, ""","wh":"$auk","iv":"${"A".repeat(99)}"""")!!.code)
+        assertNull(signal(CampSignalType.MEET_ASK, ""","wh":"$auk","iv":"${"A".repeat(199)}+"""")!!.code)
+        assertNull(signal(CampSignalType.MEET_ASK, ""","wh":"short","iv":"$code"""")!!.who)
+    }
+
+    @Test
+    fun `a HEARD with no code is F1's to the byte and one naming its code is the same ack plus "iv" which F1's parser passes over F2 ruling 1`() {
+        // The same two boxes are read by F1's own Cards.kt at 71782721 (handoff/camp/camp-f2-old-parser-71782721.log).
+        val code = "A".repeat(Messages.MEET_CODE_MAX)
+        fun box(text: String) = (text.encodeToByteArray() + 0x80.toByte()).copyOf(1_024)
+        val unmarked = box("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"heard","wh":"$auk"}}""")
+        val marked = box("""{"v":1,"i":"m1","t":1,"k":"signal","q":{"c":"$campId","y":"heard","wh":"$auk","iv":"$code"}}""")
+        val heard = Message.CampSignal("m1", 1, campId, CampSignalType.HEARD, who = auk)
+        assertContentEquals(unmarked, Messages.encode(heard))
+        assertContentEquals(marked, Messages.encode(heard.copy(code = code)))
+        assertEquals(heard, Messages.decode(unmarked))
+        assertEquals(heard.copy(code = code), Messages.decode(marked))
+    }
+
+    @Test
+    fun `a member who takes friend requests goes in the state as "mt" absent reads off and this KJB speaks level 7 F2`() {
+        val meets = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk, meets = true)))
+        assertEquals(meets, Messages.decode(Messages.encode(meets)))
+        assertEquals(setOf("n", "e", "w", "mt"), ((qOf(meets)["m"] as JsonArray).single() as JsonObject).keys)
+        val without = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk)))
+        assertFalse((Messages.decode(Messages.encode(without)) as Message.CampState).members.single().meets)
+        assertEquals(7, Messages.LEVEL)
+        assertEquals(Messages.LEVEL, Messages.MEET_LEVEL)
+    }
+
     // A song file's synced lyrics (4.3). Made-up lines only.
 
     private val lrc = "[00:10.00]Paper boats at dawn\n[00:20.5]Harbour lights below\n[00:31.25]Rowing home again\n"

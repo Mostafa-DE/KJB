@@ -587,27 +587,46 @@ data class Timeline(
 
     /**
      * [songs] added (section 3, 5.6), ids given from [nextId]: with Play next ([next]) after the cursor and its earlier Play
-     * next songs, a song already coming moving there; else at the end before the songs Autoplay fed, a song already coming
-     * staying where it is. Up to CAMP_QUEUE_MAX. With the id of the first song placed.
+     * next songs, a song already coming moving there. A member's or a dedicated add takes it over as the adder's, no more
+     * Autoplay's, its favourite kept (4.5: with the add's dedication); the host's plain one moves it, its credit kept, a pick now. One already
+     * coming with a dedication keeps it, moving up as it is, and a dedicated add goes in as its own entry right after it.
+     * Else at the end before the songs Autoplay fed, a song already coming staying where it is. Up to CAMP_QUEUE_MAX, but a
+     * member's song always fits: the songs played go first, the oldest first, then Autoplay's still to come, the last
+     * first, never a song someone picked; with none of them, it goes past it up to CAMP_QUEUE_CEILING, and past that
+     * nowhere. With the id of the first song placed.
      */
     private fun added(songs: List<Entry>, next: Boolean): Pair<Timeline, Long?> {
         val cursor = cursor()
         val coming = entries.drop(cursor + 1).filterNot { it.gone }
         var id = nextId
-        var room = CAMP_QUEUE_MAX - entries.count { !it.gone }
-        val going = songs.mapNotNull { song ->
+        val size = entries.count { !it.gone }
+        var room = CAMP_QUEUE_MAX - size
+        var over = CAMP_QUEUE_CEILING - maxOf(size, CAMP_QUEUE_MAX)
+        val standing = listOfNotNull(current, pending, held).map { it.entryId }
+        val spare = (entries.take(cursor.coerceAtLeast(0)) + coming.filter { it.fed }.reversed())
+            .filter { entry -> !entry.gone && entry.id !in standing && songs.none { it.hash != null && it.hash == entry.hash } }.iterator()
+        val dropped = HashSet<Long>()
+        // Each song placed, with the song already coming it goes right after, if any.
+        val placed = songs.mapNotNull { song ->
             val twin = coming.firstOrNull { song.hash != null && it.hash == song.hash }
             when {
-                twin != null -> twin.takeIf { next }?.copy(playNext = true)
-                room-- > 0 -> song.copy(id = id++, playNext = next, gone = false)
+                twin != null && !next -> null
+                twin != null && twin.dedication == null && (song.by != host || song.dedication != null) -> twin.copy(by = song.by, dedication = song.dedication, fed = false, playNext = true) to null
+                twin != null && song.dedication == null -> twin.copy(playNext = true, fed = twin.fed && song.fed) to null
+                room-- > 0 || song.by != null && song.by != host && !song.fed && (spare.hasNext() && dropped.add(spare.next().id) || over-- > 0) -> song.copy(id = id++, playNext = next, gone = false) to twin?.id
                 else -> null
             }
         }
-        val first = going.firstOrNull() ?: return this to null
-        val rest = entries.filterNot { entry -> going.any { it.id == entry.id } }
-        val fed = rest.drop(cursor + 1).indexOfFirst { it.fed }.takeIf { it >= 0 && songs.none { song -> song.fed } }
-        val at = if (next) cursor + 1 + rest.drop(cursor + 1).takeWhile { it.playNext }.size else fed?.let { cursor + 1 + it } ?: rest.size
-        return copy(entries = rest.take(at) + going + rest.drop(at), nextId = id) to first.id
+        val first = placed.firstOrNull()?.first ?: return this to null
+        val going = placed.filter { it.second == null }.map { it.first }
+        val rest = entries.filterNot { entry -> entry.id in dropped || going.any { it.id == entry.id } }
+        val from = rest.indexOfFirst { it.id == named?.entryId }
+        val fed = rest.drop(from + 1).indexOfFirst { it.fed }.takeIf { it >= 0 && songs.none { song -> song.fed } }
+        val at = if (next) from + 1 + rest.drop(from + 1).takeWhile { it.playNext }.size else fed?.let { from + 1 + it } ?: rest.size
+        val lined = placed.filter { it.second != null }.fold(rest.take(at) + going + rest.drop(at)) { line, (song, twin) ->
+            (line.indexOfFirst { it.id == twin } + 1).let { after -> line.take(after) + song + line.drop(after) }
+        }
+        return copy(entries = lined, nextId = id) to first.id
     }
 
     /** [id] moved before [beforeId] (to the end with none), among the songs still to come only (section 3): never the song named. */
@@ -683,6 +702,9 @@ data class Timeline(
     companion object {
         /** The most songs a Camp holds (5.6); an add past it keeps what fits. */
         const val CAMP_QUEUE_MAX: Int = 500
+
+        /** A member's songs nothing can make room for go past [CAMP_QUEUE_MAX] up to this, then nowhere. */
+        const val CAMP_QUEUE_CEILING: Int = 600
 
         /** The most songs before the one playing a Camp starts with (5.1), so Previous at its start still goes back. */
         const val CAMP_BEFORE_MAX: Int = 100

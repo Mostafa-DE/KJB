@@ -8,11 +8,12 @@ import { LIMITS } from "@/lib/limits"
 export const handleAcceptInvite = apiRoute(
   z.object({ invite: idSchema, data: dataSchema }),
   async ({ invite, data }, ip) => {
-    enforceRate(`invite-accept:${ip}`, LIMITS.rate.inviteAccept)
+    const giveBackTry = enforceRate(`invite-accept:${ip}`, LIMITS.rate.inviteAccept)
     const size = dataSize(data)
     if (size > LIMITS.acceptBytes) throw new ApiError(413, "too_large")
-    // All or none, and given back when nothing is stored; the try itself stays counted above. An answer is kept 7 days
-    // at most, so it counts in the address's day of cards (kept 30), whose bound in the store guard then holds for both.
+    // All or none, and given back when nothing is stored; the try itself stays counted above, unless it is a retry. An
+    // answer is kept 7 days at most, so it counts in the address's day of cards (kept 30), whose bound in the store
+    // guard then holds for both.
     const giveBack = enforceRates([
       { key: `bytes:${ip}`, rule: LIMITS.rate.ipBytes, cost: size },
       { key: `bytes-day:${ip}`, rule: LIMITS.rate.ipBytesDay, cost: size },
@@ -25,8 +26,11 @@ export const handleAcceptInvite = apiRoute(
       if (accepted.outcome === "already_accepted") throw new ApiError(409, "already_accepted")
       // 409, not a new status: 4.1 and 4.2 phones read any 409 as taken ("Someone already used this invite").
       if (accepted.outcome === "used") throw new ApiError(409, "used")
-      // A retry whose answer was lost keeps nothing new.
-      if (accepted.again) giveBack()
+      // A retry whose answer was lost keeps nothing new, and a phone resending a Camp join at each sync is not refused.
+      if (accepted.again) {
+        giveBack()
+        giveBackTry()
+      }
       return json(200, { acceptedAt: accepted.acceptedAt.getTime() })
     } catch (error) {
       giveBack()

@@ -38,8 +38,10 @@ import app.lyrify.player.parkAtEnd
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -58,7 +61,9 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -66,6 +71,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowSystemClock
+import java.security.SecureRandom
 import java.time.Duration
 import kotlin.math.abs
 import kotlin.random.Random
@@ -110,6 +116,18 @@ class CampSimTest {
     /** The phones' library: every tune. */
     private val library = Library.of(tunes.map { it.song }, Settings())
 
+    /** Every phone's Camp song files: each one ready, none sent or fetched. */
+    private val files = object : CampFiles {
+        override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
+        override fun uploading(hash: String): Boolean = false
+        override fun room(size: Long): Boolean = true
+        override fun fetch(file: SongFile, how: CampFetch) = Unit
+        override fun playable(hash: String): SongRef? = null
+        override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
+        override fun played(hash: String) = Unit
+        override fun ended() = Unit
+    }
+
     /** What a phone played at [atMs]: the song's hash and its place, or silence ([hash] null). */
     private data class Heard(val atMs: Long, val hash: String?, val positionMs: Long)
 
@@ -130,7 +148,7 @@ class CampSimTest {
      * ([loads]) and sounds in its own time once it plays ([resumes], its audio output starting); the server's clock is
      * [SERVER] plus the virtual time.
      */
-    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>, resumes: Map<String, Long>) {
+    private inner class Sim(val scope: TestScope, val lines: Map<String, Line>, bootOffsets: Map<String, Long>, loads: Map<String, Long>, resumes: Map<String, Long>, private val levels: Map<String, Int> = emptyMap()) {
         private val random = Random(41)
         val phones: Map<String, Phone> = lines.keys.associateWith { name -> Phone(name, lines.getValue(name), bootOffsets.getValue(name), loads.getValue(name), resumes.getValue(name)) }
 
@@ -177,7 +195,7 @@ class CampSimTest {
                     field = value
                     slots.forEach { it.warmNextMs = value }
                 }
-            private val friends = lines.keys.filter { it != name }.map { friendOf(it) }
+            private val friends = lines.keys.filter { it != name }.map { friendOf(it, levels[it] ?: Messages.LEVEL) }
             private val me = HuddleState(name = name, self = "s-$name", friends = friends)
             private var posts = 0
 
@@ -267,15 +285,19 @@ class CampSimTest {
                 override suspend fun huddle(): HuddleState = me
 
                 override suspend fun sync(): Boolean = !down
-            }
-            private val files = object : CampFiles {
-                override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
-                override fun room(size: Long): Boolean = true
-                override fun fetch(file: SongFile, how: CampFetch) = Unit
-                override fun playable(hash: String): SongRef? = null
-                override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
-                override fun played(hash: String) = Unit
-                override fun ended() = Unit
+
+                // No friend requests in a Camp here (F2).
+                override suspend fun requestFriend(forSelf: String, campId: String): Invited? = null
+
+                override suspend fun cancelRequest(forSelf: String): Cancelled = Cancelled.Done
+
+                override suspend fun endRequests(keepCampId: String?) = Unit
+
+                override fun parse(code: String): Invite? = null
+
+                override suspend fun accept(code: String): Accepted = Accepted.Expired
+
+                override suspend fun stopRequests(self: String, on: Boolean): Boolean = false
             }
 
             /** The phone's clock since boot (ms) and its monotonic clock (ns): each its own, apart from the server's. */
@@ -704,16 +726,16 @@ class CampSimTest {
         }
     }
 
-    private fun friendOf(name: String) = Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = Messages.LEVEL)
+    private fun friendOf(name: String, level: Int) = Friend("f-$name", name, "o-$name", "i-$name", "ok", "ik", "j-$name", addedAt = 1, self = "s-$name", level = level)
 
     /**
      * Wren hosts for Kit and Auk, playing [queue] from [startMs] into its first song; Kit's and Auk's networks a little
      * uneven each way (the clock's own error: (up - down) / 2), their clocks far from Wren's and the server's, each loading a
      * song in its own time ([loads]). Joined, the clock sampled, and [settleMs] run so every phone follows. Only [members]
-     * join then (the others later, [joins]).
+     * join then (the others later, [joins]). Each phone's KJB as its friends know it at its [levels] (this KJB's unless named).
      */
-    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, lateMs: Map<String, Long> = emptyMap(), members: List<String> = listOf("kit", "auk"), loads: Map<String, Long> = LOADS, unreadable: Set<String> = emptySet(), joined: (Sim) -> Unit = {}): Sim {
-        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L), loads, RESUMES)
+    private fun TestScope.camp(queue: List<Tune>, startMs: Long, lines: Map<String, Line> = LINES, settleMs: Long = 12_000, lateMs: Map<String, Long> = emptyMap(), members: List<String> = listOf("kit", "auk"), loads: Map<String, Long> = LOADS, unreadable: Set<String> = emptySet(), levels: Map<String, Int> = emptyMap(), joined: (Sim) -> Unit = {}): Sim {
+        val sim = Sim(this, lines, mapOf("wren" to 3_600_000L, "kit" to 91_234_567L, "auk" to 7_654_321L, "rook" to 33_333_333L), loads, RESUMES, levels)
         lateMs.forEach { (name, ms) -> sim[name].lateMs = ms }
         val host = sim["wren"]
         host.unreadable += unreadable
@@ -1227,6 +1249,28 @@ class CampSimTest {
             assertEquals("$name: the bell's place heard once", emptyList<Long>(), replays(sim[name], next, next + 10_000))
         }
         sim.assertSecondStart()
+    }
+
+    @Test
+    fun `a member's ask brings a friend on KJB 4_4 into a Camp of mixed KJBs, in step with the others, and a 4_5 member's ask is never acked (F1)`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lines = LINES + ("rook" to Line(60, 40, jitterMs = 20)), levels = mapOf("auk" to Messages.SOCIAL_LEVEL, "rook" to Messages.CAMP_LEVEL))
+        val host = sim["wren"]
+        backgroundScope.launch { sim["kit"].camp.bring(listOf("f-rook")) }
+        backgroundScope.launch { sim["auk"].camp.bring(listOf("f-rook")) }
+        sim.run(1_000)
+        assertEquals(setOf("s-rook"), sim["kit"].camp.view.value.brought)
+        assertEquals("Auk's KJB, as its host knows it, is 4.5", emptySet<String>(), sim["auk"].camp.view.value.brought)
+        assertEquals(listOf(CampBring("f-kit", "kit", "f-rook", "rook")), host.camp.view.value.brings)
+        backgroundScope.launch { assertTrue(host.camp.answerBring("f-rook", true)) }
+        sim.run(1_000)
+        assertEquals("wren", sim["rook"].camp.view.value.invites.single().hostName)
+        joins(sim, "rook")
+        sim.run(12_000)
+        assertEquals(CampPhase.LISTENING, sim["rook"].camp.view.value.phase)
+        val settled = sim.now
+        sim.run(8_000)
+        assertTrue("rook in step: ${offMs(sim["rook"], host, settled, sim.now)} ms", offMs(sim["rook"], host, settled, sim.now) <= IN_STEP_MS)
+        assertTrue(sim["rook"].span(settled, sim.now).any { it.hash != null })
     }
 
     @Test
@@ -2161,7 +2205,7 @@ class CampSimTest {
         val sim = camp(listOf(ferryTune, tinTune), startMs = 0)
         sim["kit"].down = true
         sim.run(95_000)
-        assertEquals("kit away and lost, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", lost = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+        assertEquals("kit away and lost, at the back", listOf(CampMember("auk", CampMemberState.LISTENING, "s-auk", meets = true), CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", lost = true, meets = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
         sim["wren"].down = true
         val gone = sim.now
         sim.run(Camp.HAND_OVER_MS + 20_000)
@@ -2299,7 +2343,7 @@ class CampSimTest {
             sim["wren"].joinOrder = listOf("s-kit", "s-auk")
             sim["kit"].userPause()
             sim.run(3_000)
-            assertEquals(listOf(CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")), sim.view("auk").state!!.members.map { it.copy(getting = false) })
+            assertEquals(listOf(CampMember("kit", CampMemberState.STEPPED_OUT, "s-kit", meets = true), CampMember("auk", CampMemberState.LISTENING, "s-auk", meets = true)), sim.view("auk").state!!.members.map { it.copy(getting = false) })
         }
         sim.run(Camp.HAND_OVER_MS + 10_000)
         assertEquals(emptyList<String>(), sim.hosts())
@@ -2307,6 +2351,501 @@ class CampSimTest {
         assertEquals(listOf("kit"), sim.hosts())
         assertTrue("${sim["kit"].quietAtTakeOver()} ms", sim["kit"].quietAtTakeOver() in Camp.HAND_OVER_MS + Camp.DEFER_MS..Camp.HAND_OVER_MS + Camp.DEFER_MS + 3_000)
         assertEquals("kit", sim.view("auk").hostName)
+    }
+
+    // Friend requests in a Camp (F2) on real phones, design 7's CampSimTest cases: each phone's Huddle on one server, its Camp
+    // over the app's own link ([campLink]), every message through the server by each phone's own syncs.
+
+    private val server = FakeServer()
+    private val random = SecureRandom()
+    private val histories = ArrayList<JdbcHuddleLog>()
+
+    /** The server's accepts when the Camp started ([camped]): those of Kit's friends' links. */
+    private var acceptsBefore = 0
+
+    @After
+    fun close() = histories.forEach(JdbcHuddleLog::close)
+
+    /**
+     * A phone as the app makes it (HuddleGraph): Huddle on [storage] and the server, its Camp over [campLink] plugged in,
+     * all of it running in [life], which a kill cancels; a phone started again finds [storage] as it was.
+     */
+    private inner class Pal(scope: TestScope, val storage: MemoryHuddle) {
+        val life = CoroutineScope(scope.backgroundScope.coroutineContext + Job(scope.backgroundScope.coroutineContext.job))
+        val huddle = Huddle(storage, server, HOST, listOf(HOST), { SERVER + scope.currentTime }, random, life, JdbcHuddleLog().also(histories::add), photos = tempPhotos(), opens = { it.picture != null })
+        val camp = Camp(campLink(huddle), files, life, ticks = { scope.currentTime * 1_000_000 }, bootMs = { scope.currentTime }).also(huddle::plug)
+        val said = mutableListOf<CampSaid>()
+
+        /** Every view its Camp showed, in order. */
+        val views = mutableListOf<CampView>()
+
+        init {
+            life.launch { camp.said.collect { said += it } }
+            life.launch { camp.view.collect { views += it } }
+        }
+
+        val self: String get() = storage.now.self!!
+        val view: CampView get() = camp.view.value
+
+        fun friend(of: Pal): Friend? = storage.now.friends.firstOrNull { it.self == of.self }
+
+        /** What this phone's row of [of] offers ([campMeet]). */
+        fun row(of: Pal): MeetState? = campMeet(view, storage.now, view.state!!.members.single { it.self == of.self })
+
+        /** What this phone posted as [data] into a friend's [box], opened as their phone opens it: a Camp signal, else null. */
+        fun signalIn(box: String, data: String): Message.CampSignal? {
+            val friend = storage.now.friends.firstOrNull { it.outBox == box } ?: return null
+            val sealed = HuddleCrypto.decode(data) ?: return null
+            return HuddleCrypto.decode(friend.outKey)?.let { HuddleCrypto.open(it, sealed, box.encodeToByteArray()) }?.let(Messages::decode) as? Message.CampSignal
+        }
+    }
+
+    /**
+     * Kit hosts Wren and Auk, and Rook too with [rook] (a friend of all three), its player on a song: Kit's friends by its
+     * links, not each other's, all on this KJB but as [levels] says Kit's phone knows one (by name). Wren's self is the
+     * higher one (R-CROSS). Each joined, listening.
+     */
+    private suspend fun TestScope.camped(rook: Boolean = false, levels: Map<String, Int> = emptyMap()): List<Pal> {
+        server.clock = { SERVER + currentTime }
+        server.ticks = { currentTime * 1_000_000 }
+        val pals = listOfNotNull("Wren", "Auk", "Kit", "Rook".takeIf { rook }).map { Pal(this, MemoryHuddle(HuddleState(name = it, self = it.padEnd(22, '0')))) }
+        val kit = pals[2]
+        val members = pals - kit
+
+        suspend fun friends(inviter: Pal, joiner: Pal) {
+            val link = (inviter.huddle.invite(null) as Invited.Link).text
+            assertTrue(joiner.huddle.accept(joiner.huddle.parse(link)!!) is Accepted.Joined)
+            assertTrue(inviter.huddle.sync())
+        }
+        members.forEach { friends(kit, it) }
+        if (rook) pals.take(2).forEach { friends(pals[3], it) }
+        kit.storage.change { state -> state.copy(friends = state.friends.map { friend -> levels[friend.name]?.let { friend.copy(level = it) } ?: friend }) }
+        kit.camp.attach(object : CampPlayer {
+            override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = currentTime, queue = listOf(lantern to lanternTune.ref))
+            override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+            override suspend fun campSong(song: SongRef): CampSong? = null
+            override fun control(action: CampAction, positionMs: Long?) = Unit
+            override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+            override fun endWith(songs: List<SongRef>) = Unit
+            override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+            override fun waitingMove(): Pair<Long, Long?>? = null
+            override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+            override fun pick(hash: String, nth: Int) = Unit
+            override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+        })
+        assertTrue(kit.camp.start(kit.storage.now.friends.map { it.id }, CampSettings()))
+        runCurrent()
+        members.forEach { member ->
+            assertTrue(member.huddle.sync())
+            assertTrue(member.camp.join(kit.view.campId!!))
+        }
+        wait(5_000)
+        members.forEach { assertEquals(CampPhase.LISTENING, it.view.phase) }
+        acceptsBefore = server.invites.values.count { it.second != null } + server.used.size
+        return pals
+    }
+
+    /** [ms] of virtual time run, and what is due now. */
+    private fun TestScope.wait(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    /** [pal] back in Kit's Camp: invited again, the invite read at a sync, joined. */
+    private suspend fun TestScope.rejoined(pal: Pal, kit: Pal) {
+        assertTrue(kit.camp.invite(kit.friend(pal)!!.id))
+        runCurrent()
+        pal.huddle.sync()
+        assertTrue(pal.camp.join(kit.view.campId!!))
+        wait(5_000)
+        assertEquals(CampPhase.LISTENING, pal.view.phase)
+    }
+
+    /** [pal] killed where it is and started again on what it kept, back in Kit's Camp. */
+    private suspend fun TestScope.restarted(pal: Pal, kit: Pal): Pal {
+        pal.life.cancel()
+        return Pal(this, pal.storage).also { rejoined(it, kit) }
+    }
+
+    /** Accepts the server took since the Camp started, requests' and links' alike. */
+    private fun accepts(): Int = server.invites.values.count { it.second != null } + server.used.size - acceptsBefore
+
+    /**
+     * Wren and Auk at the end of a case: one accept at most since the Camp started, and friends by one mailbox pair (each
+     * one's out box the other's in box, never mirrored pairs) with a card each way arriving, or friends on neither phone.
+     */
+    private suspend fun TestScope.assertOnePair(wren: Pal, auk: Pal, friends: Boolean) {
+        assertTrue("never two accepts: ${accepts()}", accepts() <= 1)
+        val onWren = wren.storage.now.friends.filter { it.self == auk.self }
+        val onAuk = auk.storage.now.friends.filter { it.self == wren.self }
+        if (!friends) {
+            assertEquals(emptyList<Friend>(), onWren + onAuk)
+            return
+        }
+        assertEquals(1, onWren.size)
+        assertEquals(1, onAuk.size)
+        assertEquals(onWren.single().outBox, onAuk.single().inBox)
+        assertEquals(onWren.single().inBox, onAuk.single().outBox)
+        val card = Card(CardKind.SONG, listOf(bell))
+        assertNotNull(wren.huddle.send(onWren.single().id, card))
+        assertNotNull(auk.huddle.send(onAuk.single().id, card))
+        wait(Huddle.UNDO_MS + 1_000)
+        wren.huddle.sync()
+        auk.huddle.sync()
+        assertTrue(wren.huddle.received(0, 10)!!.any { it.friend == onWren.single().id && it.card == card })
+        assertTrue(auk.huddle.received(0, 10)!!.any { it.friend == onAuk.single().id && it.card == card })
+    }
+
+    @Test
+    fun `F2 sim 1, both ask at once inside FAST_MS, the higher takes its own back and shows the other's, one accept, then one mailbox pair`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        val statuses = server.requests.count { it == "inviteStatus" }
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(1_000)
+        assertEquals("Wren, the higher, took theirs back", MeetState.ACCEPT, wren.row(auk))
+        assertEquals("Auk holds Wren's", MeetState.REQUESTED, auk.row(wren))
+        listOf(wren to auk, auk to wren).filter { (from, to) -> from.row(to) == MeetState.ACCEPT }.forEach { (from, to) -> from.camp.acceptRequest(to.self) }
+        runCurrent()
+        assertEquals("no joins() meanwhile", statuses, server.requests.count { it == "inviteStatus" })
+        assertEquals(listOf(CampSaid.Friends("Auk")), wren.said.filterIsInstance<CampSaid.Friends>())
+        assertTrue(auk.views.none { v -> v.meets.any { !it.held } })
+        wait(2 * Huddle.FAST_MS)
+        assertTrue("Wren's request dropped on Auk", auk.view.meets.isEmpty())
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 2, both acks lost and both passed-on requests late, both requests end, each shown late ends with This request ended, no accept`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        server.holdBack = { box, data -> kit.signalIn(box, data)?.type.let { it == CampSignalType.MEET || it == CampSignalType.HEARD } }
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 5_000)
+        assertTrue("both requests ended", (wren.storage.now.invites + auk.storage.now.invites).none { it.forSelf != null })
+        server.holdBack = { _, _ -> false }
+        server.heldBack.filter { (box, data) -> kit.signalIn(box, data)?.type == CampSignalType.MEET }.forEach { (box, data) -> server.replay(box, data) }
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, wren.row(auk))
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        wren.camp.acceptRequest(auk.self)
+        auk.camp.acceptRequest(wren.self)
+        runCurrent()
+        assertEquals(CampSaid.RequestEnded, wren.said.last())
+        assertEquals(CampSaid.RequestEnded, auk.said.last())
+        assertEquals(0, accepts())
+        assertOnePair(wren, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 3, Auk's accept of Wren's request lands after Wren's last status read, so Wren's take-back answers accepted and adds Auk, never accepting Auk's`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        // Auk's request reaches Wren late and its ack never reaches Auk: Auk gives up on it and shows Wren's.
+        server.holdBack = { box, data -> kit.signalIn(box, data)?.let { it.type == CampSignalType.MEET && it.who == auk.self || it.type == CampSignalType.HEARD && it.who == wren.self } == true }
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 5_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        assertEquals(MeetState.REQUESTED, wren.row(auk))
+        server.holdBack = { _, _ -> false }
+        val from = server.requests.size
+        auk.camp.acceptRequest(wren.self)
+        runCurrent()
+        assertEquals(CampSaid.Friends("Wren"), auk.said.last())
+        // Auk's request reaches Wren now: Wren, the higher, takes its own back.
+        server.heldBack.filter { (box, data) -> kit.signalIn(box, data)?.type == CampSignalType.MEET }.forEach { (box, data) -> server.replay(box, data) }
+        wait(1_000)
+        assertEquals("no status read between the accept and the take-back", listOf("acceptInvite", "cancelInvite"), server.requests.drop(from).filter { it == "acceptInvite" || it == "cancelInvite" || it == "inviteStatus" })
+        assertNotNull("added at its take-back", wren.friend(auk))
+        assertTrue("Auk's never shown on Wren", wren.views.none { v -> v.meets.any { !it.held } })
+        assertTrue(wren.view.meets.isEmpty())
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 4, the higher's take-back gets no answer twice, then cancelled, and the other's request shows only after the third`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        server.silent = setOf("cancelInvite")
+        val cancels = { server.requests.count { it == "cancelInvite" } }
+        var shownAt: Int? = null
+        backgroundScope.launch { wren.camp.view.first { v -> v.meets.any { it.self == auk.self && !it.held } }.also { shownAt = cancels() } }
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        repeat(120) { if (cancels() < 2) wait(1_000) }
+        assertEquals(2, cancels())
+        assertEquals(MeetState.REQUESTED, wren.row(auk))
+        assertTrue(wren.view.meets.single().held)
+        server.silent = emptySet()
+        repeat(120) { if (cancels() < 3) wait(1_000) }
+        wait(Camp.HEARTBEAT_MS)
+        assertEquals(3, shownAt)
+        assertEquals(MeetState.ACCEPT, wren.row(auk))
+        wren.camp.acceptRequest(auk.self)
+        wait(2 * Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 5a, killed after its request is stored and before it asks the host, the phone ends it as it starts again, nothing left on either`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        server.sendDelays = mapOf(wren.friend(kit)!!.outBox to 60_000L)
+        wren.life.launch { wren.camp.addFriend(auk.self) }
+        wait(1_000)
+        val slot = wren.storage.now.invites.single { it.forSelf == auk.self }
+        server.sendDelays = emptyMap()
+        val again = restarted(wren, kit)
+        assertTrue(again.storage.now.invites.isEmpty())
+        assertTrue("taken back on the server", server.invites.values.none { it.first == slot.owner })
+        assertTrue(auk.view.meets.isEmpty())
+        assertEquals(MeetState.ADD, again.row(auk))
+        assertEquals(MeetState.ADD, auk.row(again))
+        assertOnePair(again, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 5b, killed while its take-back waits for the server, the phone ends the request once started again, no Requested left`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        server.inviteDelay = 60_000
+        assertTrue(wren.camp.leave())
+        wait(1_000)
+        val slot = wren.storage.now.invites.single { it.forSelf == auk.self }
+        assertTrue(slot.ended)
+        server.inviteDelay = 0
+        val again = restarted(wren, kit)
+        assertTrue(again.storage.now.invites.isEmpty())
+        assertTrue(server.invites.values.none { it.first == slot.owner })
+        assertTrue(auk.view.meets.isEmpty())
+        assertEquals(MeetState.ADD, again.row(auk))
+        assertEquals(MeetState.ADD, auk.row(again))
+        assertOnePair(again, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 5c, killed during its accept, the join is kept, the row reads Requested after the start, and the next sync lands it`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        server.acceptDelay = 60_000
+        auk.life.launch { auk.camp.acceptRequest(wren.self) }
+        wait(1_000)
+        assertTrue(auk.storage.now.joins.single().let { it.code != null && it.self == wren.self })
+        server.acceptDelay = 0
+        // Sent again at the syncs after the start, it hears nothing back for a while.
+        server.silent = setOf("acceptInvite")
+        val again = restarted(auk, kit)
+        assertEquals(MeetState.REQUESTED, again.row(wren))
+        server.silent = emptySet()
+        wait(Huddle.FAST_MS)
+        assertTrue(again.storage.now.joins.isEmpty())
+        wait(Huddle.FAST_MS)
+        assertOnePair(wren, again, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 6, the Camp ends with both requests passed on, both dropped, both taken back, no accept`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(1_000)
+        assertTrue(wren.view.meets.isNotEmpty())
+        assertTrue(auk.view.meets.isNotEmpty())
+        kit.camp.end()
+        wait(5_000)
+        listOf(wren, auk).forEach { pal ->
+            assertEquals(CampPhase.ENDED, pal.view.phase)
+            assertTrue(pal.view.meets.isEmpty())
+            assertTrue(pal.storage.now.invites.isEmpty())
+        }
+        assertTrue(server.invites.isEmpty())
+        assertEquals(0, accepts())
+        assertOnePair(wren, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 7, the sender leaves and comes back to the same Camp, its request taken back and gone on both, and a new one is shown`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        val campId = kit.view.campId
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        val first = auk.view.meets.single().code
+        assertTrue(wren.camp.leave())
+        wait(5_000)
+        assertTrue(wren.storage.now.invites.isEmpty())
+        assertTrue(auk.view.meets.isEmpty())
+        assertEquals(CampSaid.RequestLeft("Wren"), auk.said.last())
+        rejoined(wren, kit)
+        assertEquals(campId, wren.view.campId)
+        assertEquals(MeetState.ADD, wren.row(auk))
+        assertEquals(MeetState.ADD, auk.row(wren))
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        assertTrue(auk.view.meets.single().code != first)
+        auk.camp.acceptRequest(wren.self)
+        wait(Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 8a, the Camp handed to a third member keeps the request, and it still makes the friends`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit, rook) = camped(rook = true)
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertTrue(kit.camp.leave(handTo = kit.friend(rook)!!.id))
+        wait(10_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        listOf(wren, auk).forEach { assertEquals(rook.self, it.storage.now.friends.single { friend -> friend.id == it.view.hostId }.self) }
+        assertEquals(MeetState.REQUESTED, wren.row(auk))
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        auk.camp.acceptRequest(wren.self)
+        wait(Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 8b, the Camp handed to the sender ends its request at its own edge, and the request shown ends`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        assertTrue(kit.camp.leave(handTo = kit.friend(wren)!!.id))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, wren.view.phase)
+        assertTrue(wren.storage.now.invites.isEmpty())
+        assertTrue(server.invites.isEmpty())
+        auk.view.meets.forEach { auk.camp.acceptRequest(it.self) }
+        assertOnePair(wren, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 8c, the Camp handed to the one asked drops the request on it`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        assertTrue(kit.camp.leave(handTo = kit.friend(auk)!!.id))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertTrue(auk.view.meets.isEmpty())
+        assertTrue(wren.camp.leave())
+        wait(2_000)
+        assertTrue(wren.storage.now.invites.isEmpty())
+        assertOnePair(wren, auk, friends = false)
+    }
+
+    @Test
+    fun `F2 sim 9, Wren takes Auk's own link while asking Auk, so its request is taken back first and Auk's Accept of it ends`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        val link = (auk.huddle.invite(null) as Invited.Link).text
+        assertTrue(wren.huddle.accept(wren.huddle.parse(link)!!) is Accepted.Joined)
+        assertTrue("taken back first", wren.storage.now.invites.isEmpty())
+        auk.camp.acceptRequest(wren.self)
+        runCurrent()
+        assertEquals(CampSaid.RequestEnded, auk.said.last())
+        wait(Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 10, the accept's answer lost and then the Camp ends, the take-back adds Auk on Wren and the next sync adds Wren on Auk`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(1_000)
+        server.lostAccepts = 1
+        auk.camp.acceptRequest(wren.self)
+        runCurrent()
+        assertEquals(CampSaid.NoAnswer, auk.said.last())
+        assertEquals(MeetState.ACCEPT, auk.row(wren))
+        kit.camp.end()
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, auk.view.phase)
+        assertNotNull(wren.friend(auk))
+        assertNull(auk.friend(wren))
+        auk.huddle.sync()
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim 11, the higher stopped the lower, then both ask, and neither is left on a Requested that never ends`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        assertTrue(wren.camp.stopRequests(auk.self, on = true))
+        assertTrue(auk.camp.addFriend(wren.self))
+        wait(500)
+        assertTrue(wren.camp.addFriend(auk.self))
+        wait(Camp.ASK_HEARD_MS * Camp.ASK_TRIES + 5_000)
+        assertFalse(auk.self in wren.storage.now.stopped)
+        val rows = listOf(wren.row(auk), auk.row(wren))
+        assertTrue("one of them can accept: $rows", MeetState.ACCEPT in rows)
+        listOf(wren to auk, auk to wren).filter { (from, to) -> from.row(to) == MeetState.ACCEPT }.forEach { (from, to) -> from.camp.acceptRequest(to.self) }
+        wait(2 * Huddle.FAST_MS)
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim, a sync that makes them friends while the lower holds the other's request, as its own take-back waits, drops it unseen (Grok P2)`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        // Auk's request is never acked: Auk, the lower, gives up on it after ASK_TRIES, holding Wren's.
+        server.holdBack = { box, data -> kit.signalIn(box, data)?.let { it.type == CampSignalType.HEARD && it.who == wren.self } == true }
+        assertTrue(wren.camp.addFriend(auk.self))
+        assertTrue(auk.camp.addFriend(wren.self))
+        val asked = currentTime
+        wait(1_000)
+        assertTrue(auk.view.meets.single().held)
+        // Just before Auk gives up, a sync of Auk's asks after its request and hangs there; Wren accepts it meanwhile.
+        wait(asked + Camp.ASK_HEARD_MS * Camp.ASK_TRIES - 5_000 - currentTime)
+        server.inviteDelay = 15_000
+        auk.life.launch { auk.huddle.sync() }
+        runCurrent()
+        wren.camp.acceptRequest(auk.self)
+        runCurrent()
+        assertEquals(CampSaid.Friends("Auk"), wren.said.last())
+        wait(20_000)
+        assertNotNull(auk.friend(wren))
+        assertTrue("Wren's request never shown on Auk", auk.views.none { v -> v.meets.any { it.self == wren.self && !it.held } })
+        assertFalse(CampSaid.NoAnswer in auk.said)
+        server.inviteDelay = 0
+        assertOnePair(wren, auk, friends = true)
+    }
+
+    @Test
+    fun `F2 sim, the app's link reads a request code that does not parse as Expired, and nothing goes to the server`() = runTest(timeout = 60.seconds) {
+        val (wren, auk) = camped()
+        auk.camp.putView(auk.view.copy(meets = listOf(CampMeet(wren.self, "Wren", "not a request"))))
+        val from = server.requests.size
+        auk.camp.acceptRequest(wren.self)
+        runCurrent()
+        assertEquals(CampSaid.RequestEnded, auk.said.last())
+        assertTrue(auk.view.meets.isEmpty())
+        assertTrue(server.requests.drop(from).none { it == "acceptInvite" })
+    }
+
+    @Test
+    fun `F2 sim, a member Kit knows on 4_6 is offered no Add friend and never gets a request passed on`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped(levels = mapOf("Auk" to Messages.MEET_LEVEL - 1))
+        assertNull(wren.row(auk))
+        assertFalse(wren.camp.addFriend(auk.self))
+        // One asked for all the same, as a phone that thought otherwise would.
+        val code = (wren.huddle.requestFriend(auk.self, kit.view.campId!!) as Invited.Link).text
+        assertEquals(PostAnswer.POSTED, wren.huddle.post(wren.friend(kit)!!.id) { id, at -> Message.CampSignal(id, at, kit.view.campId, CampSignalType.MEET_ASK, who = auk.self, code = code) })
+        wait(5_000)
+        assertTrue(auk.view.meets.isEmpty())
+        assertTrue(wren.said.none { it is CampSaid.RequestSent })
+    }
+
+    @Test
+    fun `F2 sim, under a host on 4_6 no row offers Add friend and none is made`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        listOf(wren, auk).forEach { pal -> pal.storage.change { state -> state.copy(friends = state.friends.map { if (it.self == kit.self) it.copy(level = Messages.MEET_LEVEL - 1) else it }) } }
+        assertNull(wren.row(auk))
+        assertNull(auk.row(wren))
+        assertFalse(wren.camp.addFriend(auk.self))
+        assertTrue(wren.storage.now.invites.isEmpty())
     }
 
     private companion object {
@@ -2362,8 +2901,8 @@ class CampSimTest {
          * Each phone's time to load a song, and how long after it begins to play its audio starts (an AudioTrack starting;
          * council round 3, fx2 7b): phones unlike each other (council round 4, fx6 item 5).
          */
-        val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L)
-        val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L)
+        val LOADS = mapOf("wren" to 180L, "kit" to 420L, "auk" to 260L, "rook" to 300L)
+        val RESUMES = mapOf("wren" to 40L, "kit" to 110L, "auk" to 25L, "rook" to 60L)
 
         /**
          * How far the host's first start in its Camp may be before its members (lead ruling, fx7): its START lead is untimed
@@ -2396,5 +2935,6 @@ class CampSimTest {
         val OWN = QueueSource(SourceKind.SONGS, "songs", "")
         val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
         const val SERVER: Long = 1_764_000_000_000
+        const val HOST = "kjb-huddle.up.railway.app"
     }
 }

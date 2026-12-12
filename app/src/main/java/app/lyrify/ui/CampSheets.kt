@@ -75,6 +75,7 @@ import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampSuggested
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
@@ -86,10 +87,14 @@ import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.KeepAnswer
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.MeetState
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
+import app.lyrify.huddle.campBringRoom
+import app.lyrify.huddle.campBrings
+import app.lyrify.huddle.campMeet
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.campQueueTaps
 import app.lyrify.huddle.campSocial
@@ -151,6 +156,10 @@ sealed interface CampSheet {
     /** The host's Invite a friend, from Who's in the Camp (cj1). */
     @Serializable @SerialName("invite")
     data object Invite : CampSheet
+
+    /** A member's friend request to this phone, opened again from their row's Accept (F2): who sent it, [self] as [name]. */
+    @Serializable @SerialName("request")
+    data class Request(val self: String, val name: String) : CampSheet
 }
 
 /** A [CampSheet] in the saved state: its JSON; one this version cannot read again is no sheet. */
@@ -190,7 +199,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
     val close = { onSheet(null) }
     val start = { ids: Set<String>, rules: CampSettings ->
         lifecycle.launch {
-            store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join)) }
+            store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join, membersInvite = rules.membersInvite)) }
             if (camp.start(ids.toList(), rules)) {
                 val words = if (rules.join == CampJoin.INVITE) resources.getQuantityString(R.plurals.camp_is_on, ids.size, ids.size) else resources.getString(R.string.camp_is_open)
                 toasts.show(Toast(words, R.drawable.ic_local_fire_department))
@@ -233,7 +242,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
             CampSettingsSheet(
                 hosting = view.phase == CampPhase.HOSTING,
                 who = stringResource(campControlWords(view, huddle.self)),
-                rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep, join = state?.join ?: read.camp.join),
+                rules = CampSettings(state?.control ?: read.camp.control, state?.membersAdd ?: read.camp.membersAdd, state?.autoSend ?: read.camp.autoSend, state?.membersKeep ?: read.camp.membersKeep, join = state?.join ?: read.camp.join, membersInvite = state?.membersInvite ?: read.camp.membersInvite),
                 lateMs = read.camp.lateMs[output.id] ?: 0,
                 keep = view.keep ?: read.camp.keep,
                 hostName = host,
@@ -241,7 +250,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 onRules = { rules ->
                     scope.launch {
                         // Rules the Camp did not take (held after a freeze) are not the next Camp's either.
-                        if (camp.changeRules(rules)) store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join)) }
+                        if (camp.changeRules(rules)) store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join, membersInvite = rules.membersInvite)) }
                     }
                 },
                 onKeep = { keep ->
@@ -338,13 +347,34 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 faces.map { if (it.you) it.copy(drink = drinking) else it },
                 getting = campMissing(view, playing, camp.files),
                 onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
-                onInvite = if (view.phase == CampPhase.HOSTING) { { onSheet(CampSheet.Invite) } } else null,
+                onInvite = if (view.phase == CampPhase.HOSTING || campBrings(view, huddle)) { { onSheet(CampSheet.Invite) } } else null,
                 onDrink = if (view.phase != CampPhase.HOSTING && campSocial(view, huddle)) { on -> scope.launch { if (camp.drink(on)) drinking = on } } else null,
+                // Camp.addFriend runs on the Camp's own scope: the request is kept and sent even if this screen goes.
+                onAddFriend = { face -> if (face.meet == MeetState.ACCEPT) onSheet(CampSheet.Request(face.key, face.name)) else lifecycle.launch { camp.addFriend(face.key) } },
                 onDismiss = close,
             )
         }
         CampSheet.Invite -> {
             val (able, invited) = campInvitable(view, huddle)
+            // A member asks the host (F1), told only that the host heard it.
+            if (view.phase != CampPhase.HOSTING) {
+                InviteCampSheet(
+                    able,
+                    invited,
+                    campBringRoom(view),
+                    title = stringResource(R.string.camp_ask_invite_title, host),
+                    text = stringResource(R.string.camp_ask_invite_text, host),
+                    everyone = stringResource(R.string.camp_ask_invite_everyone),
+                    full = if (view.state?.members.orEmpty().size >= Messages.CAMP_MEMBERS_MAX) stringResource(R.string.camp_ask_invite_full) else stringResource(R.string.camp_ask_invite_used, Messages.CAMP_BRINGS_MAX),
+                    group = stringResource(R.string.camp_ask_invite_group),
+                    button = stringResource(R.string.camp_ask_invite_button),
+                    onDismiss = close,
+                ) { ids ->
+                    close()
+                    lifecycle.launch { camp.bring(ids) }
+                }
+                return
+            }
             InviteCampSheet(able, invited, Messages.CAMP_MEMBERS_MAX - view.state?.members.orEmpty().size, onDismiss = close) { ids ->
                 close()
                 lifecycle.launch {
@@ -357,6 +387,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 }
             }
         }
+        is CampSheet.Request -> CampRequestSheet(sheet.self, sheet.name, onClose = close)
     }
 }
 
@@ -493,32 +524,43 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
 /**
  * Invite a friend while the Camp runs (cj1, the host's, from Who's in the Camp): the friends whose KJB can join and who are
  * not in it ([campInvitable]), ticked up to the [room] left, and apart the [invited] ones, greyed as Invited. Each one
- * invited gets a notification and joins without asking, in any way in.
+ * invited gets a notification and joins without asking, in any way in. A member's asks its host (F1) in its own words
+ * ([title] to [button]), the friends asked for apart.
  */
 @Composable
-internal fun InviteCampSheet(able: List<Friend>, invited: List<Friend>, room: Int, onDismiss: () -> Unit, onInvite: (List<String>) -> Unit) {
+internal fun InviteCampSheet(
+    able: List<Friend>,
+    invited: List<Friend>,
+    room: Int,
+    title: String = stringResource(R.string.camp_invite_friend),
+    text: String = stringResource(R.string.camp_invite_more_text),
+    everyone: String = stringResource(R.string.camp_invite_everyone),
+    full: String = stringResource(R.string.camp_invite_full),
+    group: String = stringResource(R.string.camp_invited),
+    button: String = stringResource(R.string.camp_invite),
+    onDismiss: () -> Unit,
+    onInvite: (List<String>) -> Unit,
+) {
     var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
         footer = {
-            LyrifyButton(stringResource(R.string.camp_invite), onClick = { onInvite(picked) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send, enabled = picked.isNotEmpty())
+            LyrifyButton(button, onClick = { onInvite(picked) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_send, enabled = picked.isNotEmpty())
         },
     ) {
-        Text(stringResource(R.string.camp_invite_friend), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         Text(
-            stringResource(
-                when {
-                    room <= 0 -> R.string.camp_invite_full
-                    able.isEmpty() -> R.string.camp_invite_everyone
-                    else -> R.string.camp_invite_more_text
-                },
-            ),
+            when {
+                room <= 0 -> full
+                able.isEmpty() -> everyone
+                else -> text
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
-        CampFriendPicker(able, invited, stringResource(R.string.camp_invited), picked, room) { picked = it }
+        CampFriendPicker(able, invited, group, picked, room) { picked = it }
     }
 }
 
@@ -537,6 +579,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
     var send by rememberSaveable { mutableStateOf(defaults.autoSend) }
     var keep by rememberSaveable { mutableStateOf(defaults.membersKeep) }
     var join by rememberSaveable { mutableStateOf(defaults.join) }
+    var invite by rememberSaveable { mutableStateOf(defaults.membersInvite) }
     val colors = MaterialTheme.colorScheme
     LyrifySheet(
         onDismiss = onDismiss,
@@ -544,7 +587,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
         footer = {
             LyrifyButton(
                 stringResource(R.string.camp_start),
-                onClick = { onStart(if (join == CampJoin.INVITE) picked.toSet() else emptySet(), CampSettings(control, add, send, keep, join = join)) },
+                onClick = { onStart(if (join == CampJoin.INVITE) picked.toSet() else emptySet(), CampSettings(control, add, send, keep, join = join, membersInvite = invite)) },
                 modifier = Modifier.fillMaxWidth(),
                 icon = R.drawable.ic_local_fire_department,
                 enabled = (if (join == CampJoin.INVITE) picked else able).isNotEmpty() && song != null,
@@ -563,6 +606,7 @@ internal fun StartCampSheet(able: List<Friend>, unable: List<Friend>, song: Stri
             // Up to 9 friends: a tenth stays unticked.
             CampFriendPicker(able, unable, stringResource(R.string.camp_invite_newer), picked, Messages.CAMP_MEMBERS_MAX) { picked = it }
             Text(stringResource(R.string.camp_invite_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            SheetSwitch(R.drawable.ic_group, stringResource(R.string.camp_members_invite), stringResource(R.string.camp_members_invite_text), invite) { invite = it }
         }
         Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
         LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = control.ordinal, onSelect = { control = CampControl.entries[it] })
@@ -688,6 +732,7 @@ internal fun CampSettingsSheet(
         SheetSwitch(R.drawable.ic_voice_over_off, stringResource(R.string.camp_clean_words), stringResource(R.string.camp_clean_words_text), cleanWords, onCleanWords)
         if (hosting) {
             CampJoinChoice(rules.join) { onRules(rules.copy(join = it)) }
+            if (rules.join == CampJoin.INVITE) SheetSwitch(R.drawable.ic_group, stringResource(R.string.camp_members_invite), stringResource(R.string.camp_members_invite_text), rules.membersInvite) { onRules(rules.copy(membersInvite = it)) }
             Text(stringResource(R.string.camp_who_controls), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             LyrifySegmented(listOf(stringResource(R.string.camp_only_me), stringResource(R.string.camp_everyone)), selected = rules.control.ordinal, onSelect = { onRules(rules.copy(control = CampControl.entries[it])) })
             Text(stringResource(if (rules.control == CampControl.HOST) R.string.camp_only_me_text else R.string.camp_everyone_text), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -968,11 +1013,12 @@ private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none
  * this phone knows it, [getting]; a member's as the host lists them), or listening, and whether they can control (cm1).
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
  * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
- * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]). Names wrap, never cut;
- * TalkBack reads each row as one.
+ * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]), and another's offers Add
+ * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2). Names wrap, never cut; TalkBack reads each row
+ * as one, its buttons apart.
  */
 @Composable
-internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onDismiss: () -> Unit) {
+internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onAddFriend: ((CampFace) -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(R.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->
@@ -1009,6 +1055,21 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                 if (onControl != null && face.canControl) {
                     LyrifyButton(stringResource(if (face.controls) R.string.camp_take_control else R.string.camp_let_control), onClick = { onControl(face, !face.controls) }, kind = ButtonKind.SECONDARY, compact = true)
                 }
+                if (onAddFriend != null && face.meet != null) {
+                    LyrifyButton(
+                        stringResource(
+                            when (face.meet) {
+                                MeetState.ADD -> R.string.camp_add_friend
+                                MeetState.REQUESTED -> R.string.camp_requested
+                                MeetState.ACCEPT -> R.string.camp_request_accept
+                            },
+                        ),
+                        onClick = { onAddFriend(face) },
+                        kind = ButtonKind.SECONDARY,
+                        enabled = face.meet != MeetState.REQUESTED,
+                        compact = true,
+                    )
+                }
             }
         }
         onInvite?.let { ActionRow(R.drawable.ic_add, stringResource(R.string.camp_invite_friend), onClick = it) }
@@ -1017,21 +1078,71 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
 
 /**
  * The host's answer to a friend's ask, while it lasts: "<name> asks to join" (cm1), Not now or Let in. [title] and [line] over [no] and [yes] ([yesIcon]); away is [onNo].
+ * Under them, [extra] as a text button ([onExtra]); once the ask went ([closed]), only Close, which is [onNo] too.
  */
 @Composable
-internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String, @DrawableRes yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit) {
+internal fun AskAnswerSheet(title: String, line: String, no: String, yes: String, @DrawableRes yesIcon: Int, onNo: () -> Unit, onYes: () -> Unit, extra: String? = null, onExtra: () -> Unit = {}, closed: Boolean = false) {
     LyrifySheet(
         onDismiss = onNo,
         footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                LyrifyButton(no, onClick = onNo, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
-                LyrifyButton(yes, onClick = onYes, modifier = Modifier.weight(1f), icon = yesIcon)
+            if (closed) {
+                LyrifyButton(stringResource(R.string.insights_close), onClick = onNo, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    LyrifyButton(no, onClick = onNo, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+                    LyrifyButton(yes, onClick = onYes, modifier = Modifier.weight(1f), icon = yesIcon)
+                }
+                extra?.let { LyrifyButton(it, onClick = onExtra, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST) }
             }
         },
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         Text(line, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/**
+ * A Camp member's friend request to this phone (F2, design 3.1 steps 4 to 8), from [self] as [name]: Decline (or away),
+ * Accept, or Stop requests from them. Each answer puts it away first, so only its row's Accept opens it again (after
+ * an Accept with no answer too). Its row read again as it shows (council r1 P3-6): with no Accept there (its sender
+ * left, it ended, or a request of this phone's to them came first), it says why over Close alone.
+ */
+@Composable
+internal fun CampRequestSheet(self: String, name: String, onClose: () -> Unit) {
+    val camp = rememberCamp()
+    val view = rememberCampView()
+    val huddle = rememberHuddleState() ?: HuddleState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycleScope
+    val member = view.state?.members?.firstOrNull { it.self == self }
+    val meet = view.meets.firstOrNull { it.self == self }?.takeIf { member != null && campMeet(view, huddle, member) == MeetState.ACCEPT }
+    AskAnswerSheet(
+        stringResource(if (meet?.also == true) R.string.camp_also_asked else R.string.camp_wants_friends, name),
+        when {
+            meet != null -> stringResource(R.string.camp_wants_friends_text)
+            huddle.friends.any { it.self == self } -> stringResource(R.string.huddle_joined, name)
+            member == null && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) -> stringResource(R.string.camp_request_left, name)
+            else -> stringResource(R.string.camp_request_ended)
+        },
+        stringResource(R.string.camp_decline),
+        stringResource(R.string.camp_request_accept),
+        R.drawable.ic_person,
+        onNo = {
+            onClose()
+            if (meet != null) camp.declineRequest(self)
+        },
+        onYes = {
+            onClose()
+            camp.declineRequest(self)
+            lifecycle.launch { camp.acceptRequest(self) }
+        },
+        extra = stringResource(R.string.camp_stop_requests, name),
+        onExtra = {
+            onClose()
+            camp.declineRequest(self)
+            lifecycle.launch { camp.stopRequests(self, true) }
+        },
+        closed = meet == null,
+    )
 }
 
 /**
@@ -1117,7 +1228,7 @@ internal fun CampCopiesSheet(title: String, host: String, onDelete: () -> Unit, 
  * The Camp's sheets from anywhere ([CampHost]): a member's "Keep this Camp's songs on your phone?", once per join
  * ([campKeepAsk], fx14, in place of fx5's one-time note: the card's Join and the notification's join at once, with no step
  * before, so it comes as the Camp is joined; its last answer is the filled button and back's, and is kept for the next
- * join), a song tapped in a Camp waiting in the player
+ * join), a member's friend request to this phone ([CampRequestSheet], F2), a song tapped in a Camp waiting in the player
  * ([app.lyrify.player.PlayerConnection.campPick]; one left once the Camp is gone just plays), and Delete mine or Keep
  * both, one song at a time, once the host's copy of it is here.
  */
@@ -1171,6 +1282,33 @@ internal fun CampAnswerSheets(view: CampView) {
             onNo = { scope.launch { camp.letIn(knock.friendId, false) } },
             onYes = { scope.launch { camp.letIn(knock.friendId, true) } },
         )
+        return
+    }
+    // A member's ask to invite a friend (F1), after the knocks, the first one first.
+    view.brings.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { bring ->
+        AskAnswerSheet(
+            stringResource(R.string.camp_wants_invite, bring.byName, bring.name),
+            stringResource(R.string.camp_asks_join_text),
+            stringResource(R.string.camp_not_now),
+            stringResource(R.string.camp_invite),
+            R.drawable.ic_send,
+            onNo = { scope.launch { camp.answerBring(bring.friendId, false) } },
+            onYes = {
+                scope.launch {
+                    if (!camp.answerBring(bring.friendId, true)) {
+                        toasts.show(Toast(resources.getString(if (camp.view.value.state?.members.orEmpty().size >= Messages.CAMP_MEMBERS_MAX) R.string.camp_invite_full else R.string.camp_not_invited), R.drawable.ic_error, Tone.ERROR))
+                    }
+                }
+            },
+        )
+        return
+    }
+    // A member's friend request to this phone (F2), after the brings, the first one first; kept open to say why once it went.
+    var request by remember(view.campId, view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) { mutableStateOf<CampMeet?>(null) }
+    val next = rememberHuddleState()?.let { huddle -> view.meets.firstOrNull { meet -> !meet.held && !meet.declined && view.state?.members.orEmpty().any { it.self == meet.self && campMeet(view, huddle, it) == MeetState.ACCEPT } } }
+    LaunchedEffect(next) { if (request == null) request = next }
+    (request ?: next)?.let { meet ->
+        CampRequestSheet(meet.self, meet.name) { request = null }
         return
     }
     pick?.let { waiting ->

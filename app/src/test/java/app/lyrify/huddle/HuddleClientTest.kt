@@ -188,6 +188,28 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `a cancel says cancelled, accepted with its data, used or gone, a server before the route its own not_found, and any other 404 no answer`() = runTest {
+        val huddle = client(
+            Answer(200, """{"state":"cancelled"}"""),
+            Answer(200, """{"state":"accepted","data":"ZGF0YQ"}"""),
+            Answer(200, """{"state":"used"}"""),
+            Answer(200, """{"state":"gone"}"""),
+            Answer(404, """{"error":"not_found"}"""),
+            Answer(404, "<html>Not Found</html>"),
+            Answer(200, """{"state":"later"}"""),
+        )
+        assertEquals(CancelAnswer.Gone, huddle.cancelInvite("o".repeat(43)))
+        assertEquals(CancelAnswer.Accepted("ZGF0YQ"), huddle.cancelInvite("o".repeat(43)))
+        assertEquals(CancelAnswer.Used, huddle.cancelInvite("o".repeat(43)))
+        assertEquals(CancelAnswer.Gone, huddle.cancelInvite("o".repeat(43)))
+        assertEquals(CancelAnswer.NoRoute, huddle.cancelInvite("o".repeat(43)))
+        assertNull(huddle.cancelInvite("o".repeat(43)))
+        assertNull(huddle.cancelInvite("o".repeat(43)))
+        assertEquals("https://$host/api/v1/invites/cancel", opened[0].url.toString())
+        assertEquals("o".repeat(43), opened[0].json().string("owner"))
+    }
+
+    @Test
     fun `a send names its kind, and a full mailbox is a no, a busy server no answer`() = runTest {
         val huddle = client(
             Answer(201, """{"id":"17","sentAt":1,"expiresAt":2}"""),

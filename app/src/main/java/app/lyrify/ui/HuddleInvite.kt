@@ -127,7 +127,7 @@ internal fun InviteTicketSheet(card: Card?, onDismiss: () -> Unit) {
             try {
                 val made = when (val invited = huddle.ticketLink(ticket, card)) {
                     is Invited.Link -> invited.text
-                    Invited.NoName, Invited.NoAnswer -> null
+                    Invited.NoName, Invited.NoAnswer, Invited.Full -> null
                 }
                 if (made == null) toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR)) else use(made)
             } finally {

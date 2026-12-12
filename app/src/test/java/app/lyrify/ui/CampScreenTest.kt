@@ -5,6 +5,7 @@ import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
@@ -17,9 +18,12 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.MeetState
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PendingInvite
+import app.lyrify.huddle.PendingJoin
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.StepOut
@@ -203,6 +207,22 @@ class CampScreenTest {
         // The host's own queue's rows: the song in it, playing now.
         val item = QueueItem(7, SongRef("/storage/emulated/0/Music/Brass Bell.mp3"))
         assertEquals(CampQueueRow(bell, null, now = true, local = null, item = item, you = true), campQueueRow(CampSong(bell, "", "s-wren"), host(), me, now = true, local = null, item))
+    }
+
+    @Test
+    fun `who added the song playing is you or the name the Camp queue gives them, keyed as the Camp's faces, none when not known (the owner on 4_5)`() {
+        val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("moss", CampMemberState.LISTENING, "s-moss"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))
+        val listening = member(state = state(members = members))
+        fun adder(view: CampView, by: String?) = campAdder(view.state!!.copy(by = by), view, me)?.let { Triple(it.name, it.key, it.you) }
+        assertEquals(Triple("Wren", "s-wren", true), adder(listening, "s-wren"))
+        assertEquals("a friend you renamed", Triple("Auk B", "f-auk", false), adder(listening, "s-auk"))
+        assertEquals("a member who is not your friend, by the host's name", Triple("moss", "s-moss", false), adder(listening, "s-moss"))
+        assertEquals("the host, your friend, coloured as the host's face", Triple("kit", "f-kit", false), adder(listening, "s-kit"))
+        assertEquals("a friend who left", Triple("rook", "f-rook", false), adder(listening, "s-rook"))
+        assertNull("one who left and is not your friend", adder(listening, "s-gone"))
+        assertNull("a 4.2 host's state", adder(listening, null))
+        assertNull("no song", campAdder(listening.state!!.copy(by = "s-auk", song = null), listening, me))
+        assertEquals("on the host's phone", Triple("Auk B", "f-auk", false), adder(host(state(members = members)), "s-auk"))
     }
 
     @Test
@@ -491,6 +511,15 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart (F1, council r1)`() {
+        val juniper = friend("juniper")
+        val huddle = me.copy(friends = me.friends + juniper + friend("moss") + friend("linnet").copy(self = null))
+        // Kit hosts, Moss is in it, Rook's KJB cannot join, Linnet has no self to name, Auk was asked for.
+        val view = member(state = state(members = listOf(CampMember("moss", CampMemberState.LISTENING, "s-moss")))).copy(brought = setOf("s-auk"))
+        assertEquals(listOf(juniper) to listOf(friend("auk", rename = "Auk B")), campInvitable(view, huddle))
+    }
+
+    @Test
     fun `for a song tapped in a Camp the host adds it, plays it now in the Camp or just for itself, a member adds it when let and else plays it just for themselves`() {
         assertEquals(listOf(CampPick.ADD, CampPick.NOW), campPicks(host(), null))
         assertEquals(listOf(CampPick.ADD, CampPick.NOW, CampPick.JUST_ME), campPicks(host(ownQueue = false), null))
@@ -661,7 +690,7 @@ class CampScreenTest {
     fun `the host's Friends can keep the songs is kept for the next Camp, as its other start choices are`() {
         // fx14: stored at the start and at each change in Camp settings.
         val sheets = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText()
-        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join\\)").findAll(sheets).count())
+        assertEquals(2, Regex("autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join, membersInvite = rules.membersInvite\\)").findAll(sheets).count())
     }
 
     @Test
@@ -773,8 +802,8 @@ class CampScreenTest {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
-        // fx5: the Suggested line leaves its room to the cover in a Camp.
-        assertTrue(player.contains("if (!inCamp) SuggestedLine("))
+        // fx5: the Suggested pill leaves its room to the cover in a Camp; out of one it is in the chips row (4.5).
+        assertTrue(File("src/main/java/app/lyrify/ui/PlayerChips.kt").readText().contains("val pill = !camp && "))
         assertTrue(player.contains("CampfireButton("))
         // The Library card sits above the friends row, the bars above the Now bar.
         assertTrue(File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
@@ -983,5 +1012,53 @@ class CampScreenTest {
     fun `the Camp's rules are kept for the next Camp only when the Camp took them T-A11-4`() {
         val sheet = File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().substringAfter("onRules = { rules ->").substringBefore("\n                },")
         assertTrue(sheet.contains("if (camp.changeRules(rules)) store.update"))
+    }
+
+    @Test
+    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests (F2)`() {
+        val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true)
+        val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit")))
+        val members = listOf(auk, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true))
+        fun meets(view: CampView = member(state = state(members = members)), huddle: HuddleState = wren) = campFaces(view, huddle).map { it.meet }
+        fun slot(forSelf: String) = PendingInvite("pk", "sk", "t-$forSelf", "o-$forSelf", 0, forSelf = forSelf, campId = "camp-1")
+        fun join(code: String?) = PendingJoin("j-auk", "data", "o-auk", "i-auk", "ok", "ik", "Auk", self = "s-auk", code = code)
+        val asked = member(state = state(members = members)).copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1")))
+        // The host's face, Auk, your own row, and the host listed among the members after a hand-over.
+        assertEquals(listOf(null, MeetState.ADD, null, null), meets())
+        assertEquals("an own request open", listOf(null, MeetState.REQUESTED, null, null), meets(huddle = wren.copy(invites = listOf(slot("s-auk")))))
+        assertEquals("their request shown", MeetState.ACCEPT, meets(asked)[1])
+        assertEquals("put away by Decline or a swipe, it still opens", MeetState.ACCEPT, meets(asked.copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1", declined = true))))[1])
+        assertEquals("held behind an own request", MeetState.REQUESTED, meets(asked.copy(meets = listOf(CampMeet("s-auk", "Auk", "code-1", held = true))), wren.copy(invites = listOf(slot("s-auk"))))[1])
+        assertEquals("an accept in flight whose code is still here", MeetState.ACCEPT, meets(asked, wren.copy(invites = listOf(slot("s-auk")), joins = listOf(join("code-1"))))[1])
+        assertEquals("an accept in flight whose code is gone", MeetState.REQUESTED, meets(huddle = wren.copy(joins = listOf(join("code-1"))))[1])
+        assertNull("a friend", meets(asked, wren.copy(friends = wren.friends + friend("auk")))[1])
+        assertNull("one who takes no requests", meets(member(state = state(members = listOf(auk.copy(meets = false)))))[1])
+        assertNull("a host before 4.7", meets(huddle = wren.copy(friends = listOf(friend("kit", level = Messages.MEET_LEVEL - 1))))[1])
+        assertNull("three requests open", meets(huddle = wren.copy(invites = listOf(slot("s-1"), slot("s-2"), slot("s-3"))))[1])
+        assertEquals("on the host's phone", listOf(null, null, null, null), meets(host(state(members = members))))
+    }
+
+    @Test
+    fun `the F2 words are design 4_2's, and What leaves your phone says a Camp's friend requests go through its host (design 5_1)`() {
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        val words = mapOf(
+            "camp_add_friend" to "Add friend",
+            "camp_requested" to "Requested",
+            "camp_request_accept" to "Accept",
+            "camp_request_sent" to "Request sent to %1${'$'}s",
+            "camp_wants_friends" to "%1${'$'}s wants to be friends",
+            "camp_also_asked" to "%1${'$'}s also asked to be friends",
+            "camp_wants_friends_text" to "You'll see each other's music and can send songs.",
+            "camp_decline" to "Decline",
+            "camp_stop_requests" to "Stop requests from %1${'$'}s",
+            "camp_requests_stopped" to "No more requests from %1${'$'}s",
+            "camp_request_left" to "%1${'$'}s left the Camp",
+            "camp_request_ended" to "This request ended",
+            "camp_request_taken" to "Someone else took this request",
+            "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
+        )
+        for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings)
+        val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText()
+        assertTrue(page.contains("HelpSheet(stringResource(R.string.huddle_privacy_title), stringResource(R.string.huddle_privacy), stringResource(R.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }
