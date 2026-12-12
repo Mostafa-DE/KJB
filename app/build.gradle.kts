@@ -446,8 +446,11 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
-    // The tests that walk the source folders (LogPrivacyTest and more) read :shared's too: a change there runs them again.
-    inputs.dir(rootProject.file("shared/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
+    // The tests that walk the source folders (LogPrivacyTest and more) read :shared's main sources too (SourceRoots.kt): a
+    // change there runs them again, a change to :shared's own tests does not.
+    for (root in listOf("commonMain", "androidMain", "iosMain")) {
+        inputs.dir(rootProject.file("shared/src/$root")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources.$root")
+    }
 }
 
 dependencies {
