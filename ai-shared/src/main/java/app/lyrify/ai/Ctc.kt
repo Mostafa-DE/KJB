@@ -99,10 +99,11 @@ object Ctc {
     const val SONG_HOP_SEC: Double = 25.0
 
     /**
-     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state ([skipAlign]'s skip states take 4): 64 MB, so that a 20-minute song's
-     * timing (its 16 kHz stem, its emissions and this table) stays far below the heap ([AiMemory]). The largest song of
-     * the bench's set A needs 17357 frames x 3245 states = 56 M, one table as the bench makes it. A longer song's table
-     * is made a block of frames at a time ([blockFrames]): the same path, for one more forward pass.
+     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state ([skipAlign]'s skip states take 4):
+     * 64 MB, so that a 20-minute song's timing (its 16 kHz stem, its emissions and this table) stays far below the heap
+     * ([AiMemory]). The largest song of the bench's set A needs 17357 frames x 3245 states = 56 M, one table as the
+     * bench makes it. A longer song's table is made a block of frames at a time ([blockFrames]): the same path, for one
+     * more forward pass.
      */
     const val MAX_TABLE_CELLS: Long = 64_000_000
 
@@ -117,8 +118,9 @@ object Ctc {
 
     /**
      * The most bytes one alignment's arrays may take: the back-pointers, the scores kept before each block, the score
-     * rows, the labels and links, the path. 128 MiB: a song's trellis within [MAX_CELLS] and the decoder's 20 minutes
-     * stays under 72 MB, and a book slice's (with its 300 s of emissions and the app's 32 MB) within 0.8 of a 256 MB heap.
+     * rows, the labels and links, the path ([trellisBytes]). 128 MiB: a song's trellis within [MAX_CELLS] and the
+     * decoder's 20 minutes stays under 72 MB, and a book slice's (with its 300 s of emissions and the app's 32 MB)
+     * within 0.8 of a 256 MB heap.
      */
     const val MAX_TRELLIS_BYTES: Long = 128L shl 20
 
@@ -243,9 +245,9 @@ object Ctc {
         val gs = if (gCost.any { !it.isNaN() }) words + 1 else 0
         val states = base + gs
         if (frames.toLong() * (base + gCost.count { !it.isNaN() }) > budget.maxCells) return null
+        if (trellisBytes(frames, base, gs, budget.tableCells) > budget.maxBytes) return null
         val block = blockFrames(frames, states, budget.tableCells)
         val blocks = (frames + block - 1) / block
-        if (block.toLong() * (base + 4L * gs) + (blocks + 3L) * states * 8 + 9L * states + 8L * frames > budget.maxBytes) return null
         val labels = IntArray(states) { s -> if (s >= base) -(1 + s - base) else if (s % 2 == 1) tokens[s / 2] else BLANK }
         val canSkip = BooleanArray(base) { s -> s >= 3 && s % 2 == 1 && labels[s] != labels[s - 2] }
         val has = BooleanArray(gs) { !gCost[it].isNaN() }
@@ -363,6 +365,20 @@ object Ctc {
             }
         }
         return path to at
+    }
+
+    /**
+     * The bytes of [skipAlign]'s arrays for [frames] frames, [base] token states and [gs] skip states (0 for
+     * [forcedAlign]), headers of the one-off arrays aside: a block's back-pointers (1 a token state, 4 a skip state), the
+     * scores before each block and three rows (8 a state), a slot per block, a token state's label, link and flag (9) and
+     * its share of the words' costs and separators (8, as a word takes 4 token states), a skip state's label, flag and
+     * links (45, the free end's included), the path and states (8 a frame).
+     */
+    fun trellisBytes(frames: Int, base: Int, gs: Int, tableCells: Long): Long {
+        val states = base + gs
+        val block = blockFrames(frames, states, tableCells)
+        val blocks = (frames + block - 1) / block
+        return block.toLong() * (base + 4L * gs) + (blocks + 3L) * states * 8 + 8L * blocks + 17L * base + 45L * gs + 8L * frames
     }
 
     /** Frames per block of [forcedAlign]'s back-pointers: all [frames] (one table) when they fit in [tableCells]. */

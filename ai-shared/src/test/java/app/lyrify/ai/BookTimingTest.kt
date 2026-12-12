@@ -22,7 +22,8 @@ import kotlin.math.sin
  * Book timing against lyrify-bench R1's frozen candidate B. The golden (book_slice.*, made by the bench's own run_b and
  * finish through the sealed harness) is the first 300 s slice of a T2 dev chapter: its float32 log-probabilities, byte j
  * of value i at j x n + i, and the chapter's text as letter ids, from a public-domain book (Lost Man's Lane). The output
- * rule's expectations come from candidates.output.
+ * rule's expectations come from candidates.output. The bench's `scripts/export_readalong_golden.py` makes the golden
+ * and `scripts/add_readalong_freeze.py` adds its open sentence and frozen numbers.
  */
 class BookTimingTest {
     private fun resource(name: String) = checkNotNull(javaClass.getResourceAsStream("/ai/$name")) { "missing $name" }

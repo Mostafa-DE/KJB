@@ -346,13 +346,27 @@ class CtcTest {
         val em = uniform(10)
         val tokens = intArrayOf(7, Ctc.SEPARATOR, 8)
         // 7 token states and 3 skip states, one block of 10 frames: back-pointers 10 x (7 + 4 x 3), the scores of the
-        // block and three rows 4 x 10 x 8, the labels and links 9 x 10, the path and states 8 x 10.
+        // block and three rows 4 x 10 x 8, the block's slot 8, a token state's 17 x 7, a skip state's 45 x 3, the path
+        // and states 8 x 10.
         val costs = Ctc.SkipCosts(frame = -1.0, edge = -1.0)
-        assertNotNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 680)))
-        assertNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 679)))
-        // With no skip states: 10 x 7 + 4 x 7 x 8 + 9 x 7 + 8 x 10.
-        assertNotNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 437)))
-        assertNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 436)))
+        assertNotNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 852)))
+        assertNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 851)))
+        // With no skip states: 10 x 7 + 4 x 7 x 8 + 8 + 17 x 7 + 8 x 10.
+        assertNotNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 501)))
+        assertNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 500)))
+    }
+
+    @Test
+    fun `a song's trellis within the CPU cap stays under 72 MB, far below the byte budget`() {
+        // The most states within MAX_CELLS (as few frames as the target needs), and the decoder's 20 minutes.
+        val decoderFrames = (PcmToMix.MAX_AUDIO_SEC / Ctc.FRAME_SEC).toInt()
+        for ((frames, states) in listOf(22_360 to 44_721, decoderFrames to 16_665)) {
+            assertTrue(frames.toLong() * states <= Ctc.MAX_CELLS)
+            val bytes = Ctc.trellisBytes(frames, states, 0, Ctc.MAX_TABLE_CELLS)
+            assertTrue("$frames x $states: $bytes", bytes < 72_000_000)
+            assertTrue(bytes < Ctc.MAX_TRELLIS_BYTES)
+        }
+        assertEquals(60_000, decoderFrames)
     }
 
     private fun random(rnd: java.util.Random, frames: Int): Emissions = Emissions.of(
