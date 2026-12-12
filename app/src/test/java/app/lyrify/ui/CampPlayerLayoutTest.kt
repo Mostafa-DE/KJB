@@ -115,6 +115,7 @@ import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.SongFile
 import app.lyrify.library.Library
 import app.lyrify.library.song
+import app.lyrify.library.albumKey
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -878,7 +879,8 @@ class CampPlayerLayoutTest {
         var direction by mutableStateOf(LayoutDirection.Ltr)
         compose.setContent {
             Shell(1.5f) {
-                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                // The dots are Reduce motion's; scrolling, the marquee tests below.
+                CompositionLocalProvider(LocalLayoutDirection provides direction, LocalReducedMotion provides true) {
                     Column(Modifier.width(360.dp)) { TitleAndLinks(ui, LibrarySettings(), book = null, react = {}, face = { CampAddedFace(view, wren, Modifier.align(Alignment.CenterStart)) }, onChapters = {}) }
                 }
             }
@@ -1063,7 +1065,8 @@ class CampPlayerLayoutTest {
         val song = song("Music/Made up/long.mp3", title = "A Made-up Song Whose Title Runs On and On Past Two Lines Easily Here", artist = "The Made-up Orchestra of Very Long Names", album = "An Album")
         val book = QueueBook().play(listOf(song.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
         val ui = playerUi(book, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(song), Settings()), now = 0)!!
-        compose.setContent { Shell(1f) { Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, onChapters = {}) } } }
+        // With Reduce motion, as before the marquee; scrolling, the marquee tests below.
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalReducedMotion provides true) { Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, onChapters = {}) } } } }
         val activity = compose.activity
         // fx5 (item 8): no Share or Send beside the title.
         compose.onNodeWithContentDescription(activity.getString(R.string.share)).assertDoesNotExist()
@@ -1075,6 +1078,201 @@ class CampPlayerLayoutTest {
         compose.onNodeWithText("${song.artist} · ${song.album}", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertEquals(1, results.single().lineCount)
         assertTrue(results.single().isLineEllipsized(0))
+    }
+
+    private var marqueeSong by mutableStateOf(song("Music/Made up/long.mp3", title = MARQUEE_TITLE, artist = MARQUEE_ARTIST, album = "An Album"))
+    private var marqueeCamp by mutableStateOf(false)
+    private var marqueeDirection by mutableStateOf(LayoutDirection.Ltr)
+    private var reducedMotion by mutableStateOf(false)
+    private var headed by mutableStateOf(true)
+    private val marqueeNav = Navigator(NavState.start(DockTab.LIBRARY))
+
+    /** The player's title and "Artist · Album" lines for [marqueeSong] (from the library, so both names open their pages), 312 dp wide, the clock held. */
+    private fun titleLines() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(fontScale) {
+                CompositionLocalProvider(LocalNavigator provides marqueeNav, LocalReducedMotion provides reducedMotion, LocalLayerHeaded provides headed, LocalLayoutDirection provides marqueeDirection) {
+                    val ui = remember(marqueeSong) {
+                        val book = QueueBook().play(listOf(marqueeSong.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
+                        playerUi(book, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(marqueeSong), Settings()), now = 0)!!
+                    }
+                    Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, react = if (marqueeCamp) ({}) else null, onChapters = {}) }
+                }
+            }
+        }
+        settle()
+    }
+
+    private fun settle() = compose.mainClock.advanceTimeBy(32)
+
+    private fun meta() = "${marqueeSong.artist} · ${marqueeSong.album}"
+
+    /** The title as drawn: basicMarquee moves the drawing alone, its node stays put. */
+    private fun titleFrame() = compose.onNodeWithText(marqueeSong.title).captureToImage().asAndroidBitmap()
+
+    /** "Artist · Album"'s node, the words TalkBack reads; its layout scrolls, so its bounds move. */
+    private fun line() = compose.onNodeWithText(meta(), useUnmergedTree = true).fetchSemanticsNode()
+
+    private fun band() = compose.onNodeWithTag(BAND).fetchSemanticsNode().boundsInRoot
+
+    private fun layoutOf(words: String) =
+        mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+
+    /** How far, in px, [after]'s words sit right of [before]'s: the shift that best lines up their columns' ink. */
+    private fun drift(before: Bitmap, after: Bitmap): Int {
+        fun ink(frame: Bitmap) = IntArray(frame.width) { x -> (0 until frame.height).sumOf { y -> frame.getPixel(x, y).let { (it shr 16 and 0xFF) + (it shr 8 and 0xFF) + (it and 0xFF) } } }
+        val a = ink(before)
+        val b = ink(after)
+        return (-DRIFT_REACH..DRIFT_REACH).minBy { shift -> (DRIFT_REACH until a.size - DRIFT_REACH).sumOf { x -> abs(a[x] - b[x + shift]).toLong() } }
+    }
+
+    @Test
+    fun aLongTitleAndItsArtistLineWaitOneAndAHalfSecondsThenScrollKeepLoopingAndWaitAgainForTheNextSong() {
+        // The owner, 2026-12-13: "make the title auto-scroll so you can read it, like any other media player".
+        titleLines()
+        for (round in 1..2) {
+            val still = titleFrame()
+            val left = line().boundsInRoot.left
+            compose.mainClock.advanceTimeBy(1_200)
+            assertTrue("round $round: the title waits 1.5 s", still.sameAs(titleFrame()))
+            assertEquals("round $round: the line waits 1.5 s", left, line().boundsInRoot.left, 0.5f)
+            compose.mainClock.advanceTimeBy(1_000)
+            assertFalse("round $round: the title scrolls by 2.2 s", still.sameAs(titleFrame()))
+            assertTrue("round $round: the line scrolls toward its end by 2.2 s, at ${line().boundsInRoot.left} from $left", line().boundsInRoot.left < left - 30)
+            // The next song, its words as long: still again for 1.5 s.
+            marqueeSong = song("Music/Made up/next.mp3", title = "Another Made-up Song Whose Long Title Also Runs Well Past the Player's Width", artist = MARQUEE_ARTIST, album = "Another Album Whose Name Runs On")
+            settle()
+        }
+        // Past basicMarquee's own three loops, both lines still go round.
+        compose.mainClock.advanceTimeBy(200_000)
+        val samples = List(3) { (titleFrame() to line().boundsInRoot.left).also { compose.mainClock.advanceTimeBy(1_250) } }
+        assertFalse("the title still scrolls after 200 s", samples.zipWithNext().all { (a, b) -> a.first.sameAs(b.first) })
+        assertFalse("the line still scrolls after 200 s", samples.zipWithNext().all { (a, b) -> abs(a.second - b.second) < 0.5f })
+    }
+
+    @Test
+    fun aShortTitleAndArtistLineStayStillAndCentredAsBefore() {
+        marqueeSong = song("Music/Made up/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway", album = "Harbour Glass")
+        titleLines()
+        for (camp in listOf(false, true)) {
+            marqueeCamp = camp
+            settle()
+            val still = titleFrame()
+            val words = line().boundsInRoot
+            compose.mainClock.advanceTimeBy(6_000)
+            assertTrue("camp $camp: the title holds still", still.sameAs(titleFrame()))
+            assertEquals("camp $camp: the line holds still", words.left, line().boundsInRoot.left, 0.5f)
+            val title = layoutOf(marqueeSong.title)
+            assertEquals("camp $camp: the title is centred", title.size.width / 2f, (title.getLineLeft(0) + title.getLineRight(0)) / 2, 1f)
+            assertEquals("camp $camp: the line is centred", band().center.x, words.center.x, 1f)
+        }
+    }
+
+    @Test
+    fun withReduceMotionOrThePlayerNotShowingNothingScrollsAndBothLinesEndInDotsAsBefore() {
+        titleLines()
+        for ((camp, reduced) in listOf(false to true, false to false, true to true, true to false)) {
+            marqueeCamp = camp
+            // Not showing: a player on its way out, or under the queue; the phone's own off screen stops Compose's frames.
+            reducedMotion = reduced
+            headed = !reduced
+            settle()
+            val at = "camp $camp, Reduce motion $reduced, showing $headed"
+            val still = titleFrame()
+            val left = line().boundsInRoot.left
+            compose.mainClock.advanceTimeBy(6_000)
+            assertTrue("$at: the title holds still", still.sameAs(titleFrame()))
+            assertEquals("$at: the line holds still", left, line().boundsInRoot.left, 0.5f)
+            val title = layoutOf(marqueeSong.title)
+            assertEquals(at, if (camp) 1 else 2, title.lineCount)
+            assertTrue("$at: the title ends in dots", title.isLineEllipsized(title.lineCount - 1))
+            assertTrue("$at: the line ends in dots", layoutOf(meta()).isLineEllipsized(0))
+        }
+    }
+
+    @Test
+    fun aScrollingTitleAndArtistLineGiveTalkBackTheirWholeWordsOnce() {
+        titleLines()
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals(listOf(MARQUEE_TITLE), compose.onNodeWithText(MARQUEE_TITLE).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
+        // The line comes again after its end to loop on; that copy says nothing.
+        assertEquals(1, compose.onAllNodesWithText(meta(), useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(listOf(meta()), compose.onNodeWithText(meta()).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
+    }
+
+    @Test
+    fun theArtistAndTheAlbumOpenWhereTheyAreDrawnWhileTheLineScrolls() {
+        // basicMarquee moves only the drawing: a tap would land on the words that were there before.
+        titleLines()
+        val start = line().boundsInRoot.left
+        compose.mainClock.advanceTimeBy(4_500)
+        assertTrue("the line has scrolled, at ${line().boundsInRoot.left} from $start", line().boundsInRoot.left < start - 150)
+        for ((words, page) in listOf("An Album" to Page.Album(albumKey(marqueeSong)!!), "Names" to Page.Artist(MARQUEE_ARTIST))) {
+            val bounds = line().boundsInRoot
+            val letter = layoutOf(meta()).getBoundingBox(meta().indexOf(words) + 1)
+            val at = Offset(bounds.left + letter.center.x, bounds.top + letter.center.y)
+            assertTrue("$words at $at shows in ${band()}", at.x > band().left && at.x < band().right)
+            compose.onRoot().performTouchInput { click(at) }
+            compose.runOnIdle { assertEquals(words, page, marqueeNav.state.pages.last()) }
+        }
+    }
+
+    @Test
+    fun theTitleAndArtistLinesTakeNoMoreHeightWhileTheyScrollAtFontOneAndOneAndAHalf() {
+        titleLines()
+        for (short in listOf(false, true)) {
+            // A title on one line, its line still too long: the same height either way, solo too.
+            if (short) marqueeSong = song("Music/Made up/Paper Lantern.mp3", title = "Paper Lantern", artist = MARQUEE_ARTIST, album = "An Album")
+            for (scale in listOf(1f, 1.5f)) {
+                for (camp in listOf(false, true)) {
+                    fontScale = scale
+                    marqueeCamp = camp
+                    val heights = listOf(true, false).map { reduced ->
+                        reducedMotion = reduced
+                        settle()
+                        band().height to line().boundsInRoot.height
+                    }
+                    val at = "short $short, font $scale, camp $camp: with Reduce motion ${heights[0]}, scrolling ${heights[1]}"
+                    if (camp || short) assertEquals(at, heights[0].first, heights[1].first, 0.5f) else assertTrue(at, heights[1].first <= heights[0].first + 0.5f)
+                    assertEquals(at, heights[0].second, heights[1].second, 0.5f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun bothLinesScrollTheWayTheirWordsReadAnArabicTitleFromItsRightEvenOnAnEnglishPhone() {
+        titleLines()
+        for (rtlPhone in listOf(false, true)) {
+            for (arabic in listOf(true, false)) {
+                marqueeDirection = if (rtlPhone) LayoutDirection.Rtl else LayoutDirection.Ltr
+                marqueeSong = if (arabic) song("Music/Made up/arabic.mp3", title = ARABIC_TITLE, artist = ARABIC_ARTIST, album = "ألبوم البحر") else song("Music/Made up/long.mp3", title = MARQUEE_TITLE, artist = MARQUEE_ARTIST, album = "An Album")
+                settle()
+                val at = "an ${if (rtlPhone) "Arabic" else "English"} phone, ${if (arabic) "Arabic" else "English"} words"
+                val words = line().boundsInRoot
+                // Still, each line shows its start: an Arabic one's right end, an English one's left.
+                if (arabic) assertEquals(at, band().right - 4 * compose.density.density, words.right, 1f) else assertEquals(at, band().left + 4 * compose.density.density, words.left, 1f)
+                compose.mainClock.advanceTimeBy(2_000)
+                val before = titleFrame()
+                val left = line().boundsInRoot.left
+                compose.mainClock.advanceTimeBy(600)
+                val shift = drift(before, titleFrame())
+                assertTrue("$at: the title moves ${if (arabic) "right" else "left"}, $shift px", if (arabic) shift > 20 else shift < -20)
+                val moved = line().boundsInRoot.left - left
+                assertTrue("$at: the line moves ${if (arabic) "right" else "left"}, $moved px", if (arabic) moved > 20 else moved < -20)
+            }
+        }
+    }
+
+    @Test
+    fun wordsReadTheWayOfTheirFirstStrongLetterElseThePhones() {
+        assertEquals(LayoutDirection.Rtl, wordsDirection(ARABIC_TITLE, LayoutDirection.Ltr))
+        assertEquals(LayoutDirection.Rtl, wordsDirection("1999 $ARABIC_TITLE", LayoutDirection.Ltr))
+        assertEquals(LayoutDirection.Ltr, wordsDirection(MARQUEE_TITLE, LayoutDirection.Rtl))
+        assertEquals(LayoutDirection.Ltr, wordsDirection("Paper أغنية", LayoutDirection.Rtl))
+        assertEquals(LayoutDirection.Ltr, wordsDirection("1999", LayoutDirection.Ltr))
+        assertEquals(LayoutDirection.Rtl, wordsDirection("1999", LayoutDirection.Rtl))
     }
 
     @Test
@@ -4594,6 +4792,13 @@ class CampPlayerLayoutTest {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
         const val LONG = "The Saltmarsh Choir Sings Harbour Bells Under a Copper Moon.mp3"
+        const val MARQUEE_TITLE = "A Made-up Song Whose Title Runs On and On Past Two Lines Easily Here"
+        const val MARQUEE_ARTIST = "The Made-up Orchestra of Very Long Names"
+        const val ARABIC_TITLE = "أغنية من تأليفنا عن أجراس الميناء تحت قمر نحاسي في ليلة صيفية طويلة"
+        const val ARABIC_ARTIST = "فرقة الأسماء الطويلة جدا من المدينة القديمة على شاطئ البحر"
+
+        /** The furthest [drift] looks, in px: 0.6 s at 30 dp a second is 54 px at xxhdpi. */
+        const val DRIFT_REACH = 90
         // A Camp's id as KJB makes them, 22 base64url characters: a message that names another reads as none.
         const val CAMP_ID = "Camp-made-up-for-tests"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")

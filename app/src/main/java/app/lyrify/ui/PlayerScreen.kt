@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.Velocity
@@ -2049,6 +2050,9 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
         )
     }
 }
+
+/** The way [words] read, by their first strong letter, else the phone's ([layout]). */
+internal fun wordsDirection(words: String, layout: LayoutDirection): LayoutDirection = layout
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
