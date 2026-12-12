@@ -45,8 +45,12 @@ kotlin {
             api(libs.kotlinx.coroutines.core)
             implementation(libs.atomicfu)
             api(libs.okio)
+            // The iPhone's plays.db and huddle.json (DriverSql, OkioHuddleFiles): Android's own stores never use them.
+            implementation(libs.androidx.sqlite)
+            implementation(libs.androidx.datastore.core.okio)
         }
         iosMain.dependencies {
+            implementation(libs.androidx.sqlite.bundled)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
             implementation(libs.cryptography.random)
@@ -62,6 +66,8 @@ kotlin {
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
             implementation(libs.sqlite.jdbc)
+            // The bundled SQLite the iPhone runs, built for the laptop: DriverSql's tests run here too.
+            implementation(libs.androidx.sqlite.bundled.jvm)
         }
     }
 }

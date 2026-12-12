@@ -74,12 +74,21 @@ firebaseBom = "35.2.0"
 # Multiplatform 1.13.0, which the i0 spike built and ran on CI with Kotlin 2.4.21 (the latest on Maven Central when the
 # spike checked, 2026-12-07). iOS only: Android keeps its own Compose until U0.
 composeMultiplatform = "1.13.0"
+# The iPhone's plays.db (lyrify-bench handoff/ios/design.md, row I2 and section 5): androidx.sqlite's common driver API
+# in :shared, the bundled SQLite on the iPhone and in :shared's JVM tests only. Android keeps its SQLiteOpenHelper. 2.5.0,
+# the version WorkManager's Room already brings to the app, so the app's own SQLite libraries do not move.
+sqlite = "2.5.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-datastore = { group = "androidx.datastore", name = "datastore", version.ref = "datastore" }
+# huddle.json on the iPhone: DataStore over Okio in :shared (design.md, row I2).
+androidx-datastore-core-okio = { group = "androidx.datastore", name = "datastore-core-okio", version.ref = "datastore" }
+androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "sqlite" }
+androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
+androidx-sqlite-bundled-jvm = { group = "androidx.sqlite", name = "sqlite-bundled-jvm", version.ref = "sqlite" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
