@@ -1,6 +1,8 @@
 package app.lyrify.stats
 
+import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
+import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
 import app.lyrify.huddle.CampRecap
@@ -170,6 +172,23 @@ class SqlRowsTest {
     }
 
     @Test
+    fun `a ROLLBACK that throws too is kept with the transaction's own failure which throws on`() {
+        val failing = DriverSql(
+            object : SQLiteDriver {
+                override fun open(fileName: String): SQLiteConnection = driver.open(fileName).let { real ->
+                    object : SQLiteConnection by real {
+                        override fun prepare(sql: String): SQLiteStatement = if (sql == "ROLLBACK") error("no rollback") else real.prepare(sql)
+                    }
+                }
+            },
+            ":memory:",
+        )
+        val thrown = runCatching { failing.transaction { error("stopped") } }.exceptionOrNull()
+        assertEquals("stopped", thrown?.message)
+        assertEquals(listOf("no rollback"), thrown?.suppressedExceptions?.map { it.message })
+    }
+
+    @Test
     fun `a column reads by its exact name or its place as a number of either kind or as text of any value but NULL`() {
         sql.execute("CREATE TABLE kinds (whole INTEGER, part REAL, words TEXT, none TEXT)")
         sql.execute("INSERT INTO kinds VALUES (?, ?, ?, ?)", arrayOf<Any?>(7, 2.75, "seven", null))
@@ -226,11 +245,11 @@ class SqlRowsTest {
         DriverSql(driver, file.toString()).execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
         val again = DriverSql(driver, file.toString())
         assertEquals(1, buildList { again.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
-        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288"), pragmas(again))
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288", "100"), pragmas(again))
         again.execute("PRAGMA user_version = ${PlaysSchema.VERSION + 1}")
         again.execute("ALTER TABLE interactions ADD COLUMN later TEXT")
         val newer = DriverSql(driver, file.toString())
-        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288"), pragmas(newer))
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString(), "2500", "524288", "100"), pragmas(newer))
         assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
     }
 
@@ -259,7 +278,7 @@ class SqlRowsTest {
 
     private fun count(): Int = buildList { sql.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size
 
-    private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version", "busy_timeout", "journal_size_limit").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
+    private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version", "busy_timeout", "journal_size_limit", "wal_autocheckpoint").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
 
     /** Each read, named, with what it gave, one line each. */
     private fun reads(vararg reads: Pair<String, List<Any>?>): String = reads.joinToString("\n") { (what, read) -> "$what:" + read.orEmpty().joinToString("") { "\n  $it" } }

@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
+import okio.FileMetadata
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
 import okio.Path
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -151,6 +154,24 @@ class OkioStoresTest {
         assertEquals(2, logged.size)
         assertTrue(logged.first().startsWith("huddle: a photo not written ("))
         assertTrue(logged.last().startsWith("huddle: a half-written photo not removed ("))
+    }
+
+    @Test
+    fun `a photos folder that cannot be listed holds none and a photo whose details cannot be read is the only one left out`() = runBlocking {
+        val dir = folder / "photos"
+        OkioHuddlePhotos(files, dir).apply {
+            assertTrue(put("f-kit", photo(1)))
+            assertTrue(put("f-wren", photo(2)))
+        }
+        val unlisted = object : ForwardingFileSystem(files) {
+            override fun listOrNull(dir: Path): List<Path> = throw IOException("not listed")
+        }
+        assertTrue(OkioHuddlePhotos(unlisted, dir) { line -> log.update { it + line } }.load().isEmpty())
+        assertEquals(listOf("huddle: photos not listed (IOException)"), logged)
+        val unread = object : ForwardingFileSystem(files) {
+            override fun metadataOrNull(path: Path): FileMetadata? = if (path.name == "f-kit.jpg") throw IOException("no metadata") else super.metadataOrNull(path)
+        }
+        assertEquals(setOf("f-wren"), OkioHuddlePhotos(unread, dir).load().keys)
     }
 
     private fun photo(n: Int) = NowCover(ByteArray(64) { (it * n).toByte() })
