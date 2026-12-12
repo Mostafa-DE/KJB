@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -407,5 +408,34 @@ class CampDriverTest {
     fun `the hold's cap is 15 minutes as an empty Camp's`() {
         assertEquals(15 * 60_000L, CampDriver.HOLD_CAP_MS)
         assertEquals(Camp.EMPTY_PAUSED_MS, CampDriver.HOLD_CAP_MS)
+    }
+
+    @Test
+    fun `on the Camp simulation a host and a member play in step from the Camp's place on into its next song and end`() = runTest {
+        val sim = camped()
+        wait(5_000)
+        val wren = sim.follows.getValue("wren")
+        val kit = sim.follows.getValue("kit")
+        assertTrue(wren.playing)
+        assertTrue(kit.playing)
+        assertEquals(refs[0], kit.queue?.items?.first()?.song)
+        assertEquals(QueueSource(SourceKind.CAMP, sim["wren"].view.campId!!, "wren"), kit.queue?.source)
+        assertTrue(kit.positionMs >= 60_000, "the Camp's place, its song 60 s in at its start: ${kit.positionMs}")
+        assertTrue(abs(wren.positionMs - kit.positionMs) <= 80, "${wren.positionMs} and ${kit.positionMs}")
+        wait(3 * 60_000)
+        assertTrue(kit.playing)
+        assertEquals(refs[1], kit.queue?.items?.first()?.song)
+        assertTrue(abs(wren.positionMs - kit.positionMs) <= 80, "${wren.positionMs} and ${kit.positionMs}")
+        wait(dryMs - 3 * 60_000)
+        assertFalse(wren.playing)
+        assertFalse(kit.playing)
+        assertTrue(abs(wren.positionMs - kit.positionMs) <= 80, "${wren.positionMs} and ${kit.positionMs}")
+        sim["wren"].camp.end()
+        wait(2_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertFalse(sim["kit"].view.phase in Camp.LIVE)
+        assertEquals(listOf<HostMove?>(null), wren.ends)
+        assertEquals(listOf<HostMove?>(null), kit.ends)
+        assertTrue(sim.drivers.isEmpty())
     }
 }
