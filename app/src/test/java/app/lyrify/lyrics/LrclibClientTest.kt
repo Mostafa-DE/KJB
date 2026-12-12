@@ -1,5 +1,6 @@
 package app.lyrify.lyrics
 
+import app.lyrify.huddle.UrlConnectionHttp
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -320,13 +321,13 @@ class LrclibClientTest {
         val unopened = HttpLrclibClient(
             userAgent = "KJB/test",
             gate = RequestGate(now = { testScheduler.currentTime }),
-            open = { url -> throw IOException("no route to $url") },
+            http = UrlConnectionHttp(open = { url -> throw IOException("no route to $url") }),
         )
-        assertEquals(LrclibResult.Transient("IOException"), unopened.get("Quillmere", "Vael", "Ulso", 276, Lane.HIGH))
+        assertEquals(LrclibResult.Transient("unsent"), unopened.get("Quillmere", "Vael", "Ulso", 276, Lane.HIGH))
         val unanswered = HttpLrclibClient(
             userAgent = "KJB/test",
             gate = RequestGate(now = { testScheduler.currentTime }),
-            open = { url -> FailingConnection(url) },
+            http = UrlConnectionHttp(open = { url -> FailingConnection(url.toString()) }),
         )
         assertEquals(LrclibResult.Transient("SocketException"), unanswered.search("Vael", "Quillmere", Lane.HIGH))
     }
@@ -358,7 +359,7 @@ class LrclibClientTest {
         val client = HttpLrclibClient(
             userAgent = "KJB/test",
             gate = RequestGate(now = { testScheduler.currentTime }),
-            open = { connections.removeFirst() },
+            http = UrlConnectionHttp(open = { connections.removeFirst() }),
         )
         val dropped = launch { client.search("Vael", "Quillmere", Lane.HIGH) }
         runCurrent()
@@ -375,7 +376,7 @@ class LrclibClientTest {
     @Test
     fun `every request asks for JSON as KJB, gives up after 15 s, uses no cache or redirect, and is disconnected after its answer`() = runTest {
         val answering = AnsweringConnection("[$vaelJson]")
-        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), open = { answering })
+        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), http = UrlConnectionHttp(open = { answering }))
 
         assertEquals(LrclibResult.Found(listOf(LrclibJson.record(vaelJson))), client.search("Vael", "Quillmere", Lane.HIGH))
 
@@ -391,7 +392,7 @@ class LrclibClientTest {
         val huge = "[" + List(30_000) { vaelJson }.joinToString(",") + "]"
         val connections = listOf(AnsweringConnection(null), AnsweringConnection("<html>busy</html>", code = 503), AnsweringConnection(huge))
         val queue = ArrayDeque(connections)
-        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), open = { queue.removeFirst() })
+        val client = HttpLrclibClient(userAgent = "KJB/test", gate = RequestGate(now = { testScheduler.currentTime }), http = UrlConnectionHttp(open = { queue.removeFirst() }))
 
         val answers = List(3) { client.search("Vael", "Quillmere", Lane.HIGH) }
 

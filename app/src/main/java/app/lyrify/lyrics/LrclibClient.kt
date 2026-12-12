@@ -1,8 +1,9 @@
 package app.lyrify.lyrics
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import app.lyrify.huddle.HttpAnswer
+import app.lyrify.huddle.HttpPort
+import app.lyrify.huddle.HttpRequest
+import app.lyrify.huddle.UrlConnectionHttp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,10 +11,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URI
 import java.net.URLEncoder
 
 /** One LRCLIB record, as returned by `/api/get` and `/api/search`. Durations are in seconds. */
@@ -74,17 +73,15 @@ interface LrclibClient {
 }
 
 /**
- * The app's LRCLIB client: [HttpURLConnection] on [Dispatchers.IO], one request at a time
- * app-wide (one instance per process), each [Lane.spacingMs] after the previous one.
- * Redirects are not followed, so requests never leave [base]. A cancelled request closes its
- * connection, so it frees the gate at once instead of at its timeout.
+ * The app's LRCLIB client over [http], one request at a time app-wide (one instance per process), each
+ * [Lane.spacingMs] after the previous one. Redirects are not followed, so requests never leave [base]. A cancelled
+ * request ends its exchange at once, so it frees the gate at once instead of at its timeout.
  */
 class HttpLrclibClient(
     private val userAgent: String,
     private val base: String = LrclibUrls.BASE,
     private val gate: RequestGate = RequestGate { System.nanoTime() / NANOS_PER_MILLI },
-    /** Makes the connection for a URL without connecting yet; tests pass a fake. */
-    private val open: (String) -> HttpURLConnection = { URI(it).toURL().openConnection() as HttpURLConnection },
+    private val http: HttpPort = UrlConnectionHttp(),
     /** A refused request's status code; never the address, which holds the song. */
     private val log: (String) -> Unit = {},
 ) : LrclibClient {
@@ -100,45 +97,20 @@ class HttpLrclibClient(
         gate.run(lane.spacingMs) { request(url, interpret) }
 
     private suspend fun request(url: String, interpret: (Int, String?) -> LrclibResult): LrclibResult {
-        val connection = try {
-            open(url)
-        } catch (e: IOException) {
-            return LrclibResult.Transient(e.javaClass.simpleName)
-        }
-        return coroutineScope {
-            val response = async(Dispatchers.IO) { exchange(connection, interpret) }
-            try {
-                response.await()
-            } finally {
-                // Also on cancellation: a blocked socket read does not notice it, but disconnecting ends
-                // it at once from any thread (Android's HttpURLConnection cancels its OkHttp engine).
-                connection.disconnect()
+        val headers = mapOf("User-Agent" to userAgent, "Accept" to "application/json")
+        val request = HttpRequest("GET", url, headers, null, TIMEOUT_MS, TIMEOUT_MS, MAX_BODY_BYTES) { it == HttpURLConnection.HTTP_OK }
+        return when (val answer = http.exchange(request)) {
+            is HttpAnswer.Answered -> {
+                val code = answer.status
+                if (code != HttpURLConnection.HTTP_NOT_FOUND && LrclibResponses.refused(code)) log("LRCLIB refused a request (HTTP $code): not found, not asked again")
+                when {
+                    code != HttpURLConnection.HTTP_OK -> interpret(code, null)
+                    else -> answer.body?.let { interpret(code, it.decodeToString()) } ?: LrclibResult.Transient("response over $MAX_BODY_BYTES bytes")
+                }
             }
+            HttpAnswer.Unsent -> LrclibResult.Transient("unsent")
+            is HttpAnswer.Failed -> LrclibResult.Transient(answer.cause.toString())
         }
-    }
-
-    /** Blocking: sends the request and reads the answer. */
-    private fun exchange(connection: HttpURLConnection, interpret: (Int, String?) -> LrclibResult): LrclibResult = try {
-        connection.connectTimeout = TIMEOUT_MS
-        connection.readTimeout = TIMEOUT_MS
-        connection.useCaches = false
-        connection.instanceFollowRedirects = false
-        connection.setRequestProperty("User-Agent", userAgent)
-        connection.setRequestProperty("Accept", "application/json")
-        val code = connection.responseCode
-        // Error bodies come on errorStream (null when empty); either one is closed here.
-        val stream = if (code < HttpURLConnection.HTTP_BAD_REQUEST) connection.inputStream else connection.errorStream
-        if (code != HttpURLConnection.HTTP_NOT_FOUND && LrclibResponses.refused(code)) log("LRCLIB refused a request (HTTP $code): not found, not asked again")
-        stream.use { input ->
-            when {
-                code != HttpURLConnection.HTTP_OK -> interpret(code, null)
-                input == null -> LrclibResult.Transient("no body")
-                else -> readCapped(input, MAX_BODY_BYTES)?.let { interpret(code, it.decodeToString()) }
-                    ?: LrclibResult.Transient("response over $MAX_BODY_BYTES bytes")
-            }
-        }
-    } catch (e: IOException) {
-        LrclibResult.Transient(e.javaClass.simpleName)
     }
 
     companion object {
