@@ -1,7 +1,9 @@
 package app.lyrify.lyrics
 
+import app.lyrify.huddle.UrlConnectionHttp
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -397,5 +399,14 @@ class LrclibClientTest {
 
         assertEquals(listOf("SocketException", "HTTP 503", "response over 2097152 bytes").map(LrclibResult::Transient), answers)
         assertEquals(listOf(1, 1, 1), connections.map { it.disconnects })
+    }
+
+    @Test
+    fun `the client makes its own port to disconnect every exchange, blocking on Dispatchers IO`() {
+        val port = HttpLrclibClient::class.java.getDeclaredField("http").apply { isAccessible = true }.get(HttpLrclibClient(userAgent = "KJB/test"))
+
+        val made = listOf("keepsConnections", "io").map { UrlConnectionHttp::class.java.getDeclaredField(it).apply { isAccessible = true }.get(port) }
+
+        assertEquals(listOf(false, Dispatchers.IO), made)
     }
 }

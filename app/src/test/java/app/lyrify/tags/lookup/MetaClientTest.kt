@@ -1,6 +1,7 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.USER_AGENT
+import app.lyrify.huddle.UrlConnectionHttp
 import app.lyrify.lyrics.StuckConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -617,5 +618,15 @@ class MetaClientTest {
 
         assertFalse(stuck.timedOut)
         assertEquals(MetaAnswer.Ok("{}"), client.text(other, fresh = true))
+    }
+
+    @Test
+    fun `MetaClient makes its own port to keep connections and block on its io`() {
+        val io = StandardTestDispatcher()
+        val port = MetaClient::class.java.getDeclaredField("http").apply { isAccessible = true }.get(MetaClient(MetaCache(folder.newFolder()), io = io))
+
+        val made = listOf("keepsConnections", "io").map { UrlConnectionHttp::class.java.getDeclaredField(it).apply { isAccessible = true }.get(port) }
+
+        assertEquals(listOf(true, io), made)
     }
 }
