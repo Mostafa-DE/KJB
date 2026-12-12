@@ -67,6 +67,9 @@ data class CtcWindow(val firstLine: Int, val endLine: Int, val startSec: Double,
 /** One emitted token of a CTC path: frames [start] until [end] carry [token]. */
 data class TokenSpan(val token: Int, val start: Int, val end: Int)
 
+/** A [Ctc.skipAlign] span: [token] at target position [pos], or for skip state j both -(1 + j). */
+data class SkipSpan(val token: Int, val start: Int, val end: Int, val pos: Int)
+
 /**
  * CTC forced alignment of known lyric lines to wav2vec2-base-960h character emissions: a port of lyrify-bench
  * `ctc_align.py` (the same algorithm as torchaudio's `forced_align` CPU kernel, tie-breaking included) and of the
@@ -96,10 +99,11 @@ object Ctc {
     const val SONG_HOP_SEC: Double = 25.0
 
     /**
-     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state: 64 MB, so that a 20-minute song's
-     * timing (its 16 kHz stem, its emissions and this table) stays far below the heap ([AiMemory]). The largest song of
-     * the bench's set A needs 17357 frames x 3245 states = 56 M, one table as the bench makes it. A longer song's table
-     * is made a block of frames at a time ([blockFrames]): the same path, for one more forward pass.
+     * The back-pointers [forcedAlign] keeps at once, one byte per frame and state ([skipAlign]'s skip states take 4):
+     * 64 MB, so that a 20-minute song's timing (its 16 kHz stem, its emissions and this table) stays far below the heap
+     * ([AiMemory]). The largest song of the bench's set A needs 17357 frames x 3245 states = 56 M, one table as the
+     * bench makes it. A longer song's table is made a block of frames at a time ([blockFrames]): the same path, for one
+     * more forward pass.
      */
     const val MAX_TABLE_CELLS: Long = 64_000_000
 
@@ -112,12 +116,31 @@ object Ctc {
      */
     const val MAX_CELLS: Long = 1_000_000_000
 
-    /** What one alignment may cost: [tableCells] back-pointers kept at once, at most [maxCells] frames x states in all. */
-    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS)
+    /**
+     * The most bytes one alignment's arrays may take: the back-pointers, the scores kept before each block, the score
+     * rows, the labels and links, the path ([trellisBytes]). 128 MiB: a song's trellis within [MAX_CELLS] and the
+     * decoder's 20 minutes stays under 72 MB, and a book slice's (with its 300 s of emissions and the app's 32 MB)
+     * within 0.8 of a 256 MB heap.
+     */
+    const val MAX_TRELLIS_BYTES: Long = 128L shl 20
+
+    /**
+     * What one alignment may cost: [tableCells] back-pointers kept at once (states x frames of a block, so a skip trellis
+     * holds more bytes), at most [maxCells] frames x states in all and [maxBytes] bytes of arrays.
+     */
+    data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS, val maxBytes: Long = MAX_TRELLIS_BYTES)
+
+    /**
+     * [skipAlign]'s skip states, log scale: [frame] per frame in a state between two words, [edge] per frame before the
+     * first word or after the last, [word] per word skipped; with [freeEnd] the words after the audio are not needed.
+     * A null cost removes those states or moves.
+     */
+    data class SkipCosts(val frame: Double? = null, val edge: Double? = null, val word: Double? = null, val freeEnd: Boolean = false)
 
     private const val STAY: Byte = 0
     private const val STEP: Byte = 1
     private const val SKIP: Byte = 2
+    private const val FROM_G: Byte = 3
 
     private val LETTERS: Map<Char, Int> = mapOf(
         'E' to 5, 'T' to 6, 'A' to 7, 'O' to 8, 'N' to 9, 'I' to 10, 'H' to 11, 'S' to 12, 'R' to 13, 'D' to 14,
@@ -185,25 +208,75 @@ object Ctc {
      * back-pointers are computed again from them, with the same additions, so the path is the same. Null as well past
      * [Budget.maxCells]. [progress] hears every [PROGRESS_FRAMES] frames of each pass and may throw to stop it.
      */
-    fun forcedAlign(emissions: Emissions, tokens: IntArray, budget: Budget = Budget(), progress: Progress = Progress { _, _ -> }): IntArray? {
+    fun forcedAlign(emissions: Emissions, tokens: IntArray, budget: Budget = Budget(), progress: Progress = Progress { _, _ -> }): IntArray? =
+        trellis(emissions, tokens, SkipCosts(), budget, progress)?.first
+
+    /**
+     * [forcedAlign] with skip states G_0 .. G_W around and between the W words of [tokens] (words split at [SEPARATOR]),
+     * as lyrify-bench R1's candidate B (harness CtcSkip.kt): an inner G_j, between words j - 1 and j, is entered from
+     * word j - 1's last letter or the blank after it and left into the blank before the separator or the separator; G_0
+     * leads into the first blank or token, G_W follows the last token or blank. A move from G_a to G_b skips words a until
+     * b. With no costs this is [forcedAlign]'s path, ties and blocks included; a skip state wins a tie with nothing.
+     */
+    fun skipAlign(emissions: Emissions, tokens: IntArray, costs: SkipCosts, budget: Budget = Budget(), progress: Progress = Progress { _, _ -> }): List<SkipSpan>? {
+        val (path, at) = trellis(emissions, tokens, costs, budget, progress) ?: return null
+        val base = 2 * tokens.size + 1
+        return mergeTokens(path).map { span ->
+            val s = at[span.start]
+            SkipSpan(span.token, span.start, span.end, if (s >= base) -(1 + s - base) else s / 2)
+        }
+    }
+
+    /** [skipAlign]'s trellis: the label and the state of every frame. */
+    private fun trellis(emissions: Emissions, tokens: IntArray, costs: SkipCosts, budget: Budget, progress: Progress): Pair<IntArray, IntArray>? {
         require(tokens.isNotEmpty()) { "empty target" }
         require(BLANK !in tokens) { "targets must not contain the blank" }
+        require(costs.frame == null && costs.edge == null || tokens.first() != SEPARATOR && tokens.last() != SEPARATOR) { "a target starts and ends with a word" }
+        require(costs.word == null || costs.frame != null) { "word skips go through the inner skip states" }
+        require(!costs.freeEnd || costs.edge != null) { "a free end goes into the end's skip state" }
         val frames = emissions.frames
         val repeats = (1 until tokens.size).count { tokens[it] == tokens[it - 1] }
-        if (frames < tokens.size + repeats) return null
+        if (costs.word == null && frames < tokens.size + repeats) return null
 
-        val states = 2 * tokens.size + 1
-        if (frames.toLong() * states > budget.maxCells) return null
-        val labels = IntArray(states) { s -> if (s % 2 == 1) tokens[s / 2] else BLANK }
-        val canSkip = BooleanArray(states) { s -> s >= 3 && s % 2 == 1 && labels[s] != labels[s - 2] }
+        val base = 2 * tokens.size + 1
+        val seps = tokens.indices.filter { tokens[it] == SEPARATOR }
+        val words = seps.size + 1
+        val gCost = DoubleArray(words + 1) { j -> (if (j == 0 || j == words) costs.edge else costs.frame) ?: Double.NaN }
+        val gs = if (gCost.any { !it.isNaN() }) words + 1 else 0
+        val states = base + gs
+        if (frames.toLong() * (base + gCost.count { !it.isNaN() }) > budget.maxCells) return null
+        if (trellisBytes(frames, base, gs, budget.tableCells) > budget.maxBytes) return null
         val block = blockFrames(frames, states, budget.tableCells)
-        val back = ByteArray(block * states)
+        val blocks = (frames + block - 1) / block
+        val labels = IntArray(states) { s -> if (s >= base) -(1 + s - base) else if (s % 2 == 1) tokens[s / 2] else BLANK }
+        val canSkip = BooleanArray(base) { s -> s >= 3 && s % 2 == 1 && labels[s] != labels[s - 2] }
+        val has = BooleanArray(gs) { !gCost[it].isNaN() }
+        // The skip state each state can be entered from (-1: none), and the states each skip state is entered from.
+        val gInto = IntArray(base) { -1 }
+        val gFrom = Array(gs) { IntArray(0) }
+        if (gs > 0) {
+            if (has[0]) {
+                gInto[0] = 0
+                gInto[1] = 0
+            }
+            seps.forEachIndexed { k, p ->
+                if (has[k + 1]) {
+                    gInto[2 * p] = k + 1
+                    gInto[2 * p + 1] = k + 1
+                    gFrom[k + 1] = intArrayOf(2 * p - 1, 2 * p)
+                }
+            }
+            if (has[words]) gFrom[words] = (if (costs.freeEnd) seps.flatMap { listOf(2 * it - 1, 2 * it) } else emptyList()).toIntArray() + intArrayOf(base - 2, base - 1)
+        }
+        val back = ByteArray(block * base)
+        val backG = IntArray(block * gs)
         // The scores of the frame before each block (none for the first: it starts from frame 0's).
-        val before = arrayOfNulls<DoubleArray>((frames + block - 1) / block)
+        val before = arrayOfNulls<DoubleArray>(blocks)
 
         fun first(): DoubleArray = DoubleArray(states) { Double.NEGATIVE_INFINITY }.also {
             it[0] = emissions[0, labels[0]]
             it[1] = emissions[0, labels[1]]
+            if (gs > 0 && has[0]) it[base] = gCost[0]
         }
 
         /** Frames [from] until [to] from the scores [start] of frame from - 1: their back-pointers, the last scores. */
@@ -213,18 +286,53 @@ object Ctc {
             for (t in from until to) {
                 if (t % PROGRESS_FRAMES == 0) progress.step(t, frames)
                 if (keep && t % block == 0) before[t / block] = alpha.copyOf()
-                val row = (t % block) * states
-                for (s in 0 until states) {
+                val row = (t % block) * base
+                for (s in 0 until base) {
                     val stay = alpha[s]
                     val step = if (s >= 1) alpha[s - 1] else Double.NEGATIVE_INFINITY
                     val skip = if (canSkip[s]) alpha[s - 2] else Double.NEGATIVE_INFINITY
-                    val choice = when {
+                    var choice = when {
                         skip > step && skip > stay -> SKIP
                         step > stay && step > skip -> STEP
                         else -> STAY
                     }
+                    var best = alpha[s - choice]
+                    val g = gInto[s]
+                    if (g >= 0 && alpha[base + g] > best) {
+                        choice = FROM_G
+                        best = alpha[base + g]
+                    }
                     back[row + s] = choice
-                    next[s] = alpha[s - choice] + emissions[t, labels[s]]
+                    next[s] = best + emissions[t, labels[s]]
+                }
+                // Skip states: stay, enter from a word's end, or a word skip from an earlier skip state (running best).
+                var jump = Double.NEGATIVE_INFINITY
+                var jumpFrom = -1
+                for (j in 0 until gs) {
+                    if (costs.word != null && j > 0) {
+                        val prev = alpha[base + j - 1]
+                        if (prev > jump) {
+                            jump = prev
+                            jumpFrom = base + j - 1
+                        }
+                        jump += costs.word
+                    }
+                    if (!has[j]) {
+                        next[base + j] = Double.NEGATIVE_INFINITY
+                        continue
+                    }
+                    var best = alpha[base + j]
+                    var pred = base + j
+                    for (s in gFrom[j]) if (alpha[s] > best) {
+                        best = alpha[s]
+                        pred = s
+                    }
+                    if (jump > best) {
+                        best = jump
+                        pred = jumpFrom
+                    }
+                    backG[(t % block) * gs + j] = pred
+                    next[base + j] = best + gCost[j]
                 }
                 val done = alpha
                 alpha = next
@@ -234,20 +342,43 @@ object Ctc {
         }
 
         val last = forward(1, frames, first(), keep = true)
-        var state = if (last[states - 1] > last[states - 2]) states - 1 else states - 2
+        var state = if (last[base - 1] > last[base - 2]) base - 1 else base - 2
+        if (gs > 0 && has[words] && last[base + words] > last[state]) state = base + words
         if (!last[state].isFinite()) return null
         val path = IntArray(frames)
+        val at = IntArray(frames)
         for (b in before.indices.reversed()) {
             val from = b * block
             val to = min(frames, from + block)
             // The forward pass ended in the last block, so its back-pointers are still there.
             if (to < frames) forward(max(1, from), to, before[b] ?: first(), keep = false)
             for (t in to - 1 downTo from) {
+                at[t] = state
                 path[t] = labels[state]
-                if (t > 0) state -= back[(t % block) * states + state]
+                if (t == 0) continue
+                state = if (state >= base) {
+                    backG[(t % block) * gs + state - base]
+                } else {
+                    val c = back[(t % block) * base + state]
+                    if (c == FROM_G) base + gInto[state] else state - c
+                }
             }
         }
-        return path
+        return path to at
+    }
+
+    /**
+     * The bytes of [skipAlign]'s arrays for [frames] frames, [base] token states and [gs] skip states (0 for
+     * [forcedAlign]), headers of the one-off arrays aside: a block's back-pointers (1 a token state, 4 a skip state), the
+     * scores before each block and three rows (8 a state), a slot per block, a token state's label, link and flag (9) and
+     * its share of the words' costs and separators (8, as a word takes 4 token states), a skip state's label, flag and
+     * links (45, the free end's included), the path and states (8 a frame).
+     */
+    fun trellisBytes(frames: Int, base: Int, gs: Int, tableCells: Long): Long {
+        val states = base + gs
+        val block = blockFrames(frames, states, tableCells)
+        val blocks = (frames + block - 1) / block
+        return block.toLong() * (base + 4L * gs) + (blocks + 3L) * states * 8 + 8L * blocks + 17L * base + 45L * gs + 8L * frames
     }
 
     /** Frames per block of [forcedAlign]'s back-pointers: all [frames] (one table) when they fit in [tableCells]. */
@@ -295,28 +426,38 @@ object Ctc {
      */
     fun wholeSong(stem: FloatArray, progress: Progress = Progress { _, _ -> }, emissions: (FloatArray) -> Emissions): Emissions {
         val windows = songWindows(stem.size.toDouble() / Rates.SPEECH)
-        val perHop = Math.rint(SONG_HOP_SEC / FRAME_SEC).toInt()
-        val trim = Math.rint((SONG_WINDOW_SEC - SONG_HOP_SEC) / 2 / FRAME_SEC).toInt()
         return Emissions.concat(
             windows.mapIndexed { k, (w0, w1) ->
                 val window = emissions(samples(stem, w0, w1))
                 progress.step(k + 1, windows.size)
-                window.slice(if (k == 0) 0 else trim, if (k == windows.lastIndex) window.frames else min(window.frames, trim + perHop))
+                keptFrames(window, k, last = k == windows.lastIndex)
             },
         )
     }
+
+    /** Frames per [SONG_HOP_SEC]: window k's kept frames start at k x this + [SONG_TRIM_FRAMES] (the first window's at 0). */
+    val SONG_HOP_FRAMES: Int = Math.rint(SONG_HOP_SEC / FRAME_SEC).toInt()
+
+    /** The frames [wholeSong] drops at each inner window edge. */
+    val SONG_TRIM_FRAMES: Int = Math.rint((SONG_WINDOW_SEC - SONG_HOP_SEC) / 2 / FRAME_SEC).toInt()
+
+    /** The frames [wholeSong] keeps of window [k]'s [window] emissions; [last]: the song's last window. */
+    fun keptFrames(window: Emissions, k: Int, last: Boolean): Emissions =
+        window.slice(if (k == 0) 0 else SONG_TRIM_FRAMES, if (last) window.frames else min(window.frames, SONG_TRIM_FRAMES + SONG_HOP_FRAMES))
 
     /** [wholeSong]'s windows of a stem of [durationSec], in seconds: `[25 k, 25 k + 30)`, until one reaches the end. */
     fun songWindows(durationSec: Double): List<Pair<Double, Double>> = buildList {
         var k = 0
         while (true) {
             val w0 = k * SONG_HOP_SEC
-            val w1 = min(durationSec, w0 + SONG_WINDOW_SEC)
-            add(w0 to w1)
-            if (w1 >= durationSec - 1e-6) return@buildList
+            add(w0 to min(durationSec, w0 + SONG_WINDOW_SEC))
+            if (lastWindow(w0, durationSec)) return@buildList
             k++
         }
     }
+
+    /** Whether the window from [startSec] is [songWindows]' last for a stem of [durationSec]. */
+    fun lastWindow(startSec: Double, durationSec: Double): Boolean = min(durationSec, startSec + SONG_WINDOW_SEC) >= durationSec - 1e-6
 
     /** `wav[int(round(w0 * SR)): int(round(w1 * SR))]`, as the timing re-validation (`npu_timing.py`) slices the 16 kHz stem. */
     fun samples(stem: FloatArray, startSec: Double, endSec: Double): FloatArray {
