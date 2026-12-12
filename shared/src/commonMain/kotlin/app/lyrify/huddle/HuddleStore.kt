@@ -588,9 +588,68 @@ internal class OkioHuddleFiles(
     private val clock: () -> Long,
     private val log: (String) -> Unit,
 ) : HuddleStorage {
-    override val state: Flow<HuddleState> = MutableStateFlow(HuddleState())
+    private val store = DataStoreFactory.create(
+        storage = OkioStorage(fileSystem, JsonFile()) { file },
+        corruptionHandler = ReplaceFileCorruptionHandler { HuddleState() },
+        scope = scope,
+    )
 
-    override suspend fun change(change: (HuddleState) -> HuddleState): Boolean = false
+    override val state: Flow<HuddleState> = store.data.catch { e ->
+        if (e !is IOException) throw e
+        log("huddle unreadable: ${e::class.simpleName}")
+        emit(HuddleState())
+    }
+
+    override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =
+        writeWithRetries(onFailure = { log("huddle not written: ${it::class.simpleName}") }) { store.updateData(change) }
+
+    /** The JSON in the file, as HuddleSerializer reads and writes it on Android. */
+    private inner class JsonFile : OkioSerializer<HuddleState> {
+        override val defaultValue: HuddleState = HuddleState()
+
+        override suspend fun readFrom(source: BufferedSource): HuddleState {
+            val bytes = source.readByteArray()
+            val text = bytes.decodeToString()
+            // Not corrupt: left as it is for the newer KJB, never started over (an IOException, not a CorruptionException).
+            if (HuddleJson.fromNewer(text)) throw IOException("huddle from a newer schema")
+            return try {
+                HuddleJson.decode(text)
+            } catch (e: SerializationException) {
+                throw CorruptionException("Unreadable huddle, kept as ${keep(bytes)}", e)
+            }
+        }
+
+        override suspend fun writeTo(t: HuddleState, sink: BufferedSink) {
+            sink.write(HuddleJson.encode(t).encodeToByteArray())
+        }
+
+        /** [bytes] copied to [backupDir], and the note StartedOver reads on Android made first; the copy's name. */
+        private fun keep(bytes: ByteArray): String {
+            writeSynced(fileSystem, backupDir / "$NOTE$NOTE_SUFFIX", ByteArray(0))
+            val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith(BACKUP_PREFIX) && it.name.endsWith(BACKUP_SUFFIX) }
+            copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
+            val copy = backupDir / "$BACKUP_PREFIX${clock()}$BACKUP_SUFFIX"
+            // On storage before Huddle starts over.
+            writeSynced(fileSystem, copy, bytes, mustCreate = true)
+            log("huddle unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
+            copies.forEach { old ->
+                try {
+                    fileSystem.delete(old, mustExist = false)
+                } catch (e: IOException) {
+                    log("huddle: old copy ${old.name} not removed: ${e::class.simpleName}")
+                }
+            }
+            return copy.name
+        }
+    }
+
+    private companion object {
+        /** HuddleSerializer's on Android: the note's name and StartedOver's suffix, so the two read alike. */
+        const val NOTE: String = "huddle"
+        const val NOTE_SUFFIX: String = "-started-over"
+        const val BACKUP_PREFIX: String = "huddle-corrupt-"
+        const val BACKUP_SUFFIX: String = ".json"
+    }
 }
 
 /**
@@ -603,13 +662,77 @@ internal class OkioHuddlePhotos(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val log: (String) -> Unit = {},
 ) : HuddlePhotos {
-    override val shown: StateFlow<Map<String, NowCover>> = MutableStateFlow(emptyMap())
+    private val held = MutableStateFlow<Map<String, NowCover>>(emptyMap())
 
-    override suspend fun load(): Map<String, NowCover> = emptyMap()
+    override val shown: StateFlow<Map<String, NowCover>> = held.asStateFlow()
 
-    override suspend fun put(id: String, photo: NowCover?): Boolean = false
+    /** One read or write at a time; [read] once [dir] was read. */
+    private val lock = Mutex()
+    private var read = false
 
-    override suspend fun keep(ids: Set<String>) = Unit
+    /** Every photo, read from [dir] at the first call: each `<id>.jpg` within [Messages.PHOTO_MAX_BYTES]. */
+    override suspend fun load(): Map<String, NowCover> = lock.withLock { loaded() }
+
+    /**
+     * [id]'s photo kept (written aside, then moved over the one before), or let go for none; false when it could not be
+     * written, or [id] is not a key KJB makes, and the one before stays.
+     */
+    override suspend fun put(id: String, photo: NowCover?): Boolean = lock.withLock {
+        loaded()
+        if (!KEY.matches(id)) return@withLock false
+        val file = dir / (id + SUFFIX)
+        val aside = dir / (id + SUFFIX + PART)
+        val written = withContext(io) {
+            try {
+                if (photo == null) {
+                    fileSystem.delete(file, mustExist = false)
+                } else {
+                    fileSystem.createDirectories(dir)
+                    writeSynced(fileSystem, aside, photo.jpeg)
+                    fileSystem.atomicMove(aside, file)
+                }
+                true
+            } catch (e: IOException) {
+                fileSystem.delete(aside, mustExist = false)
+                log("huddle: a photo not written (${e::class.simpleName})")
+                false
+            }
+        }
+        if (written) held.update { if (photo == null) it - id else it + (id to photo) }
+        written
+    }
+
+    override suspend fun keep(ids: Set<String>) {
+        load().keys.filter { it != HuddlePhotos.OWN && it !in ids }.forEach { put(it, null) }
+    }
+
+    /** What [dir] holds, read at the first call; under [lock]. */
+    private suspend fun loaded(): Map<String, NowCover> {
+        if (!read) {
+            held.value = withContext(io) {
+                fileSystem.listOrNull(dir).orEmpty().filter { path ->
+                    val metadata = fileSystem.metadataOrNull(path)
+                    metadata?.isRegularFile == true && path.name.endsWith(SUFFIX) && (metadata.size ?: 0) in 1..Messages.PHOTO_MAX_BYTES
+                }.mapNotNull { path ->
+                    try {
+                        path.name.removeSuffix(SUFFIX) to NowCover(fileSystem.read(path) { readByteArray() })
+                    } catch (e: IOException) {
+                        log("huddle: a photo not read (${e::class.simpleName})")
+                        null
+                    }
+                }.toMap()
+            }
+            read = true
+        }
+        return held.value
+    }
+
+    private companion object {
+        /** A key KJB makes: [HuddlePhotos.OWN] or a friend's id, base64url, so always a plain file name. */
+        val KEY = Regex("[A-Za-z0-9_-]{1,64}")
+        const val SUFFIX = ".jpg"
+        const val PART = ".part"
+    }
 }
 
 /** [bytes] written to [path] and on storage before this returns (a file there already is replaced, unless [mustCreate]). */

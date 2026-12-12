@@ -196,11 +196,104 @@ interface Sql {
  * waits for it and sees only what was committed. A file that does not open is tried again at the next call.
  */
 internal class DriverSql(private val driver: SQLiteDriver, private val fileName: String) : Sql {
-    override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit) = Unit
+    private val lock = SynchronizedObject()
+    private var opened: SQLiteConnection? = null
 
-    override fun execute(sql: String, args: Array<out Any?>) = Unit
+    /** How deep the running [transaction] is: an inner one is part of the outer, as Android nests them. */
+    private var depth = 0
 
-    override fun <T> transaction(work: () -> T): T = work()
+    override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit): Unit = synchronized(lock) {
+        connection().prepare(sql).use { statement ->
+            args.forEachIndexed { at, value -> statement.bindText(at + 1, value) }
+            val row = StatementRow(statement)
+            while (statement.step()) each(row)
+        }
+    }
+
+    override fun execute(sql: String, args: Array<out Any?>): Unit = synchronized(lock) {
+        connection().prepare(sql).use { statement ->
+            args.forEachIndexed { at, value ->
+                when (value) {
+                    null -> statement.bindNull(at + 1)
+                    is String -> statement.bindText(at + 1, value)
+                    is Long -> statement.bindLong(at + 1, value)
+                    is Int -> statement.bindLong(at + 1, value.toLong())
+                    is Double -> statement.bindDouble(at + 1, value)
+                    else -> throw IllegalArgumentException("cannot bind a ${value::class.simpleName}")
+                }
+            }
+            statement.step()
+        }
+    }
+
+    override fun <T> transaction(work: () -> T): T = synchronized(lock) {
+        val connection = connection()
+        if (depth > 0) return@synchronized nested(work)
+        connection.execSQL("BEGIN EXCLUSIVE")
+        try {
+            nested(work).also { connection.execSQL("COMMIT") }
+        } catch (e: Throwable) {
+            connection.execSQL("ROLLBACK")
+            throw e
+        }
+    }
+
+    private fun <T> nested(work: () -> T): T {
+        depth++
+        try {
+            return work()
+        } finally {
+            depth--
+        }
+    }
+
+    /** The open connection; under [lock]. */
+    private fun connection(): SQLiteConnection = opened ?: driver.open(fileName).also { connection ->
+        try {
+            connection.execSQL("PRAGMA journal_mode=WAL")
+            // Android's own for WAL: a commit is safe from a crash of the app, and waits for the disk only at checkpoints.
+            connection.execSQL("PRAGMA synchronous=NORMAL")
+            val version = connection.prepare("PRAGMA user_version").use { it.step(); it.getLong(0).toInt() }
+            if (version != PlaysSchema.VERSION) {
+                connection.execSQL("BEGIN EXCLUSIVE")
+                try {
+                    PlaysSchema.upgrade(version, PlaysSchema.VERSION) { table -> columns(connection, table) }.forEach(connection::execSQL)
+                    connection.execSQL("PRAGMA user_version = ${PlaysSchema.VERSION}")
+                    connection.execSQL("COMMIT")
+                } catch (e: Throwable) {
+                    connection.execSQL("ROLLBACK")
+                    throw e
+                }
+            }
+        } catch (e: Throwable) {
+            connection.close()
+            throw e
+        }
+        opened = connection
+    }
+
+    /** [table]'s columns now; none when it is not there. */
+    private fun columns(connection: SQLiteConnection, table: String): Set<String> = connection.prepare("PRAGMA table_info($table)").use { statement ->
+        val name = (0 until statement.getColumnCount()).first { statement.getColumnName(it) == "name" }
+        buildSet { while (statement.step()) add(statement.getText(name)) }
+    }
+
+    /** The row [statement] is at, as Android's SQLiteCursor reads it: a name the query has twice is its last column. */
+    private class StatementRow(private val statement: SQLiteStatement) : PlayRow {
+        private val places = (0 until statement.getColumnCount()).associateBy(statement::getColumnName)
+
+        override fun text(column: String): String? = places[column]?.let(::text)
+
+        override fun number(column: String): Long? = places[column]?.let(::number)
+
+        override fun text(index: Int): String? = if (statement.isNull(index)) null else statement.getText(index)
+
+        override fun number(index: Int): Long? = when (statement.getColumnType(index)) {
+            SQLITE_DATA_INTEGER -> statement.getLong(index)
+            SQLITE_DATA_FLOAT -> statement.getDouble(index).toLong()
+            else -> null
+        }
+    }
 }
 
 /**
