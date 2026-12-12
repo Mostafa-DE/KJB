@@ -381,7 +381,7 @@ internal object PdfText {
     private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
 
     /** [text] with its presentation forms folded to letters (NFKC, as PDFTextStripper's own normalizeWord). */
-    private fun folded(text: String): String = text.map { c ->
+    fun folded(text: String): String = text.map { c ->
         if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString()
     }.joinToString("")
 

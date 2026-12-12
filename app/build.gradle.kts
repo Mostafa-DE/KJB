@@ -60,6 +60,13 @@ val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railwa
  * attaches them and sets the tag here. -PsoundModelsUrl points a test build at another release (GitHub only).
  */
 val soundModelsUrl = findProperty("soundModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.2.0"
+
+/**
+ * Where the reader's OCR models are (reading/Ocr.kt OcrModels, design 6.1): the folder of a GitHub release with
+ * lyrify-bench's converted PP-OCRv5 files attached under their own names; sizes and SHA-256 pinned in the code. The
+ * release lane attaches them and sets the tag here. -PocrModelsUrl points a test build at another release (GitHub only).
+ */
+val ocrModelsUrl = findProperty("ocrModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.7.0"
 val huddleDomain = "huddle.kjb.mostafade.com"
 
 /**
@@ -102,6 +109,7 @@ android {
         buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
         buildConfigField("String", "HUDDLE_DOMAIN", "\"$huddleDomain\"")
         buildConfigField("String", "SOUND_MODELS_URL", "\"$soundModelsUrl\"")
+        buildConfigField("String", "OCR_MODELS_URL", "\"$ocrModelsUrl\"")
         manifestPlaceholders["huddleHost"] = huddleHost
 
         // Device tests (app/src/androidTest) run on the debug build, beside the release app.
