@@ -74,6 +74,9 @@ composeCompiler {
 // As :app: test classes spread over a quarter of the cores.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // NameOrderTest's orders are en_US's; a build machine in another language would reorder them.
+    systemProperty("user.language", "en")
+    systemProperty("user.country", "US")
     // SharedSourceRulesTest reads commonMain's and iosMain's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
     inputs.dir("src/iosMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosSources")

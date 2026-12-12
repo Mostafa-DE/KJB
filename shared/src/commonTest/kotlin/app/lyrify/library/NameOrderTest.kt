@@ -6,10 +6,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The A to Z headings and name orders every list uses (lyrify-bench handoff/ios/design.md 13, T-A12-1), as Android's
- * Collator, [nameLetter] and Latin test gave them before they moved: accents, case, Arabic, a leading "The", "ß", "ǆ",
- * "Ł", a Deseret letter (outside the BMP, its capital too) and digits that are not ASCII. The iPhone's must give the
- * same (A-36).
+ * The A to Z headings and name orders every list uses (lyrify-bench handoff/ios/design.md 13, T-A12-1), as
+ * [nameLetter], the Latin test and the JVM's Collator (java.text) in en_US gave them before they moved: accents, case,
+ * Arabic, a leading "The", "ß", "ǆ", "Ł", a Deseret letter (outside the BMP, its capital too) and digits that are not
+ * ASCII. ICU (Android phones, and Foundation's compare on iPhone, A-36) orders these the same
+ * (handoff/ios/a12-icu-probe). The JVM runs them in en_US (shared/build.gradle.kts); the simulator in the device's own
+ * language.
  */
 class NameOrderTest {
     private val collator = newCollator()
