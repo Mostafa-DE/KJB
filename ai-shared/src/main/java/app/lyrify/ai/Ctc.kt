@@ -67,6 +67,9 @@ data class CtcWindow(val firstLine: Int, val endLine: Int, val startSec: Double,
 /** One emitted token of a CTC path: frames [start] until [end] carry [token]. */
 data class TokenSpan(val token: Int, val start: Int, val end: Int)
 
+/** A [Ctc.skipAlign] span: [token] at target position [pos], or for skip state j both -(1 + j). */
+data class SkipSpan(val token: Int, val start: Int, val end: Int, val pos: Int)
+
 /**
  * CTC forced alignment of known lyric lines to wav2vec2-base-960h character emissions: a port of lyrify-bench
  * `ctc_align.py` (the same algorithm as torchaudio's `forced_align` CPU kernel, tie-breaking included) and of the
@@ -114,6 +117,8 @@ object Ctc {
 
     /** What one alignment may cost: [tableCells] back-pointers kept at once, at most [maxCells] frames x states in all. */
     data class Budget(val tableCells: Long = MAX_TABLE_CELLS, val maxCells: Long = MAX_CELLS)
+
+    data class SkipCosts(val frame: Double? = null, val edge: Double? = null, val word: Double? = null, val freeEnd: Boolean = false)
 
     private const val STAY: Byte = 0
     private const val STEP: Byte = 1
@@ -249,6 +254,8 @@ object Ctc {
         }
         return path
     }
+
+    fun skipAlign(emissions: Emissions, tokens: IntArray, costs: SkipCosts, budget: Budget = Budget(), progress: Progress = Progress { _, _ -> }): List<SkipSpan>? = null
 
     /** Frames per block of [forcedAlign]'s back-pointers: all [frames] (one table) when they fit in [tableCells]. */
     fun blockFrames(frames: Int, states: Int, tableCells: Long): Int = (tableCells / states).coerceIn(1L, frames.toLong()).toInt()
