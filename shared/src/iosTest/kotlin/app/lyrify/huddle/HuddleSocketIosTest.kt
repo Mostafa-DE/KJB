@@ -16,8 +16,10 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.FrameType
 import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -68,12 +70,18 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
-        // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
-        assertTrue((1..64).all { link.send(frame) })
-        link.close(1000)
-        assertFalse(link.send(frame))
-        repeat(64) { assertEquals(frame, (withTimeout(5_000) { peer.session.incoming.receive() } as Frame.Text).readText()) }
-        assertEquals(1000, closeOf(peer.session))
+        val read = coroutineScope {
+            // The peer reads as the frames come, as huddle-server does, so none wait unread while the close goes.
+            val reading = async { withTimeout(30_000) { framesTo(peer.session) } }
+            // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
+            assertTrue((1..64).all { link.send(frame) })
+            link.close(1000)
+            assertFalse(link.send(frame))
+            reading.await()
+        }
+        assertEquals(List(64) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
+        assertEquals(List(64) { frame }, read.dropLast(1).map { (it as Frame.Text).readText() })
+        assertEquals(1000, (read.last() as Frame.Close).readReason()?.code?.toInt())
     }
 
     @Test
@@ -100,23 +108,18 @@ class HuddleSocketIosTest {
             delay(5)
         }
         assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
-        val read = mutableListOf<Frame>()
-        withTimeout(30_000) {
-            for (next in peer.session.incoming) {
-                read += next
-                if (next is Frame.Close) break
-            }
-        }
+        val read = withTimeout(30_000) { framesTo(peer.session) }
         assertEquals(List(taken) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
         assertEquals(1001, (read.last() as Frame.Close).readReason()?.code?.toInt())
     }
 
     @Test
     fun `the socket port pings every pingMs and fails a socket whose pongs stop coming and never pings at 0`() = standIn { port ->
-        val events = Events()
-        val quiet = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val quietEvents = Events()
+        val quiet = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, quietEvents)
         val quietPeer = withTimeout(5_000) { peers.receive() }
-        assertEquals("opened", events.next(quiet))
+        assertEquals("opened", quietEvents.next(quiet))
+        val events = Events()
         // The stand-in is raw, so it never pongs: Ktor gives up 2 x pingMs after its ping (D7).
         val pinging = KtorSockets(200).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
         val peer = withTimeout(5_000) { peers.receive() }
@@ -124,6 +127,7 @@ class HuddleSocketIosTest {
         assertIs<Frame.Ping>(withTimeout(1_000) { peer.session.incoming.receive() })
         assertEquals("failed null null", events.next(pinging))
         assertNull(withTimeoutOrNull(500) { quietPeer.session.incoming.receive() })
+        assertNull(withTimeoutOrNull(1) { quietEvents.next(quiet) })
     }
 
     @Test
@@ -149,14 +153,15 @@ class HuddleSocketIosTest {
         withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
-        // With no ping only the send timer can end it.
+        // With no ping only the send timer can end it: 10 s after the first send that waits, which is never before the loop.
+        val from = TimeSource.Monotonic.markNow()
         var taken = 0
         while (taken < 512 && link.send(frame)) {
             taken++
             delay(5)
         }
-        assertNull(withTimeoutOrNull(5_000) { events.next(link, waitMs = 6_000) })
         assertEquals("failed null null", events.next(link, waitMs = 12_000))
+        assertTrue(from.elapsedNow().inWholeMilliseconds >= 9_500, "failed at ${from.elapsedNow()}")
     }
 
     @Test
@@ -186,7 +191,7 @@ class HuddleSocketIosTest {
     }
 
     @Test
-    fun `a cancelled socket is dropped at once with no close`() = standIn { port ->
+    fun `a cancelled socket is dropped at once with only NSURLSession's close of no code`() = standIn { port ->
         // P4 and P5 at the port: a network change and a ready timeout cancel, so nothing waits on a dead network.
         val events = Events()
         val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
@@ -208,20 +213,18 @@ class HuddleSocketIosTest {
     private class Events : SocketEvents {
         private val told = Channel<Pair<String, SocketLink>>(Channel.UNLIMITED)
 
-        override fun opened(link: SocketLink) {
-            told.trySend("opened" to link)
-        }
+        override fun opened(link: SocketLink) = tell("opened", link)
 
-        override fun text(link: SocketLink, text: String) {
-            told.trySend("text $text" to link)
-        }
+        override fun text(link: SocketLink, text: String) = tell("text ${text.take(40)}", link, "text $text")
 
-        override fun closing(link: SocketLink, code: Int, reason: String) {
-            told.trySend("closing $code $reason" to link)
-        }
+        override fun closing(link: SocketLink, code: Int, reason: String) = tell("closing $code $reason", link)
 
-        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
-            told.trySend("failed $status $retryAfter" to link)
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) = tell("failed $status $retryAfter", link)
+
+        /** CI's log shows a test's output but not its assertion messages, so each event is printed too. */
+        private fun tell(printed: String, link: SocketLink, event: String = printed) {
+            println("told $printed")
+            told.trySend(event to link)
         }
 
         /** The next event within [waitMs], checked to come with [link]. */
@@ -233,6 +236,14 @@ class HuddleSocketIosTest {
     }
 
     private val peers = Channel<Peer>(Channel.UNLIMITED)
+
+    /** The frames [session]'s client sent, up to its close. */
+    private suspend fun framesTo(session: WebSocketServerSession): List<Frame> = buildList {
+        for (next in session.incoming) {
+            add(next)
+            if (next is Frame.Close) break
+        }
+    }
 
     /** The close code [session]'s client sent, the frames before it passed over. */
     private suspend fun closeOf(session: WebSocketServerSession): Int? = withTimeout(5_000) {

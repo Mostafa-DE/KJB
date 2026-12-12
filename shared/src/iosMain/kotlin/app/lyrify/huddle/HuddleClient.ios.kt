@@ -33,8 +33,8 @@ import platform.Foundation.NSURL
  * status comes with the body's first byte or the task's end, so a body whose task fails before it is Failed with no
  * status; a header sent twice comes joined with ", "; every body goes with its length. Ktor hands a body that fails on as
  * a cancel or as a channel closed with a cause, and NSURLSession can end a body shorter than its length header with no
- * error (design 5.4, F-K19), so anything but the caller's own cancel, or a body short of its length, is a failure after
- * the status.
+ * error (design 5.4, F-K19), so anything but the caller's own cancel is a failure after the status, and so is a body
+ * short of its length.
  */
 internal class KtorHttp : HttpPort {
     private val client = HttpClient(Darwin) {
@@ -65,8 +65,11 @@ internal class KtorHttp : HttpPort {
                         else -> response.bodyAsChannel().let { channel ->
                             channel.readBuffer(request.maxBytes + 1L).also { channel.closedCause?.let { throw it } }
                         }.readByteArray().also { body ->
-                            // NSURLSession can end a body cut short with no error, so its length decides, as Ktor's checkContentLength does.
-                            response.contentLength()?.let { if (body.size < it) throw EOFException("$it bytes said, ${body.size} came") }
+                            // NSURLSession can end a body cut short with no error, so its length decides, as Ktor's checkContentLength
+                            // does; a HEAD and a 304 carry a length with no body.
+                            response.contentLength()?.let {
+                                if (request.method != "HEAD" && status != 304 && body.size < it) throw EOFException("$it bytes said, ${body.size} came")
+                            }
                         }.takeIf { it.size <= request.maxBytes }
                     }
                     HttpAnswer.Answered(status, headers, body)

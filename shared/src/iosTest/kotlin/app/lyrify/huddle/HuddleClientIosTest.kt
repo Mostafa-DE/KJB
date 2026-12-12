@@ -152,7 +152,7 @@ class HuddleClientIosTest {
     }
 
     @Test
-    fun `a status comes with its body's first byte so a body that fails before it has none`() = serve({
+    fun `a status comes with its body's first byte so a body that fails before it has none unless NSURLSession ends it with no error`() = serve({
         routing {
             route("/byte") { handle { call.response.header(HttpHeaders.RetryAfter, "120"); cut(call, HttpStatusCode.TooManyRequests) } }
             route("/none") { handle { call.response.header(HttpHeaders.RetryAfter, "120"); cut(call, HttpStatusCode.TooManyRequests, first = false) } }
