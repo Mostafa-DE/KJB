@@ -73,6 +73,7 @@
     <!-- What leaves your phone. -->
     <string name="huddle_privacy_title">What leaves your phone</string>
     <string name="huddle_privacy">What you send goes through Huddle\'s server sealed, so only your friend\'s phone can read it: each song\'s title, artist, album and length, your note, your name and a random number that tells their KJB it is you; never the file, unless you send the song file too. Your photo, if you add one, goes to your friends the same way, with your name. A song file you send is locked on your phone with a key only your friends get, kept on KJB\'s storage for 3 days at most, and deleted once your friends have it. The storage sees its size, never the song. When a friend asks for your copy of a song, your phone sends it the same way at once, unless Ask me before sending is on in Settings. Share what I play is on for each friend from the moment they join, so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately. The server keeps no names, accounts or phone numbers. It sees that two phones exchange messages, and when. KJB uses Google\'s Firebase to wake your phone when a friend sends you something: Google delivers an empty wake-up and sees that one came, never from whom or what, and KJB then fetches the message from its own server, sealed. Your friends\' KJB knows your phone\'s Firebase address, sealed. In a Camp, the song playing and where it is, the queue with who added each song and whether it is in their Favourites, who is in it, who may control and who can join go sealed to the friends in it, with your reactions, the songs you add or pick, and your answer to a friend who asks to join. A member\'s phone tells the host every 30 to 90 seconds that it is still there, and which song it is getting. An open Camp tells all your friends that it is on and what is playing. A song file you send takes its synced lyrics with it, sealed, to friends whose KJB reads them. Once you have read a friend\'s answer to your invite, the server keeps only a fingerprint of it until the invite expires, so the link can say it was used.</string>
+    <string name="huddle_privacy_camp_requests">Friend requests in a Camp go through its host.</string>
 
     <!-- Send to a friend: the song sheet, the player, an album's and a playlist's menu. -->
     <string name="huddle_send">Send to a friend</string>
@@ -445,6 +446,33 @@
         <item quantity="other">%1$d friends invited</item>
     </plurals>
     <string name="camp_not_let_in">%1$s didn\'t let you in this time</string>
+    <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
+    <string name="camp_ask_invite_title">Ask %1$s to invite</string>
+    <string name="camp_ask_invite_text">%1$s decides who gets an invite. You won\'t hear back.</string>
+    <string name="camp_ask_invite_group">Asked</string>
+    <string name="camp_ask_invite_button">Ask</string>
+    <string name="camp_ask_invite_everyone">Every friend of yours who can join is here or was asked.</string>
+    <string name="camp_ask_invite_full">This Camp is full.</string>
+    <string name="camp_ask_invite_used" tools:ignore="PluralsCandidate">Your %1$d are on the list. The host can still bring in more.</string>
+    <string name="camp_bring_asked">Asked %1$s</string>
+    <!-- "Wren wants to invite Auk": a member's ask, to the host. -->
+    <string name="camp_wants_invite">%1$s wants to invite %2$s</string>
+    <string name="camp_brought">%1$s invited %2$s</string>
+    <!-- F2: a friend request from one member of a Camp to another, through its host. -->
+    <string name="camp_add_friend">Add friend</string>
+    <string name="camp_requested">Requested</string>
+    <string name="camp_request_accept">Accept</string>
+    <string name="camp_request_sent">Request sent to %1$s</string>
+    <string name="camp_wants_friends">%1$s wants to be friends</string>
+    <string name="camp_also_asked">%1$s also asked to be friends</string>
+    <string name="camp_wants_friends_text">You\'ll see each other\'s music and can send songs.</string>
+    <string name="camp_decline">Decline</string>
+    <string name="camp_stop_requests">Stop requests from %1$s</string>
+    <string name="camp_requests_stopped">No more requests from %1$s</string>
+    <string name="camp_request_left">%1$s left the Camp</string>
+    <string name="camp_request_ended">This request ended</string>
+    <string name="camp_request_taken">Someone else took this request</string>
+    <string name="camp_requests_full" tools:ignore="PluralsCandidate">You have %1$d friend requests waiting. Add more when one ends.</string>
     <string name="camp_who_controls">Who controls</string>
     <string name="camp_only_me">Only me</string>
     <string name="camp_everyone">Everyone</string>
@@ -452,6 +480,8 @@
     <string name="camp_everyone_text">Anyone can skip, go back, pick a song, or add songs.</string>
     <string name="camp_members_add">Friends can add songs</string>
     <string name="camp_members_add_text">They play next, after songs friends added before.</string>
+    <string name="camp_members_invite">Friends can invite</string>
+    <string name="camp_members_invite_text">When they ask for someone who\'s also your friend, your invite goes right away. Off: you choose.</string>
     <string name="camp_auto_send">Send songs friends don\'t have</string>
     <string name="camp_auto_send_text">Your copy goes to them through KJB, up to 150 MB a song, deleted once they have it or after 3 days.</string>
     <!-- "Your Camp is on. 3 friends invited." -->
@@ -549,6 +579,7 @@
     <string name="camp_added">%1$s is in the Camp queue</string>
     <string name="camp_not_added">Couldn\'t add it to the Camp</string>
     <string name="camp_not_added_songs">Couldn\'t add them to the Camp</string>
+    <string name="camp_not_added_said">Couldn\'t add %1$s to the Camp</string>
     <plurals name="camp_added_songs">
         <item quantity="one">Added %1$d song to the Camp</item>
         <item quantity="other">Added %1$d songs to the Camp</item>

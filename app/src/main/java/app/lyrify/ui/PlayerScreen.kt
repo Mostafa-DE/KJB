@@ -118,6 +118,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -506,6 +507,9 @@ private val LINKS_GAP = 16.dp
 private val CHIPS_GAP = 16.dp
 internal val TOUCH = 48.dp
 
+/** The cover's and the lyrics' room, which the details under it take from, for the tests (PlayerExtrasRowTest). */
+const val PLAYER_FLIP_TAG: String = "player flip"
+
 fun linksToBarClearance(chips: Boolean): Dp = if (chips) minOf(LINKS_GAP, CHIPS_GAP) else LINKS_GAP
 
 /** What the lyrics panel shows. */
@@ -799,7 +803,7 @@ fun PlayerView(settings: Settings) {
                     Box(Modifier.weight(1f).onGloballyPositioned { details.value = it }) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
                             // In a Camp, its reactions float up from the song's details over the cover (CampScreen.kt).
-                            Box(Modifier.weight(1f)) {
+                            Box(Modifier.weight(1f).testTag(PLAYER_FLIP_TAG)) {
                                 // The tour's Synced lyrics step turns the cover to the lyrics while it points at them; the side kept
                                 // stays as the user left it.
                                 val lyricsShown = showsLyrics(settings.playerUi.copy(showLyrics = lyricsSide), bookPart, touring = LocalTour.current?.state?.stop == TourStop.LYRICS)
@@ -849,14 +853,12 @@ fun PlayerView(settings: Settings) {
                                         settings.library,
                                         bookNow,
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
+                                        face = if (inCamp) ({ rememberHuddleState()?.let { CampAddedFace(campView, it, Modifier.align(Alignment.CenterStart)) } }) else null,
                                         onTitleRow = { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
                                     if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
                                     // A friend playing this song, or its artist, now (Huddle).
                                     ui.song?.takeIf { bookNow == null }?.let { PlayerFriendChip(it.title, it.artist) }
-                                    // Not in a Camp (fx5). Left out it takes no room, as for a song that is no suggestion out of a Camp,
-                                    // so the cover and everything under it sit where they do for such a song (fx10).
-                                    if (!inCamp) SuggestedLine(ui, settings.suggestions.showReasons)
                                     PlayerChips(ui, extras, inCamp)
                                     Spacer(Modifier.height(LINKS_GAP))
                                 },
@@ -1943,11 +1945,11 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
- * line; the button reaches past the row's top and foot, so the row is no taller than the title and the cover keeps its
- * size.
+ * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
+ * top and foot, so the row is no taller than the title and the cover keeps its size.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
@@ -1963,7 +1965,12 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
         )
-        if (react != null) Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) { react() }
+        if (react != null) {
+            Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
+                react()
+                face?.invoke(this)
+            }
+        }
     }
     Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = TOUCH)) {
         val opened = ui.opened

@@ -69,7 +69,7 @@ data class WhatsNewCard(@StringRes val title: Int, @StringRes val text: Int, @Dr
 data class Release(val versionCode: Int, val name: String, val cards: List<WhatsNewCard>)
 
 /**
- * Every release's cards, the newest first. KJB 4.5 is versionCode 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
+ * Every release's cards, the newest first. KJB 4.6 is versionCode 26, KJB 4.5 is 25, KJB 4.4.2 is 24, KJB 4.4.1 is 23, KJB 4.4 is 22, KJB 4.3 is 21 (a 4.3 test build
  * was 20), KJB 4.2 is 19 (4.1.0 is 18). Each card's art takes the app's own deep accents (Theme.kt), the mockup's hues. 4.2: Camp's coral glow to the
  * ticket's purple, a friend's blue to the ink violet, the story's teal sea, a friend's amber to coral, and a friend's
  * violet to the ink violet. 4.3: the coral glow to the ticket's pink, a friend's blue to the ticket's purple, a friend's
@@ -79,9 +79,21 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  * ticket's pink. 4.4.2: the story's teal sea, the coral glow to the ticket's pink, a friend's blue to the ticket's
  * purple, and the medal's violet. 4.5: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to
  * the ticket's purple, the story's teal to the ink violet, a friend's coral to the ticket's purple, and the medal's
- * violet to the ink violet.
+ * violet to the ink violet. 4.6: a friend's pink to amber, the coral glow to the ticket's pink, a friend's blue to the
+ * ticket's purple, a friend's coral to the ticket's purple, and the story's teal sea.
  */
 val RELEASES: List<Release> = listOf(
+    Release(
+        26,
+        "4.6",
+        listOf(
+            WhatsNewCard(R.string.whats_new_added_by_title, R.string.whats_new_added_by_text, R.drawable.ic_person, listOf(FriendColors[4], FriendColors[3]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_stage_title, R.string.whats_new_stage_text, R.drawable.ic_send, listOf(HuddleEmptyGlows[0], HuddleTicket[2])),
+            WhatsNewCard(R.string.whats_new_crew_title, R.string.whats_new_crew_text, R.drawable.ic_group, listOf(FriendColors[5], HuddleTicket[1]), TryIt.HUDDLE),
+            WhatsNewCard(R.string.whats_new_pit_title, R.string.whats_new_pit_text, R.drawable.ic_huddle, listOf(FriendColors[0], HuddleTicket[0])),
+            WhatsNewCard(R.string.whats_new_one_row_title, R.string.whats_new_one_row_text, R.drawable.ic_music_note, listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER),
+        ),
+    ),
     Release(
         25,
         "4.5",

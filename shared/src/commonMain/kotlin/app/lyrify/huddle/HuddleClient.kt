@@ -104,6 +104,19 @@ class HuddleClient(
 
     override suspend fun deleteInvite(owner: String): Boolean = call("invites/delete", body(OWNER to JsonPrimitive(owner)))?.code == OK
 
+    override suspend fun cancelInvite(owner: String): CancelAnswer? {
+        val answer = call("invites/cancel", body(OWNER to JsonPrimitive(owner))) ?: return null
+        // A server before the route answers its own not_found, as for any unknown path; a 404 without it never reached it.
+        if (answer.code == NOT_FOUND && answer.json?.text(ERROR) == NOT_FOUND_ERROR) return CancelAnswer.NoRoute
+        val json = answer.json?.takeIf { answer.code == OK } ?: return null
+        return when (json.text(STATE)) {
+            ACCEPTED -> json.text(DATA)?.let(CancelAnswer::Accepted)
+            USED -> CancelAnswer.Used
+            CANCELLED, GONE -> CancelAnswer.Gone
+            else -> null
+        }
+    }
+
     override suspend fun send(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         val answer = call(
             "messages/send",
@@ -395,6 +408,7 @@ class HuddleClient(
         private const val STATE = "state"
         private const val WAITING = "waiting"
         private const val ACCEPTED = "accepted"
+        private const val CANCELLED = "cancelled"
         private const val MAILBOX = "mailbox"
         private const val MAILBOXES = "mailboxes"
         private const val KIND = "kind"
