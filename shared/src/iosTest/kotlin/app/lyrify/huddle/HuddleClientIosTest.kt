@@ -1,0 +1,298 @@
+package app.lyrify.huddle
+
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.uri
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytesWriter
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.readBuffer
+import io.ktor.utils.io.writeByte
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.io.readByteArray
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.TimeSource
+
+/**
+ * T-A7-1, P1 to P7 and T-A12-4 for the iPhone's [HttpPort], [KtorHttp], against a stand-in server in the test process
+ * (design row I2): HuddleClientTest's port tests in :app, as far as NSURLSession lets them hold, and each named deviation
+ * (design 5.4, D1 to D5) pinned where it differs. They run on CI only, on the simulator.
+ */
+class HuddleClientIosTest {
+    @Test
+    fun `the HTTP port sends what it is asked and reads the status and headers and body following no redirect`() = serve({
+        routing {
+            route("/api/v1/invites/create") {
+                handle {
+                    seen += Seen(call)
+                    call.response.header(HttpHeaders.RetryAfter, "7")
+                    call.respondText("""{"ok":true}""", status = HttpStatusCode.Created)
+                }
+            }
+            route("/f") { handle { call.response.header(HttpHeaders.Location, "/elsewhere"); call.respondText("moved", status = HttpStatusCode.Found) } }
+            route("/elsewhere") { handle { seen += Seen(call); call.respondText("followed") } }
+        }
+    }) { port ->
+        val headers = mapOf("Content-Type" to "application/json", "User-Agent" to "KJB/test")
+        val body = """{"invite":"i"}""".encodeToByteArray()
+        val made = KtorHttp().exchange(HttpRequest("POST", "http://127.0.0.1:$port/api/v1/invites/create", headers, body, 1_000, 1_000, 1_024) { true }) as HttpAnswer.Answered
+        val request = seen.single()
+        assertEquals("POST /api/v1/invites/create", request.line)
+        assertEquals("application/json", request.headers[HttpHeaders.ContentType])
+        assertEquals("KJB/test", request.headers[HttpHeaders.UserAgent])
+        assertEquals("${body.size}", request.headers[HttpHeaders.ContentLength])
+        assertContentEquals(body, request.body)
+        assertEquals(201, made.status)
+        assertEquals("7", made.headers["retry-after"])
+        assertEquals("""{"ok":true}""", made.body?.decodeToString())
+
+        val moved = KtorHttp().exchange(ask(port, "/f") { it != 302 }) as HttpAnswer.Answered
+        assertEquals(302, moved.status)
+        assertEquals(0, moved.body?.size, "a body the request does not read")
+        assertEquals(1, seen.size, "not followed")
+    }
+
+    @Test
+    fun `the HTTP port reads an error's body and none past its limit and tells no answer from nothing sent`() = serve({
+        routing {
+            route("/missing") { handle { call.respondText("""{"error":"not_found"}""", status = HttpStatusCode.NotFound) } }
+            route("/chunked") { handle { call.respondBytesWriter { writeFully(ByteArray(2_048) { 'a'.code.toByte() }) } } }
+        }
+    }) { port ->
+        val error = KtorHttp().exchange(ask(port, "/missing")) as HttpAnswer.Answered
+        assertEquals(404, error.status)
+        assertEquals("""{"error":"not_found"}""", error.body?.decodeToString())
+        val long = KtorHttp().exchange(ask(port, "/chunked")) as HttpAnswer.Answered
+        assertEquals(200, long.status)
+        assertNull(long.body, "longer than its limit, with no length header")
+        assertEquals(HttpAnswer.Unsent, KtorHttp().exchange(ask(port, "/x", url = "https:///no-host")))
+        assertEquals(HttpAnswer.Unsent, KtorHttp().exchange(ask(port, "/x", url = "not a url")))
+    }
+
+    @Test
+    fun `an exchange never blocks the caller's thread`() = serve({
+        routing { route("/slow") { handle { delay(500); call.respondText("ok") } } }
+    }) { port ->
+        // P1 on the iPhone (D5): no dispatcher, as NSURLSession never blocks; a ticker on this one thread goes on meanwhile.
+        var ticks = 0
+        coroutineScope {
+            val ticker = launch {
+                while (true) {
+                    delay(10)
+                    ticks++
+                }
+            }
+            assertEquals(200, (KtorHttp().exchange(ask(port, "/slow")) as HttpAnswer.Answered).status)
+            ticker.cancel()
+        }
+        assertTrue(ticks >= 10, "ticks $ticks")
+    }
+
+    @Test
+    fun `a part's PUT reads no answer and an API redirect's is not read and a range reads whatever came`() = serve({
+        routing {
+            route("/part") { handle { cut(call, HttpStatusCode.OK) } }
+            route("/redirect") { handle { cut(call, HttpStatusCode.Found) } }
+        }
+    }) { port ->
+        // P2: each body is read only where the request reads it, so one that fails to read fails only those.
+        val part = KtorHttp().exchange(ask(port, "/part", method = "PUT", body = byteArrayOf(1)) { false }) as HttpAnswer.Answered
+        assertEquals(200 to 0, part.status to part.body?.size)
+        val api = KtorHttp().exchange(ask(port, "/redirect", method = "POST", body = byteArrayOf(1)) { it != 302 }) as HttpAnswer.Answered
+        assertEquals(302 to 0, api.status to api.body?.size)
+        val range = KtorHttp().exchange(ask(port, "/redirect")) as HttpAnswer.Failed
+        assertEquals(302 to false, range.status to range.timedOut)
+    }
+
+    @Test
+    fun `every body goes with its length`() = serve({
+        routing { route("/body") { handle { seen += Seen(call); call.respondText("ok") } } }
+    }) { port ->
+        // P3 on the iPhone (D4): NSURLSession sends a part and an API call's body alike, each with its length.
+        KtorHttp().exchange(ask(port, "/body", method = "PUT", body = byteArrayOf(1, 2, 3)))
+        KtorHttp().exchange(ask(port, "/body", method = "POST", body = ByteArray(110)))
+        assertEquals(listOf("3" to null, "110" to null), seen.map { it.headers[HttpHeaders.ContentLength] to it.headers[HttpHeaders.TransferEncoding] })
+    }
+
+    @Test
+    fun `a header sent twice comes joined as NSURLSession joins it`() = serve({
+        routing {
+            route("/limited") {
+                handle {
+                    call.response.headers.append(HttpHeaders.RetryAfter, "1")
+                    call.response.headers.append(HttpHeaders.RetryAfter, "120")
+                    call.respondText("""{"error":"rate_limited"}""", status = HttpStatusCode.TooManyRequests)
+                }
+            }
+        }
+    }) { port ->
+        // P6 on the iPhone (D2): Android reads the last value, 120; here both come in one, which HuddleClient reads as no wait.
+        assertEquals("1, 120", (KtorHttp().exchange(ask(port, "/limited")) as HttpAnswer.Answered).headers["retry-after"])
+    }
+
+    @Test
+    fun `a status comes with its body's first byte so a body that fails before it has none`() = serve({
+        routing {
+            route("/byte") { handle { call.response.header(HttpHeaders.RetryAfter, "120"); cut(call, HttpStatusCode.TooManyRequests) } }
+            route("/none") { handle { call.response.header(HttpHeaders.RetryAfter, "120"); cut(call, HttpStatusCode.TooManyRequests, first = false) } }
+        }
+    }) { port ->
+        // P7 on the iPhone (D1): the status and headers ride along once a byte of the body came, and not before.
+        val byte = KtorHttp().exchange(ask(port, "/byte")) as HttpAnswer.Failed
+        assertEquals(429 to "120", byte.status to byte.headers["retry-after"])
+        val none = KtorHttp().exchange(ask(port, "/none")) as HttpAnswer.Failed
+        assertEquals(null to emptyMap(), none.status to none.headers)
+    }
+
+    @Test
+    fun `the HTTP port ends a cancelled exchange at once so a blocked read ends`() = serve({
+        routing {
+            route("/stuck") {
+                handle {
+                    call.respondBytesWriter(contentLength = 1_000) {
+                        try {
+                            repeat(1_000) {
+                                writeByte(0)
+                                flush()
+                                started.complete(Unit)
+                                delay(100)
+                            }
+                        } catch (e: Exception) {
+                            dropped.complete(Unit)
+                            throw e
+                        }
+                    }
+                }
+            }
+        }
+    }) { port ->
+        coroutineScope {
+            val exchange = launch { KtorHttp().exchange(ask(port, "/stuck", maxBytes = 1_048_576)) }
+            withTimeout(5_000) { started.await() }
+            delay(300)
+            val from = TimeSource.Monotonic.markNow()
+            withTimeout(1_000) { exchange.cancelAndJoin() }
+            assertTrue(from.elapsedNow().inWholeMilliseconds < 1_000)
+        }
+        withTimeout(5_000) { dropped.await() }
+    }
+
+    @Test
+    fun `the HTTP port tells a timeout before the status or in the body from other failures`() = serve({
+        routing {
+            route("/late") { handle { delay(2_000); call.respondText("late") } }
+            route("/stall") {
+                handle {
+                    call.respondBytesWriter(contentLength = 10) {
+                        writeByte(1)
+                        flush()
+                        delay(2_000)
+                    }
+                }
+            }
+            route("/cut") { handle { cut(call, HttpStatusCode.OK) } }
+        }
+    }) { port ->
+        val closed = serve({}) { it }
+        val answers = listOf(ask(port, "/late", readMs = 300), ask(port, "/stall", readMs = 300), ask(port, "/x", url = "http://127.0.0.1:$closed/x", readMs = 300), ask(port, "/cut", readMs = 300)).map { request ->
+            KtorHttp().exchange(request) as HttpAnswer.Failed
+        }
+        assertEquals(listOf(true to null, true to 200, false to null, false to 200), answers.map { it.timedOut to it.status })
+    }
+
+    @Test
+    fun `the HTTP port reads no body whose length header is over its limit`() = serve({
+        routing {
+            route("/huge") {
+                handle {
+                    call.respondBytesWriter(contentLength = 10L * 1_048_576) {
+                        try {
+                            repeat(160) {
+                                writeFully(ByteArray(65_536))
+                                flush()
+                                delay(50)
+                            }
+                        } catch (e: Exception) {
+                            dropped.complete(Unit)
+                            throw e
+                        }
+                    }
+                }
+            }
+        }
+    }) { port ->
+        val from = TimeSource.Monotonic.markNow()
+        val answer = KtorHttp().exchange(ask(port, "/huge", readMs = 10_000)) as HttpAnswer.Answered
+        assertEquals(200, answer.status)
+        assertNull(answer.body)
+        assertTrue(from.elapsedNow().inWholeMilliseconds < 2_000, "not read to its end")
+        withTimeout(5_000) { dropped.await() }
+    }
+
+    @Test
+    fun `the HTTP port keeps a connection whose answer it read to its end for the next exchange`() = serve({
+        routing { route("/a") { handle { seen += Seen(call); call.respondText("read") } } }
+    }) { port ->
+        // T-A12-4 as far as a test sees URLSession's pool: the second exchange comes from the first one's port.
+        val http = KtorHttp()
+        repeat(2) { assertEquals("read", (http.exchange(ask(port, "/a")) as HttpAnswer.Answered).body?.decodeToString()) }
+        assertEquals(1, seen.map { it.remotePort }.toSet().size, "ports ${seen.map { it.remotePort }}")
+    }
+
+    /** What the stand-in server saw of one request. */
+    private class Seen(val line: String, val headers: Map<String, String>, val body: ByteArray, val remotePort: Int) {
+        companion object {
+            suspend operator fun invoke(call: ApplicationCall) = Seen(
+                "${call.request.httpMethod.value} ${call.request.uri}",
+                call.request.headers.names().associateWith { call.request.headers[it]!! },
+                call.receiveChannel().readBuffer().readByteArray(),
+                call.request.local.remotePort,
+            )
+        }
+    }
+
+    private val seen = mutableListOf<Seen>()
+    private val started = CompletableDeferred<Unit>()
+    private val dropped = CompletableDeferred<Unit>()
+
+    /** [status] with 100 bytes said and [first] of them sent, then the connection cut. */
+    private suspend fun cut(call: ApplicationCall, status: HttpStatusCode, first: Boolean = true) = call.respondBytesWriter(status = status, contentLength = 100) {
+        if (first) writeByte(1)
+        flush()
+        delay(100)
+        error("cut")
+    }
+
+    private fun ask(port: Int, path: String, method: String = "GET", body: ByteArray? = null, url: String = "http://127.0.0.1:$port$path", maxBytes: Int = 1_024, readMs: Int = 1_000, reads: (Int) -> Boolean = { true }) =
+        HttpRequest(method, url, emptyMap(), body, 1_000, readMs, maxBytes, reads)
+}
+
+/** [use] with the port of a stand-in server on 127.0.0.1 made by [module], stopped after. */
+internal fun <T> serve(module: Application.() -> Unit, use: suspend (port: Int) -> T): T = runBlocking {
+    val server = embeddedServer(CIO, port = 0, host = "127.0.0.1", module = module).start(wait = false)
+    try {
+        use(server.engine.resolvedConnectors().first().port)
+    } finally {
+        server.stop(0, 0)
+    }
+}

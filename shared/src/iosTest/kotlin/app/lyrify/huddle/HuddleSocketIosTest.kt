@@ -1,0 +1,152 @@
+package app.lyrify.huddle
+
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.install
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSocketServerSession
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.webSocketRaw
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readReason
+import io.ktor.websocket.readText
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * T-A7-1 for the iPhone's [SocketPort], [KtorSockets], against a stand-in huddle-server `/ws` in the test process (design
+ * row I2): HuddleSocketTest's port tests in :app, and P4 and P5's drop with no close at the port. An upgrade that fails
+ * comes without its status (D3, design 5.4). They run on CI only, on the simulator.
+ */
+class HuddleSocketIosTest {
+    @Test
+    fun `the socket port opens with the headers and subprotocol asked and tells each event with its link`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", mapOf("User-Agent" to "KJB/test"), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals(PROTOCOL, peer.headers[HttpHeaders.SecWebSocketProtocol])
+        assertEquals("KJB/test", peer.headers[HttpHeaders.UserAgent])
+        assertEquals("opened", events.next(link))
+        peer.session.outgoing.send(Frame.Text("""{"t":"ready"}"""))
+        assertEquals("""text {"t":"ready"}""", events.next(link))
+        peer.session.outgoing.send(Frame.Close(CloseReason(4429, """{"retryAfter":1}""")))
+        assertEquals("""closing 4429 {"retryAfter":1}""", events.next(link))
+
+        // D3: Darwin's failed upgrade carries no status, so neither the 503 nor the 429's Retry-After reaches HuddleSocket.
+        assertEquals("failed null null", events.next(KtorSockets(0).open("ws://127.0.0.1:$port/refused", emptyMap(), PROTOCOL, events)))
+        assertEquals("failed null null", events.next(KtorSockets(0).open("ws://127.0.0.1:$port/limited", emptyMap(), PROTOCOL, events)))
+    }
+
+    @Test
+    fun `the socket port takes a burst of sends under 16 MiB at once and none once closed`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        // 64 frames of 128 KiB: 8 MiB, taken without waiting for one to go.
+        assertTrue((1..64).all { link.send(frame) })
+        repeat(64) { assertEquals(frame, (withTimeout(5_000) { peer.session.incoming.receive() } as Frame.Text).readText()) }
+        link.close(1000)
+        assertFalse(link.send(frame))
+        assertEquals(1000, closeOf(peer.session))
+    }
+
+    @Test
+    fun `the socket port refuses a send that would put its queue past 16 MiB and closes with 1001`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
+        assertEquals(1001, closeOf(peer.session))
+    }
+
+    @Test
+    fun `a cancelled socket is dropped at once with no close`() = standIn { port ->
+        // P4 and P5 at the port: a network change and a ready timeout cancel, so nothing waits on a dead network.
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        link.cancel()
+        val frames = mutableListOf<Frame>()
+        withTimeout(5_000) {
+            while (true) frames += peer.session.incoming.receiveCatching().getOrNull() ?: break
+        }
+        assertEquals(emptyList(), frames.filterIsInstance<Frame.Close>().map { it.readReason() })
+    }
+
+    /** One socket the stand-in server took, with its upgrade's [headers]. */
+    private class Peer(val session: WebSocketServerSession, val headers: Headers)
+
+    /** Each event the port told, with its link. */
+    private class Events : SocketEvents {
+        private val told = Channel<Pair<String, SocketLink>>(Channel.UNLIMITED)
+
+        override fun opened(link: SocketLink) {
+            told.trySend("opened" to link)
+        }
+
+        override fun text(link: SocketLink, text: String) {
+            told.trySend("text $text" to link)
+        }
+
+        override fun closing(link: SocketLink, code: Int, reason: String) {
+            told.trySend("closing $code $reason" to link)
+        }
+
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+            told.trySend("failed $status $retryAfter" to link)
+        }
+
+        /** The next event, checked to come with [link]. */
+        suspend fun next(link: SocketLink): String {
+            val (event, from) = withTimeout(5_000) { told.receive() }
+            assertSame(link, from, event)
+            return event
+        }
+    }
+
+    private val peers = Channel<Peer>(Channel.UNLIMITED)
+
+    /** The close code [session]'s client sent, the frames before it passed over. */
+    private suspend fun closeOf(session: WebSocketServerSession): Int? = withTimeout(5_000) {
+        var code: Int? = null
+        for (frame in session.incoming) {
+            if (frame is Frame.Close) {
+                code = frame.readReason()?.code?.toInt()
+                break
+            }
+        }
+        code
+    }
+
+    /** [use] with a stand-in huddle-server: `/ws` takes the subprotocol, `/refused` answers 503 and `/limited` 429. */
+    private fun standIn(use: suspend (port: Int) -> Unit) = serve({
+        install(WebSockets)
+        routing {
+            webSocketRaw("/ws", protocol = PROTOCOL) {
+                peers.send(Peer(this, call.request.headers))
+                awaitCancellation()
+            }
+            route("/refused") { handle { call.respond(HttpStatusCode.ServiceUnavailable) } }
+            route("/limited") { handle { call.response.header(HttpHeaders.RetryAfter, "30"); call.respond(HttpStatusCode.TooManyRequests) } }
+        }
+    }, use)
+
+    private companion object {
+        const val PROTOCOL = "kjb.huddle.v1"
+    }
+}

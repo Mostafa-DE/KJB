@@ -86,6 +86,24 @@ fun interface SocketPort {
 }
 
 /**
+ * A [SocketLink]'s frames before its socket takes them, for a port whose socket keeps no queue like OkHttp's (design 5.4,
+ * A4 6.3): [offer] never suspends, and refuses only when closed or when the frame would put more than 16 MiB of UTF-8 in
+ * it, which also closes it with 1001, as OkHttp's send does; [drain] hands each frame on in order, then the close's code.
+ */
+internal class SendQueue {
+    fun offer(text: String): Boolean = true
+
+    /** No frame is queued after this; [code] goes once what is queued went, and the first close's code stays. */
+    fun close(code: Int): Unit = Unit
+
+    /** What is queued is dropped and the rest refused: [drain] ends with no close. */
+    fun cancel(): Unit = Unit
+
+    /** Each frame to [send], in order, as the socket takes it, then the close's code; null once cancelled. */
+    suspend fun drain(send: suspend (String) -> Unit): Int? = null
+}
+
+/**
  * Huddle's live link to its server (KJB 4.2 spec 1, huddle-server/API.md "Sockets"): one WebSocket at [url], subprotocol
  * `kjb.huddle.v1`, JSON text frames, open while [open] holds it (KJB in front, a live Camp: Huddle.syncWhileInFront) and
  * closed [SocketTimes.lingerMs] after [close].
