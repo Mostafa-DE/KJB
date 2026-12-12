@@ -48,6 +48,9 @@ internal object PdfText {
     /** The largest PDF read, and the most Open with KJB copies of one. */
     const val MAX_BYTES: Long = 300L * 1024 * 1024
 
+    /** S3 red: set when PdfBox overflowed the stack. */
+    @Volatile var overflowed = false
+
     private const val MAX_PAGES = 3_000
     private const val MAX_CONTENTS = 2_000
     private const val CONTENTS_DEPTH = 6

@@ -47,6 +47,10 @@ class ReadingService : Service() {
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message -> handle(message); true })
     private var book: Book? = null
 
+    /** S3 red: the OCR nets and the page images, not read yet. */
+    internal var nets: (File) -> Ocr.Nets = ::OcrNets
+    internal var images: (ParcelFileDescriptor) -> PageImages = { error("S3 red") }
+
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
@@ -196,6 +200,11 @@ class ReadingService : Service() {
         }
     }
 
+    /** S3 red: a book's pages drawn for OCR. */
+    internal interface PageImages : java.io.Closeable {
+        fun page(index: Int): Ocr.Rgb
+    }
+
     companion object {
         const val READ = 1
         const val SHOW = 2
@@ -207,6 +216,14 @@ class ReadingService : Service() {
         const val FD = "fd"
         const val OUT = "out"
         const val TEXT = "text"
+        const val MODELS = "models"
+        const val TURNS = "turns"
+        const val LAYER = "layer"
+        const val HASH = "hash"
+        const val LETTERS = "letters"
+
+        /** S3 red: no text hash yet. */
+        fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? = null
 
         /** A READ's asks: [CONTENTS] first, and no pages (the reader's text already cached). */
         const val WITH_CONTENTS = "contents"
@@ -405,3 +422,4 @@ internal class ReadingClient(private val context: Context, private val silenceMs
         const val SILENCE_MARGIN_MS = 20_000L
     }
 }
+
