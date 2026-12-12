@@ -16,17 +16,21 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * [SocketPort] over Ktor's Darwin engine (NSURLSessionWebSocketTask), pinging every [pingMs] (0: never). Each socket's
  * events come in order from one coroutine: opened and text on Ktor's Dispatchers.IO, closing and failed on
- * Dispatchers.Default. Ktor's frame channels hold one frame each, so a send waits for NSURLSession to take the one before,
- * and the [SendQueue] in front is the 16 MiB [SocketLink.send] keeps to, plus the few frames Ktor holds. A cancel cancels
- * the call before Ktor's own close can go (design 5.4, F-K19). Named deviations (design 5.4): Darwin's failed upgrade
- * carries no status, so [SocketEvents.failed] never has one (D3); a socket whose pongs stop is failed 2 x [pingMs] after
- * its ping (D7); the upgrade waits NSURLRequest's own 60 s (D8).
+ * Dispatchers.Default. Ktor's outgoing frame channels hold one frame each (incoming stays unlimited), so a send waits
+ * for NSURLSession to take the one before, if its completion waits for the socket (CI's stalled-peer test decides), and
+ * the [SendQueue] in front is the 16 MiB [SocketLink.send] keeps to, plus the few frames Ktor holds. Ktor's ping close
+ * waits behind a stuck send, so a send not taken in 2 x [pingMs] (10 s with no ping) gives the socket up, as does an
+ * upgrade not answered in 10 s, each told as failed. A cancel cancels the call before Ktor's own close can go (design
+ * 5.4, F-K19). Named deviations (design 5.4): Darwin's failed upgrade carries no status, so [SocketEvents.failed] never
+ * has one (D3); a socket whose pongs stop is failed 2 x [pingMs] after its ping (D7); a server close that comes while
+ * frames wait in Ktor is told without its code (D10).
  */
 internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
     private val client = HttpClient(Darwin) {
@@ -37,26 +41,43 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** How long a send may wait for NSURLSession: Ktor's wait for a pong, or with no ping OkHttp's write timeout. */
+    private val sendMs = if (pingMs > 0) 2 * pingMs else TIMEOUT_MS
+
     override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink {
         val link = Link()
         // Started once the link holds it, so a cancel from the first event finds it.
         link.job = scope.launch(start = CoroutineStart.LAZY) {
             var closed: CloseReason? = null
-            try {
-                client.webSocket({
-                    url(url)
-                    headers.forEach { (name, value) -> header(name, value) }
-                    header(HttpHeaders.SecWebSocketProtocol, subprotocol)
-                }) {
-                    events.opened(link)
-                    launch { link.queue.drain { send(Frame.Text(it)) }?.let { code -> close(CloseReason(code.toShort(), "")) } }
-                    for (frame in incoming) if (frame is Frame.Text) events.text(link, frame.readText())
-                    closed = closeReason.await()
+            val upgraded = Job()
+            // The socket runs as a child, so the upgrade's timer and a stuck send can end it and still tell failed.
+            val attempt = launch attempt@{
+                try {
+                    client.webSocket({
+                        url(url)
+                        headers.forEach { (name, value) -> header(name, value) }
+                        header(HttpHeaders.SecWebSocketProtocol, subprotocol)
+                    }) {
+                        upgraded.complete()
+                        events.opened(link)
+                        launch {
+                            link.queue.drain { text ->
+                                withTimeoutOrNull(sendMs) { send(Frame.Text(text)) } ?: this@attempt.cancel()
+                            }?.let { code -> withTimeoutOrNull(sendMs) { close(CloseReason(code.toShort(), "")) } ?: this@attempt.cancel() }
+                        }
+                        for (frame in incoming) if (frame is Frame.Text) events.text(link, frame.readText())
+                        closed = closeReason.await()
+                    }
+                } catch (_: Exception) {
+                    // Told below, once the socket ended.
+                } finally {
+                    upgraded.complete()
                 }
-            } catch (_: Exception) {
-                // A cancel ends here with no event, as the link was let go.
-                ensureActive()
             }
+            // NSURLRequest waits 60 s for the upgrade's answer, OkHttp 10 s.
+            withTimeoutOrNull(TIMEOUT_MS) { upgraded.join() } ?: attempt.cancel()
+            // A cancel ends here with no event, as the link was let go.
+            attempt.join()
             link.queue.cancel()
             closed?.let { events.closing(link, it.code.toInt(), it.message) } ?: events.failed(link, null, null)
         }
@@ -76,5 +97,10 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
             queue.cancel()
             job.cancel()
         }
+    }
+
+    private companion object {
+        /** OkHttp's default connect, read and write timeout. */
+        const val TIMEOUT_MS = 10_000L
     }
 }

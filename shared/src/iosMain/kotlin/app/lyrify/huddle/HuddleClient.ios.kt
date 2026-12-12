@@ -73,6 +73,8 @@ internal class KtorHttp : HttpPort {
             currentCoroutineContext().ensureActive()
             failed(e)
         } catch (e: IOException) {
+            // Ktor can hand the caller's own cancel on as an IOException too.
+            currentCoroutineContext().ensureActive()
             failed(e)
         } catch (_: Exception) {
             // Thrown before the request went: a method, URL or content type Ktor refuses.
