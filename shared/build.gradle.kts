@@ -54,6 +54,8 @@ kotlin {
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
             implementation(libs.cryptography.random)
+            // HttpPort and SocketPort on the iPhone (KtorHttp, KtorSockets); the WebSockets plugin is in the client's core.
+            implementation(libs.ktor.client.darwin)
             // The iPhone app's placeholder screen until :shared-ui (design.md, rows I1 and U1).
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
@@ -62,6 +64,11 @@ kotlin {
         commonTest.dependencies {
             implementation(kotlin("test"))
             implementation(libs.kotlinx.coroutines.test)
+        }
+        // The stand-in huddle-server the iPhone ports' contract tests talk to, in the test process.
+        iosTest.dependencies {
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.websockets)
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)

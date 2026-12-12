@@ -79,6 +79,11 @@ composeMultiplatform = "1.13.0"
 # the version WorkManager's Room already brings to the app, so the app's own SQLite libraries do not move. It moves only
 # together with the app's WorkManager and Room, never alone (design.md F-K5).
 sqlite = "2.5.0"
+# The iPhone's Huddle transports (lyrify-bench handoff/ios/design.md, row I2b and section 5.4): Ktor's client on the
+# Darwin engine (NSURLSession) behind HttpPort and SocketPort, and Ktor's CIO server as the stand-in huddle-server in
+# :shared's iOS tests. 3.6.2, the latest stable on Maven Central (2026-11-26, F-K7). iOS only: Android keeps
+# HttpURLConnection and OkHttp.
+ktor = "3.6.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -90,6 +95,9 @@ androidx-datastore-core-okio = { group = "androidx.datastore", name = "datastore
 androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "sqlite" }
 androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqlite" }
 androidx-sqlite-bundled-jvm = { group = "androidx.sqlite", name = "sqlite-bundled-jvm", version.ref = "sqlite" }
+ktor-client-darwin = { group = "io.ktor", name = "ktor-client-darwin", version.ref = "ktor" }
+ktor-server-cio = { group = "io.ktor", name = "ktor-server-cio", version.ref = "ktor" }
+ktor-server-websockets = { group = "io.ktor", name = "ktor-server-websockets", version.ref = "ktor" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
