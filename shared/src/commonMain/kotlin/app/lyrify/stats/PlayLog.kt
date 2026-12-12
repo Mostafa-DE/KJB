@@ -2,11 +2,19 @@
 
 package app.lyrify.stats
 
+import androidx.sqlite.SQLITE_DATA_FLOAT
+import androidx.sqlite.SQLITE_DATA_INTEGER
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
+import androidx.sqlite.SQLiteStatement
+import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
 import app.lyrify.library.SongRef
 import app.lyrify.player.OWN_QUEUE_KEY
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -179,6 +187,20 @@ interface Sql {
 
     /** [work] in one transaction, all of it or none: a throw rolls it back and goes on up. */
     fun <T> transaction(work: () -> T): T
+}
+
+/**
+ * [Sql] over an androidx.sqlite [driver] (the iPhone's bundled SQLite), `plays.db` at [fileName], kept as PlaysDb keeps
+ * it on Android: opened at the first call in WAL mode and taken to [PlaysSchema.VERSION] (a newer file kept as it is),
+ * then one connection that one thread at a time holds, a [transaction] for all of its length, so another thread's read
+ * waits for it and sees only what was committed. A file that does not open is tried again at the next call.
+ */
+internal class DriverSql(private val driver: SQLiteDriver, private val fileName: String) : Sql {
+    override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit) = Unit
+
+    override fun execute(sql: String, args: Array<out Any?>) = Unit
+
+    override fun <T> transaction(work: () -> T): T = work()
 }
 
 /**

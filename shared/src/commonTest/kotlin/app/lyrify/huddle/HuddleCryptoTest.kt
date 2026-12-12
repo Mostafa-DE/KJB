@@ -61,6 +61,32 @@ class HuddleCryptoTest {
         assertNull(HuddleCrypto.agree(a, ByteArray(65).also { it[0] = 0x04 }))
     }
 
+    /** T-I2-1: the edges P256FieldTest checks against BigInteger on the JVM, through agree on every phone. */
+    @Test
+    fun `agree refuses each point the field check refuses including a coordinate at or past p and a 33-byte encoding`() {
+        val own = HuddleCrypto.keyPair(random)
+        val p = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+        val refused = listOf(
+            "04$p$GY", "04$GX$p", "04ffffffff00000001000000000000000000000001000000000000000000000000$GY", "04" + "ff".repeat(64),
+            "02$GX", "03$GX", "05$GX$GY", "04$GX$GY" + "00", "04" + "${p.dropLast(2)}fe" + "00".repeat(32),
+        )
+        refused.forEach { point -> assertNull(HuddleCrypto.agree(own, hex(point)), point) }
+        listOf("04$GX$GY", "04${GX}b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a").forEach { point ->
+            assertEquals(32, HuddleCrypto.agree(own, hex(point))?.size, point)
+        }
+    }
+
+    /** A-4: the phone's random (on the iPhone cryptography-kotlin's, over the system's) is no constant and no short cycle. */
+    @Test
+    fun `the phone's random fills differ and give every byte value`() {
+        val one = ByteArray(32).also(random::nextBytes)
+        val two = ByteArray(32).also(random::nextBytes)
+        assertFalse(one.contentEquals(two))
+        assertFalse(one.all { it == 0.toByte() })
+        val many = ByteArray(16_384).also(random::nextBytes)
+        assertEquals(256, many.toSet().size)
+    }
+
     @Test
     fun `a sealed box opens with its key and its associated data and with nothing else`() {
         val key = ByteArray(32).also(random::nextBytes)
@@ -226,6 +252,10 @@ class HuddleCryptoTest {
         /** id-ecPublicKey with prime256v1, and the curve as RFC 5915's `[0]`. */
         const val ALGORITHM = "301306072a8648ce3d020106082a8648ce3d030107"
         const val CURVE = "a00a06082a8648ce3d030107"
+
+        /** P-256's base point, a point on the curve. */
+        const val GX = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+        const val GY = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
 
         /** A P-256 PKCS#8 up to its 32-byte scalar, in the layout with the public key and no curve. */
         const val PKCS8_HEAD = "308187020100${ALGORITHM}046d306b0201010420"

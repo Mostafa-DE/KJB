@@ -2,19 +2,32 @@
 
 package app.lyrify.huddle
 
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.core.okio.OkioSerializer
+import androidx.datastore.core.okio.OkioStorage
 import app.lyrify.SecureRandom
 import app.lyrify.backup.JsonFields.int
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.ZipLimits
+import app.lyrify.data.writeWithRetries
 import app.lyrify.stats.PlayRow
 import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.Sql
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -23,10 +36,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okio.Buffer
+import okio.BufferedSink
+import okio.BufferedSource
+import okio.FileSystem
 import okio.ForwardingSource
 import okio.GzipSink
 import okio.GzipSource
 import okio.IOException
+import okio.Path
 import okio.buffer
 import okio.use
 
@@ -554,6 +571,53 @@ interface HuddlePhotos {
     companion object {
         /** Your own photo's key, never a friend's id (base64url of [Huddle]'s friend id bytes). */
         const val OWN: String = HuddleBackup.OWN
+    }
+}
+
+/**
+ * [HuddleStorage] on DataStore over Okio, `huddle.json` at [file] as HuddleFiles keeps it on Android: the same JSON; one a
+ * newer KJB wrote left as it is and read as an empty Huddle; one that is not Huddle's state at all first copied to
+ * [backupDir] as `huddle-corrupt-<epochMillis>.json` (the newest copy only), its started-over note made beside it, then
+ * started over; a failed write tried again a few times, then false. One per file and process.
+ */
+internal class OkioHuddleFiles(
+    private val fileSystem: FileSystem,
+    file: Path,
+    private val backupDir: Path,
+    scope: CoroutineScope,
+    private val clock: () -> Long,
+    private val log: (String) -> Unit,
+) : HuddleStorage {
+    override val state: Flow<HuddleState> = MutableStateFlow(HuddleState())
+
+    override suspend fun change(change: (HuddleState) -> HuddleState): Boolean = false
+}
+
+/**
+ * [HuddlePhotos] as files over Okio, as HuddlePhotoFiles keeps them on Android: a small JPEG each in [dir] (never in
+ * huddle.json, which is written often; KJB's own backup carries them, [HuddleBackup]).
+ */
+internal class OkioHuddlePhotos(
+    private val fileSystem: FileSystem,
+    private val dir: Path,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val log: (String) -> Unit = {},
+) : HuddlePhotos {
+    override val shown: StateFlow<Map<String, NowCover>> = MutableStateFlow(emptyMap())
+
+    override suspend fun load(): Map<String, NowCover> = emptyMap()
+
+    override suspend fun put(id: String, photo: NowCover?): Boolean = false
+
+    override suspend fun keep(ids: Set<String>) = Unit
+}
+
+/** [bytes] written to [path] and on storage before this returns (a file there already is replaced, unless [mustCreate]). */
+private fun writeSynced(fileSystem: FileSystem, path: Path, bytes: ByteArray, mustCreate: Boolean = false) {
+    fileSystem.openReadWrite(path, mustCreate = mustCreate).use { handle ->
+        handle.resize(0)
+        handle.write(0, bytes, 0, bytes.size)
+        handle.flush()
     }
 }
 

@@ -88,6 +88,8 @@ tasks.withType<Test>().configureEach {
     inputs.dir("src/iosMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosSources")
     // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
+    // LyricsIndexStatementsTest reads the app's lyrics index statements.
+    inputs.file("../app/src/main/java/app/lyrify/library/search/LyricsIndex.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("lyricsIndex")
 }
 
 // What the first iOS runs print about Apple's providers (HuddleCryptoIosTest, HuddleCryptoTest) reaches CI's log only so.

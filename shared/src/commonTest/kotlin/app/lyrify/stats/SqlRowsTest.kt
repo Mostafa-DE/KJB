@@ -1,5 +1,7 @@
 package app.lyrify.stats
 
+import androidx.sqlite.SQLiteDriver
+import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampVisit
@@ -17,33 +19,46 @@ import app.lyrify.huddle.SqlHuddleLog
 import app.lyrify.library.SongRef
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Test
-import org.sqlite.JDBC
-import java.sql.Connection
-import java.sql.ResultSet
-import java.util.Properties
+import okio.FileSystem
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
+
+/** The bundled SQLite the iPhone runs, on each platform these tests run on. */
+internal expect fun testSqlDriver(): SQLiteDriver
+
+/** The lyrics index's table statements, as LyricsIndex.kt (app) makes its index: T-I2-2 runs them on the bundled SQLite. */
+internal val LYRICS_INDEX: List<String> = listOf(
+    "CREATE TABLE songs (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, modified INTEGER NOT NULL, lines INTEGER NOT NULL)",
+    "CREATE VIRTUAL TABLE lines USING fts4(folded, text, time, notindexed=text, notindexed=time, tokenize=unicode61 \"remove_diacritics=0\")",
+)
 
 /**
- * T-A8-1: plays.db's SQL through the [Sql] port on sqlite-jdbc, the laptop's SQLite (the iPhone's driver does not run
- * here). :app's PlaysDbRowsTest, copied (:app's tests cannot see these): the same scenario through every statement of
- * [SqlPlayLog] and [SqlHuddleLog] leaves the rows, and reads back, as Android's SQLite did before A8.
+ * T-A8-1: plays.db's SQL through the [Sql] port on [DriverSql], the iPhone's: :app's PlaysDbRowsTest, copied (:app's
+ * tests cannot see these): the same scenario through every statement of [SqlPlayLog] and [SqlHuddleLog] leaves the rows,
+ * and reads back, as Android's SQLite did before A8. Then the port's own promises (the Sql KDoc), and T-I2-2.
  */
 class SqlRowsTest {
-    // The driver itself, not DriverManager, as :app's JdbcPlayLog (StatsFakes.kt) opens it.
-    private val db: Connection = JDBC().connect("jdbc:sqlite::memory:", Properties())
-    private val sql = JdbcSql(db).apply { PlaysSchema.upgrade(0, PlaysSchema.VERSION, ::columns).forEach { execute(it) } }
+    private val driver = testSqlDriver()
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-sql-${Random.nextLong().toULong()}").also { FileSystem.SYSTEM.createDirectories(it) }
+    private val sql = DriverSql(driver, ":memory:")
     private val plays = SqlPlayLog(sql, Dispatchers.Unconfined)
     private val huddle = SqlHuddleLog(sql, Dispatchers.Unconfined)
 
-    @After
-    fun close() = db.close()
+    @AfterTest
+    fun deleteFolder() = FileSystem.SYSTEM.deleteRecursively(folder)
 
     @Test
-    fun `the plays, the interactions and the offers keep the rows and read back as before A8`() = runBlocking {
+    fun `the plays and the interactions and the offers keep the rows and read back as before A8`() = runBlocking {
         val song = SongRef("/music/Kit Calloway/Paper Lantern.mp3", 42)
         val bellSong = SongRef("/music/Kit Calloway/Brass Bell.mp3")
         val start = PlayStart(StartedBy.PICKED, SourceKind.PLAYLIST, true, "paper lantern|kit calloway|harbour glass|101", OutputKind.BLUETOOTH, "pl-7", Suggested.MOOD)
@@ -154,71 +169,96 @@ class SqlRowsTest {
         assertEquals("interactions:", rows("interactions"))
     }
 
+    @Test
+    fun `a column reads by its exact name or its place as a number of either kind or as text of any value but NULL`() {
+        sql.execute("CREATE TABLE kinds (whole INTEGER, part REAL, words TEXT, none TEXT)")
+        sql.execute("INSERT INTO kinds VALUES (?, ?, ?, ?)", arrayOf<Any?>(7, 2.75, "seven", null))
+        sql.execute("INSERT INTO kinds VALUES (?, ?, ?, ?)", arrayOf<Any?>(8L, -1.5, "8", null))
+        val read = buildList {
+            sql.query("SELECT whole, part, words, none, whole AS part FROM kinds WHERE words != ? ORDER BY whole", arrayOf("nine")) { row ->
+                add(listOf(row.number("whole"), row.number("Whole"), row.text("whole"), row.number(1), row.text(1), row.number("words"), row.text("words"), row.text("none"), row.number("none"), row.text("missing"), row.number("part")))
+            }
+        }
+        assertEquals(listOf(listOf(7L, null, "7", 2L, "2.75", null, "seven", null, null, null, 7L), listOf(8L, null, "8", -1L, "-1.5", null, "8", null, null, null, 8L)), read)
+    }
+
+    @Test
+    fun `a transaction reads what it wrote while another thread's read waits for it and sees only what was committed`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var other: Deferred<Int>? = null
+        val thrown = runCatching {
+            sql.transaction {
+                sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+                // An inner transaction is part of this one.
+                sql.transaction { sql.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0 + 1, InteractionKind.OPEN, 180))) }
+                assertEquals(2, count())
+                other = CoroutineScope(Dispatchers.Default).async {
+                    started.complete(Unit)
+                    count()
+                }
+                // The other thread is in its read, or waits for it, while this one goes on a while.
+                val until = TimeSource.Monotonic.markNow() + 300.milliseconds
+                while (!started.isCompleted || until.hasNotPassedNow()) continue
+                error("stopped")
+            }
+        }.exceptionOrNull()
+        assertEquals("stopped", thrown?.message)
+        assertEquals(0, other!!.await())
+        assertEquals(0, count())
+    }
+
+    @Test
+    fun `plays_db is opened in WAL mode at the schema's version once and a newer file is kept as it is`() {
+        val file = folder / "plays.db"
+        DriverSql(driver, file.toString()).execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+        val again = DriverSql(driver, file.toString())
+        assertEquals(1, buildList { again.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString()), pragmas(again))
+        again.execute("PRAGMA user_version = ${PlaysSchema.VERSION + 1}")
+        again.execute("ALTER TABLE interactions ADD COLUMN later TEXT")
+        val newer = DriverSql(driver, file.toString())
+        assertEquals(listOf("wal", PlaysSchema.VERSION.toString()), pragmas(newer))
+        assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
+    }
+
+    /** T-I2-2: the lyrics index's statements (app LyricsIndex.kt, checked there by LyricsIndexStatementsTest) on this SQLite, in WAL mode. */
+    @Test
+    fun `the lyrics index's FTS4 table is made and matched on this SQLite in WAL mode`() {
+        val connection = driver.open((folder / "lyrics.db").toString())
+        try {
+            val mode = connection.prepare("PRAGMA journal_mode=WAL").use { it.step(); it.getText(0) }
+            LYRICS_INDEX.forEach(connection::execSQL)
+            connection.execSQL("INSERT INTO songs VALUES (1, '/music/Kit Calloway/Paper Lantern.lrc', 1, 2)")
+            connection.execSQL("INSERT INTO lines (docid, folded, text, time) VALUES (65536, 'paper lantern in the rain', 'Paper Lantern in the Rain', 1000), (65537, 'lâmpada de papel', 'Lâmpada de papel', 2000)")
+            val found = listOf("lantern", "lâmpada", "lampada").map { word ->
+                connection.prepare("SELECT docid, text FROM lines WHERE lines MATCH ?").use { statement ->
+                    statement.bindText(1, word)
+                    buildList { while (statement.step()) add("${statement.getLong(0)} ${statement.getText(1)}") }
+                }
+            }
+            assertEquals("wal", mode)
+            // remove_diacritics=0: a word with its accent is not the word without it.
+            assertEquals(listOf(listOf("65536 Paper Lantern in the Rain"), listOf("65537 Lâmpada de papel"), emptyList()), found)
+        } finally {
+            connection.close()
+        }
+    }
+
+    private fun count(): Int = buildList { sql.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size
+
+    private fun pragmas(sql: Sql): List<String?> = listOf("journal_mode", "user_version").map { pragma -> buildList { sql.query("PRAGMA $pragma", emptyArray()) { add(it.text(0)) } }.single() }
+
     /** Each read, named, with what it gave, one line each. */
     private fun reads(vararg reads: Pair<String, List<Any>?>): String = reads.joinToString("\n") { (what, read) -> "$what:" + read.orEmpty().joinToString("") { "\n  $it" } }
 
     /** Each table's rows, each value as SQLite's quote() gives it (text in quotes, a number bare, NULL), in their text's order. */
     private fun rows(vararg tables: String): String = tables.joinToString("\n") { table ->
-        val select = "SELECT row FROM (SELECT ${sql.columns(table).joinToString(" || ',' || ") { "quote($it)" }} AS row FROM $table) ORDER BY row"
+        val select = "SELECT row FROM (SELECT ${columns(table).joinToString(" || ',' || ") { "quote($it)" }} AS row FROM $table) ORDER BY row"
         "$table:" + buildList { sql.query(select, emptyArray()) { add("\n  " + it.text(0)) } }.joinToString("")
     }
 
-    /**
-     * [Sql] over a JDBC [connection], as :app's JdbcPlayLog binds and reads (StatsFakes.kt): a value bound by its kind, a
-     * row read as Android's Cursor reads it (a column the query lacks, or a value of another kind, is none).
-     */
-    private class JdbcSql(private val connection: Connection) : Sql {
-        /** [table]'s columns, in their order; none when it is not there. */
-        fun columns(table: String): Set<String> = buildSet { query("PRAGMA table_info($table)", emptyArray()) { add(checkNotNull(it.text("name"))) } }
-
-        override fun query(sql: String, args: Array<out String>, each: (PlayRow) -> Unit) {
-            connection.prepareStatement(sql).use { statement ->
-                args.forEachIndexed { at, value -> statement.setString(at + 1, value) }
-                statement.executeQuery().use { rows ->
-                    val row = ResultRow(rows)
-                    while (rows.next()) each(row)
-                }
-            }
-        }
-
-        override fun execute(sql: String, args: Array<out Any?>) {
-            connection.prepareStatement(sql).use { statement ->
-                args.forEachIndexed { at, value -> statement.setObject(at + 1, value) }
-                statement.executeUpdate()
-            }
-        }
-
-        override fun <T> transaction(work: () -> T): T {
-            connection.autoCommit = false
-            try {
-                return work().also { connection.commit() }
-            } catch (e: Throwable) {
-                connection.rollback()
-                throw e
-            } finally {
-                connection.autoCommit = true
-            }
-        }
-    }
-
-    private class ResultRow(private val rows: ResultSet) : PlayRow {
-        override fun text(column: String): String? = index(column)?.let(rows::getString)
-
-        override fun number(column: String): Long? = index(column)?.let(::at)
-
-        override fun text(index: Int): String? = rows.getString(index + 1)
-
-        override fun number(index: Int): Long? = at(index + 1)
-
-        private fun at(index: Int): Long? = when (val value = rows.getObject(index)) {
-            is Long -> value
-            is Int -> value.toLong()
-            is Double -> value.toLong()
-            else -> null
-        }
-
-        private fun index(column: String): Int? = (1..rows.metaData.columnCount).firstOrNull { rows.metaData.getColumnName(it) == column }
-    }
+    /** [table]'s columns, in their order; none when it is not there. */
+    private fun columns(table: String): List<String> = buildList { sql.query("PRAGMA table_info($table)", emptyArray()) { add(checkNotNull(it.text("name"))) } }
 
     private companion object {
         const val T0: Long = 1_800_000_000_000L

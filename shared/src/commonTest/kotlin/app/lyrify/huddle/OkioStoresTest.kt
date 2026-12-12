@@ -1,0 +1,138 @@
+package app.lyrify.huddle
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import okio.Path
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The iPhone's huddle.json and photo files ([OkioHuddleFiles], [OkioHuddlePhotos]), held to what HuddleFiles,
+ * HuddleSerializer and HuddlePhotoFiles do on Android (app HuddleStore.kt; BackupSeamsTest, HuddlePhotosTest).
+ */
+class OkioStoresTest {
+    private val files = FileSystem.SYSTEM
+    private val folder = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-stores-${Random.nextLong().toULong()}").also { files.createDirectories(it) }
+    private val file = folder / "datastore" / "huddle.json"
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val log = MutableStateFlow<List<String>>(emptyList())
+    private val logged: List<String> get() = log.value
+
+    private val wren = HuddleState(name = "Wren", privateUntil = HuddleState.FOREVER)
+
+    @AfterTest
+    fun close() {
+        scope.cancel()
+        files.deleteRecursively(folder)
+    }
+
+    private fun store(at: Path = file) = OkioHuddleFiles(files, at, folder, scope, clock = { 1_800_000_000_000L }) { line -> log.update { it + line } }
+
+    private fun write(path: Path, text: String) {
+        files.createDirectories(checkNotNull(path.parent))
+        files.write(path) { writeUtf8(text) }
+    }
+
+    private fun names(): Set<String> = files.list(folder).map { it.name }.toSet()
+
+    @Test
+    fun `huddle_json keeps each change as the JSON Android writes and reads what is there`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val store = store()
+        assertEquals(wren, store.state.first())
+        assertTrue(store.change { it.copy(name = "Auk") })
+        assertEquals(wren.copy(name = "Auk"), store.state.first())
+        assertEquals(HuddleJson.encode(wren.copy(name = "Auk")), files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun `a huddle_json from a newer KJB reads as an empty Huddle and is left as it is`() = runBlocking {
+        val newer = """{"schemaVersion":99,"name":"Kit"}"""
+        write(file, newer)
+        assertEquals(HuddleState(), store().state.first())
+        assertEquals(newer, files.read(file) { readUtf8() })
+        assertEquals(setOf("datastore"), names())
+        assertEquals(listOf("huddle unreadable: IOException"), logged)
+    }
+
+    @Test
+    fun `a huddle_json that is not Huddle's state is copied aside with its note as the one copy kept and Huddle starts over`() = runBlocking {
+        write(folder / "huddle-corrupt-1.json", "an older copy")
+        write(file, "not huddle")
+        val store = store()
+        assertEquals(HuddleState(), store.state.first())
+        assertEquals(setOf("datastore", "huddle-started-over", "huddle-corrupt-1800000000000.json"), names())
+        assertEquals("not huddle", files.read(folder / "huddle-corrupt-1800000000000.json") { readUtf8() })
+        assertEquals(listOf("huddle unreadable: kept as huddle-corrupt-1800000000000.json (10 bytes), starting over"), logged)
+        assertTrue(store.change { wren })
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun `the same unreadable huddle_json is copied aside once`() = runBlocking {
+        write(folder / "huddle-corrupt-7.json", "not huddle")
+        write(file, "not huddle")
+        assertEquals(HuddleState(), store().state.first())
+        assertEquals(setOf("datastore", "huddle-started-over", "huddle-corrupt-7.json"), names())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a huddle_json that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+        write(folder / "taken", "a file where the folder should be")
+        val store = store(folder / "taken" / "huddle.json")
+        assertFalse(store.change { wren })
+        assertEquals(4, logged.count { it.startsWith("huddle not written: ") })
+    }
+
+    @Test
+    fun `the photos are kept as files and read back and those of friends no longer here are let go but never yours`() = runBlocking {
+        val dir = folder / "photos"
+        val store = OkioHuddlePhotos(files, dir)
+        assertTrue(store.load().isEmpty())
+        assertTrue(store.put(HuddlePhotos.OWN, photo(1)))
+        assertTrue(store.put("f-kit", photo(2)))
+        assertTrue(store.put("f-wren", photo(3)))
+        assertEquals(setOf(HuddlePhotos.OWN, "f-kit", "f-wren"), OkioHuddlePhotos(files, dir).load().keys)
+        assertContentEquals(photo(2).jpeg, OkioHuddlePhotos(files, dir).load().getValue("f-kit").jpeg)
+        store.keep(setOf("f-kit"))
+        assertEquals(setOf(HuddlePhotos.OWN, "f-kit"), store.shown.value.keys)
+        assertEquals(setOf(HuddlePhotos.OWN, "f-kit"), OkioHuddlePhotos(files, dir).load().keys)
+        assertTrue(store.put("f-kit", null))
+        assertEquals(setOf(HuddlePhotos.OWN), OkioHuddlePhotos(files, dir).load().keys)
+        // Not a photo of its own: a half-written one, an empty one, one past the cap.
+        files.write(dir / "f-rook.jpg.part") { write(photo(4).jpeg) }
+        files.write(dir / "f-kea.jpg") { }
+        files.write(dir / "f-auk.jpg") { write(ByteArray(Messages.PHOTO_MAX_BYTES + 1)) }
+        assertEquals(setOf(HuddlePhotos.OWN), OkioHuddlePhotos(files, dir).load().keys)
+    }
+
+    @Test
+    fun `a photo under a key KJB never makes or one that cannot be written is refused and the one before stays`() = runBlocking {
+        val dir = folder / "photos"
+        val store = OkioHuddlePhotos(files, dir) { line -> log.update { it + line } }
+        assertTrue(store.put("f-kit", photo(1)))
+        assertFalse(store.put("../f-kit", photo(2)))
+        assertFalse(store.put("", photo(2)))
+        files.createDirectories(dir / "f-kit.jpg.part")
+        assertFalse(store.put("f-kit", photo(2)))
+        assertContentEquals(photo(1).jpeg, store.shown.value.getValue("f-kit").jpeg)
+        assertContentEquals(photo(1).jpeg, OkioHuddlePhotos(files, dir).load().getValue("f-kit").jpeg)
+        assertEquals(1, logged.size)
+        assertTrue(logged.single().startsWith("huddle: a photo not written ("))
+    }
+
+    private fun photo(n: Int) = NowCover(ByteArray(64) { (it * n).toByte() })
+}

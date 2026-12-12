@@ -119,12 +119,17 @@ class HuddleBackupTest {
         assertNull(HuddleBackup.open(section, "correct horses".toCharArray()))
     }
 
+    /** T-I2-3: CI prints the two sections the iPhone wrote, to be read here on the JVM as the sections above are. */
     @Test
     fun `a section written now reads back whole plain and sealed`() = runBlocking {
         val log = history(cards + long, plays)
-        assertWhole(HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null), log, random, photos = mapOf("f1" to photo))!!, CharArray(0)), backupKey = null)
+        val plain = HuddleBackup.seal(full.copy(backupKey = null), log, random, photos = mapOf("f1" to photo))!!
+        assertWhole(HuddleBackup.open(plain, CharArray(0)), backupKey = null)
         val key = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)
-        assertWhole(HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = key), log, random, photos = mapOf("f1" to photo))!!, "correct horse".toCharArray()), key)
+        val sealed = HuddleBackup.seal(full.copy(backupKey = key), log, random, photos = mapOf("f1" to photo))!!
+        assertWhole(HuddleBackup.open(sealed, "correct horse".toCharArray()), key)
+        println("T-I2-3 plain section written here: $plain")
+        println("T-I2-3 sealed section written here, key ${key.salt} ${key.key}: $sealed")
     }
 
     @Test
