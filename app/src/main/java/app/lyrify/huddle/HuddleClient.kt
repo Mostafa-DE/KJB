@@ -17,6 +17,7 @@ import java.net.URISyntaxException
  */
 class UrlConnectionHttp(
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val keepsConnections: Boolean = false,
     private val open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection },
 ) : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = withContext(io) {

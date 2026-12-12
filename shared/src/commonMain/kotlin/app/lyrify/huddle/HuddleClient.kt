@@ -45,9 +45,10 @@ sealed interface HttpAnswer {
 
     /**
      * It went and no answer came (no network, a timeout), or the body failed to read after the [status] and [headers]
-     * came (null and empty before them); [cause] names the error, for the log.
+     * came (null and empty before them); [cause] names the error, for the log, and [timedOut] says the platform gave up
+     * waiting (to connect or to read).
      */
-    class Failed(val cause: String?, val status: Int? = null, val headers: Map<String, String> = emptyMap()) : HttpAnswer
+    class Failed(val cause: String?, val status: Int? = null, val headers: Map<String, String> = emptyMap(), val timedOut: Boolean = false) : HttpAnswer
 }
 
 /** HTTP under the shared clients (design 5.4): each phone's own, one call per exchange, never throwing but to cancel. */

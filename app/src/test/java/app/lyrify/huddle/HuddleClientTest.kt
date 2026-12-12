@@ -1,11 +1,15 @@
 package app.lyrify.huddle
 
 import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.lyrics.StuckConnection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,8 +41,8 @@ class HuddleClientTest {
     private val other = "c".repeat(43)
 
     /**
-     * One answer: [code], [body] and a Retry-After of [retryAfter] seconds (after one of [earlierRetryAfter]), or a network
-     * failure ([fails], [bodyFails] while its body is read).
+     * One answer: [code], [body] (with a length header of [length], its own by default) and a Retry-After of [retryAfter]
+     * seconds (after one of [earlierRetryAfter]), or a network failure ([fails], [bodyFails] while its body is read).
      */
     private class Answer(
         val code: Int,
@@ -47,6 +51,7 @@ class HuddleClientTest {
         val retryAfter: String? = null,
         val bodyFails: Boolean = false,
         val earlierRetryAfter: String? = null,
+        val length: Long = body.length.toLong(),
     )
 
     private class FakeConnection(uri: URI, private val answer: Answer) : HttpURLConnection(uri.toURL()) {
@@ -75,7 +80,7 @@ class HuddleClientTest {
         /** The length its body streamed with ([setFixedLengthStreamingMode]); -1 for a body sent buffered. */
         val streamedLength: Long get() = if (fixedContentLength != -1) fixedContentLength.toLong() else fixedContentLengthLong
 
-        override fun getContentLengthLong(): Long = answer.body.length.toLong()
+        override fun getContentLengthLong(): Long = answer.length
 
         // As Android's: the values of a name in the order they came, and getHeaderField the last of them.
         override fun getHeaderFields(): Map<String?, List<String>> =
@@ -83,7 +88,11 @@ class HuddleClientTest {
 
         override fun getHeaderField(name: String): String? = answer.retryAfter.takeIf { name.equals("Retry-After", ignoreCase = true) }
 
-        override fun disconnect() = Unit
+        var disconnects = 0
+
+        override fun disconnect() {
+            disconnects++
+        }
 
         override fun usingProxy(): Boolean = false
 
@@ -606,5 +615,59 @@ class HuddleClientTest {
         assertEquals(PostAnswer.NO_ANSWER, huddle.send(box, Kind.CARD, "ZGF0YQ"))
         assertEquals("huddle: messages/send not asked (retry_after, 119 s left)", logged.last())
         assertEquals(1, opened.size)
+    }
+
+    // The port before LrclibClient and MetaClient move onto it (A12b)
+
+    @Test
+    fun `the HTTP port disconnects a cancelled exchange at once, so a blocked read ends`() = runTest {
+        val stuck = StuckConnection()
+        val exchange = launch { UrlConnectionHttp { stuck }.exchange(HttpRequest("GET", "https://$host/x", emptyMap(), null, 1_000, 1_000, 1_024) { true }) }
+        runCurrent()
+        assertTrue(stuck.reading.await(10, TimeUnit.SECONDS))
+
+        exchange.cancelAndJoin()
+
+        assertFalse(stuck.timedOut)
+    }
+
+    @Test
+    fun `the HTTP port that keeps connections keeps one whose answer it read to its end, and disconnects every other`() = runTest {
+        for (keeps in listOf(true, false)) {
+            val queue = mutableListOf(Answer(200, "read"), Answer(200, "past its limit"), Answer(302, "moved"), Answer(200, bodyFails = true), Answer(0, fails = true))
+            val connections = mutableListOf<FakeConnection>()
+            val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler), keepsConnections = keeps) { uri -> FakeConnection(uri, queue.removeAt(0)).also { connections += it } }
+
+            repeat(5) { http.exchange(HttpRequest("GET", "https://$host/x", emptyMap(), null, 1_000, 1_000, 8) { it == 200 }) }
+
+            assertEquals("$keeps", if (keeps) listOf(0, 1, 1, 1, 1) else listOf(1, 1, 1, 1, 1), connections.map { it.disconnects })
+        }
+    }
+
+    @Test
+    fun `the HTTP port reads no body whose length header is over its limit`() = runTest {
+        val small = Answer(200, "small", length = 2_048)
+        val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri -> FakeConnection(uri, small) }
+
+        val answer = http.exchange(HttpRequest("GET", "https://$host/x", emptyMap(), null, 1_000, 1_000, 1_024) { true }) as HttpAnswer.Answered
+
+        assertEquals(200, answer.status)
+        assertNull(answer.body)
+    }
+
+    @Test
+    fun `the HTTP port tells a timeout, before the status or in the body, from other failures`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).headersDelay(2, TimeUnit.SECONDS).build())
+            server.enqueue(MockResponse.Builder().code(200).body("late").bodyDelay(2, TimeUnit.SECONDS).build())
+            fun ask(url: String = server.url("/x").toString()) = HttpRequest("GET", url, emptyMap(), null, 1_000, 300, 1_024) { true }
+            val noStatus = UrlConnectionHttp().exchange(ask()) as HttpAnswer.Failed
+            val noBody = UrlConnectionHttp().exchange(ask()) as HttpAnswer.Failed
+            val closed = ServerSocket(0).use { it.localPort }
+            val refused = UrlConnectionHttp().exchange(ask("http://127.0.0.1:$closed/x")) as HttpAnswer.Failed
+
+            assertEquals(listOf(true to null, true to 200, false to null), listOf(noStatus, noBody, refused).map { it.timedOut to it.status })
+        }
     }
 }
