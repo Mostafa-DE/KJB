@@ -129,7 +129,8 @@ android {
 
     buildTypes {
         debug {
-            enableUnitTestCoverage = true
+            // Jacoco slows every unit test run, so it is on only when asked: -PtestCoverage (README).
+            enableUnitTestCoverage = findProperty("testCoverage") != null
             // Installs beside the release app, never over it: app.lyrify.debug, named "KJB dev", with its own data and
             // grants. It changes shared storage only in Music/KJB test/ (data/SharedWrites.kt), and StrictMode logs
             // disk work on the main thread (Lyrify.kt).

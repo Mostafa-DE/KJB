@@ -258,7 +258,7 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
   `storePassword`, `keyAlias` and `keyPassword`; without it the release builds are unsigned. A release build fails if
   TagLib's library is not aligned to 16 KB pages.
 - Device tests run on a connected phone, on the debug build: `./gradlew connectedDebugAndroidTest`.
-- Unit test coverage: `./gradlew createDebugUnitTestCoverageReport`, then open
+- Unit test coverage: `./gradlew createDebugUnitTestCoverageReport -PtestCoverage`, then open
   `app/build/reports/coverage/test/debug/index.html`.
 - Huddle's server is in `huddle-server/`, a TypeScript app with its own README; no APK needs it to build.
 - Huddle's wake-ups need Firebase's values in `local.properties`, which is never committed: `kjb.firebase.appId`,
