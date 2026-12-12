@@ -1266,6 +1266,31 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aFileAnotherAppOpenedScrollsItsLongTagsTooAndHoldsThemInDotsWithReduceMotion() {
+        val album = "Another Album Whose Name Runs On"
+        val words = "$MARQUEE_ARTIST · $album"
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+                    Column(Modifier.width(312.dp)) { TitleAndLinks(ui("/storage/emulated/0/Download/opened.mp3").copy(opened = song("Download/opened.mp3", artist = MARQUEE_ARTIST, album = album)), LibrarySettings(), book = null, onChapters = {}) }
+                }
+            }
+        }
+        for (reduced in listOf(false, true)) {
+            reducedMotion = reduced
+            settle()
+            fun frame() = compose.onNodeWithText(words).captureToImage().asAndroidBitmap()
+            val still = frame()
+            compose.mainClock.advanceTimeBy(1_200)
+            assertTrue("Reduce motion $reduced: still at 1.2 s", still.sameAs(frame()))
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals("Reduce motion $reduced: still at 2.2 s", reduced, still.sameAs(frame()))
+        }
+        assertTrue(layoutOf(words).isLineEllipsized(0))
+    }
+
+    @Test
     fun wordsReadTheWayOfTheirFirstStrongLetterElseThePhones() {
         assertEquals(LayoutDirection.Rtl, wordsDirection(ARABIC_TITLE, LayoutDirection.Ltr))
         assertEquals(LayoutDirection.Rtl, wordsDirection("1999 $ARABIC_TITLE", LayoutDirection.Ltr))
