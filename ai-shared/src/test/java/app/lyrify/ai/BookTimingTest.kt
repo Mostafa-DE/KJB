@@ -122,10 +122,10 @@ class BookTimingTest {
 
     @Test
     fun `a sentence starts at its first word, ends at its last timed word's end, and has no time when its first word has none`() {
-        val times = mapOf(0 to BookTiming.WordTime(10, 14), 1 to BookTiming.WordTime(15, 30), 3 to BookTiming.WordTime(40, 41), 5 to BookTiming.WordTime(50, 52))
+        val times = mapOf(0 to BookTiming.WordTime(10, 14), 1 to BookTiming.WordTime(15, 30), 3 to BookTiming.WordTime(40, 41), 4 to BookTiming.WordTime(50, 52))
         assertEquals(
-            listOf(BookTiming.SentenceTime(10, 30, listOf(10, 15)), null, BookTiming.SentenceTime(50, 52, listOf(50, null)), null),
-            BookTiming.sentences(listOf(2, 2, 2, 0), times),
+            listOf(BookTiming.SentenceTime(10, 30, listOf(10, 15)), null, BookTiming.SentenceTime(50, 52, listOf(50, null)), null, BookTiming.SentenceTime(60, 61, listOf(60))),
+            BookTiming.sentences(listOf(2, 2, 2, 0, 1), times + (6 to BookTiming.WordTime(60, 61))),
         )
     }
 
