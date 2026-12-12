@@ -246,7 +246,7 @@ class MetaClient(
     private val userAgent: String = USER_AGENT,
     private val gate: MetaGate = MetaGate(now = { System.nanoTime() / NANOS_PER_MILLI }),
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val http: HttpPort = UrlConnectionHttp(io, keepsConnections = true),
+    private val http: HttpPort = MetaClient.http(io),
     private val log: (String) -> Unit = {},
 ) {
     /** True while MusicBrainz is busy and a 503 is being waited out. */
@@ -393,6 +393,6 @@ class MetaClient(
 
         /** The port MetaClient asks through, on [io]: it keeps each connection whose answer it read to its end. Tests pass a fake [open]. */
         fun http(io: CoroutineDispatcher, open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): HttpPort =
-            UrlConnectionHttp(io, keepsConnections = false, open = open)
+            UrlConnectionHttp(io, keepsConnections = true, open = open)
     }
 }

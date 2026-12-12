@@ -82,7 +82,7 @@ class HttpLrclibClient(
     private val userAgent: String,
     private val base: String = LrclibUrls.BASE,
     private val gate: RequestGate = RequestGate { System.nanoTime() / NANOS_PER_MILLI },
-    private val http: HttpPort = UrlConnectionHttp(),
+    private val http: HttpPort = HttpLrclibClient.http(),
     /** A refused request's status code; never the address, which holds the song. */
     private val log: (String) -> Unit = {},
 ) : LrclibClient {
@@ -122,7 +122,7 @@ class HttpLrclibClient(
 
         /** The port the client asks through: it disconnects every exchange when it ends. Tests pass a fake [open]. */
         fun http(open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): HttpPort =
-            UrlConnectionHttp(keepsConnections = true, open = open)
+            UrlConnectionHttp(open = open)
     }
 }
 
