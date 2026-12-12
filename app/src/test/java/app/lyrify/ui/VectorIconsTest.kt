@@ -157,9 +157,9 @@ class VectorIconsTest {
         }
         // The AI's night run, the model download, the debug build's AI notice, the player's media notification, the
         // downloads' two (the one under way and how each ended), the Covers & tags check's, Huddle's song files, and
-        // Huddle's four (a Camp invite, a friend's card and its friend's summary, a wake-up's sync on Android 11), and
-        // "Your weekly mix is ready" (4.2).
-        assertEquals(List(13) { "R.drawable.ic_stat_kjb" }, calls)
+        // Huddle's four (a Camp invite, a friend's card and its friend's summary, a wake-up's sync on Android 11),
+        // "Your weekly mix is ready" (4.2), and the reader's background reading of a book (5.4).
+        assertEquals(List(14) { "R.drawable.ic_stat_kjb" }, calls)
     }
 
     @Test

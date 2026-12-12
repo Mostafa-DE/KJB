@@ -56,10 +56,12 @@ class BooksUiTest {
             "book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics",
             "shelf_not_here", "shelf_audiobook", "shelf_listened", "shelf_finished_on", "shelf_part_at",
             "reader_page_of", "reader_no_hits", "reader_page_spoken", "reader_page_in", "shelf_spot_not_found",
+            "reader_imperfect", "reader_reading",
         )
         val sentences = setOf(
             "speed_book_sentence", "book_looks_like", "book_cover", "shelf_mixed", "shelf_conflict",
             "reader_not_here", "reader_crashed", "reader_text_failed", "reader_locked", "reader_open_failed", "reader_page_failed", "reader_too_big",
+            "reader_models_title", "reader_models_text",
         )
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
         assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))
