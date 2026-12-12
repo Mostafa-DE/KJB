@@ -390,5 +390,9 @@ class MetaClient(
 
         /** 301, 302, 303, 307 and 308; the Cover Art Archive answers 307, archive.org 302. */
         private val REDIRECTS = setOf(301, 302, 303, 307, 308)
+
+        /** The port MetaClient asks through, on [io]: it keeps each connection whose answer it read to its end. Tests pass a fake [open]. */
+        fun http(io: CoroutineDispatcher, open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): HttpPort =
+            UrlConnectionHttp(io, keepsConnections = false, open = open)
     }
 }

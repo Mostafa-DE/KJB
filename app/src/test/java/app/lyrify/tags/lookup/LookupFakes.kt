@@ -1,7 +1,6 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.huddle.HttpPort
-import app.lyrify.huddle.UrlConnectionHttp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -47,8 +46,8 @@ internal val JPEG_BYTES: ByteArray = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0
  * [latencyMs] blocks each answer that long in real time (the timing probe); none by default.
  */
 internal class FakeWeb(private val now: () -> Long = { 0L }, private val latencyMs: (URI) -> Long = { 0L }) {
-    /** The Android port over this web, blocking on [io] and keeping connections, as MetaClient's own. */
-    fun http(io: CoroutineDispatcher): HttpPort = UrlConnectionHttp(io, keepsConnections = true, open = ::open)
+    /** MetaClient's own port over this web, blocking on [io]. */
+    fun http(io: CoroutineDispatcher): HttpPort = MetaClient.http(io, ::open)
 
     class Reply(
         val code: Int,

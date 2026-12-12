@@ -1,7 +1,6 @@
 package app.lyrify.tags.lookup
 
 import app.lyrify.USER_AGENT
-import app.lyrify.huddle.UrlConnectionHttp
 import app.lyrify.lyrics.StuckConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -609,7 +608,7 @@ class MetaClientTest {
         val other = URI("https://musicbrainz.org/ws/2/release/$ID_B?fmt=json")
         web.on(other, ok("{}"))
         val stuck = StuckConnection()
-        val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = Dispatchers.IO, http = UrlConnectionHttp(Dispatchers.IO, keepsConnections = true) { if (it == json) stuck else web.open(it) })
+        val client = MetaClient(MetaCache(folder.newFolder()), userAgent = TEST_AGENT, gate = gate(), io = Dispatchers.IO, http = MetaClient.http(Dispatchers.IO) { if (it == json) stuck else web.open(it) })
         val dropped = launch { client.text(json, fresh = true) }
         runCurrent()
         assertTrue(stuck.reading.await(10, TimeUnit.SECONDS))

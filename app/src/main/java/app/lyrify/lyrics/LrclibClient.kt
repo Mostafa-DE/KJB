@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URLEncoder
 
 /** One LRCLIB record, as returned by `/api/get` and `/api/search`. Durations are in seconds. */
@@ -118,6 +119,10 @@ class HttpLrclibClient(
         const val MAX_BODY_BYTES: Int = 2 * 1024 * 1024
         private const val TIMEOUT_MS: Int = 15_000
         private const val NANOS_PER_MILLI: Long = 1_000_000
+
+        /** The port the client asks through: it disconnects every exchange when it ends. Tests pass a fake [open]. */
+        fun http(open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): HttpPort =
+            UrlConnectionHttp(keepsConnections = true, open = open)
     }
 }
 
