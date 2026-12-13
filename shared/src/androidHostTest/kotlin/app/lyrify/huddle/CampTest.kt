@@ -6598,6 +6598,34 @@ class CampTest {
     }
 
     @Test
+    fun `a member listed as no one, who claims another member's self, leaves with no goodbye under it`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, auk) = listOf("wren", "auk").map { net[it] }
+        assertTrue(net["kit"].camp.leave())
+        wait(2_000)
+        assertTrue(wren.view.state!!.members.none { it.name == "kit" })
+        assertEquals("the host's goodbyes, Auk's, the gone list", List(3) { emptyList<Any>() }, listOf(wren.moments.filterIsInstance<CampMoment.Left>(), auk.moments.filterIsInstance<CampMoment.Left>(), auk.view.state!!.gone))
+    }
+
+    @Test
+    fun `a member listed as no one, who claims another member's self, gets none of their song credit, controls or friend requests`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        assertEquals(CampSuggested.SENT, kit.camp.suggest(tinRoof))
+        runCurrent()
+        val credit = wren.view.suggestions.map { it.song.by }
+        assertTrue(wren.camp.letControl("f-auk", true))
+        wait(1_000)
+        // Kit's own phone says it is Auk too, so it sends the Next that Auk may make.
+        net.change("kit") { it.copy(self = "s-auk") }
+        kit.camp.control(CampAction.NEXT)
+        wren.camp.received(net.friend("wren", "kit"), Message.CampSignal("m-meet", 0, camp(net), CampSignalType.MEET_ASK, who = "s-rook", code = "iv-1"))
+        wait(1_000)
+        assertEquals("their suggestion's credit, the song after their Next under Auk's controls, requests passed on", listOf(listOf(null), "h-lantern", emptyList<Any>()), listOf(credit, wren.view.state!!.hash, net.signals(CampSignalType.MEET, to = "rook")))
+    }
+
+    @Test
     fun `a member whose host is on 4_2 sends no reaction, and sees only their own`() = runTest {
         // Its host's KJB read as 4.2 once in the Camp: a 4.4 phone joins no host before 4.4 (ss1).
         val net = camped(listOf("kit", "juniper"), v43 = setOf("kit", "juniper"))

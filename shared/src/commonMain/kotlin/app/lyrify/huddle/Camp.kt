@@ -3233,7 +3233,7 @@ class Camp(
             val v = _view.value
             val member = joined.firstOrNull { it.friendId == friend.id }
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || member == null) return
-            // Named as the list names them, so every phone finds their face (campReactor); never as someone already in it.
+            // Named as the list names them, so every phone finds their face (campReactor); never by a self the host or another member holds.
             val self = member.self ?: friend.self?.takeIf { known -> known != host && joined.none { it.self == known } }?.also { known ->
                 joined = joined.map { if (it.friendId == friend.id) it.copy(self = known) else it }
                 _view.update { it.copy(state = it.state?.let { state -> state.copy(members = listed(state.hash, nowMs())) }) }
@@ -3605,9 +3605,9 @@ class Camp(
                     joined = joined.filterNot { it.friendId == friend.id }
                     // On its gone list for a while (design 2.6); their suggestion, its answer and their ask to skip go at once.
                     val at = serverNow()
-                    if (friend.self != null && at != null) {
-                        gone = (gone + CampGone(friend.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
-                        _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
+                    if (member?.self != null && at != null) {
+                        gone = (gone + CampGone(member.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
+                        _moments.tryEmit(CampMoment.Left(signal.campId!!, member.self, signal.bye))
                     }
                     suggestAnswers.remove(friend.id)
                     skipping = skipping.filterNot { it.friendId == friend.id }
@@ -3678,7 +3678,7 @@ class Camp(
             CampSignalType.MEET_ASK -> {
                 val who = signal.who ?: return
                 val code = signal.code ?: return
-                val from = friend.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
+                val from = member?.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
                 val target = lock.withLock { joined.firstOrNull { it.self == who } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
                 val hash = code.encodeUtf8().sha256()
                 if (lock.withLock { relays[friend.id to who] } != hash) {
@@ -3690,7 +3690,7 @@ class Camp(
             // A suggestion (4.5) asks the host whatever its gate, which keeps out the very members who suggest (design 2.4): listed,
             // three at most, one more answered Not now at once; none within the wait after its last answer (2.7).
             CampSignalType.ADD -> if (signal.suggest) {
-                val song = CampSong(signal.song ?: return, signal.hash ?: return, by = friend.self, favourite = signal.favourite)
+                val song = CampSong(signal.song ?: return, signal.hash ?: return, by = member?.self, favourite = signal.favourite)
                 val full = lock.withLock {
                     if (suggestAnswers[friend.id]?.let { nowMs() - it.second < SUGGEST_WAIT_MS } == true) return
                     suggestAnswers.remove(friend.id)
@@ -3701,32 +3701,32 @@ class Camp(
                     }
                 }
                 if (full) sendState()
-            } else if (rules.membersAdd || campControls(_view.value.state, friend.self)) {
+            } else if (rules.membersAdd || campControls(_view.value.state, member?.self)) {
                 // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's, a
                 // dedication only as one may be made (design 2.3).
                 val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite, dedication = signal.dedication)) }
-                val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(friend.self, it.to, host) } == true }
-                added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
+                val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(member?.self, it.to, host) } == true }
+                added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = member?.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
             }
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
             // On the Timeline every tap folds, let in or not, the gate read at the fold (18.11); a host on its own queue hears only
             // the ones it lets in, and a Next's or a Previous's place is for a Timeline host: its player goes from its own.
-            CampSignalType.CONTROL -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
+            CampSignalType.CONTROL -> if (!_view.value.ownQueue || campControls(_view.value.state, member?.self)) {
                 val action = signal.action ?: return
                 apply(action, signal.positionMs.takeIf { action == CampAction.SEEK }) { line, now ->
                     // An older KJB's tap with no face: the face of this host's send it was made on.
                     val face = signal.face ?: lineSent.firstOrNull { it.seq == signal.seq }?.face(now)
-                    Timeline.Command.Tap(line.tapOf(friend.id, signal.t), signal.a, action, signal.seq ?: 0, face, signal.positionMs ?: 0, campControls(_view.value.state, friend.self))
+                    Timeline.Command.Tap(line.tapOf(friend.id, signal.t), signal.a, action, signal.seq ?: 0, face, signal.positionMs ?: 0, campControls(_view.value.state, member?.self))
                 }
             }
-            CampSignalType.PICK -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
+            CampSignalType.PICK -> if (!_view.value.ownQueue || campControls(_view.value.state, member?.self)) {
                 val hash = signal.hash ?: return
                 val nth = signal.nth ?: return
-                picked(hash, nth) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: 0, allowed = campControls(_view.value.state, friend.self)) }
+                picked(hash, nth) { line, _ -> Timeline.Command.Pick(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: 0, allowed = campControls(_view.value.state, member?.self)) }
             }
             // A member's player named its song's length (14.8), only while it listens (section 7); a host on its own queue keeps its own.
             CampSignalType.HERE -> signal.length?.takeIf { member!!.state == CampMemberState.LISTENING }?.let { length -> fold { _, _ -> length.copy(member = true) } }
-            CampSignalType.REMOVE -> fold { line, _ -> Timeline.Command.Remove(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: return@fold null, signal.face, campControls(_view.value.state, friend.self)) }
+            CampSignalType.REMOVE -> fold { line, _ -> Timeline.Command.Remove(line.tapOf(friend.id, signal.t), signal.a, signal.entry ?: return@fold null, signal.face, campControls(_view.value.state, member?.self)) }
             else -> Unit
         }
     }
