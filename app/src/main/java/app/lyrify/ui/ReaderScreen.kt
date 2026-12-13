@@ -473,7 +473,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
         val doc = document ?: return@LaunchedEffect
         val out = ReadingService.textFile(context.filesDir, key)
         withContext(Dispatchers.IO) { ReadingService.cached(out) }.forEach { texts[it.page] = it }
-        reading = texts.size < doc.count || models != null && texts.values.any { it.source == PageSource.OCR && (it.layer != Ocr.LAYER || it.page in turns) }
+        reading = texts.size < doc.count || texts.values.any { Ocr.waits(it, models != null, it.page in turns) }
         client.read(file, out, list.firstVisibleItemIndex, reading, object : ReadingClient.Reader {
             override fun contents(entries: List<Contents>) {
                 contents = entries

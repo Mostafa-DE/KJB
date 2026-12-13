@@ -238,7 +238,7 @@ class ReadingService : Service() {
                         PageText(index, read.width, read.height, 0, PageSource.OCR, Ocr.LAYER, lines = emptyList())
                     }
                     // The pages a read before left in [out] stay, and only the others are read: the text never shrinks. An
-                    // OCR page waits for the models, and one read by other models is read again (5.4's cache by sha and models).
+                    // OCR page waits for the models, and one read by other models is kept (design F, one copy per book).
                     synchronized(pages) { cached(out).forEach { pages[it.page] = it } }
                     val crashed = marker.takeIf { it.isFile }?.readText()?.split(' ')?.takeIf { it.size == 2 }?.let { (page, stage) -> page.toIntOrNull()?.let { it to stage } }
                     crashed?.let { (page, stage) ->
@@ -248,7 +248,7 @@ class ReadingService : Service() {
                     }
                     fun unread(index: Int): Boolean {
                         val page = synchronized(pages) { pages[index] } ?: return true
-                        return ocr != null && page.source == PageSource.OCR && (page.layer != Ocr.LAYER || index in turns)
+                        return Ocr.waits(page, ocr != null, index in turns)
                     }
                     StateFiles.sweep(out)
                     StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.let { state ->
@@ -259,7 +259,12 @@ class ReadingService : Service() {
                     fun unwalked(index: Int) = runCatching { document.getPage(index).mediaBox }.getOrNull()
                         .let { box -> PageText(index, box?.width ?: 0f, box?.height ?: 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList()) }
                     var fresh = 0
-                    val layerOk by lazy { checkLayer(document, ocr?.let { ::ocred }) }
+                    // Any stored decision stands, whatever layer made it; one made with OCR is stored.
+                    val layerOk by lazy {
+                        StateFiles.read(StateFiles.layerCheck(out), LayerCheck.serializer())?.kept ?: checkLayer(document, ocr?.let { ::ocred }).also { kept ->
+                            if (ocr != null) StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), LayerCheck(kept, Ocr.LAYER))
+                        }
+                    }
                     while (!stop) {
                         val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
                         var page = synchronized(pages) { pages[index] }
@@ -281,7 +286,7 @@ class ReadingService : Service() {
                                 }
                             }
                         }
-                        if (ocr != null && page.source == PageSource.OCR && page.layer != Ocr.LAYER) {
+                        if (Ocr.waits(page, ocr != null)) {
                             note(index, STAGE_OCR)
                             page = checked.remove(index) ?: ocred(index, page, null)
                         }
@@ -325,7 +330,7 @@ class ReadingService : Service() {
             return ocred == null || scans.all { (i, _) ->
                 val layer = PdfText.read(document, i, { true }, PdfText.Override.FILE)
                 // A page read by OCR before (or one whose OCR ended `:reading`) is not drawn again.
-                val read = synchronized(pages) { pages[i] }?.takeIf { it.layer == Ocr.LAYER } ?: run {
+                val read = synchronized(pages) { pages[i] }?.takeIf { it.source == PageSource.OCR && !Ocr.waits(it, models = true) } ?: run {
                     note(i, STAGE_OCR)
                     ocred(i, layer, null).also { checked[i] = it }
                 }
@@ -428,16 +433,17 @@ class ReadingService : Service() {
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         /**
-         * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (OCR's when any page is
-         * OCR's), the SHA-256 of the folded words of every page in order, one space apart, and the letters in them; null while a page is not
-         * read, an OCR page waiting for the models included.
+         * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (the one OCR layer its
+         * OCR pages were read under, the text layer with none), the SHA-256 of the folded words of every page in order, one
+         * space apart, and the letters in them; null while a page is not read or waits, or while two OCR layers read the book.
          */
         fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
             val all = (0 until count).map { pages[it] ?: return null }
-            if (all.any { it.source == PageSource.OCR && it.layer != Ocr.LAYER }) return null
+            val layers = all.filter { it.source == PageSource.OCR }.map { it.layer }.toSet()
+            if (all.any { Ocr.waits(it, models = true) } || layers.size > 1) return null
             val folded = foldText(all.flatMap { page -> page.lines.flatMap { it.words } }.joinToString(" ") { it.text }).text
             val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }
-            return Triple(if (all.any { it.source == PageSource.OCR }) Ocr.LAYER else PdfText.LAYER, sha, letters(folded).toLong())
+            return Triple(layers.singleOrNull() ?: PdfText.LAYER, sha, letters(folded).toLong())
         }
 
         /** Where the reader's text of the part keyed [key] (`sha256:<hex>`) is kept: files/shelf/text/<fileSha>-<layer>.json.gz (5.4). */
