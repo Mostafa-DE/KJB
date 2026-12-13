@@ -645,7 +645,9 @@ class CampDriver(
     /**
      * Back from a suspension, told next to [Camp.resumed] (F-26): a hold starts over, as time suspended is not held (F-25).
      */
-    fun resumed() = Unit
+    fun resumed() {
+        heldSince = null
+    }
 
     /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
     suspend fun run(stirred: StateFlow<Long>) {
