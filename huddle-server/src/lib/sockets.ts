@@ -3,7 +3,7 @@ import { type IncomingMessage, STATUS_CODES } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocket, WebSocketServer } from "ws"
 import { z } from "zod"
-import { ackMessages, listen, readInbox, watch } from "@/data-access/messages"
+import { ackMessages, deleteReadPlays, listen, readInbox, watch } from "@/data-access/messages"
 import { ApiError, clientIpFrom, describeError, enforceRate, idSchema, messageIdSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { ackSchema } from "@/routes/api/v1/messages/ack"
@@ -228,10 +228,13 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
         switch (frame.t) {
           case "hello":
             send({ t: "ready", v: 1, now: Date.now(), pingMs: LIMITS.socketPingMs })
+            await deleteReadPlays(frame.boxes)
             return await sync(frame.boxes)
           case "boxes":
+            await deleteReadPlays(frame.boxes)
             return await sync(frame.boxes)
           case "read":
+            await deleteReadPlays([frame])
             return await deliver([frame], true)
           case "send": {
             const sent = await checkedSend(frame, ip)
