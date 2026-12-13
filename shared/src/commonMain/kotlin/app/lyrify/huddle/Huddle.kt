@@ -835,7 +835,7 @@ class Huddle(
     suspend fun unplayed(): List<Received> = moved().unplayed().orEmpty()
 
     /** The play log was read for cards not played yet up to [at]: the next pass reads only the plays after it. */
-    suspend fun playsRead(at: Long): Boolean = withContext(NonCancellable) { storage.change { it.copy(playsReadAt = at) } }
+    suspend fun playsRead(write: Long): Boolean = withContext(NonCancellable) { storage.change { it.copy(playsRead = write) } }
 
     /** The cards [ids] played ("Not played yet" goes): one write, so the cards are read again once. */
     suspend fun cardsPlayed(ids: List<String>): Boolean = withContext(NonCancellable) {

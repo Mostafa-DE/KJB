@@ -94,13 +94,18 @@ fun playedCards(path: String, cards: List<Received>, incoming: Map<String, Incom
 
 /**
  * The ids of [cards] that the counted plays of the play [log] played after each card came: those Huddle missed while it did
- * not listen. Only the plays since [readAt] (the last pass) or the oldest card, each song once at its latest end, each card
- * looked up once; null when the log cannot be read.
+ * not listen. Only the plays from the oldest card on written after the write [read] (the last pass, [PlayLogStore.writes]),
+ * each song once at its latest end, each card looked up once; with the log's last write, the next pass's [read]. Null with no
+ * card, or when the log cannot be read.
  */
-suspend fun playedCards(log: PlayLogStore, readAt: Long?, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String>? {
-    if (cards.isEmpty()) return emptyList()
-    val ends = (log.since(maxOf(readAt ?: 0, cards.minOf { it.at })) ?: return null).filter { it.counted }.groupingBy { it.song.path }.fold(Long.MIN_VALUE) { end, play -> maxOf(end, play.startedAt + play.heardMs) }
-    return cards.filter { card -> cardPaths(card, incoming, matcher).any { (ends[it] ?: Long.MIN_VALUE) >= card.at } }.map { it.id }
+suspend fun playedCards(log: PlayLogStore, read: Long?, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): Pair<List<String>, Long>? {
+    val from = cards.minOfOrNull { it.at } ?: return null
+    // The last write before the plays: one written while they are read is read again at the next pass, never missed.
+    val last = log.writes() ?: return null
+    // A log started over, its writes below [read], is read as at a first pass.
+    val plays = (if (read == null || read > last) log.since(from) else log.written(read, from)) ?: return null
+    val ends = plays.filter { it.counted }.groupingBy { it.song.path }.fold(Long.MIN_VALUE) { end, play -> maxOf(end, play.startedAt + play.heardMs) }
+    return cards.filter { card -> cardPaths(card, incoming, matcher).any { (ends[it] ?: Long.MIN_VALUE) >= card.at } }.map { it.id } to last
 }
 
 /**

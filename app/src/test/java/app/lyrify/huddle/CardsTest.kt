@@ -17,7 +17,11 @@ import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import app.lyrify.stats.FakePlayLog
+import app.lyrify.stats.JdbcPlayLog
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.OpenState
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEnded
 import app.lyrify.stats.PlayLogStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -197,29 +201,86 @@ class CardsTest {
     }
 
     @Test
-    fun `plays counted while Huddle was not listening mark the cards they played, each pass reading only the plays since the last`() = runTest {
+    fun `plays counted while Huddle was not listening mark the cards they played, each pass reading only the plays written since the last`() = runTest {
         val salt = CardSong("Salt Road", "Auk", null, 187_500)
         val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
         val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
         val incoming = mapOf("salt-file" to file)
         fun play(startedAt: Long, counted: Boolean = true) = LoggedPlay(SongRef(file.saved!!), startedAt, heardMs = 60_000, counted = counted)
-        val store = FakePlayLog(listOf(play(1_000), play(9_000, counted = false)))
-        val froms = ArrayList<Long>()
+        val store = FakePlayLog()
+        store.put(play(1_000))
+        store.put(play(9_000, counted = false))
+        val reads = ArrayList<String>()
         val log = object : PlayLogStore by store {
-            override suspend fun since(from: Long): List<LoggedPlay>? = store.since(from).also { froms += from }
+            override suspend fun since(from: Long): List<LoggedPlay>? = store.since(from).also { reads += "since $from" }
+            override suspend fun written(after: Long, from: Long): List<LoggedPlay>? = store.written(after, from).also { reads += "written $after $from" }
         }
 
         // The first pass reads from the oldest card: a play before it came, or one not counted, plays nothing.
-        assertEquals(emptyList<String>(), playedCards(log, null, listOf(card), incoming, null))
-        assertEquals(listOf(5_000L), froms)
-        store.plays += listOf(play(20_000), play(30_000))
-        assertEquals(listOf("c-salt"), playedCards(log, 10_000, listOf(card), incoming, null))
-        assertEquals("then from the last pass", 10_000L, froms.last())
+        assertEquals(emptyList<String>() to 2L, playedCards(log, null, listOf(card), incoming, null))
+        assertEquals(listOf("since 5000"), reads)
+        store.put(play(20_000))
+        store.put(play(30_000))
+        assertEquals(listOf("c-salt") to 4L, playedCards(log, 2, listOf(card), incoming, null))
+        assertEquals("then only the plays written since the last pass", "written 2 5000", reads.last())
+        // A log started over, its writes below the last pass's, is read from the oldest card again.
+        assertEquals(listOf("c-salt") to 4L, playedCards(log, 99, listOf(card), incoming, null))
+        assertEquals("since 5000", reads.last())
         // No card not played yet: the log is not read.
-        assertEquals(emptyList<String>(), playedCards(log, 10_000, emptyList(), incoming, null))
-        assertEquals(2, froms.size)
+        assertNull(playedCards(log, 4, emptyList(), incoming, null))
+        assertEquals(3, reads.size)
         store.failing = true
-        assertNull("a log that cannot be read is told apart", playedCards(log, 10_000, listOf(card), incoming, null))
+        assertNull("a log that cannot be read is told apart", playedCards(log, 4, listOf(card), incoming, null))
+    }
+
+    @Test
+    fun `a play that started before the last pass and was written after it marks its card`() = runTest {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
+        val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
+        val incoming = mapOf("salt-file" to file)
+        JdbcPlayLog().use { log ->
+            // Going on at the pass and not counted yet, kept as PlayRules keeps it.
+            log.put(LoggedPlay(SongRef(file.saved!!), 8_000, heardMs = 20_000, counted = false), OpenState(187_500, 20_000, emptyList()))
+            val (none, read) = playedCards(log, null, listOf(card), incoming, null)!!
+            assertEquals(emptyList<String>(), none)
+            log.put(LoggedPlay(SongRef(file.saved!!), 8_000, heardMs = 120_000, counted = true, end = PlayEnded(PlayEnd.NEXT, 120_000)))
+            assertEquals(listOf("c-salt"), playedCards(log, read, listOf(card), incoming, null)!!.first)
+        }
+    }
+
+    @Test
+    fun `a play the app stopped in, counted after the last pass and ended as the app starts again, marks its card`() = runTest {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
+        val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
+        val incoming = mapOf("salt-file" to file)
+        JdbcPlayLog().use { log ->
+            log.put(LoggedPlay(SongRef(file.saved!!), 8_000, heardMs = 20_000, counted = false), OpenState(187_500, 20_000, emptyList()))
+            val (none, read) = playedCards(log, null, listOf(card), incoming, null)!!
+            assertEquals(emptyList<String>(), none)
+            // Counted as it went on, then the app stopped: kept, never closed.
+            log.put(LoggedPlay(SongRef(file.saved!!), 8_000, heardMs = 100_000, counted = true), OpenState(187_500, 100_000, emptyList()))
+            // The app again: PlayRules ends it as stopped where it was kept, and closes nothing (PlayRules.stop).
+            log.put(LoggedPlay(SongRef(file.saved!!), 8_000, heardMs = 100_000, counted = true, end = PlayEnded(PlayEnd.STOPPED, 100_000)))
+            assertEquals(listOf("c-salt"), playedCards(log, read, listOf(card), incoming, null)!!.first)
+        }
+    }
+
+    @Test
+    fun `a clock set back between passes hides no play`() = runTest {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
+        val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
+        val incoming = mapOf("salt-file" to file)
+        JdbcPlayLog().use { log ->
+            log.put(LoggedPlay(SongRef("/storage/Music/Kit - Tide.mp3"), 60_000, heardMs = 120_000, counted = true, end = PlayEnded(PlayEnd.NEXT, 120_000)))
+            val (none, read) = playedCards(log, null, listOf(card), incoming, null)!!
+            assertEquals(emptyList<String>(), none)
+            // Set back since: a play that starts before the plays the last pass read.
+            log.put(LoggedPlay(SongRef(file.saved!!), 30_000, heardMs = 120_000, counted = true, end = PlayEnded(PlayEnd.NEXT, 120_000)))
+            assertEquals(listOf("c-salt"), playedCards(log, read, listOf(card), incoming, null)!!.first)
+        }
     }
 
     @Test

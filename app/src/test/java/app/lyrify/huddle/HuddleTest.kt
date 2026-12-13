@@ -202,9 +202,9 @@ class HuddleTest {
     @Test
     fun `the time the play log was last read for cards not played yet is kept, so the next start reads only newer plays`() = runTest {
         val (juniper, storage) = phone("Juniper")
-        assertNull(juniper.state.first().playsReadAt)
+        assertNull(juniper.state.first().playsRead)
         assertTrue(juniper.playsRead(9_000))
-        assertEquals(9_000L, phone(storage = storage).first.state.first().playsReadAt)
+        assertEquals(9_000L, phone(storage = storage).first.state.first().playsRead)
     }
 
     @Test

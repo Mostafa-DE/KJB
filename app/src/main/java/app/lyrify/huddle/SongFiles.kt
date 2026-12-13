@@ -132,8 +132,8 @@ interface FilePhone {
     /** Settings > Huddle > "Songs friends send me": Listen first, Always keep, or Ask before downloading (fx13). */
     suspend fun receivedSongs(): ReceivedSongs
 
-    /** The player's queues, once read: a Listen first copy playing or queued next waits for a later sweep ([SongFiles.resume]). */
-    suspend fun queues(): QueueBook
+    /** The player's queues, once read, or null when they could not be: a Listen first copy in the queue playing waits for a later sweep ([SongFiles.resume]). */
+    suspend fun queues(): QueueBook?
 
     /** The song saved at [path] scanned into the library, as [save] does once its copy is there. */
     suspend fun scan(path: String, ext: String)
@@ -765,12 +765,12 @@ class SongFiles(
         }
         // After the jobs are queued, as it may wait for a landing: Listen first copies not kept go [LISTEN_MS] after they
         // came, their rows saying so, and any file of the listen folder no Listen first copy here names (one Kept, or left by
-        // a stop part way). Only that folder: never a song kept. Not the song playing nor one queued after it: that goes at a
-        // later sweep. Under the landing, so no Keep is half way and nothing is queued meanwhile. An empty name a stopped Keep
-        // left goes with its copy.
+        // a stop part way). Only that folder: never a song kept. Not a song of the queue playing, which Repeat or going back
+        // plays again: that goes at a later sweep, and nothing goes while the queues cannot be read. They are read under the
+        // landing, so no Keep is half way. An empty name a stopped Keep left goes with its copy.
         val now = clock()
         landing.withLock {
-            val held = phone.queues().current?.let { queue -> queue.items.drop(queue.index).mapTo(HashSet()) { it.song.path } }.orEmpty()
+            val held = (phone.queues() ?: return@withLock).current?.items.orEmpty().mapTo(HashSet()) { it.song.path }
             val gone = book().incoming.filter { it.listen && it.stage == FileStage.SAVED && now - it.at >= LISTEN_MS && "$SCHEME://${it.fileId}" !in held }
             if (gone.isNotEmpty() && change { book -> book.copy(incoming = book.incoming.map { row -> if (gone.any { it.fileId == row.fileId }) row.copy(stage = FileStage.EXPIRED, saved = null, lyrics = null, keeping = null) else row }) } != null) {
                 gone.forEach { row -> row.keeping?.let { phone.letGo(it) } }
@@ -1865,7 +1865,7 @@ class SongFiles(
             !here -> entry.saved
             copy?.path != null -> copy.path
             // Only once written down kept, as a save is: else still the Listen first copy. Scanned as a save's copy is.
-            landed != null -> landed.takeIf { change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) kept(it, landed) else it }) } != null }?.also { phone.scan(it, entry.file.ext) } ?: return KeepAnswer.NOT_SAVED
+            landed != null -> landed.takeIf { change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) kept(it, landed) else it }) } != null }?.also { withContext(NonCancellable) { phone.scan(it, entry.file.ext) } } ?: return KeepAnswer.NOT_SAVED
             // Written down whole as it lands (Grok review, u6, c5): not written, it goes, and Save again is one copy. Never
             // stopped half way by the activity's scope going (council): the lyrics are handed on after it, below. A Listen
             // first copy stays one till its copy is in the library, its name written down first and taken again by the next Keep.
@@ -2306,9 +2306,9 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override suspend fun receivedSongs(): ReceivedSongs = Lyrify.settings(context).settings.first().huddle.received
 
-    override suspend fun queues(): QueueBook = PlayerGraph.core(context).let { core ->
+    override suspend fun queues(): QueueBook? = PlayerGraph.core(context).let { core ->
         core.ready.first { it }
-        core.book.value
+        core.book.value.takeIf { core.stored }
     }
 
     override suspend fun letGo(path: String) {

@@ -141,10 +141,10 @@ class PlayLogTest {
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
         // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers, step
-        // 11 three to the Camps, step 13 one to the cards.
-        assertEquals(19, added.size)
+        // 11 three to the Camps, step 13 one to the cards, step 14 one to the plays.
+        assertEquals(20, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
-        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
+        val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested", "written")
         assertEquals(
             PlaysSchema.upgrade(2, PlaysSchema.VERSION) - added.toSet(),
             PlaysSchema.upgrade(2, PlaysSchema.VERSION) {
@@ -236,7 +236,6 @@ class PlayLogTest {
     @Test
     fun `step 13 adds whether a friend's card was played, the cards from before reading played, and every way ends at one schema`() {
         assertEquals(listOf("ALTER TABLE huddle_cards ADD COLUMN played INTEGER NOT NULL DEFAULT 1"), PlaysSchema.STEPS.getOrNull(12))
-        assertEquals(13, PlaysSchema.VERSION)
         val fresh = JdbcPlayLog()
         val from12 = JdbcPlayLog(version = 12)
         try {
@@ -247,6 +246,38 @@ class PlayLogTest {
             assertEquals(schema(fresh), schema(from12))
         } finally {
             listOf(fresh, from12).forEach(JdbcPlayLog::close)
+        }
+    }
+
+    @Test
+    fun `step 14 numbers each play with the log's write that last changed it, never a number used before, and every way ends at one schema`() = runBlocking {
+        assertEquals(14, PlaysSchema.VERSION)
+        val fresh = JdbcPlayLog()
+        val from13 = JdbcPlayLog(version = 13)
+        try {
+            from13.update("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES (?, ?, ?, ?)", path, T0, 60_000, 1)
+            from13.upgrade(13, PlaysSchema.VERSION)
+            from13.upgrade(13, PlaysSchema.VERSION)
+            assertEquals(schema(fresh), schema(from13))
+            assertEquals("a play from before is written before any write", 0L, from13.writes())
+            assertEquals(emptyList<LoggedPlay>(), from13.written(0, 0))
+
+            val salt = LoggedPlay(SongRef(path), T0, 60_000, counted = false)
+            val kettle = LoggedPlay(SongRef("/storage/emulated/0/Music/KJB test/Kettle.mp3"), T0 + 1, 60_000, counted = true)
+            fresh.put(salt, OpenState(200_000, 60_000, emptyList()))
+            fresh.put(kettle)
+            assertEquals(2L, fresh.writes())
+            assertTrue(fresh.removeAll(listOf(kettle)))
+            // Changed in place (counted, then ended as the app starts again): written again, after the one taken out.
+            fresh.put(salt.copy(heardMs = 120_000, counted = true, end = PlayEnded(PlayEnd.STOPPED, 120_000)))
+            assertEquals(3L, fresh.writes())
+            assertEquals(listOf(T0), fresh.written(2, 0)!!.map { it.startedAt })
+            assertEquals("and from a start on", emptyList<LoggedPlay>(), fresh.written(2, T0 + 1))
+            assertTrue(fresh.putAll(listOf(kettle, salt)))
+            assertEquals("a restore is one write", 4L, fresh.writes())
+            assertEquals(listOf(T0, T0 + 1), fresh.written(3, 0)!!.map { it.startedAt })
+        } finally {
+            listOf(fresh, from13).forEach(JdbcPlayLog::close)
         }
     }
 

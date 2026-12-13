@@ -120,6 +120,12 @@ class HuddleBackupTest {
     }
 
     @Test
+    fun `a section never holds the play log's write the cards were read to`() = runBlocking {
+        val back = HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null, playsRead = 42), history(), random)!!, CharArray(0))
+        assertNull(back!!.state.playsRead)
+    }
+
+    @Test
     fun `a section written now reads back whole, plain and sealed`() = runBlocking {
         val log = history(cards + long, plays)
         assertWhole(HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null), log, random, photos = mapOf("f1" to photo))!!, CharArray(0)), backupKey = null)

@@ -210,6 +210,7 @@ class SongFilesTest {
         val saved = files.incoming.value.getValue(fileId)
         assertEquals(FileStage.SAVED, saved.stage)
         assertArrayEquals(bytes, File(saved.saved!!).readBytes())
+        assertEquals("scanned into the library as PhoneFiles.save does", listOf(saved.saved), receiver.phone.scans)
         assertEquals(listOf("ack $fileId"), server.calls.filter { it.startsWith("ack") })
         assertTrue("every recipient has it: the file ends", fileId !in server.files)
         assertEquals("no partial file left behind", emptyList<String>(), receiver.dir.list().orEmpty().toList())
@@ -1388,7 +1389,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `the 7 day sweep leaves the Listen first copies playing or queued next, and lets the rest go, one played and left in Recent too`() = runTest {
+    fun `the 7 day sweep leaves every Listen first copy in the queue playing, one played before too, and lets the rest go, one left in Recent too`() = runTest {
         var now = 2_000L
         val server = FakeFiles { 1_000L }
         val sends = (0 until 4).map { sent(server, Random(60 + it).nextBytes(10_000), backgroundScope) }
@@ -1405,12 +1406,36 @@ class SongFilesTest {
         receiver.phone.queues = QueueBook(listOf(queue("q1", listOf(played, playing, next), 1), queue("q2", listOf(recent), 0)), currentId = "q1", recent = listOf("q2"))
         now = 2_000 + SongFiles.LISTEN_MS
         files.resume()
-        assertEquals(listOf(FileStage.EXPIRED, FileStage.SAVED, FileStage.SAVED, FileStage.EXPIRED), listOf(played, playing, next, recent).map { files.incoming.value.getValue(it).stage })
-        assertEquals(listOf(false, true, true, false), listenPaths.map { File(it).exists() })
+        // Repeat, going back or the queue's end coming round play the one before again.
+        assertEquals(listOf(FileStage.SAVED, FileStage.SAVED, FileStage.SAVED, FileStage.EXPIRED), listOf(played, playing, next, recent).map { files.incoming.value.getValue(it).stage })
+        assertEquals(listOf(true, true, true, false), listenPaths.map { File(it).exists() })
         receiver.phone.queues = QueueBook()
         files.resume()
-        assertTrue(listOf(playing, next).all { files.incoming.value.getValue(it).stage == FileStage.EXPIRED })
+        assertTrue(listOf(played, playing, next).all { files.incoming.value.getValue(it).stage == FileStage.EXPIRED })
         assertTrue(listenPaths.none { File(it).exists() })
+    }
+
+    @Test
+    fun `the 7 day sweep lets nothing go while the player's queues cannot be read`() = runTest {
+        var now = 2_000L
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(66).nextBytes(10_000), backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper), clock = { now })
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val files = receiver.files(backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStep.DONE, files.receive(fileId))
+        val listenPath = files.incoming.value.getValue(fileId).saved!!
+        val stray = File(File(listenPath).parentFile, "stray.mp3").apply { writeText("left by a stop") }
+        now = 2_000 + SongFiles.LISTEN_MS
+        receiver.phone.queues = null
+        files.resume()
+        assertEquals(FileStage.SAVED, files.incoming.value.getValue(fileId).stage)
+        assertTrue(File(listenPath).exists() && stray.exists())
+        receiver.phone.queues = QueueBook()
+        files.resume()
+        assertEquals(FileStage.EXPIRED, files.incoming.value.getValue(fileId).stage)
+        assertFalse(File(listenPath).exists() || stray.exists())
     }
 
     @Test
@@ -5454,6 +5479,7 @@ class SongFilesTest {
             afterMove()
             if (!moved(to.path)) return null.also { to.delete() }
             saves += to.path
+            scan(to.path, ext)
             afterSave()
             return to.path
         }
@@ -5479,9 +5505,9 @@ class SongFilesTest {
         override suspend fun receivedSongs(): ReceivedSongs = receivedSongs
 
         /** The player's queues ([FilePhone.queues]). */
-        var queues = QueueBook()
+        var queues: QueueBook? = QueueBook()
 
-        override suspend fun queues(): QueueBook = queues
+        override suspend fun queues(): QueueBook? = queues
 
         /** Each song a library scan was asked for ([FilePhone.scan]). */
         val scans = ArrayList<String>()
