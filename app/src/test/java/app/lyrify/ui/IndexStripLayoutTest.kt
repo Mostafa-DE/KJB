@@ -8,10 +8,12 @@ import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -83,6 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -736,6 +739,62 @@ class IndexStripLayoutTest {
         compose.mainClock.advanceTimeBy(3_000)
         assertEquals(emptyList<Rect>(), exclusions())
         compose.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun aSongRowsLengthEndsTheArtistsLineWholeAndTheArtistGivesWayFirstSoANoteFitsToo() {
+        // Four rows alike but for one thing each: a long artist and a note, a short artist, no length, no note.
+        val long = "Made-up artist whose name runs on well past the row"
+        val rows = listOf(
+            made("Kit 1").copy(artist = long),
+            made("Kit 2"),
+            made("Kit 3").copy(artist = long, durationMs = 0),
+            made("Kit 4").copy(artist = long),
+        )
+        val ui = LibraryUi(LibraryState.Ready(Library.of(rows, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent {
+            Shell {
+                Column(Modifier.width(300.dp)) {
+                    rows.forEachIndexed { at, song -> SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}, note = "3 days ago".takeIf { at < 3 }) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // The artist's line of row [at] (under the middle of the row), from [from] to [to] before the end of its words.
+        fun line(at: Int, from: Dp, to: Dp): List<Int> {
+            val row = compose.onNodeWithContentDescription("Kit ${at + 1}, ", substring = true).getBoundsInRoot()
+            return pixels(DpRect(row.right - 8.dp - from, (row.top + row.bottom) / 2 + 2.dp, row.right - 8.dp - to, row.bottom - 8.dp))
+        }
+        val end = (0..3).map { line(it, 16.dp, 0.dp) }
+        assertTrue("the length drawn at the line's end", end[0].toSet().size > 1)
+        assertEquals("the length whole after a long artist", end[1], end[0])
+        assertNotEquals("the length, not the note's end", end[2], end[0])
+        assertNotEquals("the note before the length, not more of the artist", line(3, 90.dp, 34.dp), line(0, 90.dp, 34.dp))
+    }
+
+    @Test
+    fun aNavRowWithALengthShowsItAtItsLinesEndAndSaysItInWords() {
+        compose.setContent {
+            Shell {
+                Column(Modifier.width(300.dp)) {
+                    NavRow("Made-up play", "Made-up artist", lengthMs = 307_000, lead = {}) {}
+                    NavRow("Made-up folder", "Made-up artist", lead = {}) {}
+                    NavRow("Made-up count", "", lengthMs = 307_000, lead = {}) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Made-up play, Made-up artist, 5 minutes 7 seconds").assertExists()
+        compose.onNodeWithContentDescription("Made-up folder, Made-up artist").assertExists()
+        // An empty line (a count still read) is not said.
+        compose.onNodeWithContentDescription("Made-up count, 5 minutes 7 seconds").assertExists()
+        // The end of the line, before the chevron: the length there, nothing on a row without one.
+        fun end(title: String): Set<Int> {
+            val row = compose.onNodeWithContentDescription("$title, ", substring = true).getBoundsInRoot()
+            return pixels(DpRect(row.right - 58.dp, (row.top + row.bottom) / 2 + 2.dp, row.right - 42.dp, row.bottom - 8.dp)).toSet()
+        }
+        assertTrue(end("Made-up play").size > 1)
+        assertEquals(1, end("Made-up folder").size)
     }
 
     @Test

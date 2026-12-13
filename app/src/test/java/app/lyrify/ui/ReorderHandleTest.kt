@@ -27,8 +27,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -73,11 +76,15 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.Timeline
+import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.library.arranged
 import app.lyrify.player.PlaybackService
@@ -90,7 +97,12 @@ import app.lyrify.player.Switched
 import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -239,6 +251,46 @@ class ReorderHandleTest {
         handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
         settle()
         assertEquals(before.items.map { it.uid }, uids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aQueueRowEndsTheArtistsLineWithTheSongsLengthAndLeftAtKeepsItTooWithTheHandleAndTheTitle() {
+        val lantern = made("01 Paper Lantern", "Paper Lantern")
+        val bell = made("02 Tide Bell", "Tide Bell").copy(durationMs = 245_000)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(lantern, bell))), flowOf(Settings()), scope))
+        // The player's connection is made once per process, over the library of its time: made again over this one.
+        val field = PlayerGraph::class.java.getDeclaredField("connection").apply { isAccessible = true }
+        val connection = field.get(PlayerGraph)
+        field.set(PlayerGraph, null)
+        try {
+            val core = PlayerGraph.core(compose.activity)
+            compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+            compose.runOnUiThread { core.change { QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.FOLDER, "left", "Left"), now = 1).book.play(listOf(lantern.ref, bell.ref), 0, source, now = 2).book } }
+            var page by mutableStateOf<String?>(null)
+            compose.setContent { Shell { page?.let { QueuePage(Page.Queue(it)) } ?: QueueSheet(onClose = {}) } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("4:05", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            // The song after: its artist, then its length at the line's end, under the title and before "⋯", said in words.
+            val length = compose.onNodeWithText("4:05", useUnmergedTree = true).assertContentDescriptionEquals("4 minutes 5 seconds").getUnclippedBoundsInRoot()
+            val row = hasAnyAncestor(hasContentDescription("Tide Bell, Kit Calloway, 4 minutes 5 seconds"))
+            val artist = compose.onAllNodesWithText("Kit Calloway", useUnmergedTree = true).filterToOne(row).getUnclippedBoundsInRoot()
+            val title = compose.onAllNodesWithText("Tide Bell", useUnmergedTree = true).filterToOne(row).getUnclippedBoundsInRoot()
+            val more = compose.onNodeWithContentDescription(compose.activity.getString(R.string.queue_song_more, "Tide Bell")).getUnclippedBoundsInRoot()
+            assertTrue("$length under $title", length.top >= title.bottom)
+            assertTrue("$length after $artist", length.left >= artist.right)
+            assertTrue("$length before $more", length.right <= more.left && more.left - length.right <= 16.dp)
+            compose.onNodeWithContentDescription("Tide Bell, Kit Calloway, 4 minutes 5 seconds").assertExists()
+            for (song in listOf("Paper Lantern", "Tide Bell")) assertEquals(48.dp, handle(song).getUnclippedBoundsInRoot().width)
+            // The queue left behind: its song says where it was left where the artist goes, and keeps its length.
+            page = core.book.value.recent.single()
+            val left = compose.activity.getString(R.string.queue_left_at, "0:00")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(left, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithText("3:20", useUnmergedTree = true).filterToOne(hasAnyAncestor(hasContentDescription(left, substring = true))).assertContentDescriptionEquals("3 minutes 20 seconds")
+        } finally {
+            field.set(PlayerGraph, connection)
+            LibraryGraph.putRepository(library)
+            scope.cancel()
+        }
     }
 
     /** The handle of [title]'s queue row, which TalkBack calls "Move [title]". */

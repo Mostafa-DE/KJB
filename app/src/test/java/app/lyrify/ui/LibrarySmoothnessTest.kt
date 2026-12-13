@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -30,9 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -40,6 +46,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -68,6 +75,8 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -101,6 +110,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.time.ZoneId
 import java.util.Collections
@@ -900,6 +910,67 @@ class LibrarySmoothnessTest {
             compose.mainClock.autoAdvance = true
         }
     }
+
+    @Test
+    fun aPeriodListsChipAndSearchInThisListNarrowItsLineAndWhatPlayPlaysAndTheChipIsKept() {
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        val now = System.currentTimeMillis()
+        // Three added yesterday, two 40 days ago.
+        useLibrary(songs.mapIndexed { at, song -> song.copy(addedAt = now - (if (at < 3) 1 else 40) * 86_400_000L) })
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        fun line(count: Int) = compose.onAllNodesWithText(activity.resources.getQuantityString(R.plurals.lib_songs, count, count) + " · ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CollectionPage(Page.BuiltIn(BuiltInList.RECENTLY_ADDED)) } }
+            // Recently added opens on its 30 days.
+            compose.waitUntil(10_000) { line(3) }
+            compose.onNodeWithText(activity.resources.getQuantityString(R.plurals.lib_past_days, 60, 60)).performClick()
+            compose.waitUntil(10_000) { line(5) }
+            assertEquals(ListPeriod.DAYS_60, runBlocking { Lyrify.settings(activity).settings.first() }.library.periodOf(SongList.RECENTLY_ADDED))
+            compose.onNode(hasSetTextAction()).performTextInput("song 4")
+            compose.waitUntil(10_000) { line(1) }
+            assertEquals(listOf("Kit made-up song 4"), rows())
+            tapPlay()
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.RECENTLY_ADDED }
+            assertEquals(listOf(songs[3].ref), core.book.value.current!!.items.map { it.song })
+        } finally {
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+    }
+
+    @Test
+    fun notPlayedComesAfterRecentlyAddedInLibraryAndListsItsSongsInItsOwnOrderPlayingAsItsOwnQueue() {
+        val activity = compose.activity
+        useLibrary(songs)
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        var page by mutableStateOf(false)
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { if (page) CollectionPage(Page.BuiltIn(BuiltInList.NOT_PLAYED)) else PlaylistsPage() } }
+        // Library's own lists, each one row: its name, then its count.
+        fun top(name: String) = compose.onAllNodesWithContentDescription(name, substring = true).fetchSemanticsNodes()
+            .firstOrNull { it.config[SemanticsProperties.ContentDescription].first().let { words -> words == name || words.startsWith("$name, ") } }?.boundsInRoot?.top
+        val added = activity.getString(R.string.lib_recently_added)
+        val unplayed = activity.getString(R.string.lib_not_played)
+        compose.waitUntil(10_000) { top(added) != null && top(unplayed) != null }
+        assertTrue(top(added)!! < top(unplayed)!!)
+        page = true
+        compose.waitUntil(10_000) { rows().size == songs.size }
+        // Its own order, named on the head's chip.
+        val own = activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_never_played_first))
+        assertTrue(compose.onAllNodesWithContentDescription(own).fetchSemanticsNodes().any { it.layoutInfo.isPlaced })
+        tapPlay()
+        compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.NOT_PLAYED }
+        assertEquals(songs.size, core.book.value.current!!.items.size)
+    }
+
+    /** Taps the list header's Play as laid out: the header measures it with its word and without. */
+    private fun tapPlay() = compose.onAllNodes((hasText(compose.activity.getString(R.string.lib_play)) or hasContentDescription(compose.activity.getString(R.string.lib_play))) and hasClickAction())
+        .filter(SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).onFirst().performClick()
 
     /**
      * How many times each composable named in [names] (its full name) ran its body while [block] ran, from the trace
