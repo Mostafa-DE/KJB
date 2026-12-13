@@ -542,6 +542,7 @@ class CampPartTest {
         val end = pausedBy(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
         assertTrue(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
         assertTrue("the queue's end", campEnded(playerState(Player.STATE_ENDED), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 201_000, durationMs = 201_000))
+        assertEquals(listOf(PlayerState.IDLE, PlayerState.BUFFERING, PlayerState.READY, PlayerState.ENDED), listOf(Player.STATE_IDLE, Player.STATE_BUFFERING, Player.STATE_READY, Player.STATE_ENDED).map(::playerState))
         // The next song put on at the Camp's place, waiting to play: its pause is still the one at the song's end.
         assertFalse(campEnded(playerState(Player.STATE_BUFFERING), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
         assertFalse(campEnded(playerState(Player.STATE_READY), atItemEnd = false, playWhenReady = false, pausedFor = end, positionMs = 1_130, durationMs = 187_500))
