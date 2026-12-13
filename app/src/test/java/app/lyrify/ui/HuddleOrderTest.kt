@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -10,10 +11,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
@@ -21,16 +27,21 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
+import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
 import app.lyrify.settings.DockTab
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -213,6 +224,71 @@ class HuddleOrderTest {
             camp.putView(CampView())
             runBlocking { HuddleFiles.of(activity).change { HuddleState() } }
         }
+    }
+
+    /** Wren playing [lantern] with its cover, Juniper paused on it, Rook who last played [bell] an hour ago, on the friends row. */
+    private fun threeFaces(cover: NowCover? = null) {
+        val now = System.currentTimeMillis()
+        val state = HuddleState(
+            name = "Me",
+            friends = listOf(wren, juniper, rook),
+            live = mapOf(
+                wren.id to told(lantern, now, ago = 1_000, positionMs = 5_000).copy(cover = cover),
+                juniper.id to told(lantern, now, ago = 2_000, positionMs = 50_000, NowState.PAUSED).copy(cover = cover),
+            ),
+            plays = listOf(FriendPlay(rook.id, now - 3_600_000, bell)),
+            playingSince = mapOf(wren.id to now - 30_000),
+        )
+        compose.setContent { Shell { FriendsRow(state, now, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun talkBackSaysEachFaceOnTheFriendsRowAsPlayingASongByItsArtistPausedOrWhenTheyLastPlayed() {
+        threeFaces()
+        for (words in listOf("Wren, playing Paper Lantern by Kit Calloway", "Juniper, paused", "Rook, played 1 hour ago")) compose.onNodeWithContentDescription(words).assertExists()
+    }
+
+    @Test
+    fun aFriendPlayingShowsTheirSongsCoverInTheRingAndAPausedOrQuietOneTheirLetterOnGrey() {
+        val red = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        threeFaces(NowCover(ByteArrayOutputStream().also { red.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()))
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        // A point of face [name] (its 56 dp face 4 dp under the top of its stop), in dp from the face's top left.
+        fun at(name: String, x: Float, y: Float): Int {
+            val stop = compose.onNodeWithContentDescription("$name,", substring = true).getBoundsInRoot()
+            return shot.getPixel((((stop.left + stop.right) / 2).value - 28 + x).times(px).toInt(), (stop.top.value + 4 + y).times(px).toInt())
+        }
+        val middle = at("Wren", 28f, 28f)
+        assertTrue("Wren's cover, ${Integer.toHexString(middle)}", android.graphics.Color.red(middle) > 200 && android.graphics.Color.green(middle) < 60)
+        val letter = at("Juniper", 28f, 28f)
+        assertTrue("no cover while paused, ${Integer.toHexString(letter)}", android.graphics.Color.red(letter) < 200 || android.graphics.Color.green(letter) >= 60)
+        // Low on the face, clear of its letter, badge and lighter middle: the face's own ground, a grey for those not playing.
+        for (name in listOf("Juniper", "Rook")) {
+            val ground = at(name, 22f, 47f)
+            val (r, g, b) = listOf(16, 8, 0).map { ground shr it and 0xFF }
+            assertTrue("$name: ${Integer.toHexString(ground)}", abs(r - g) <= 2 && abs(g - b) <= 2)
+        }
+    }
+
+    @Test
+    fun theFriendsRowKeepsItsFullSizeFacesOf56DpOverTheNameAndAShortLine() {
+        threeFaces()
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        val stop = compose.onNodeWithContentDescription("Rook,", substring = true).getBoundsInRoot()
+        val left = (stop.left.value * px).toInt()
+        val right = (stop.right.value * px).toInt()
+        val plain = shot.getPixel(left + 1, (stop.top.value * px).toInt() + 1)
+        // Across the face's middle: from its ring's left edge to its right.
+        val middle = ((stop.top.value + 4 + 28) * px).toInt()
+        val drawn = (left until right).filter { shot.getPixel(it, middle) != plain }
+        assertEquals(56f, (drawn.last() - drawn.first() + 1) / px, 1.5f)
+        // Under the face, two lines of words: the name, then when they played.
+        val under = ((stop.top.value + 4 + 56 + 2) * px).toInt() until (stop.bottom.value * px).toInt()
+        val inked = under.filter { y -> (left until right).any { shot.getPixel(it, y) != plain } }
+        assertEquals(2, inked.zipWithNext().count { (a, b) -> b > a + 1 } + 1)
     }
 
     @Composable
