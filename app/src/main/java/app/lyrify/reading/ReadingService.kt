@@ -237,8 +237,8 @@ class ReadingService : Service() {
                         Log.w(LOG_TAG, "reading: page ${index + 1} not read by OCR (${e.javaClass.simpleName})")
                         PageText(index, read.width, read.height, 0, PageSource.OCR, Ocr.LAYER, lines = emptyList())
                     }
-                    // The pages a read before left in [out] stay, and only the others are read: the text never shrinks. An
-                    // OCR page waits for the models, and one read by other models is kept (design F, one copy per book).
+                    // The pages a read before left in [out] stay, and only the others are read: the text never shrinks.
+                    // An OCR page waits for the models, and one read by other models is kept (design F, one copy).
                     synchronized(pages) { cached(out).forEach { pages[it.page] = it } }
                     val crashed = marker.takeIf { it.isFile }?.readText()?.split(' ')?.takeIf { it.size == 2 }?.let { (page, stage) -> page.toIntOrNull()?.let { it to stage } }
                     crashed?.let { (page, stage) ->
@@ -433,9 +433,10 @@ class ReadingService : Service() {
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         /**
-         * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (the one OCR layer its
-         * OCR pages were read under, the text layer with none), the SHA-256 of the folded words of every page in order, one
-         * space apart, and the letters in them; null while a page is not read or waits, or while two OCR layers read the book.
+         * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (the one OCR layer
+         * its OCR pages were read under, the text layer with none), the SHA-256 of the folded words of every page in
+         * order, one space apart, and the letters in them; null while a page is not read or waits, or while two OCR
+         * layers read the book.
          */
         fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
             val all = (0 until count).map { pages[it] ?: return null }
@@ -472,8 +473,8 @@ class ReadingService : Service() {
 
 /**
  * `:reading`'s state files beside a book's text file (design F): `.nuqta`, the Nuqta read's tries and counts, and
- * `.layercheck`, the layer check's result. Each is written whole to `<file>.part`, synced and renamed over the file, so a
- * death leaves the old file or the new one.
+ * `.layercheck`, the layer check's result. Each is written whole to `<file>.part`, synced and renamed over the file, so
+ * a death leaves the old file or the new one.
  */
 internal object StateFiles {
     fun nuqta(out: File) = File(out.path + ".nuqta")

@@ -543,10 +543,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * The backup's stored settings ([prepared]) read over the [phone]'s own, through the same steps as `settings.json`
      * (an older version's are brought up to date, a newer one's read for what this version knows), so what the backup
      * does not carry stays as the phone has it. The phone keeps its automatic backup, its first-run state (setup, the
-     * tour, What's new, a notifications denial) and the devices Android linked to it. Its hidden songs stay hidden, and
-     * the backup's ones (on their paths here) join them; so do those left out of Insights, and the songs held out of
-     * suggestions, each with its time, a song Never suggested on either phone leaving Not now as it does on a phone
-     * (SuggestionSettings.never).
+     * tour, What's new, a notifications denial, a no to the Arabic set) and the devices Android linked to it. Its
+     * hidden songs stay hidden, and the backup's ones (on their paths here) join them; so do those left out of
+     * Insights, and the songs held out of suggestions, each with its time, a song Never suggested on either phone
+     * leaving Not now as it does on a phone (SuggestionSettings.never).
      */
     private fun overPhone(prepared: Prepared.AppSettings, phone: Settings): Settings {
         val read = SettingsJson.decode(prepared.stored, base = phone) ?: phone
@@ -556,6 +556,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             whatsNewSeen = phone.nav.whatsNewSeen,
             notificationsDenied = phone.nav.notificationsDenied,
             notificationDenials = phone.nav.notificationDenials,
+            arabicOcrDeclined = phone.nav.arabicOcrDeclined,
         )
         val library = read.library.copy(
             hiddenSongs = (phone.library.hiddenSongs + prepared.hidden).distinctBy { it.path },

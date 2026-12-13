@@ -53,7 +53,12 @@ internal object Ocr {
      * Design F's one copy per book: an OCR page waits only while it is stored under the text layer and the current
      * [models] are ready, never because another OCR layer read it; a [turned] page is read again where turns are taken.
      */
-    fun layer(nuqta: List<ModelSpec>?): String = LAYER
+    /**
+     * The layer a page is stored under (design F): with the [nuqta] set that reads it, its model and projector short
+     * SHA-256s in `<models>`; [LAYER] otherwise (DEVICE, NO_SET). S5's model holder is the first to pass a set.
+     */
+    fun layer(nuqta: List<ModelSpec>?): String =
+        nuqta?.let { (model, projector) -> "ocr:pp5+nq-${model.sha256.take(8)}-${projector.sha256.take(8)}:pdfbox-2.0.27.0:r2:f1" } ?: LAYER
 
     fun waits(page: PageText, models: Boolean, turned: Boolean = false): Boolean =
         models && page.source == PageSource.OCR && (page.layer == PdfText.LAYER || turned)
@@ -740,16 +745,34 @@ internal object OcrModels {
     /** The Arabic set's files in the same release folder, attached under their own names as the PP files are. */
     fun arabicSpecs(base: String): List<ModelSpec> = ARABIC.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }
 
+    // D9's proposed floor, UNVERIFIED until the device run.
     const val RAM_FLOOR: Long = 5_500_000_000L
 
-    fun canRun(supported: Boolean, totalMem: Long): Boolean = false
+    /** Who can run Nuqta (design D): llama.cpp's build for this CPU (`Nuqta.supported()`) and `MemoryInfo.totalMem` at the floor or more. */
+    fun canRun(supported: Boolean, totalMem: Long): Boolean = supported && totalMem >= RAM_FLOOR
 
-    fun asks(supported: Boolean, totalMem: Long, declined: Boolean): Boolean = false
+    /** The first Arabic scan's question (design C): only where Nuqta can run, and never after a no; the Books settings go by [canRun] alone. */
+    fun asks(supported: Boolean, totalMem: Long, declined: Boolean): Boolean = canRun(supported, totalMem) && !declined
 
-    fun remove(folder: File, specs: List<ModelSpec>, stopAndFree: () -> Unit): Boolean = true
+    /**
+     * Removes the set [specs] with their parts (design F, "The Arabic set changes"): [stopAndFree] first ends any read
+     * and frees the model (S5 passes its holder's), so no file goes while it is open. True when none is left.
+     */
+    fun remove(folder: File, specs: List<ModelSpec>, stopAndFree: () -> Unit): Boolean {
+        stopAndFree()
+        return ModelStore(folder, specs, folder).delete()
+    }
 
-    suspend fun replace(folder: File, old: List<ModelSpec>, new: List<ModelSpec>, stopAndFree: () -> Unit, download: suspend () -> Download = { download(folder, new) }): Download =
-        Download.Done
+    /** A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set; then [old] is removed. */
+    suspend fun replace(
+        folder: File,
+        old: List<ModelSpec>,
+        new: List<ModelSpec>,
+        stopAndFree: () -> Unit,
+        download: suspend () -> Download = { download(folder, new) },
+    ): Download = download().also { end ->
+        if (end == Download.Done && ready(folder, new)) remove(folder, old.filter { spec -> new.none { it.name == spec.name } }, stopAndFree)
+    }
 
     fun folder(filesDir: File): File = File(filesDir, "shelf/ocr-models")
 

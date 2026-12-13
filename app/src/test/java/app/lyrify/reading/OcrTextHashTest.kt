@@ -24,8 +24,8 @@ import java.security.MessageDigest
 /**
  * 3.2's text hash of a PDF, from `:reading`'s DONE: Wren's scan (kinds.pdf) and Auk's re-save of it get one hash once
  * OCR has read every page, and none before; the hash covers KJB's own reading only, never Rotate page or the source
- * override; and none comes while a page is unread or waits, or while two OCR layers read the book. The OCR nets replay ocr.py's recorded page (ar2col-r0) for every
- * page they read.
+ * override; and none comes while a page is unread or waits, or while two OCR layers read the book. The OCR nets replay
+ * ocr.py's recorded page (ar2col-r0) for every page they read.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
