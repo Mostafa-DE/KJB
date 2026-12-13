@@ -7288,6 +7288,73 @@ class CampTest {
     }
 
     @Test
+    fun `a held host's state that got no answer before its freeze is not sent again while its gate holds T-A11-23`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("wren"))
+        val host = net["wren"]
+        host.link.failStates["f-kit"] = 1
+        host.link.slowTo["f-kit"] = 5_000
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(70_000)
+        repeat(5) { host.link.syncAnswers.add(false) }
+        val before = net.sent.size
+        net.thaw("wren")
+        host.camp.resumed()
+        wait(3_000)
+        assertEquals(1, host.link.failed.size, "the state in flight got no answer once back")
+        assertTrue(net.sent.drop(before).none { it.from == "wren" && it.message is Message.CampState }, "not sent again while its gate holds")
+    }
+
+    @Test
+    fun `a host frozen inside its End's first END posts no END after it once back T-A11-23`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("wren"))
+        val host = net["wren"]
+        assertTrue(host.camp.invite("f-rook"))
+        runCurrent()
+        host.link.slowTo["f-rook"] = 20_000
+        launch { host.camp.end() }
+        wait(1_000)
+        assertEquals(CampPhase.ENDED, host.view.phase, "its ENDs go out after the Camp ended here")
+        net.freeze("wren")
+        wait(70_000)
+        net.thaw("wren")
+        wait(5_000)
+        assertEquals(listOf("rook"), net.signals(CampSignalType.END).filter { it.from == "wren" }.map { it.to }, "the END in flight went, none after it")
+    }
+
+    @Test
+    fun `a host frozen inside the first END its End's last state sends older members posts no END after it once back T-A11-23`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        net.relevel("kit", Messages.LYRICS_LEVEL)
+        net.relevel("auk", Messages.LYRICS_LEVEL)
+        host.link.slowTo["f-kit"] = 20_000
+        host.link.slowTo["f-auk"] = 20_000
+        launch { host.camp.end() }
+        wait(25_000)
+        net.freeze("wren")
+        wait(70_000)
+        net.thaw("wren")
+        wait(5_000)
+        assertEquals(1, net.signals(CampSignalType.END).count { it.from == "wren" }, "the END in flight went, none after it")
+    }
+
+    @Test
+    fun `an iPhone member whose gate holds after a freeze keeps the rules its sheet picked as it is not hosting T-A11-23`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(70_000)
+        repeat(5) { kit.link.syncAnswers.add(false) }
+        net.thaw("kit")
+        kit.camp.resumed()
+        runCurrent()
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertTrue(kit.camp.changeRules(CampSettings(join = CampJoin.FREE)), "not hosting, the sheet keeps the rules picked, gate or not")
+    }
+
+    @Test
     fun `once the clock holds steady its rounds of samples come twice as far apart each time up to every 2 minutes`() = runTest {
         // ck1: 3 samples every 30 s as long as the Camp lived, the clock steady or not.
         val kit = joined()["kit"]
