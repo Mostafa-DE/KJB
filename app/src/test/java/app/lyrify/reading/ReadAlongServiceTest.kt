@@ -38,7 +38,7 @@ import kotlin.math.sin
 
 /**
  * `:readalong`'s service with a fake model and audio: each reply carries the run of the step it answers; a step that
- * throws answers FAILED at once and the next still runs; a session that never opens answers each step FAILED at once;
+ * throws answers FAILED at once and the next still runs; a session that never opens answers each step MODEL at once (r3);
  * unbound, it waits up to 5 s for the step to stop, then ends its process. Council r2: while another holder has the
  * model lock it beats to the step waiting, with its run, and past its bound answers BUSY with no kill; bound again after
  * an unbind it serves steps; DONE carries the frame its decode reached and the audio's end.
@@ -128,14 +128,15 @@ class ReadAlongServiceTest {
             step(binder, 42, "bb")
 
             assertEquals(listOf(ReadAlongService.FAILED to 41, ReadAlongService.DONE to 42), ends(2))
-            assertTrue(ReadAlong.greedyFile(app).isFile)
+            // Each book's greedy words in a file of its own (r3 S7).
+            assertEquals(listOf(false, true), listOf("aa", "bb").map { ReadAlong.greedyFile(app, it).isFile })
         } finally {
             service.onUnbind(Intent())
         }
     }
 
     @Test
-    fun `a session that does not open answers each step FAILED at once, not after main's silence wait`() {
+    fun `a session that does not open answers each step MODEL at once, not after main's silence wait`() {
         ReadAlongService.model = { throw IllegalStateException("no session") }
         locate("aa", "good")
         val (service, binder) = bound()
@@ -144,7 +145,7 @@ class ReadAlongServiceTest {
             step(binder, 7, "aa")
             step(binder, 8, "aa")
 
-            assertEquals(listOf(ReadAlongService.FAILED to 7, ReadAlongService.FAILED to 8), ends(2))
+            assertEquals(listOf(ReadAlongService.MODEL to 7, ReadAlongService.MODEL to 8), ends(2))
         } finally {
             service.onUnbind(Intent())
         }

@@ -13,7 +13,10 @@ import kotlin.math.min
  * gap each part is searched in, the first part's window, the user run's quota of decoded audio (its own, never earlier
  * runs'), each step cut at what is left, the checkpoint a resume starts from. Council r2: a part is timed only when its
  * audio ends, the quota counts what was decoded, a user run's last step takes a minute at least, a refused save stops the
- * run, a failed step counts toward the job and a busy model does not, a later part with no start is skipped.
+ * run, a failed step counts toward the job and a busy model does not, a later part with no start is skipped. Council r3:
+ * the part before a part with no start times only its own words and only those its audio reaches, a last slice with no
+ * times leaves its part untimed, the failures' reset is saved with the slice, a silence and a refused save count toward
+ * the job (the save ends the step at once), a model that fails every book counts none, a missing greedy file fails the step.
  */
 class ReadAlongStepsTest {
     private val words = MutableList(600) { "W" + ('A' + it % 26) + ('A' + it / 26 % 26) }
@@ -175,19 +178,24 @@ class ReadAlongStepsTest {
     }
 
     @Test
-    fun `a refused save stops the run, its checkpoint at the last slice saved`() = runTest {
-        var saves = 0
+    fun `a refused save ends the step at once and counts toward the job, its checkpoint at the last slice saved`() = runTest {
+        val sent = mutableListOf<BookTiming.Slice>()
         val resumed = job(listOf(900_000, 900_000), 0).copy(starts = mapOf(0 to 0, 1 to 100))
         val (end, job) = ReadAlongSteps(Int.MAX_VALUE, { _, slice ->
-            slice(BookTiming.Slice(mapOf(0 to BookTiming.WordTime(0, 1)), BookTiming.Cursor(14_000, 1)))
-            slice(BookTiming.Slice(mapOf(1 to BookTiming.WordTime(2, 3)), BookTiming.Cursor(28_000, 2)))
-            slice(BookTiming.Slice(mapOf(2 to BookTiming.WordTime(4, 5)), BookTiming.Cursor(42_000, 3)))
-            Handed(ReadAlongService.DONE, 45_000, true)
-        }, { heard }, { _, times -> saves++; times.isEmpty() || 2 !in times.keys && 1 !in times.keys }, {}).run(resumed, null)
+            // As the port: the step's replies stop being taken at the first slice refused.
+            val all = listOf(
+                BookTiming.Slice(mapOf(0 to BookTiming.WordTime(0, 1)), BookTiming.Cursor(14_000, 1)),
+                BookTiming.Slice(mapOf(1 to BookTiming.WordTime(2, 3)), BookTiming.Cursor(28_000, 2)),
+                BookTiming.Slice(mapOf(2 to BookTiming.WordTime(4, 5)), BookTiming.Cursor(42_000, 3)),
+            )
+            if (all.all { sent += it; slice(it) }) Handed(ReadAlongService.DONE, 45_000, true) else null
+        }, { heard }, { _, times -> times.isEmpty() || 2 !in times.keys && 1 !in times.keys }, {}).run(resumed, null)
 
         assertEquals(ReadAlongSteps.End.STOPPED, end)
+        assertEquals(2, sent.size)
         assertEquals(mapOf(0 to JobCursor(14_000, 1)), job.cursors)
         assertEquals(emptySet<Int>(), job.timed)
+        assertEquals(1, job.failures)
     }
 
     @Test
@@ -201,6 +209,75 @@ class ReadAlongStepsTest {
         val (busy, waited) = answering(ReadAlongService.BUSY).run(resumed, null)
         assertEquals(ReadAlongSteps.End.BUSY to 1, busy to waited.failures)
         assertEquals(0, steps().run(resumed, null).second.failures)
+    }
+
+    @Test
+    fun `a silence or a dead process counts toward the job's failures, a model that fails every book counts none`() = runTest {
+        val resumed = job(listOf(900_000, 900_000), 0).copy(starts = mapOf(0 to 0, 1 to 100), failures = 1)
+
+        val (silent, counted) = ReadAlongSteps(Int.MAX_VALUE, { _, _ -> null }, { heard }, { job, _ -> saved += job; true }, {}).run(resumed, null)
+        assertEquals(ReadAlongSteps.End.STOPPED to 2, silent to counted.failures)
+        assertEquals(2, saved.last().failures)
+        val (model, waited) = ReadAlongSteps(Int.MAX_VALUE, { _, _ -> Handed(ReadAlongService.MODEL) }, { heard }, { _, _ -> true }, {}).run(resumed, null)
+        assertEquals(ReadAlongSteps.End.MODEL to 1, model to waited.failures)
+    }
+
+    @Test
+    fun `a locate whose greedy words are gone fails that step and counts toward the job`() = runTest {
+        val (end, job) = ReadAlongSteps(Int.MAX_VALUE, { _, _ -> Handed(ReadAlongService.DONE) }, { null }, { _, _ -> true }, {}).run(job(listOf(60_000, 60_000), 0), 0 until 10)
+
+        assertEquals(ReadAlongSteps.End.FAILED to 1, end to job.failures)
+        assertEquals(emptyMap<Int, Int>(), job.starts)
+    }
+
+    @Test
+    fun `the failures' reset is saved with each slice, so a user run that ends on its quota leaves the count at 0 on file`() = runTest {
+        val resumed = job(listOf(900_000, 900_000), 0).copy(starts = mapOf(0 to 0, 1 to 100), failures = 2)
+        val (end, _) = ReadAlongSteps(ReadAlongSteps.USER_QUOTA, { _, slice ->
+            slice(BookTiming.Slice(mapOf(0 to BookTiming.WordTime(0, 1)), BookTiming.Cursor(15_000, 1)))
+            Handed(ReadAlongService.DONE, 15_000, false)
+        }, { heard }, { job, _ -> saved += job; true }, {}).run(resumed, null)
+        val onFile = saved.last()
+        val (_, failed) = ReadAlongSteps(Int.MAX_VALUE, { _, _ -> Handed(ReadAlongService.FAILED) }, { heard }, { _, _ -> true }, {}).run(onFile, null)
+
+        assertEquals(ReadAlongSteps.End.ENOUGH, end)
+        assertEquals(0, onFile.failures)
+        assertEquals(1, failed.failures)
+    }
+
+    @Test
+    fun `from part 3 of 4 with part 2's start not found, part 1 times only its own words its audio reaches, never part 3's or 4's`() = runTest {
+        val file = HashMap<Int, BookTiming.WordTime>()
+        // A part's audio reaches 80 words: its last slice owns every word to the step's end, or only those 80.
+        val (end, job) = ReadAlongSteps(Int.MAX_VALUE, { at, slice ->
+            val step = checkNotNull(at.step)
+            if (step.kind == BookText.Step.Kind.LOCATE) {
+                heard = if (step.part == 1) List(8) { "QQ$it" } else words.subList(truth[step.part], truth[step.part] + 8)
+            } else {
+                val owned = if (step.owns) step.to - step.from else min(80, step.to - step.from)
+                slice(BookTiming.Slice((0 until owned).associateWith { BookTiming.WordTime(step.part, step.part) }, BookTiming.Cursor(1, owned)))
+            }
+            Handed(ReadAlongService.DONE, 1, true)
+        }, { heard }, { _, times -> file += times; true }, { logged += it }).run(job(List(4) { 200_000L }, 2), null)
+
+        assertEquals(ReadAlongSteps.End.DONE, end)
+        assertEquals(setOf(1), job.noStart)
+        assertEquals(setOf(0, 2, 3), job.timed)
+        assertEquals((0 until 80).associateWith { BookTiming.WordTime(0, 0) }, file.filterKeys { it < 200 })
+        assertEquals((200 until 300).associateWith { BookTiming.WordTime(2, 2) } + (300 until 600).associateWith { BookTiming.WordTime(3, 3) }, file.filterKeys { it >= 200 })
+    }
+
+    @Test
+    fun `a part whose last slice got no times, past the budget, is left untimed and logged`() = runTest {
+        val resumed = job(listOf(60_000, 60_000), 0).copy(starts = mapOf(0 to 0, 1 to 100))
+        val (end, job) = ReadAlongSteps(Int.MAX_VALUE, { _, slice ->
+            slice(BookTiming.Slice(emptyMap(), BookTiming.Cursor(3_000, 0)))
+            Handed(ReadAlongService.DONE, 3_000, true)
+        }, { heard }, { _, _ -> true }, { logged += it }).run(resumed, null)
+
+        assertEquals(ReadAlongSteps.End.DONE, end)
+        assertEquals(emptySet<Int>(), job.timed)
+        assertTrue(logged.toString(), logged.any { it.endsWith("part 1: its last slice got no times, left untimed") })
     }
 
     @Test

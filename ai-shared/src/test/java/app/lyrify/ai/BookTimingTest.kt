@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.double
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -141,6 +142,19 @@ class BookTimingTest {
         val rest = BookTiming.part(goldenWords, BookTiming.Frames { from, to -> em.slice(from, to) }, heard[0].next, checkpoint = { resumed += it })
         assertEquals(listOf(heard[1]), resumed)
         assertEquals(heard[1].words, rest)
+    }
+
+    @Test
+    fun `a part's last slice that does not own the words left times only those its audio reaches`() {
+        // Text past the audio: the words of a part with no start, after the golden's own.
+        val words = goldenWords + List(2_000) { "THE" }
+        val heard = mutableListOf<BookTiming.Slice>()
+        val times = BookTiming.part(words, BookTiming.Frames { from, to -> goldenEmissions.slice(from, to) }, owns = false, checkpoint = { heard += it })
+
+        assertEquals(1, heard.size)
+        assertTrue(times.isNotEmpty())
+        assertTrue("${heard[0].next.word} of ${words.size}", heard[0].next.word < words.size)
+        assertEquals(emptyList<Int>(), times.keys.filter { it >= goldenWords.size })
     }
 
     @Test

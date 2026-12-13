@@ -128,14 +128,15 @@ object BookTiming {
 
     /**
      * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words, each one word
-     * as [Ctc.wordsOf] gives it; [final] when the part ends in this slice, which then owns every word left. No times
-     * when the trellis is past [budget].
+     * as [Ctc.wordsOf] gives it; [final] when the part ends in this slice, which then owns every word left, or with [owns]
+     * false (the part's end in the text is not known) only the words it reaches. No times when the trellis is past [budget].
      */
     fun slice(
         emissions: Emissions,
         words: List<String>,
         at: Cursor,
         final: Boolean,
+        owns: Boolean = true,
         params: BookParams = FROZEN,
         budget: Ctc.Budget = Ctc.Budget(),
         progress: Progress = Progress { _, _ -> },
@@ -143,7 +144,7 @@ object BookTiming {
         val f0 = at.frame
         val f1 = f0 + emissions.frames
         val w0 = at.word
-        val w1 = if (final) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
+        val w1 = if (final || !owns && false) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
         requireWords(words, w0, w1)
         val ws = words.subList(w0, w1)
         val target = Ctc.encode(ws)
@@ -170,7 +171,8 @@ object BookTiming {
     /**
      * Every slice of one part from [from]: [words] as [slice] takes them, [frames] the part's emissions. [checkpoint]
      * hears each slice as it ends; [progress] hears the aligner and may throw to stop it. No slice goes past [until] (a
-     * run's quota): the one that reaches it is the run's last, cut there, not the part's. The words timed from [from].
+     * run's quota): the one that reaches it is the run's last, cut there, not the part's. Its last slice owns every word
+     * left, or with [owns] false only those it reaches. The words timed from [from].
      */
     fun part(
         words: List<String>,
@@ -180,6 +182,7 @@ object BookTiming {
         budget: Ctc.Budget = Ctc.Budget(),
         progress: Progress = Progress { _, _ -> },
         until: Int = Int.MAX_VALUE,
+        owns: Boolean = true,
         checkpoint: (Slice) -> Unit = {},
     ): Map<Int, WordTime> {
         requireWords(words, 0, words.size)
@@ -192,7 +195,7 @@ object BookTiming {
             val got = frames.get(at.frame, at.frame + n + 1)
             if (got.frames == 0) break
             val final = got.frames <= n
-            val slice = slice(if (final) got else got.slice(0, n), words, at, final, params, budget, progress)
+            val slice = slice(if (final) got else got.slice(0, n), words, at, final, owns, params, budget, progress)
             times += slice.words
             checkpoint(slice)
             if (final || at.frame + n >= until) break

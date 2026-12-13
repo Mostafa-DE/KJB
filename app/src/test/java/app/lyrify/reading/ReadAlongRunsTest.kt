@@ -19,7 +19,6 @@ import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import app.lyrify.ai.BookTiming
 import app.lyrify.overnight.AiLyrics
-import app.lyrify.sound.ModelLock
 import com.google.common.util.concurrent.Futures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +40,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,7 +48,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
@@ -66,12 +63,16 @@ import java.util.concurrent.atomic.AtomicInteger
  * starts once a user's run claims (R3); a stop of one book leaves another's run and says so (N2); a window's own cancel
  * logs no system stop (N3); a job whose steps keep failing is stuck and the next book is served (R7); the windows drop
  * a job that no longer fits the shelf (R9); the times go before the checkpoint and an unreadable times file is kept (R5);
- * and the plan's run tests (R10).
+ * and the plan's run tests (R10). Council r3: a book removed keeps its files while Remove's toast shows (S4); a stop of
+ * one book leaves another's greedy words (S7) and waits for a window taking that book's job (S8); a silent process counts
+ * toward stuck; a model that fails every book shows as the model's status; the model landing starts the waiting book's
+ * run.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReadAlongRunsTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
+    private val silentMs = ReadAlong.silentMs
 
     private fun log() = File(app.filesDir, "readalong/run.log").takeIf { it.isFile }?.readLines().orEmpty()
 
@@ -146,6 +147,8 @@ class ReadAlongRunsTest {
         File(app.filesDir, "readalong/jobs").deleteRecursively()
         ReadAlong.held.value = false
         ReadAlong.wantsModels.value = false
+        ReadAlong.modelFailed = false
+        ReadAlong.silentMs = silentMs
     }
 
     @Test
@@ -253,51 +256,6 @@ class ReadAlongRunsTest {
     }
 
     @Test
-    fun `the user run keeps the CPU awake while it runs and lets go at its end`() {
-        ShadowPowerManager.clearWakeLocks()
-        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", "ab").putExtra("playing", 0)).create().startCommand(0, 1)
-        val lock = ShadowPowerManager.getLatestWakeLock()
-
-        assertTrue(lock.isHeld)
-        until(10_000) { shadowOf(run.get()).isStoppedBySelf }
-        assertTrue(shadowOf(run.get()).isStoppedBySelf)
-        run.destroy()
-        assertFalse(lock.isHeld)
-    }
-
-    @Test
-    fun `the user run goes to the foreground at once, and lets go of the CPU on its exits, the system's time limit too`() {
-        for (exit in listOf("no model", "not paired", "time limit")) {
-            ShadowPowerManager.clearWakeLocks()
-            if (exit != "no model") model()
-            readalong()
-            val book = if (exit == "time limit") job().also { ReadAlong.writeJob(app, it) }.book else ShelfId.random(SecureRandom()).hex
-            val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", book).putExtra("playing", 0)).create().startCommand(0, 1)
-            assertNotNull(exit, shadowOf(run.get()).lastForegroundNotification)
-            val lock = ShadowPowerManager.getLatestWakeLock()
-            assertTrue(exit, lock.isHeld)
-            if (exit == "time limit") run.get().onTimeout(1, 0)
-            until(10_000) { shadowOf(run.get()).isStoppedBySelf }
-            run.destroy()
-            assertFalse(exit, lock.isHeld)
-            ReadAlong.modelFile(app).delete()
-        }
-    }
-
-    @Test
-    fun `each step handed re-arms the CPU hold`() {
-        model()
-        val job = job().copy(starts = mapOf(0 to 0), lengthsMs = listOf(600_000L))
-        ReadAlong.writeJob(app, job)
-        val steps = readalong(ReadAlongService.DONE, 30_000, 1)
-        var stepped = 0
-        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) { stepped++ } })
-
-        assertTrue(steps.get() >= 2)
-        assertEquals(steps.get(), stepped)
-    }
-
-    @Test
     fun `a window with only a finished or refused job ends at once with no service, and the windows stop`() {
         plugged()
         ReadAlong.writeJob(app, job(ended = true))
@@ -352,7 +310,7 @@ class ReadAlongRunsTest {
     }
 
     @Test
-    fun `a run whose read-along process dies stops, and the run and the model lock are free after`() {
+    fun `a run whose read-along process dies stops, and the run is free after`() {
         model()
         val job = job()
         ReadAlong.writeJob(app, job)
@@ -364,7 +322,6 @@ class ReadAlongRunsTest {
         assertTrue(drive(run))
         assertTrue(log().last().contains("run ended, stopped"))
         assertTrue(runBlocking { ReadAlong.owning(user = false) {} })
-        assertNotNull(runBlocking { ModelLock.of(app).holding(wait = false) { true } })
     }
 
     @Test
@@ -431,5 +388,93 @@ class ReadAlongRunsTest {
         assertEquals("{\"0\":[1,", file.readText())
         assertNull(ReadAlong.readJob(app, job.book))
         assertTrue(log().last().endsWith("read-along: the times file did not read, nothing saved"))
+    }
+
+    @Test
+    fun `a book removed is skipped while Remove's toast shows, its job and times kept, so Undo brings them back`() {
+        val job = job()
+        val book = ShelfId(job.book)
+        ReadAlong.save(app, job, mapOf(0 to BookTiming.WordTime(1, 2)))
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(book), true, clock) } })
+
+        assertNull(ReadAlong.next(app))
+        assertEquals(job, ReadAlong.readJob(app, job.book))
+        assertEquals(mapOf(0 to BookTiming.WordTime(1, 2)), ReadAlong.times(app, job.book, job.textHash))
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(book), false, clock) } })
+        assertEquals(job.book, ReadAlong.next(app)?.book)
+    }
+
+    @Test
+    fun `a stop of one book leaves another book's greedy words`() {
+        val (a, b) = List(2) { ShelfId.random(SecureRandom()) }
+        listOf(a, b).forEach { ReadAlong.replace(ReadAlong.greedyFile(app, it.hex), "THE START") }
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.forget(app, listOf(b)) })
+
+        assertEquals(listOf(true, false), listOf(a, b).map { ReadAlong.greedyFile(app, it.hex).isFile })
+    }
+
+    @Test
+    fun `a stop that comes while a window takes its job waits for that window, which writes nothing back`() {
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        val taken = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        val window = CoroutineScope(Dispatchers.Default).async {
+            ReadAlong.owning(user = false) {
+                val served = checkNotNull(ReadAlong.next(app, serve = true))
+                taken.complete(Unit)
+                go.await()
+                ReadAlong.save(app, served.copy(cursors = mapOf(0 to JobCursor(15_000, 40))), mapOf(0 to BookTiming.WordTime(1, 2)))
+            }
+        }
+        runBlocking { withTimeout(10_000) { taken.await() } }
+        val forget = CoroutineScope(Dispatchers.Default).async { ReadAlong.forget(app, listOf(ShelfId(job.book))) }
+        runBlocking { withTimeoutOrNull(2_000) { forget.await() } }
+        go.complete(Unit)
+        runBlocking { withTimeoutOrNull(5_000) { window.join() } }
+        drive(forget)
+
+        assertNull(ReadAlong.readJob(app, job.book))
+        assertFalse(File(app.filesDir, "readalong/times/${job.book}-${job.textHash}.json").exists())
+    }
+
+    @Test
+    fun `a job whose read-along process goes silent three times is stuck`() {
+        model()
+        ReadAlong.silentMs = 300
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        readalong()
+        repeat(3) { drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} }) }
+
+        assertEquals(3 to "audiobook file missing", ReadAlong.readJob(app, job.book)?.let { it.failures to it.stuck })
+    }
+
+    @Test
+    fun `a model that fails to load shows as the model's status, and no book counts it, and a busy one is named as the model`() {
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        readalong(ReadAlongService.MODEL)
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
+
+        assertEquals(0, ReadAlong.readJob(app, job.book)?.failures)
+        assertEquals(ReadAlong.Hold.MODEL, ReadAlong.hold(app, listOf(ShelfId(job.book))))
+        assertTrue(log().toString(), log().last().endsWith("read-along: the model did not load, waiting for the model"))
+        readalong(ReadAlongService.BUSY)
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
+        assertTrue(log().toString(), log().last().endsWith("read-along: the model is busy, trying again later"))
+    }
+
+    @Test
+    fun `the model landing starts the run of the book that waited for it`() {
+        val book = ShelfId.random(SecureRandom())
+        ReadAlong.start(app, book, 3)
+        assertNull(shadowOf(app).nextStartedService)
+        model()
+        ReadAlong.modelReady(app)
+
+        val started = shadowOf(app).nextStartedService
+        assertEquals(listOf(ReadAlongRun::class.java.name, book.hex, 3), listOf(started?.component?.className, started?.getStringExtra("book"), started?.getIntExtra("playing", -1)))
     }
 }
