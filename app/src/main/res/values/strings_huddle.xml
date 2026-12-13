@@ -331,7 +331,7 @@
     <string name="huddle_listen_gone">Gone after 7 days</string>
     <string name="huddle_keep_ask">Keep this song?</string>
     <string name="huddle_keep_ask_text">It stays in your library.</string>
-    <!-- Read by TalkBack only, for the dot on a song a friend sent that you have not played yet. -->
+    <!-- Read by TalkBack only, for the mark on a song a friend sent that you have not played yet. -->
     <string name="huddle_not_played">Not played yet</string>
     <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
     <string name="huddle_file_asked">Asked %1$s to send it again</string>

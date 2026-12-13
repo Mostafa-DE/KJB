@@ -128,9 +128,9 @@ class PlayLogTest {
             if (words.startsWith("CREATE ")) assertTrue(sql, "IF NOT EXISTS" in words)
             // A column added is left out where the table has it ([PlaysSchema.upgrade] with what it has): the plays', and
             // since version 9 the offers' (the similarity each came from, KJB 4.2 sa1), and since version 11 a Camp's host,
-            // others and time in it (KJB 4.5).
+            // others and time in it (KJB 4.5), and since version 13 whether a friend's card was played.
             if (words.startsWith("ALTER ")) {
-                assertTrue(sql, words.startsWith("ALTER TABLE PLAYS ADD COLUMN ") || words.startsWith("ALTER TABLE MOOD_OFFERS ADD COLUMN ") || words in CAMP_COLUMNS)
+                assertTrue(sql, words.startsWith("ALTER TABLE PLAYS ADD COLUMN ") || words.startsWith("ALTER TABLE MOOD_OFFERS ADD COLUMN ") || words in CAMP_COLUMNS || words == "ALTER TABLE HUDDLE_CARDS ADD COLUMN PLAYED INTEGER NOT NULL DEFAULT 1")
             }
             // The only change to rows there are: an import's plays marked, which a new import does too.
             if (words.startsWith("UPDATE ")) assertEquals("UPDATE PLAYS SET IMPORTED = 1 WHERE HEARD_MS = 0 AND COUNTED != 0", words)
@@ -141,8 +141,8 @@ class PlayLogTest {
     fun `an upgrade leaves out the columns a table has already, and adds those it lacks`() {
         val added = PlaysSchema.upgrade(2, PlaysSchema.VERSION).filter { it.startsWith("ALTER ") }
         // Steps 3, 4, 7 and 8 (seeks, replay, suggested: KJB 4.2) add 14 columns to the plays, step 9 one to the offers, step
-        // 11 three to the Camps.
-        assertEquals(18, added.size)
+        // 11 three to the Camps, step 13 one to the cards.
+        assertEquals(19, added.size)
         // A file a newer KJB left, then 3.1.0 kept: every column there, so no column is added twice.
         val all = setOf("path", "started_at", "started_by", "source", "shuffled", "zone_offset_min", "song_key", "ended_how", "ended_at_ms", "imported", "clock_ms", "output", "playlist_id", "seeks", "replay", "suggested")
         assertEquals(
@@ -152,6 +152,7 @@ class PlayLogTest {
                     "plays" -> all
                     "mood_offers" -> setOf("sim")
                     "camp_visits" -> setOf("host", "others", "in_ms")
+                    "huddle_cards" -> setOf("played")
                     else -> emptySet()
                 }
             },
@@ -215,7 +216,6 @@ class PlayLogTest {
     @Test
     fun `step 12 adds a Camp's time in it, so a file an earlier 4_5 build left at version 11 gains it, and every way ends at one schema`() {
         assertEquals(listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"), PlaysSchema.STEPS.getOrNull(11))
-        assertEquals(12, PlaysSchema.VERSION)
         val fresh = JdbcPlayLog()
         val from10 = JdbcPlayLog(version = 10)
         val from11 = JdbcPlayLog(version = 11)
@@ -230,6 +230,23 @@ class PlayLogTest {
             assertEquals(schema(fresh), schema(from11))
         } finally {
             listOf(fresh, from10, from11).forEach(JdbcPlayLog::close)
+        }
+    }
+
+    @Test
+    fun `step 13 adds whether a friend's card was played, the cards from before reading played, and every way ends at one schema`() {
+        assertEquals(listOf("ALTER TABLE huddle_cards ADD COLUMN played INTEGER NOT NULL DEFAULT 1"), PlaysSchema.STEPS.getOrNull(12))
+        assertEquals(13, PlaysSchema.VERSION)
+        val fresh = JdbcPlayLog()
+        val from12 = JdbcPlayLog(version = 12)
+        try {
+            assertFalse("played" in from12.columns("huddle_cards"))
+            from12.upgrade(12, PlaysSchema.VERSION)
+            from12.upgrade(12, PlaysSchema.VERSION)
+            assertTrue("played" in fresh.columns("huddle_cards"))
+            assertEquals(schema(fresh), schema(from12))
+        } finally {
+            listOf(fresh, from12).forEach(JdbcPlayLog::close)
         }
     }
 
