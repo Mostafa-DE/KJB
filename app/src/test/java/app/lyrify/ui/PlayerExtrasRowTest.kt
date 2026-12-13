@@ -168,29 +168,29 @@ class PlayerExtrasRowTest {
         compose.activity.resources.getQuantityString(R.plurals.sleep_songs_chip, SONGS_LEFT, SONGS_LEFT),
     )
 
-    @Test
+    @Test(timeout = 60_000)
     fun notFeelingItOpensTheDrawerWithTheHelpFirstThenWhyThisWithTheStartedReason() {
         player(Suggested.MOOD)
         everything(on = true)
         compose.onNodeWithText(words(R.string.suggest_mood_lost)).performClick()
         compose.waitForIdle()
-        val first = compose.onNodeWithText(words(R.string.suggest_mood_first)).getBoundsInRoot()
-        val change = compose.onNodeWithText(words(R.string.suggest_mood_change)).getBoundsInRoot()
-        val why = compose.onNodeWithText(words(R.string.suggest_why)).getBoundsInRoot()
-        assertTrue("the help comes before Why this?", first.top < change.top && change.top < why.top)
+        // Read from one layout: Why this?'s reasons come in off the main thread and the card, as tall as its content, moves up.
+        val (first, change, why) = listOf(R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_why).map { compose.onNodeWithText(words(it)).fetchSemanticsNode() }.map { it.boundsInRoot.top }
+        assertTrue("the help comes before Why this?", first < change && change < why)
         compose.onNodeWithText(words(R.string.suggest_mood_started, seed.title)).assertExists()
         compose.onNodeWithText(words(R.string.suggest_keep_mood_stop)).assertExists()
         // A suggested song keeps Not now and Never.
         compose.onNodeWithText(words(R.string.suggest_never)).assertExists()
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun keepThisMoodOpensWhyThisThenTheHelpThenStopWhichStopsTheMood() {
         player(Suggested.MOOD)
         everything(on = false)
         compose.onNodeWithText(words(R.string.suggest_keep_mood)).performClick()
         compose.waitForIdle()
-        val order = listOf(R.string.suggest_why, R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_keep_mood_stop).map { compose.onNodeWithText(words(it)).getBoundsInRoot().top }
+        // From one layout, as in the drawer opened from Not feeling it?.
+        val order = listOf(R.string.suggest_why, R.string.suggest_mood_first, R.string.suggest_mood_change, R.string.suggest_keep_mood_stop).map { compose.onNodeWithText(words(it)).fetchSemanticsNode() }.map { it.boundsInRoot.top }
         assertEquals("Why this?, the help, then Stop", order.sorted(), order)
         compose.onNodeWithText(words(R.string.suggest_mood_started, seed.title)).assertExists()
         compose.onNodeWithText(words(R.string.suggest_keep_mood_stop)).performClick()
