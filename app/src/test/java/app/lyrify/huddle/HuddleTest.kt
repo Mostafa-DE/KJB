@@ -161,7 +161,8 @@ class HuddleTest {
         advanceTimeBy(Huddle.UNDO_MS + 1)
         assertTrue(juniper.sync())
         val sent = juniper.cards().first { it.id != brought.id }
-        assertEquals(listOf(sent.id, brought.id), juniper.unplayed().map { it.id })
+        // Both came at the same moment here: their order is HuddleStoreTest's.
+        assertEquals(setOf(sent.id, brought.id), juniper.unplayed().map { it.id }.toSet())
         val written = juniper.cardsWritten.value
         assertTrue(juniper.cardsPlayed(listOf(brought.id)))
         assertEquals(written + 1, juniper.cardsWritten.value)
