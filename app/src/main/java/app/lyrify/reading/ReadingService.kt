@@ -57,6 +57,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
@@ -461,18 +462,47 @@ class ReadingService : Service() {
 
 /**
  * `:reading`'s state files beside a book's text file (design F): `.nuqta`, the Nuqta read's tries and counts, and
- * `.layercheck`, the layer check's result.
+ * `.layercheck`, the layer check's result. Each is written whole to `<file>.part`, synced and renamed over the file, so a
+ * death leaves the old file or the new one.
  */
 internal object StateFiles {
     fun nuqta(out: File) = File(out.path + ".nuqta")
 
     fun layerCheck(out: File) = File(out.path + ".layercheck")
 
-    fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean = false
+    fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean {
+        val part = File(file.path + PART)
+        return try {
+            file.parentFile?.mkdirs()
+            FileOutputStream(part).use { stream ->
+                stream.write(ReadingService.JSON.encodeToString(serializer, value).encodeToByteArray())
+                stream.fd.sync()
+            }
+            if (!part.renameTo(file)) throw IOException("rename")
+            true
+        } catch (e: IOException) {
+            Log.w(LOG_TAG, "reading: ${file.name} not written (${e.javaClass.simpleName})")
+            false
+        }
+    }
 
-    fun <T> read(file: File, serializer: KSerializer<T>): T? = null
+    /** None when there is no file; an unreadable one is none too, logged and left in place for a person to look at. */
+    fun <T> read(file: File, serializer: KSerializer<T>): T? = try {
+        if (file.isFile) ReadingService.JSON.decodeFromString(serializer, file.readText()) else null
+    } catch (e: IOException) {
+        null.also { Log.w(LOG_TAG, "reading: ${file.name} not read (${e.javaClass.simpleName})") }
+    } catch (e: IllegalArgumentException) {
+        null.also { Log.w(LOG_TAG, "reading: ${file.name} not read (${e.javaClass.simpleName})") }
+    }
 
-    fun sweep(out: File) = Unit
+    /** Deletes the parts a death left beside [out], and nothing else. */
+    fun sweep(out: File) {
+        out.parentFile?.listFiles { file -> file.name.startsWith(out.name + ".") && file.name.endsWith(PART) }?.forEach { part ->
+            if (!part.delete()) Log.w(LOG_TAG, "reading: ${part.name} not deleted")
+        }
+    }
+
+    private const val PART = ".part"
 }
 
 /** A book's `.nuqta` (design F, "The book's state file"): the plain Nuqta read in flight, the book's tries and each page's counts. */
