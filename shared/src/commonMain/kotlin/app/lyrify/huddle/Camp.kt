@@ -3329,13 +3329,14 @@ class Camp(
 
     /**
      * Whether [self] may dedicate a song to [to] (design 2.3): one in the Camp, a member or its [host], not themselves, with
-     * none of their dedicated songs still to come (in the Camp's next songs, or on their way). Under [lock].
+     * none of their dedicated songs still to come (in the Camp's next songs, or on their way); never one listed as no one.
+     * Under [lock].
      */
     private fun mayDedicate(self: String?, to: String, host: String?): Boolean {
         val state = _view.value.state ?: return false
         val inCamp = to == host || state.members.any { it.self == to }
         val waiting = state.next.any { it.by == self && it.dedication != null } || adds.any { it.song.by == self && it.song.dedication != null } || unplaced.any { it.first.dedication != null }
-        return to != self && inCamp && !waiting
+        return self != null && to != self && inCamp && !waiting
     }
 
     /**
@@ -4013,7 +4014,7 @@ class Camp(
         }
         // A run of one member's songs at a time, so two members' stay in the order they came.
         ready.fold(emptyList<List<Pair<Addition, SongRef>>>()) { runs, next ->
-            if (runs.lastOrNull()?.last()?.first?.song?.by == next.first.song.by) runs.dropLast(1) + listOf(runs.last() + next) else runs + listOf(listOf(next))
+            if (runs.isNotEmpty() && runs.last().last().first.song.by == next.first.song.by) runs.dropLast(1) + listOf(runs.last() + next) else runs + listOf(listOf(next))
         }.forEach { run -> place(run.map { (waiting, copy) -> waiting.song to copy }, run.first().first.name) }
     }
 

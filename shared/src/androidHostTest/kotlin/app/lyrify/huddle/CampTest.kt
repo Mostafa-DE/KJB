@@ -6599,12 +6599,26 @@ class CampTest {
 
     @Test
     fun `a member listed as no one, who claims another member's self, leaves with no goodbye under it`() = runTest {
-        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
-        val (wren, auk) = listOf("wren", "auk").map { net[it] }
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, rook) = listOf("wren", "rook").map { net[it] }
         assertTrue(net["kit"].camp.leave())
         wait(2_000)
         assertTrue(wren.view.state!!.members.none { it.name == "kit" })
-        assertEquals("the host's goodbyes, Auk's, the gone list", List(3) { emptyList<Any>() }, listOf(wren.moments.filterIsInstance<CampMoment.Left>(), auk.moments.filterIsInstance<CampMoment.Left>(), auk.view.state!!.gone))
+        assertEquals("the host's goodbyes, Rook's, the gone list", List(3) { emptyList<Any>() }, listOf(wren.moments.filterIsInstance<CampMoment.Left>(), rook.moments.filterIsInstance<CampMoment.Left>(), rook.view.state!!.gone))
+    }
+
+    @Test
+    fun `a member listed as no one dedicates nothing, and their song still goes in as the add rules say`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        wren.player.mine = wren.player.mine + ("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"))
+        assertTrue(kit.camp.add(listOf(tinRoof), CampDedication("s-auk", "for you")))
+        wait(1_000)
+        val entry = wren.camp.timeline!!.entries.single { it.hash == "h-tin" && !it.gone }
+        wren.camp.control(CampAction.NEXT)
+        wait(2_000)
+        assertEquals("the song's credit and dedication, the song playing, the dedications told", listOf(null, null, "h-tin", emptyList<Any>()), listOf(entry.by, entry.dedication, wren.view.state!!.hash, net.moments<CampMoment.Dedicated>("auk")))
     }
 
     @Test
