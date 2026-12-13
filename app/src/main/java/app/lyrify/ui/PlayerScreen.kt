@@ -1996,7 +1996,7 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
                         .fillMaxWidth()
                         .padding(horizontal = if (react != null) TOUCH else 0.dp)
                         // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
-                        // Not on top it waits for focus, which a title never takes: it rests at its start (no iterations = 0, which throws).
+                        // Not on top it waits for focus, which a title never takes, so it rests at its start.
                         .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
                 )
             }

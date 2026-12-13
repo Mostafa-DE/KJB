@@ -1123,7 +1123,7 @@ class CampPlayerLayoutTest {
     /** The title as drawn: basicMarquee moves the drawing alone, its node stays put. */
     private fun titleFrame() = compose.onNodeWithText(marqueeSong.title).captureToImage().asAndroidBitmap()
 
-    /** "Artist · Album" as TalkBack has it: its box, unclipped. */
+    /** "Artist · Album" as TalkBack has it: its box, the room the line shows in. */
     private fun line() = compose.onNodeWithText(meta()).fetchSemanticsNode().let { Rect(it.positionInRoot, it.size.toSize()) }
 
     /** "Artist · Album" as drawn in its box. */
