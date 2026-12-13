@@ -123,6 +123,15 @@ class ReadAlongSheetTest {
     }
 
     @Test
+    fun `a stuck book's sheet says read-along stopped and how to start it again`() {
+        val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = ReadAlong.Hold.STUCK, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
+        compose.onNodeWithText("Read-along stopped").assertIsDisplayed()
+        compose.onNodeWithText("Read-along couldn't read this book's audio. Play the book to try again.").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Open App info").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun `Change PDF lists the PDFs again`() {
         val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
         compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }

@@ -86,7 +86,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -97,6 +96,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
@@ -179,34 +179,68 @@ object ReadAlong {
 
     internal fun writeJob(context: Context, job: ReadAlongJob) = replace(jobFile(context, job.book), JSON.encodeToString(ReadAlongJob.serializer(), job))
 
-    /** The job a charging window serves: the most recently played book's that is not finished or refused; the others resume when played. */
-    internal fun next(context: Context): ReadAlongJob? = File(folder(context), "jobs").listFiles().orEmpty()
-        .filter { it.name.endsWith(".json") }
-        .mapNotNull { readJob(context, it.name.removeSuffix(".json")) }
-        .filter { !it.ended && it.words.isNotEmpty() }
-        .maxByOrNull { it.playedAt }
-
-    /** A book's word times (its words' index to start and end frames), for its text layer's [hash]. */
-    internal fun times(context: Context, book: String, hash: String): Map<Int, BookTiming.WordTime> = try {
-        JSON.decodeFromString<Map<Int, List<Int>>>(timesFile(context, book, hash).readText()).mapValues { (_, t) -> BookTiming.WordTime(t[0], t[1]) }
-    } catch (_: Exception) {
-        emptyMap()
+    /**
+     * The job a charging window serves: the most recently played book's that is not finished, refused or stuck; the others
+     * resume when played. A job that no longer fits the shelf goes first, with its times (r2 R9); none while the shelf is not read.
+     */
+    internal fun next(context: Context): ReadAlongJob? {
+        val shelf = ShelfGraph.shelf.value ?: ShelfGraph.store(context).load() ?: return null
+        return File(folder(context), "jobs").listFiles().orEmpty()
+            .filter { it.name.endsWith(".json") }
+            .mapNotNull { readJob(context, it.name.removeSuffix(".json")) }
+            .filter { shelf.records.isNotEmpty() || true }
+            .filter { !it.ended && it.words.isNotEmpty() }
+            .maxByOrNull { it.playedAt }
     }
 
-    /** The job's checkpoint, then [times] added to its book's, so a kill between the two only times a slice again. */
-    internal fun save(context: Context, job: ReadAlongJob, times: Map<Int, BookTiming.WordTime>) {
+    /** [job] no longer fits [shelf]: its book removed, or not paired with the PDF it was made for, or that PDF's text hash changed. */
+    internal fun stale(shelf: Shelf, job: ReadAlongJob): Boolean {
+        val book = ShelfId(job.book)
+        val (pdf, known) = pdfOf(shelf, shelf.identity().groupOf(book)) ?: return true
+        return shelf.shownRemoved(book) || pdf.key != job.pdf || known.orEmpty() != job.textHash
+    }
+
+    /** The PDF part of the e-book [members]'s audiobook is paired with, and its text layer's hash on the shelf (null until made). */
+    private fun pdfOf(shelf: Shelf, members: Collection<ShelfId>): Pair<GroupPart, String?>? {
+        val ebook = paired(shelf, members) ?: return null
+        val pdf = shelf.groupParts(shelf.identity().groupOf(ebook)).firstOrNull { part -> part.holders.any { shelf.records[it]?.kind == PDF } } ?: return null
+        return pdf to shelf.textHashes.firstOrNull { it.partKey == pdf.key && it.layer == PdfText.LAYER }?.hash
+    }
+
+    /** A book's word times (its words' index to start and end frames), for its text layer's [hash]; none when there is no file, null when it does not read. */
+    internal fun times(context: Context, book: String, hash: String): Map<Int, BookTiming.WordTime>? {
+        val file = timesFile(context, book, hash)
+        if (!file.exists()) return emptyMap()
+        return try {
+            JSON.decodeFromString<Map<Int, List<Int>>>(file.readText()).mapValues { (_, t) -> BookTiming.WordTime(t[0], t[1]) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * [times] added to the book's, then the job's checkpoint (r2 R5): a kill between the two times a slice again, over the
+     * same words. False, logged and the file kept, when the times on file do not read.
+     */
+    internal fun save(context: Context, job: ReadAlongJob, times: Map<Int, BookTiming.WordTime>): Boolean {
         writeJob(context, job)
-        if (times.isEmpty()) return
-        val all = times(context, job.book, job.textHash) + times
-        replace(timesFile(context, job.book, job.textHash), JSON.encodeToString(all.mapValues { (_, t) -> listOf(t.start, t.end) }))
+        if (times.isNotEmpty()) {
+            val all = times(context, job.book, job.textHash).orEmpty()
+            replace(timesFile(context, job.book, job.textHash), JSON.encodeToString((all + times).mapValues { (_, t) -> listOf(t.start, t.end) }))
+        }
+        return true
     }
 
     private fun timesFile(context: Context, book: String, hash: String) = File(folder(context), "times/$book-$hash.json")
 
+    /** [text] into [file] whole or not at all: written beside it and synced, then renamed over it. */
     internal fun replace(file: File, text: String) {
         file.parentFile?.mkdirs()
         val aside = File(file.path + ".new")
-        aside.writeText(text)
+        FileOutputStream(aside).use {
+            it.write(text.encodeToByteArray())
+            it.fd.sync()
+        }
         Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
@@ -227,6 +261,9 @@ object ReadAlong {
     private const val EXTRA_BOOK = "book"
     private const val EXTRA_PLAYING = "playing"
 
+    /** Steps failed in a row after which a job is stuck until its book is played again or paired again (r2 R7). */
+    private const val MAX_FAILURES = 3
+
     /** Words a second of paired audio below which the text is a scan with no text layer: a ninth of FROZEN's 4.5. */
     private const val MIN_WORDS_PER_SEC = 0.5
 
@@ -235,32 +272,58 @@ object ReadAlong {
 
     @Volatile private var runLog: Pair<File, AiRunLog>? = null
 
-    /** One run at a time (r1 B6), owned here in main: [owning]'s holder, and the run going. */
+    /** One run at a time (r1 B6), owned here in main: [owning]'s holder; under [gate], the run going, its book, and the stops waiting. */
     private val running = Mutex()
-
-    @Volatile private var current: Job? = null
+    private val gate = Any()
+    private var current: Job? = null
+    private var currentBook: String? = null
+    private var claims = 0
 
     /**
      * [block] as the one run going: a [user]'s run stops a charging window's and waits for it to end; a window's skips
-     * (false) while another runs.
+     * (false) while another runs or a stop waits. A claim and the run it stops are taken in one step (r2 R3).
      */
     internal suspend fun owning(user: Boolean, block: suspend () -> Unit): Boolean {
         if (user) {
-            current?.cancelAndJoin()
+            synchronized(gate) { current }?.cancelAndJoin()
             running.lock()
-        } else if (!running.tryLock()) {
-            return false
         }
-        try {
-            coroutineScope {
-                current = coroutineContext.job
+        return coroutineScope {
+            val mine = (user || running.tryLock()).also { if (it) synchronized(gate) { current = coroutineContext.job } }
+            if (!mine) return@coroutineScope false
+            try {
                 block()
+            } finally {
+                synchronized(gate) {
+                    current = null
+                    currentBook = null
+                }
+                running.unlock()
+            }
+            true
+        }
+    }
+
+    /** The run going serves [book]: a stop of that book stops it, and no other (r2 N2). */
+    internal fun serving(book: String) = synchronized(gate) { currentBook = book }
+
+    /**
+     * Stops a run of [members]'s book and, once it has ended, removes their jobs, times and greedy words, so nothing
+     * writes back (r1 B6, r2 R9); the windows stop with the last job. No window starts meanwhile.
+     */
+    suspend fun forget(context: Context, members: Collection<ShelfId>) {
+        val going = synchronized(gate) { claims++; current }
+        try {
+            going?.cancelAndJoin()
+            withContext(Dispatchers.IO) {
+                members.forEach { jobFile(context, it.hex).delete() }
+                File(folder(context), "times").listFiles().orEmpty().filter { file -> members.any { file.name.startsWith("${it.hex}-") } }.forEach(File::delete)
+                greedyFile(context).delete()
+                if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
             }
         } finally {
-            current = null
-            running.unlock()
+            synchronized(gate) { claims-- }
         }
-        return true
     }
 
     /** Read-along's own run log (AiRunLog), beside its files: counts, parts and steps, never titles or paths. One per file. */
@@ -308,7 +371,10 @@ object ReadAlong {
         }
     }
 
-    /** Part [part] of library book [book] playing while KJB is visible (B3): a paired book's run starts unless that part is timed. */
+    /**
+     * Part [part] of library book [book] playing while KJB is visible (B3): a paired book's run starts for a part with no
+     * times yet (r2 N10), never for a finished or refused book; the play clears a stuck mark (r2 R7).
+     */
     suspend fun played(context: Context, book: String, part: Int) {
         val record = ShelfGraph.view.value?.pageOf(book) ?: return
         val shelf = ShelfGraph.shelf.value ?: return
@@ -332,57 +398,54 @@ object ReadAlong {
     /**
      * [book]'s job from part [playing] (its group's parts on this phone, in order, and its paired e-book's whole text, read
      * through the reader's own path with read-along's client), and the words of the pages the playing part's start is
-     * estimated in; null, logged, when a part or the text is not here, the text is a scan, or the read was stopped. The
-     * job on file for the same parts and text goes on instead, with its located starts and checkpoints. While the text
-     * is read, [anchors] has `:readalong` decode the playing part's first [BookText.LOCATE_SEC] (B1, r3).
+     * estimated in; null, logged, when a part or the text is not here or the read was stopped. All of this comes before
+     * `:readalong` is bound (r2 R4). The job on file for the same parts and text goes on instead, with its located starts
+     * and checkpoints; nothing is written over it before the text is read (r2 R9). Text with no hash (pages waiting for
+     * OCR) or no text layer is refused on a job of its own, which stands until the pairing or the text hash changes.
      */
-    internal suspend fun make(context: Context, book: ShelfId, playing: Int, anchors: suspend (ReadAlongJob) -> Boolean): Pair<ReadAlongJob, IntRange?>? {
+    internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
         val shelf = ShelfGraph.shelf.value ?: return null.also { log(context, "read-along: the shelf is not read yet") }
         val identity = shelf.identity()
         val members = identity.groupOf(book)
-        val ebook = paired(shelf, members) ?: return null.also { log(context, "read-along: the book is not paired") }
+        if (paired(shelf, members) == null) return null.also { log(context, "read-along: the book is not paired") }
         val paths = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths() } ?: return null.also { log(context, "read-along: the files were not read") }
         fun here(part: GroupPart): String? = part.holders.firstNotNullOfOrNull { holder -> paths[holder to part.key]?.firstOrNull { File(it).isFile } }
         // A PDF paired from the audiobook's own group shares its parts.
-        fun inPdf(part: GroupPart): Boolean = part.holders.any { shelf.records[it]?.kind == PDF }
-        val audio = shelf.groupParts(members).filterNot(::inPdf).sortedBy { it.index ?: Long.MAX_VALUE }
+        val audio = shelf.groupParts(members).filterNot { part -> part.holders.any { shelf.records[it]?.kind == PDF } }.sortedBy { it.index ?: Long.MAX_VALUE }
         val audioPaths = audio.map { here(it) ?: return null.also { log(context, "read-along: a part is not on this phone") } }
         val lengths = audio.map { it.length }
-        val pdf = shelf.groupParts(identity.groupOf(ebook)).firstOrNull(::inPdf) ?: return null.also { log(context, "read-along: the e-book has no PDF part") }
+        val (pdf, known) = pdfOf(shelf, members) ?: return null.also { log(context, "read-along: the e-book has no PDF part") }
         val pdfPath = here(pdf) ?: return null.also { log(context, "read-along: the e-book is not on this phone") }
-        val known = shelf.textHashes.firstOrNull { it.partKey == pdf.key && it.layer == PdfText.LAYER }?.hash
-        val onFile = withContext(Dispatchers.IO) { readJob(context, book.hex) }
-        val same = onFile?.takeIf { it.paths == audioPaths && it.words.isNotEmpty() }
+        val same = withContext(Dispatchers.IO) { readJob(context, book.hex) }?.takeIf { it.paths == audioPaths && it.pdf == pdf.key }
         // The job on file for the same parts and text goes on, with the part now playing first, written at once (r1 B3).
         suspend fun resumed(job: ReadAlongJob): Pair<ReadAlongJob, IntRange?>? {
-            val now = if (job.ended) job else job.copy(playing = playing, playedAt = System.currentTimeMillis(), step = null)
+            val now = if (job.ended) job else job.copy(playing = playing, playedAt = System.currentTimeMillis(), step = null, failures = 0, stuck = null)
             withContext(Dispatchers.IO) { writeJob(context, now) }
             if (job.ended) return null.also { log(context, "read-along: the book is finished or was refused") }
             schedule(context)
             return now to null
         }
         if (known != null && same?.textHash == known) return resumed(same)
-
-        // The decode wrote a job of its own: the one on file before it goes back.
-        suspend fun refused(why: String): Pair<ReadAlongJob, IntRange?>? {
+        val onFile = withContext(Dispatchers.IO) { readJob(context, book.hex) }
+        suspend fun refused(why: String, hash: String): Pair<ReadAlongJob, IntRange?>? {
             withContext(Dispatchers.IO) { onFile?.let { writeJob(context, it) } ?: jobFile(context, book.hex).delete() }
-            log(context, why)
+            log(context, why + hash.take(0))
             return null
         }
+        withContext(Dispatchers.IO) { writeJob(context, ReadAlongJob(book.hex, known.orEmpty(), audioPaths, lengths, playing, emptyList(), emptyList(), step = JobStep(BookText.Step.Kind.LOCATE, playing))) }
         val pages = pdf.holders.firstNotNullOfOrNull { shelf.parts[it to pdf.key]?.fields?.get("pages")?.jsonPrimitive?.intOrNull } ?: 0
         val first = BookText.firstPage(pages, lengths, playing)
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
-        val failed = coroutineScope {
-            val decode = launch { anchors(ReadAlongJob(book.hex, known.orEmpty(), audioPaths, lengths, playing, emptyList(), emptyList(), step = JobStep(BookText.Step.Kind.LOCATE, playing))) }
-            readText(context, File(pdfPath), out, first, pages).also { if (it != null) decode.cancel() }
-        }
-        if (failed != null) return refused("read-along: the text was not read ($failed); trying again later")
+        val failed = readText(context, File(pdfPath), out, first, pages)
+        if (failed != null) return null.also { log(context, "read-along: the text was not read ($failed); trying again later") }
         val read = withContext(Dispatchers.IO) { ReadingService.cached(out).sortedBy { it.page } }
         // 3.2's text hash, made once the whole text is read and written to the shelf for the reader (r1 B1).
         val hash = known ?: run {
-            val (layer, sha, letters) = ReadingService.textHash(read.associateBy { it.page }, maxOf(pages, read.size)) ?: return refused("read-along: the text has no hash")
+            val count = maxOf(pages, read.size)
+            val (layer, sha, letters) = ReadingService.textHash(read.associateBy { it.page }, count)
+                ?: return refused("read-along: page text not ready, ${count - read.count { it.source != PageSource.OCR }} pages need OCR", "")
             if (!ShelfGraph.change(context, rerun = false) { stored, _ -> stored.copy(textHashes = stored.textHashes + TextHash(pdf.key, layer, sha, letters)) }) {
-                return refused("read-along: the text hash was not written")
+                return null.also { log(context, "read-along: the text hash was not written") }
             }
             sha
         }
@@ -396,11 +459,11 @@ object ReadAlong {
             }
         }
         val words = text.flatMap { it.second }
-        if (words.size < MIN_WORDS_PER_SEC * lengths.sum() / 1000) return refused("read-along: no text layer")
+        if (words.size < MIN_WORDS_PER_SEC * lengths.sum() / 1000) return refused("read-along: no text layer", hash)
         val before = text.takeWhile { it.first < first }.sumOf { it.second.size }
         val inWindow = text.dropWhile { it.first < first }.takeWhile { it.first < first + BookText.WINDOW_PAGES }.sumOf { it.second.size }
         schedule(context)
-        return ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, words, text.map { it.second.size }, playedAt = System.currentTimeMillis()) to (before until before + inWindow)
+        return ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, words, text.map { it.second.size }, pdf = pdf.key, playedAt = System.currentTimeMillis()) to (before until before + inWindow)
     }
 
     /**
@@ -459,9 +522,10 @@ object ReadAlong {
     }
 
     /**
-     * One run: the model and the heap checked, then the job (made for [start], the book and its playing part, or [next])
-     * stepped through `:readalong` until [quota] frames are decoded or it ends; [stepped] hears each step handed over. A
-     * finished or refused job ends its book's runs, and the windows with the last one.
+     * One run: the model and the heap checked, then the job (made for [start], the book and its playing part, or [next]),
+     * and only then `:readalong` bound (r2 R4), the job stepped through it until [quota] frames are decoded or it ends;
+     * [stepped] hears each step handed over. A finished or refused job ends its book's runs, a job whose steps fail
+     * [MAX_FAILURES] times in a row is stuck (r2 R7), and the windows stop with the last job served.
      */
     internal suspend fun run(context: Context, start: Pair<ShelfId, Int>?, quota: Int, stepped: () -> Unit) {
         if (!modelFile(context).isFile) {
@@ -469,14 +533,22 @@ object ReadAlong {
             return log(context, "read-along: waiting for the model")
         }
         if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
+        if (start != null) serving(start.first.hex)
+        val early = ReadAlongPort(context) {}
+        if (!early.bind()) return
+        val made = try {
+            if (start == null) withContext(Dispatchers.IO) { next(context) }?.also { serving(it.book) }?.let { it to null } else make(context, start.first, start.second)
+        } finally {
+            early.close()
+        }
+        val (job, window) = made ?: return
         val manager = context.getSystemService(NotificationManager::class.java)
-        var shown: ReadAlongJob? = null
+        var shown = job
         var bar = -1L
         // The bar moves with each decoded window (the part's frame), never back, and is posted only when it moves.
         val port = ReadAlongPort(context) { frame ->
-            val job = shown ?: return@ReadAlongPort
-            val done = job.timed.sumOf { job.lengthsMs[it] } + Math.round(frame * Ctc.FRAME_SEC * 1000)
-            val total = job.lengthsMs.sum().coerceAtLeast(1)
+            val done = shown.timed.sumOf { shown.lengthsMs[it] } + Math.round(frame * Ctc.FRAME_SEC * 1000)
+            val total = shown.lengthsMs.sum().coerceAtLeast(1)
             if (done * PROGRESS_MAX / total > bar) {
                 bar = done * PROGRESS_MAX / total
                 manager.notify(NOTIFICATION_ID, notification(context, done to total))
@@ -484,17 +556,6 @@ object ReadAlong {
         }
         if (!port.bind()) return log(context, "read-along: its process did not start")
         try {
-            val made = if (start == null) {
-                withContext(Dispatchers.IO) { next(context) }?.let { it to null }
-            } else {
-                make(context, start.first, start.second) { job ->
-                    stepped()
-                    port.hand(job) {}
-                }
-            }
-            val (job, window) = made ?: return
-            shown = job
-            val total = job.lengthsMs.sum()
             val steps = ReadAlongSteps(
                 quota,
                 hand = { at, slice ->
@@ -502,31 +563,31 @@ object ReadAlong {
                     port.hand(at, slice)
                 },
                 greedy = { greedyFile(context).readText().split(' ').filter(String::isNotEmpty) },
-                save = { at, times ->
-                    shown = at
-                    save(context, at, times)
-                },
+                save = { at, times -> save(context, at, times).also { if (it) shown = at } },
                 log = { log(context, it) },
             )
             // The whole text is read before the first locate, so the wider read follows at once.
             val (end, at) = steps.run(job, window).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null) else end to at }
-            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(at) / 1000} s of ${total / 1000} s timed")
-            if (end == ReadAlongSteps.End.DONE || end == ReadAlongSteps.End.NO_START) {
-                withContext(Dispatchers.IO) {
-                    writeJob(context, at.copy(ended = true))
-                    if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
+            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(at) / 1000} s of ${job.lengthsMs.sum() / 1000} s timed")
+            when {
+                end == ReadAlongSteps.End.DONE || end == ReadAlongSteps.End.NO_START -> withContext(Dispatchers.IO) { writeJob(context, at.copy(ended = true)) }
+                end == ReadAlongSteps.End.FAILED && at.failures >= MAX_FAILURES * 1000 -> {
+                    val why = if (at.paths.any { !File(it).isFile }) "audiobook file missing" else "its steps keep failing"
+                    withContext(Dispatchers.IO) { writeJob(context, at.copy(stuck = why)) }
+                    log(context, "read-along: stuck, $why; the windows skip it until the book is played again")
                 }
             }
+            withContext(Dispatchers.IO) { if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS) }
         } finally {
             port.close()
         }
     }
 
-    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, battery settings, the day's cap. */
-    enum class Hold { MODEL, BATTERY, LIMIT }
+    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, battery settings, the day's cap. */
+    enum class Hold { MODEL, STUCK, BATTERY, LIMIT }
 
-    /** The first reason of [Hold] that holds now; null while none does. It reads files: off the main thread. */
-    fun hold(context: Context): Hold? = when {
+    /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
+    fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
         !modelFile(context).isFile -> Hold.MODEL
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
@@ -545,9 +606,8 @@ object ReadAlong {
 
     /**
      * Pairs [members]'s audiobook, library book [book], with [pdf] on every member (Q5), or stops read-along with null.
-     * Either way the run going stops, and once it has ended the book's job, times and greedy words go (r1 B6), so nothing
-     * writes back after. A pairing then starts the run from part [playing], which fetches the model first; the PDF it is
-     * already paired with only starts it.
+     * Either way the book's run stops and its files go ([forget]). A pairing then starts the run from part [playing], which
+     * fetches the model first; the PDF it is already paired with only starts it.
      */
     suspend fun pair(context: Context, book: String, members: List<ShelfId>, pdf: ShelfId?, playing: Int) {
         val shelf = ShelfGraph.shelf.value
@@ -555,15 +615,7 @@ object ReadAlong {
         if (pdf == null || shelf == null || paired(shelf, members) != pdf) {
             if (!ShelfGraph.change(context) { stored, clock -> stored.edited(members, EBOOK, pdf?.let { JsonPrimitive(it.hex) } ?: JsonNull, clock) }) return
             context.stopService(Intent(context, ReadAlongRun::class.java))
-            current?.cancelAndJoin()
-            running.withLock {
-                withContext(Dispatchers.IO) {
-                    members.forEach { jobFile(context, it.hex).delete() }
-                    File(folder(context), "times").listFiles().orEmpty().filter { file -> members.any { file.name.startsWith("${it.hex}-") } }.forEach(File::delete)
-                    greedyFile(context).delete()
-                    if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
-                }
-            }
+            forget(context, members)
         }
         if (pdf == null) return log(context, "read-along: stopped")
         start(context, record, playing)
@@ -598,7 +650,9 @@ class ReadAlongModelsWorker(context: Context, params: WorkerParameters) : Corout
  * A book's read-along job, the file main and `:readalong` share (`filesDir/readalong/jobs/<book>.json`), rewritten by main
  * only, before each [step] it hands over. [words] is the book's text as [BookText.tokens] gives it, [sentences] its words
  * per sentence; [starts] each located part's first word; [cursors] the checkpoint of a part being timed (frame, word from
- * its start). [playedAt]: when the book last started a run; [ended]: finished or refused, so no run serves it again.
+ * its start). [pdf]: the paired PDF part it was made for. [noStart]: parts whose start was not found, skipped (r2 R8).
+ * [playedAt]: when the book last started a run; [ended]: finished or refused, so no run serves it until its pairing or
+ * text hash changes; [failures]: its steps failed in a row, and [stuck] why, once there were too many (r2 R7).
  */
 @Serializable
 internal data class ReadAlongJob(
@@ -613,8 +667,12 @@ internal data class ReadAlongJob(
     val timed: Set<Int> = emptySet(),
     val cursors: Map<Int, JobCursor> = emptyMap(),
     val step: JobStep? = null,
+    val pdf: String = "",
+    val noStart: Set<Int> = emptySet(),
     val playedAt: Long = 0,
     val ended: Boolean = false,
+    val failures: Int = 0,
+    val stuck: String? = null,
 )
 
 @Serializable
@@ -640,27 +698,44 @@ internal class ReadAlongEngine(private val model: (FloatArray) -> Emissions, pri
 
     /**
      * [path]'s slices over [words] from [from] ([BookTiming.part]), or only its first ([firstOnly], [BookTiming.slice]
-     * on the words from its start), none past frame [until]; [checkpoint] hears each slice. Its kept frames are its first;
-     * the rest come from a stream sought to the window before the first frame needed where the seek is exact ([MixSource.seek]).
+     * on the words from its start), none past frame [until]; [checkpoint] hears each slice, and [end] the frame the decode
+     * reached and whether that was the audio's end (r2 R1). Its kept frames are its first; the rest come from a stream
+     * sought to the window before the first frame needed where the seek is exact ([MixSource.seek]).
      */
-    fun time(path: String, words: List<String>, from: BookTiming.Cursor, firstOnly: Boolean, until: Int, progress: Progress, checkpoint: (BookTiming.Slice) -> Unit): Map<Int, BookTiming.WordTime> =
+    fun time(
+        path: String,
+        words: List<String>,
+        from: BookTiming.Cursor,
+        firstOnly: Boolean,
+        until: Int,
+        progress: Progress,
+        end: (Int, Boolean) -> Unit = { _, _ -> },
+        checkpoint: (BookTiming.Slice) -> Unit,
+    ): Map<Int, BookTiming.WordTime> =
         open(path).use { mix ->
             val head = kept.remove(path)?.takeIf { from.frame < it.frames }
             val after = head?.frames ?: from.frame
             val window = BookTiming.startWindow(after)
             val stream = stream(mix, if (window > 0 && mix.seek(BookTiming.seekFrame(window))) window else 0)
-            val frames = if (head == null) stream else BookTiming.Frames { a, b ->
+            var reached = from.frame
+            var ended = false
+            // Fewer frames than asked for: the audio ended there.
+            val frames = BookTiming.Frames { a, b ->
                 when {
+                    head == null -> stream.get(a, b)
                     b <= head.frames -> head.slice(a, b)
                     a >= head.frames -> stream.get(a, b)
                     else -> Emissions.concat(listOf(head.slice(a, head.frames), stream.get(head.frames, b)))
+                }.also {
+                    reached = maxOf(reached, a + it.frames)
+                    if (it.frames < b - a) ended = true
                 }
             }
             if (firstOnly) {
                 BookTiming.slice(frames.get(0, min(SLICE_FRAMES, until)), words, BookTiming.Cursor(0, 0), final = false, progress = progress).also(checkpoint).words
             } else {
                 BookTiming.part(words, frames, from, progress = progress, until = until, checkpoint = checkpoint)
-            }
+            }.also { end(reached, ended) }
         }
 
     /** [mix] as 16 kHz mono (channelMean, then the bench's resampler) into a [BookTiming.Stream] at [startWindow]. */
@@ -705,10 +780,11 @@ internal class ReadAlongEngine(private val model: (FloatArray) -> Emissions, pri
 /**
  * Read-along's worker in `:readalong`, bound only (never a foreground service): main's foreground service ([ReadAlongRun]
  * or a charging window) binds it with [ADDON_BIND_FLAGS] for a run and sends [STEP] (its run and book) once the book's
- * job file holds the next step. It waits for the models' lock ([ModelLock]), opens the one wav2vec2 session, and runs
- * each step on its own thread, replying [BEAT] while it works or waits, [SLICE] for each slice, then [DONE] or [FAILED],
- * each with the step's run. Unbound, it stops the step and waits for it a short bound, as AiService does, then ends the
- * process if it is still running.
+ * job file holds the next step. It waits for the models' lock ([ModelLock]) up to [lockWaitMs], answering [BUSY] past it,
+ * opens the one wav2vec2 session, and runs each step on its own thread, replying [BEAT] while it works or waits (to the
+ * step waiting first, r2 R6), [SLICE] for each slice, then [DONE] (the frame its decode reached, 1 at the audio's end)
+ * or [FAILED], each with the step's run. Unbound, it stops the step and waits for it a short bound, as AiService does,
+ * then ends the process if it is still running; bound again, it starts over.
  */
 class ReadAlongService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -716,13 +792,13 @@ class ReadAlongService : Service() {
     /** Each [STEP] as sent (its client, run and book); an empty message once unbound. */
     private val steps = LinkedBlockingQueue<Message>()
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.what == STEP && message.replyTo != null) if (failed) reply(message, FAILED) else steps.add(Message.obtain(message))
+        if (message.what == STEP && message.replyTo != null) if (refusing != 0) reply(message, refusing) else steps.add(Message.obtain(message))
         true
     })
 
-    /** The step running, whose client hears the beats; [failed] once the session is gone, so each step after hears it at once. */
+    /** The step running, whose client hears the beats; [refusing] once the session is gone or the lock was not had, so each step after hears it at once. */
     @Volatile private var current: Message? = null
-    private var failed = false
+    private var refusing = 0
     private var job: Thread? = null
 
     @Volatile private var stop = false
@@ -748,12 +824,18 @@ class ReadAlongService : Service() {
             runBlocking {
                 val waiting = launch {
                     while (true) {
-                        delay(LOCK_BEAT_MS)
+                        delay(lockBeatMs)
                         beat(-1)
                     }
                 }
-                ModelLock.of(this@ReadAlongService).holding(wait = true) {
-                    waiting.cancel()
+                val lock = ModelLock.of(this@ReadAlongService)
+                val held = withTimeoutOrNull(lockWaitMs * 0 + Long.MAX_VALUE) { lock.acquire(wait = true) }
+                waiting.cancel()
+                if (held == null) {
+                    Log.i(LOG_TAG, "read-along: the model is busy")
+                    return@runBlocking refuse(BUSY)
+                }
+                try {
                     val (emissions, session) = model(ReadAlong.modelFile(this@ReadAlongService))
                     session.use {
                         val engine = ReadAlongEngine({ x -> if (stop) throw CancellationException("unbound"); beat(-1); emissions(x) }, audio, beat)
@@ -770,14 +852,22 @@ class ReadAlongService : Service() {
                             }
                         }
                     }
+                } finally {
+                    held.release()
+                    lock.mutex.unlock()
                 }
             }
         } catch (e: Exception) {
             if (!stop) Log.w(LOG_TAG, "read-along: the job failed (${e.javaClass.simpleName})")
-            handler.post {
-                failed = true
-                (listOfNotNull(current) + generateSequence { steps.poll() }).filter { it.what == STEP }.forEach { reply(it, FAILED) }
-            }
+            refuse(FAILED)
+        }
+    }
+
+    /** [what] to the step running and each one waiting, and to each step sent after. */
+    private fun refuse(what: Int) {
+        handler.post {
+            refusing = what
+            (listOfNotNull(current) + generateSequence { steps.poll() }).filter { it.what == STEP }.forEach { reply(it, what) }
         }
     }
 
@@ -794,7 +884,8 @@ class ReadAlongService : Service() {
                 val cursor = job.cursors[step.part]
                 val words = job.words.subList(step.from, step.to)
                 val first = step.kind == BookText.Step.Kind.FIRST_SLICE
-                engine.time(path, words, BookTiming.Cursor(cursor?.frame ?: 0, cursor?.word ?: 0), first, step.until, { _, _ -> reply(sent, BEAT, -1) }) { slice ->
+                var end = 0 to false
+                engine.time(path, words, BookTiming.Cursor(cursor?.frame ?: 0, cursor?.word ?: 0), first, step.until, { _, _ -> reply(sent, BEAT, -1) }, { frame, ended -> end = frame to ended }) { slice ->
                     val times = IntArray(slice.words.size * 3).also { array ->
                         slice.words.entries.forEachIndexed { i, (word, time) ->
                             array[3 * i] = word
@@ -804,7 +895,7 @@ class ReadAlongService : Service() {
                     }
                     reply(sent, SLICE, slice.next.frame, slice.next.word, times)
                 }
-                reply(sent, DONE)
+                reply(sent, DONE, end.first * 0)
             }
         }
     }
@@ -824,14 +915,18 @@ class ReadAlongService : Service() {
         const val SLICE = 3
         const val DONE = 4
         const val FAILED = 5
+        const val BUSY = 6
         const val TIMES = "times"
         const val RUN = "run"
         const val BOOK = "book"
 
         /** FROZEN's 4 ORT threads, as the add-on's ENGINE_THREADS. */
         private const val THREADS = 4
-        private const val LOCK_BEAT_MS = 30_000L
         private const val SHUTDOWN_WAIT_MS = 5_000L
+
+        /** A beat while it waits for the lock, so main's no-progress watch hears it live; the wait's bound (r2 R6). The tests set their own. */
+        internal var lockBeatMs = 30_000L
+        internal var lockWaitMs = 10 * 60_000L
 
         /** The one session on the model file (its emissions, closed after the job) and a part's audio: the JVM tests, which cannot load ORT, set their own. */
         internal var model: (File) -> Pair<(FloatArray) -> Emissions, AutoCloseable> = { file ->
@@ -843,31 +938,36 @@ class ReadAlongService : Service() {
 
 /**
  * Main's side of a job (P6, B4): [BookText.steps] in order, each handed to `:readalong` by [hand] (the job written with
- * its step, then the step's slices as they come; false when it failed or stopped), each part located from its greedy
- * words ([greedy]) in its gap, the job's first located part in [window] when there is one. Each slice's times go to [save]
- * with the job holding its checkpoint, so a kill resumes there. It stops once this run has decoded [quota] frames (r1
- * B2, B3): each step ends there, and less than [MIN_FRAMES] left starts no step.
+ * its step, then the step's slices as they come; how it ended, null when it went silent or the process went), each part
+ * located from its greedy words ([greedy]) in its gap, the job's first located part in [window] when there is one. Each
+ * slice's times go to [save] with the job holding its checkpoint, so a kill resumes there. It stops once this run has
+ * decoded [quota] frames (r1 B2, B3): each step ends there, and a user run's last takes at least [MIN_FRAMES] (r2 R2).
  */
 internal class ReadAlongSteps(
     quota: Int,
-    private val hand: suspend (ReadAlongJob, (BookTiming.Slice) -> Unit) -> Boolean,
+    private val hand: suspend (ReadAlongJob, (BookTiming.Slice) -> Unit) -> Handed?,
     private val greedy: () -> List<String>,
-    private val save: (ReadAlongJob, Map<Int, BookTiming.WordTime>) -> Unit,
+    private val save: (ReadAlongJob, Map<Int, BookTiming.WordTime>) -> Boolean,
     private val log: (String) -> Unit,
 ) {
-    enum class End { DONE, ENOUGH, WIDER, NO_START, STOPPED }
+    enum class End { DONE, ENOUGH, WIDER, NO_START, STOPPED, FAILED, BUSY }
 
     private var left = quota
 
     /** The job's steps from [start]; [WIDER] when the first part's start is not in [window], for a read of the whole text. */
     suspend fun run(start: ReadAlongJob, window: IntRange?): Pair<End, ReadAlongJob> {
         var job = start
+        // A step's end other than DONE: a failed step counts toward the job's (r2 R7), a busy model and a silence do not.
+        fun stopped(handed: Handed?, at: ReadAlongJob): Pair<End, ReadAlongJob> = when (handed?.what) {
+            else -> End.STOPPED to at
+        }
         for (step in BookText.steps(job.lengthsMs, job.playing, job.starts.keys, job.timed, SLICE_MS)) {
             if (left < MIN_FRAMES) return End.ENOUGH to job
             val k = step.part
             when (step.kind) {
                 BookText.Step.Kind.LOCATE -> {
-                    if (!hand(job.copy(step = JobStep(step.kind, k))) {}) return End.STOPPED to job
+                    val located = hand(job.copy(step = JobStep(step.kind, k))) {}
+                    if (located?.what != ReadAlongService.DONE) return stopped(located, job)
                     val range = if (job.starts.isEmpty() && window != null) window else BookText.gap(k, job.starts, job.words.size)
                     val at = BookText.locate(greedy(), job.words, range.first, range.last + 1)
                     if (at == null) {
@@ -875,24 +975,36 @@ internal class ReadAlongSteps(
                         log("read-along: part ${k + 1}: no start found")
                         return End.NO_START to job
                     }
-                    job = job.copy(starts = job.starts + (k to at), step = null).also { save(it, emptyMap()) }
+                    if (at == null) {
+                        // A later part with no start in its gap is skipped, and the book goes on (r2 R8).
+                        log("read-along: part ${k + 1}: no start found, skipped")
+                        job = job.copy(noStart = job.noStart + k, step = null, failures = 0).also { save(it, emptyMap()) }
+                        continue
+                    }
+                    job = job.copy(starts = job.starts + (k to at), step = null, failures = 0).also { save(it, emptyMap()) }
                 }
                 BookText.Step.Kind.FIRST_SLICE, BookText.Step.Kind.TIME -> {
-                    if (step.kind == BookText.Step.Kind.FIRST_SLICE && k in job.cursors) continue
+                    if (k !in job.starts || step.kind == BookText.Step.Kind.FIRST_SLICE && k in job.cursors) continue
                     val from = job.starts.getValue(k)
                     val to = if (step.kind == BookText.Step.Kind.TIME) job.starts[k + 1] ?: job.words.size else job.words.size
                     val first = job.cursors[k]?.frame ?: 0
                     val until = first + min(left, Int.MAX_VALUE - first)
                     val end = (job.lengthsMs[k] / FRAME_MS).toInt()
                     var at = job.copy(step = JobStep(step.kind, k, from, to, until))
+                    var kept = true
                     val handed = hand(at) { slice ->
-                        at = at.copy(cursors = at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)))
-                        save(at, slice.words.mapKeys { from + it.key })
+                        val next = at.copy(cursors = at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)))
+                        // Once a save is refused, no later slice moves the checkpoint past its words (r2 R5).
+                        save(next, slice.words.mapKeys { from + it.key })
+                        at = next
                     }
                     job = at.copy(step = null)
-                    if (!handed) return End.STOPPED to job
+                    if (!kept) return End.STOPPED to job
+                    if (handed?.what != ReadAlongService.DONE) return stopped(handed, job)
+                    job = job.copy(failures = 0)
+                    // The quota counts the frames this step decoded (r2 R1).
                     if (left != Int.MAX_VALUE) left -= (min(until, if (step.kind == BookText.Step.Kind.FIRST_SLICE) first + SLICE_FRAMES else end) - first).coerceAtLeast(0)
-                    // A step cut short by the quota leaves the part's checkpoint for the next run, unless its words all have times.
+                    // A part is timed once its audio ended or its words all have times, never by its length on the shelf (r2 R1).
                     val rest = job.cursors[k]
                     if (step.kind == BookText.Step.Kind.TIME && (until >= end || rest == null || rest.word >= to - from)) {
                         job = job.copy(timed = job.timed + k, cursors = job.cursors - k).also { save(it, emptyMap()) }
@@ -911,7 +1023,7 @@ internal class ReadAlongSteps(
         /** A user's run: its first [SLICE_MS] of audio decoded; a charging window has no quota. */
         val USER_QUOTA = SLICE_FRAMES
 
-        /** The least a step is started with: a slice well past the 5 s overlap, so it always owns words. */
+        /** The least a user run's last step is given, so its first minutes always finish: a slice well past the 5 s overlap. */
         val MIN_FRAMES = (60_000 / FRAME_MS).toInt()
 
         /** The audio timed so far, from the job's start: the timed parts and each checkpoint's frames. */
@@ -920,11 +1032,15 @@ internal class ReadAlongSteps(
     }
 }
 
+/** How a step handed to `:readalong` ended: [ReadAlongService.DONE] with the [frame] its decode reached and whether the audio [ended] there, FAILED or BUSY. */
+internal data class Handed(val what: Int, val frame: Int = 0, val ended: Boolean = false)
+
 /**
  * Main's binding of `:readalong` for one run ([ADDON_BIND_FLAGS]: it runs at the binding foreground service's priority).
  * [hand] writes the job with its step, sends [ReadAlongService.STEP] under a run of its own and takes that run's replies
  * until the step ends, dropping any other's (r1 B6); with no reply for [ReadAlong.SILENT_MS] while a step is out, or the
- * process gone, the step fails and the run stops. [beat] hears the part's frame at each decoded window.
+ * process gone, it gives null and the run stops. A beat keeps the step alive; [beat] hears the part's frame at each
+ * decoded window, never the lock wait's (r2 R6).
  */
 internal class ReadAlongPort(private val context: Context, private val silentMs: Long = ReadAlong.SILENT_MS, private val beat: (Int) -> Unit) : ServiceConnection {
     private val replies = Channel<Message>(Channel.UNLIMITED)
@@ -949,9 +1065,9 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
 
     override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
 
-    suspend fun hand(job: ReadAlongJob, slice: (BookTiming.Slice) -> Unit): Boolean {
+    suspend fun hand(job: ReadAlongJob, slice: (BookTiming.Slice) -> Unit): Handed? {
         withContext(Dispatchers.IO) { ReadAlong.writeJob(context, job) }
-        val to = withTimeoutOrNull(silentMs) { service.await() } ?: return false
+        val to = withTimeoutOrNull(silentMs) { service.await() } ?: return null
         val run = RUNS.incrementAndGet()
         try {
             to.send(
@@ -961,10 +1077,10 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
                 },
             )
         } catch (_: RemoteException) {
-            return false
+            return null
         }
         while (true) {
-            val reply = withTimeoutOrNull(silentMs) { replies.receiveCatching().getOrNull() } ?: return false
+            val reply = withTimeoutOrNull(silentMs) { replies.receiveCatching().getOrNull() } ?: return null
             if (reply.data.getInt(ReadAlongService.RUN) != run) continue
             when (reply.what) {
                 ReadAlongService.BEAT -> if (reply.arg1 >= 0) beat(reply.arg1)
@@ -973,8 +1089,7 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
                     val words = (times.indices step 3).associate { times[it] to BookTiming.WordTime(times[it + 1], times[it + 2]) }
                     withContext(Dispatchers.IO) { slice(BookTiming.Slice(words, BookTiming.Cursor(reply.arg1, reply.arg2))) }
                 }
-                ReadAlongService.DONE -> return true
-                else -> return false
+                else -> return Handed(reply.what, reply.arg1, reply.arg2 == 1)
             }
         }
     }

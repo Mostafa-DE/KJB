@@ -4,27 +4,44 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.Messenger
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ForegroundUpdater
 import androidx.work.ListenableWorker
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.lyrify.ai.BookTiming
 import app.lyrify.overnight.AiLyrics
+import app.lyrify.sound.ModelLock
+import com.google.common.util.concurrent.Futures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,13 +52,21 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
 import java.io.File
+import java.security.SecureRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Read-along's runs, one at a time (r1 B6): a charging window skips while a run goes, and a user's run stops the
  * window's and waits for it; the user run holds the CPU awake while it runs and lets go at its end; a window with no
  * job to serve, or only finished or refused ones, ends at once with no foreground or service and stops the windows
- * (B4); a window stopped for the job quota logs the battery and sets no hold and no cap marker.
+ * (B4); a window stopped for the job quota logs the battery and sets no hold and no cap marker. Council r2: no window
+ * starts once a user's run claims (R3); a stop of one book leaves another's run and says so (N2); a window's own cancel
+ * logs no system stop (N3); a job whose steps keep failing is stuck and the next book is served (R7); the windows drop
+ * a job that no longer fits the shelf (R9); the times go before the checkpoint and an unreadable times file is kept (R5);
+ * and the plan's run tests (R10).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -52,8 +77,63 @@ class ReadAlongRunsTest {
 
     private fun plugged() = app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, BatteryManager.BATTERY_PLUGGED_AC))
 
-    private fun job(book: String, ended: Boolean = false) =
-        ReadAlongJob(book, "hash", listOf("part"), listOf(600_000L), 0, List(200) { "W$it" }, listOf(200), playedAt = 1, ended = ended)
+    private fun model() = ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+
+    /** A new audiobook on the shelf paired with a new PDF whose text hash is "hash", and its job, which fits the shelf. */
+    private fun job(ended: Boolean = false, playedAt: Long = 1, path: String = "part"): ReadAlongJob {
+        ShelfGraph.start(app)
+        val book = ShelfId.random(SecureRandom())
+        val pdf = ShelfId.random(SecureRandom())
+        val key = "sha256:" + pdf.hex.repeat(2)
+        fun record(id: ShelfId, kind: String) = ShelfRecord(id, JsonObject(mapOf("kind" to JsonPrimitive(kind))), emptyMap())
+        // The shelf's clock comes once ShelfGraph has started; a change before it is refused.
+        assertTrue(
+            runBlocking {
+                withTimeoutOrNull(10_000) { while (ShelfGraph.device == null) delay(10) }
+                ShelfGraph.change(app) { shelf, clock ->
+                    shelf.copy(
+                        records = shelf.records + (book to record(book, "AUDIOBOOK")) + (pdf to record(pdf, PDF)),
+                        parts = shelf.parts + ((pdf to key) to RecordPart(pdf, key, JsonObject(emptyMap()), emptyMap())),
+                        textHashes = shelf.textHashes + TextHash(key, PdfText.LAYER, "hash", 1),
+                    ).edited(listOf(book), ReadAlong.EBOOK, JsonPrimitive(pdf.hex), clock)
+                }
+            },
+        )
+        return ReadAlongJob(book.hex, "hash", listOf(path), listOf(600_000L), 0, List(200) { "W$it" }, listOf(200), starts = mapOf(0 to 0), pdf = key, playedAt = playedAt, ended = ended)
+    }
+
+    /** A `:readalong` that answers each STEP for its run with [what] (never with 0), and counts them. */
+    private fun readalong(what: Int = 0, frame: Int = 0, ended: Int = 0): AtomicInteger {
+        val steps = AtomicInteger()
+        val service = Messenger(Handler(Looper.getMainLooper()) { message ->
+            if (message.what == ReadAlongService.STEP) {
+                steps.incrementAndGet()
+                if (what != 0) message.replyTo.send(Message.obtain(null, what, frame, ended).apply { data = Bundle().apply { putInt(ReadAlongService.RUN, message.arg1) } })
+            }
+            true
+        })
+        shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(Intent(app, ReadAlongService::class.java), ComponentName(app, ReadAlongService::class.java), service.binder)
+        return steps
+    }
+
+    /** [deferred]'s result, the main looper idled meanwhile, within [ms]. */
+    private fun <T> drive(deferred: Deferred<T>, ms: Long = 20_000): T {
+        val until = System.currentTimeMillis() + ms
+        while (!deferred.isCompleted && System.currentTimeMillis() < until) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertTrue("not done in $ms ms; log ${log()}", deferred.isCompleted)
+        return runBlocking { deferred.await() }
+    }
+
+    private fun until(ms: Long = 30_000, done: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!done() && System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+    }
 
     private fun windows(): WorkInfo.State? = WorkManager.getInstance(app).getWorkInfosForUniqueWork(ReadAlong.WINDOWS).get().singleOrNull()?.state
 
@@ -63,6 +143,9 @@ class ReadAlongRunsTest {
     fun cleanUp() {
         ReadAlong.modelFile(app).delete()
         AiLyrics.appOpened(app)
+        File(app.filesDir, "readalong/jobs").deleteRecursively()
+        ReadAlong.held.value = false
+        ReadAlong.wantsModels.value = false
     }
 
     @Test
@@ -88,26 +171,136 @@ class ReadAlongRunsTest {
     }
 
     @Test
+    fun `no window starts in the gap after a user's run stops the window going and before it takes the run`() = runBlocking {
+        val going = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = CoroutineScope(Dispatchers.Default).launch {
+            ReadAlong.owning(user = false) {
+                try {
+                    going.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                    withContext(NonCancellable) { release.await() }
+                }
+            }
+        }
+        going.await()
+        val thread = Executors.newSingleThreadExecutor()
+        try {
+            val user = CoroutineScope(thread.asCoroutineDispatcher()).async { ReadAlong.owning(user = true) {} }
+            cancelled.await()
+            // The barrier: the user's run, waiting for the first window to end, can not go on to take the run until the gate opens.
+            val gate = CountDownLatch(1)
+            thread.execute { gate.await() }
+            release.complete(Unit)
+            first.join()
+            val second = ReadAlong.owning(user = false) {}
+            gate.countDown()
+
+            assertFalse("a window started in the gap", second)
+            assertEquals(true, withTimeoutOrNull(5_000) { user.await() })
+        } finally {
+            thread.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `a stop of one book leaves a window serving another, and a window stopped for its own book says so`() {
+        plugged()
+        model()
+        val other = job()
+        readalong()
+        val going = CompletableDeferred<Unit>()
+        val window = CoroutineScope(Dispatchers.Default).async {
+            ReadAlong.owning(user = false) {
+                ReadAlong.serving(other.book)
+                going.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        runBlocking { going.await() }
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.forget(app, listOf(ShelfId.random(SecureRandom()))) })
+        assertTrue("the other book's run was stopped", window.isActive)
+        runBlocking { window.cancelAndJoin() }
+
+        val mine = job()
+        ReadAlong.writeJob(app, mine)
+        val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java).build()
+        val result = worker.startWork()
+        until { ReadAlong.readJob(app, mine.book)?.step != null }
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.forget(app, listOf(ShelfId(mine.book))) })
+        until { result.isDone }
+
+        assertTrue(log().toString(), log().last().endsWith("read-along: the book was stopped, this window ends"))
+    }
+
+    @Test
+    fun `a window that ends because read-along cancelled the windows logs no stop by the system`() {
+        plugged()
+        model()
+        ReadAlong.writeJob(app, job())
+        readalong()
+        val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java).build()
+        val result = worker.startWork()
+        until { File(app.filesDir, "readalong/jobs").listFiles().orEmpty().any { ReadAlong.readJob(app, it.name.removeSuffix(".json"))?.step != null } }
+        worker.stop(WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+        result.cancel(true)
+        until(5_000) { false }
+
+        assertTrue(log().toString(), log().none { "stopped by the system" in it })
+    }
+
+    @Test
     fun `the user run keeps the CPU awake while it runs and lets go at its end`() {
         ShadowPowerManager.clearWakeLocks()
         val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", "ab").putExtra("playing", 0)).create().startCommand(0, 1)
         val lock = ShadowPowerManager.getLatestWakeLock()
 
         assertTrue(lock.isHeld)
-        val until = System.currentTimeMillis() + 10_000
-        while (!shadowOf(run.get()).isStoppedBySelf && System.currentTimeMillis() < until) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
-        }
+        until(10_000) { shadowOf(run.get()).isStoppedBySelf }
         assertTrue(shadowOf(run.get()).isStoppedBySelf)
         run.destroy()
         assertFalse(lock.isHeld)
     }
 
     @Test
+    fun `the user run goes to the foreground at once, and lets go of the CPU on its exits, the system's time limit too`() {
+        for (exit in listOf("no model", "not paired", "time limit")) {
+            ShadowPowerManager.clearWakeLocks()
+            if (exit != "no model") model()
+            readalong()
+            val book = if (exit == "time limit") job().also { ReadAlong.writeJob(app, it) }.book else ShelfId.random(SecureRandom()).hex
+            val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", book).putExtra("playing", 0)).create().startCommand(0, 1)
+            assertNotNull(exit, shadowOf(run.get()).lastForegroundNotification)
+            val lock = ShadowPowerManager.getLatestWakeLock()
+            assertTrue(exit, lock.isHeld)
+            if (exit == "time limit") run.get().onTimeout(1, 0)
+            until(10_000) { shadowOf(run.get()).isStoppedBySelf }
+            run.destroy()
+            assertFalse(exit, lock.isHeld)
+            ReadAlong.modelFile(app).delete()
+        }
+    }
+
+    @Test
+    fun `each step handed re-arms the CPU hold`() {
+        model()
+        val job = job().copy(starts = mapOf(0 to 0), lengthsMs = listOf(600_000L))
+        ReadAlong.writeJob(app, job)
+        val steps = readalong(ReadAlongService.DONE, 30_000, 1)
+        var stepped = 0
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) { stepped++ } })
+
+        assertTrue(steps.get() >= 2)
+        assertEquals(steps.get(), stepped)
+    }
+
+    @Test
     fun `a window with only a finished or refused job ends at once with no service, and the windows stop`() {
         plugged()
-        ReadAlong.writeJob(app, job("aa", ended = true))
+        ReadAlong.writeJob(app, job(ended = true))
         schedule()
         val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java).build()
 
@@ -120,28 +313,21 @@ class ReadAlongRunsTest {
     @Test
     fun `a window stopped for the job quota logs the battery, and sets no hold and no cap marker`() {
         plugged()
-        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
-        ReadAlong.writeJob(app, job("bb"))
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
         // A `:readalong` that never answers: the run waits on its step until the stop.
-        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, ReadAlongService::class.java), Messenger(Handler(Looper.getMainLooper())).binder)
+        readalong()
         val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java).build()
         val result = worker.startWork()
         // The step written to the job: the window's run is out on it.
-        val handed = System.currentTimeMillis() + 30_000
-        while (ReadAlong.readJob(app, "bb")?.step == null && !result.isDone && System.currentTimeMillis() < handed) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
-        }
-        val step = ReadAlong.readJob(app, "bb")?.step
+        until { ReadAlong.readJob(app, job.book)?.step != null || result.isDone }
+        val step = ReadAlong.readJob(app, job.book)?.step
         // As WorkManager stops a worker: the reason first, then its future cancelled.
         worker.stop(WorkInfo.STOP_REASON_QUOTA)
         result.cancel(true)
         // The future ends at the cancel; the window logs as its run unwinds.
-        val stopped = System.currentTimeMillis() + 10_000
-        while (log().none { "read-along: stopped" in it } && System.currentTimeMillis() < stopped) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
-        }
+        until(10_000) { log().any { "read-along: stopped" in it } }
 
         assertTrue("step $step, ended ${result.isDone}, log ${log()}", log().any { it.contains("stopped by the job quota, plugged in") })
         assertFalse(ReadAlong.held.value)
@@ -149,12 +335,101 @@ class ReadAlongRunsTest {
     }
 
     @Test
-    fun `each book keeps its own job, and a window serves the most recently played unfinished one`() {
-        ReadAlong.writeJob(app, job("cc").copy(playedAt = 5))
-        ReadAlong.writeJob(app, job("dd").copy(playedAt = 9, ended = true))
-        ReadAlong.writeJob(app, job("ee").copy(playedAt = 7))
+    fun `a window refused the foreground holds for battery settings, and the next run started clears it`() {
+        plugged()
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java)
+            .setForegroundUpdater(ForegroundUpdater { _, _, _ -> Futures.immediateFailedFuture(IllegalStateException("not allowed")) })
+            .build()
 
-        assertEquals(listOf(5L, 9L, 7L), listOf("cc", "dd", "ee").map { ReadAlong.readJob(app, it)?.playedAt })
-        assertEquals("ee", ReadAlong.next(app)?.book)
+        assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
+        assertTrue(ReadAlong.held.value)
+        assertEquals(ReadAlong.Hold.BATTERY, ReadAlong.hold(app, listOf(ShelfId(job.book))))
+        ReadAlong.start(app, ShelfId(job.book), 0)
+        assertFalse(ReadAlong.held.value)
+    }
+
+    @Test
+    fun `a run whose read-along process dies stops, and the run and the model lock are free after`() {
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        readalong()
+        val run = CoroutineScope(Dispatchers.Default).async { ReadAlong.owning(user = false) { ReadAlong.run(app, null, Int.MAX_VALUE) {} } }
+        until { ReadAlong.readJob(app, job.book)?.step != null }
+        shadowOf(app).boundServiceConnections.forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
+
+        assertTrue(drive(run))
+        assertTrue(log().last().contains("run ended, stopped"))
+        assertTrue(runBlocking { ReadAlong.owning(user = false) {} })
+        assertNotNull(runBlocking { ModelLock.of(app).holding(wait = false) { true } })
+    }
+
+    @Test
+    fun `a job whose steps fail three times in a row is stuck, says why, and the windows serve the next book`() {
+        model()
+        val older = job(playedAt = 1)
+        val broken = job(playedAt = 2, path = File(app.filesDir, "gone.m4b").path)
+        ReadAlong.writeJob(app, older)
+        ReadAlong.writeJob(app, broken)
+        readalong(ReadAlongService.FAILED)
+        repeat(3) { drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} }) }
+
+        assertEquals("audiobook file missing", ReadAlong.readJob(app, broken.book)?.stuck)
+        assertTrue(log().toString(), log().any { it.endsWith("read-along: stuck, audiobook file missing; the windows skip it until the book is played again") })
+        assertEquals(ReadAlong.Hold.STUCK, ReadAlong.hold(app, listOf(ShelfId(broken.book))))
+        assertEquals(older.book, ReadAlong.next(app)?.book)
+    }
+
+    @Test
+    fun `each book keeps its own job, and a window serves the most recently played unfinished one`() {
+        val a = job(playedAt = 5)
+        val b = job(playedAt = 9, ended = true)
+        val c = job(playedAt = 7)
+        listOf(a, b, c).forEach { ReadAlong.writeJob(app, it) }
+
+        assertEquals(listOf(5L, 9L, 7L), listOf(a, b, c).map { ReadAlong.readJob(app, it.book)?.playedAt })
+        assertEquals(c.book, ReadAlong.next(app)?.book)
+    }
+
+    @Test
+    fun `the windows drop a job whose book is no longer paired, and the times of a text whose hash changed`() {
+        val unpaired = job().copy(book = ShelfId.random(SecureRandom()).hex)
+        val changed = job().copy(textHash = "old")
+        ReadAlong.writeJob(app, unpaired)
+        ReadAlong.save(app, changed, mapOf(0 to BookTiming.WordTime(1, 2)))
+
+        assertNull(ReadAlong.next(app))
+        assertNull(ReadAlong.readJob(app, unpaired.book))
+        assertNull(ReadAlong.readJob(app, changed.book))
+        assertFalse(File(app.filesDir, "readalong/times/${changed.book}-old.json").exists())
+    }
+
+    @Test
+    fun `a save writes the times before the checkpoint, so a stop between the two never leaves the checkpoint ahead`() {
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        // The times can not be written: what a kill between the two writes leaves behind.
+        File(app.filesDir, "readalong/times").apply { deleteRecursively(); parentFile?.mkdirs(); writeText("not a folder") }
+        try {
+            runCatching { ReadAlong.save(app, job.copy(cursors = mapOf(0 to JobCursor(15_000, 40))), mapOf(0 to BookTiming.WordTime(1, 2))) }
+
+            assertEquals(emptyMap<Int, JobCursor>(), ReadAlong.readJob(app, job.book)?.cursors)
+        } finally {
+            File(app.filesDir, "readalong/times").delete()
+        }
+    }
+
+    @Test
+    fun `a times file that does not read is kept, the save refused and logged, never read as empty`() {
+        val job = job()
+        val file = File(app.filesDir, "readalong/times/${job.book}-hash.json").apply { parentFile?.mkdirs(); writeText("{\"0\":[1,") }
+
+        assertFalse(ReadAlong.save(app, job.copy(cursors = mapOf(0 to JobCursor(15_000, 40))), mapOf(5 to BookTiming.WordTime(1, 2))))
+        assertEquals("{\"0\":[1,", file.readText())
+        assertNull(ReadAlong.readJob(app, job.book))
+        assertTrue(log().last().endsWith("read-along: the times file did not read, nothing saved"))
     }
 }

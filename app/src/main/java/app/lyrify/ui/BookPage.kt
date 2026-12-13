@@ -45,6 +45,7 @@ import app.lyrify.reading.Ask
 import app.lyrify.reading.PDF
 import app.lyrify.reading.PdfText
 import app.lyrify.reading.Place
+import app.lyrify.reading.ReadAlong
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
 import app.lyrify.reading.ShelfView
@@ -93,7 +94,7 @@ fun BookPageView(view: FullScreen.BookPage) {
             shelf, members.first(), books,
             onBack = { nav.close(view) },
             // With no copy attached, Start over and Mark finished have no book to change: the one action is Remove, with its Undo.
-            onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, change = it) } } },
+            onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } } },
             onListen = { play(connection, it, state, nav) },
             bookmarks = { book ->
                 val marks = extras.marksOf(book.parts.first().path, book)

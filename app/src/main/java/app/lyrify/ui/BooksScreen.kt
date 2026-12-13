@@ -373,7 +373,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         ReadAlongSheet(
             view,
             members,
-            hold = produceState<ReadAlong.Hold?>(null) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context) } }.value,
+            hold = produceState<ReadAlong.Hold?>(null) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
             keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
             onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book).partIndex) } },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
@@ -410,7 +410,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
             SheetAction(R.drawable.ic_description, paired?.let { stringResource(R.string.read_along_paired, it) } ?: stringResource(R.string.read_along)) { readAlong = true }
             SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove)) {
                 onDismiss()
-                lasting.launch { toasts.removeFromShelf(resources, members) { ShelfGraph.change(context, change = it) } }
+                lasting.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } }
             }
         }
         if (marks.isNotEmpty()) {
@@ -444,6 +444,7 @@ internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadA
                 hold?.let {
                     val (title, detail) = when (it) {
                         ReadAlong.Hold.MODEL -> R.string.read_along_held_model to R.string.read_along_held_model_detail
+                        ReadAlong.Hold.STUCK -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
                         ReadAlong.Hold.BATTERY -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
                         ReadAlong.Hold.LIMIT -> R.string.ai_held_limit to R.string.ai_held_limit_detail
                     }
@@ -539,11 +540,12 @@ internal fun rememberShelfCover(view: ShelfView, id: ShelfId): File? {
     return produceState<File?>(null, sha) { value = sha?.let { withContext(Dispatchers.IO) { ShelfGraph.store(context).coverOf(it) } } }.value
 }
 
-/** Remove from shelf on [members] through [change], then its toast, whose Undo puts the book back with newer stamps (4.1). */
-internal suspend fun ToastState.removeFromShelf(resources: Resources, members: List<ShelfId>, change: suspend ((Shelf, ShelfClock) -> Shelf) -> Boolean) {
+/** Remove from shelf on [members] through [change], then its toast, whose Undo puts the book back with newer stamps (4.1); else [forget]. */
+internal suspend fun ToastState.removeFromShelf(resources: Resources, members: List<ShelfId>, forget: suspend () -> Unit, change: suspend ((Shelf, ShelfClock) -> Shelf) -> Boolean) {
     if (!change { shelf, clock -> shelf.removal(members, true, clock) }) return
     val undo = show(Toast(resources.getString(R.string.shelf_removed), R.drawable.ic_delete, action = resources.getString(R.string.player_undo)))
-    if (undo) change { shelf, clock -> shelf.removal(members, false, clock) }
+    // Kept off the shelf, the book's read-along job, times and greedy words go (r2 R9).
+    if (undo) change { shelf, clock -> shelf.removal(members, false, clock) } else forget.hashCode()
 }
 
 // The player in book mode
