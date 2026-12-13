@@ -34,7 +34,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** T-A9-1 (design.md 13, row A9): CampPart's pure rules, shared since A9, deciding as they did in the app. */
+/**
+ * Design.md 13, row A9: CampPart's pure rules, shared since A9, deciding as they did in the app (T-A9-1); the CampDriver
+ * loop, its holds and the hold's cap (T-A9-2); a host and a member on the Camp simulation (T-A9-3).
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CampDriverTest {
     private val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
@@ -184,7 +187,7 @@ class CampDriverTest {
 
     /** Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all. */
     private suspend fun TestScope.camped(members: List<String> = listOf("kit")): CampSim {
-        val sim = CampSim(this, listOf("wren") + members)
+        val sim = CampSim(this, listOf("wren") + members, lengths = mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs))
         (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
         sim["wren"].player.now = playing
         assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
@@ -223,7 +226,7 @@ class CampDriverTest {
         assertEquals(before + 1, wren.applied.size, "stirred")
         sim["wren"].camp.control(CampAction.PAUSE)
         runCurrent()
-        assertTrue(wren.applied.size > before + 1, "the Camp paused for everyone")
+        assertTrue(wren.applied.size > before + 1, "the view changed by the host's Pause tap, which v4.6 refuses on its Timeline")
     }
 
     @Test
@@ -269,21 +272,15 @@ class CampDriverTest {
         val auk = sim.drivers.getValue("auk")
         assertFalse(kit.holds, "it plays")
         assertFalse(wren.holds, "it plays")
-        sim.follows.getValue("kit").held = true
-        sim.stirred.getValue("kit").value++
-        runCurrent()
-        assertTrue(kit.holds, "held for a start")
-        wait(CampFollower.STEP_MS)
-        assertFalse(kit.holds, "its start played")
-        sim.follows.getValue("kit").pause(PausedBy.CAMP)
-        sim.stirred.getValue("kit").value++
-        runCurrent()
-        assertTrue(kit.holds, "paused at its song's end")
         sim.follows.getValue("wren").pause()
         sim.stirred.getValue("wren").value++
         wait(1_000)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(wren.holds, "a host's own Pause")
+        assertFalse(kit.holds, "it plays on")
+        wait(dryMs)
+        assertTrue(sim.follows.getValue("kit").atEnd)
+        assertTrue(kit.holds, "at the end of the Camp's last song")
         assertTrue(sim["auk"].camp.leave())
         runCurrent()
         assertFalse(auk.holds, "left")
@@ -291,6 +288,35 @@ class CampDriverTest {
         runCurrent()
         assertFalse(kit.holds, "the Camp's end")
         assertFalse(wren.holds, "the Camp's end")
+    }
+
+    @Test
+    fun `a phone holds with its Camp in the wait right after the turn that held its player`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1])
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val follow = FakeFollow({ currentTime }, net["wren"].camp, backgroundScope)
+        var holdNext = false
+        val port = object : FollowPort by follow {
+            override fun apply(moves: CampMoves, hosting: Boolean) = follow.apply(moves, hosting).also {
+                if (holdNext) follow.held = true
+                holdNext = false
+            }
+        }
+        val turns = CampTurns(CampFollower { currentTime * 1_000_000 }, net["wren"].files, { _, _, _, _ -> null }, follow.playWhenReady)
+        val stirred = MutableStateFlow(0L)
+        val driver = CampDriver(net["wren"].camp, turns, port, { 0 }, { currentTime })
+        backgroundScope.launch { driver.run(stirred) }
+        wait(2_000)
+        assertTrue(follow.playing)
+        assertFalse(driver.holds, "it plays")
+        holdNext = true
+        stirred.value++
+        runCurrent()
+        assertTrue(follow.held)
+        assertTrue(driver.holds, "held inside the turn's moves, so held for the wait after them")
     }
 
     @Test
@@ -393,10 +419,12 @@ class CampDriverTest {
         wait(CampDriver.HOLD_CAP_MS + 1_000)
         assertFalse(kit.held)
         val player = sim.follows.getValue("kit")
-        player.play()
-        sim.stirred.getValue("kit").value++
-        runCurrent()
-        assertFalse(kit.holds, "it plays")
+        sim["kit"].player.songs = sim["kit"].player.songs + (refs[2].path to CampSong(CardSong("Copper Kettle", "Kit Calloway", "Harbour Glass", 199_000), "h-kettle"))
+        sim["kit"].player.mine = sim["kit"].player.mine + ("h-kettle" to refs[2])
+        assertTrue(sim["kit"].camp.add(listOf(refs[2])))
+        wait(2_000)
+        assertTrue(player.playing)
+        assertFalse(kit.holds, "it plays the song it added")
         player.pause()
         sim.stirred.getValue("kit").value++
         runCurrent()
@@ -435,6 +463,7 @@ class CampDriverTest {
         assertTrue(wren.playing)
         assertTrue(kit.playing)
         assertEquals(refs[0], kit.queue?.items?.first()?.song)
+        assertEquals(lantern.durationMs, kit.now().durationMs, "its song's length")
         assertEquals(QueueSource(SourceKind.CAMP, sim["wren"].view.campId!!, "wren"), kit.queue?.source)
         assertTrue(kit.positionMs >= 60_000, "the Camp's place, its song 60 s in at its start: ${kit.positionMs}")
         assertTrue(abs(wren.positionMs - kit.positionMs) <= 80, "${wren.positionMs} and ${kit.positionMs}")

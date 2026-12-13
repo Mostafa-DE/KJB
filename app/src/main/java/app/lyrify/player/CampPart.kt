@@ -281,6 +281,8 @@ internal class CampHands(
         holding = engine.campHolding,
     )
 
+    override val playing: Boolean get() = engine.isPlaying
+
     /** A turn's [moves] done ([CampMoves], in its order), this phone [hosting] or not: the player's playWhenReady after them. */
     override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
         val holding = engine.campHolding

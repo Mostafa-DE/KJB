@@ -569,15 +569,30 @@ class CampTurns(
 
 /**
  * A following phone's player as a live Camp's loop drives it ([CampDriver]): the player [now], a turn's moves [apply]d in
- * their order, this phone hosting or not, its playWhenReady after them, and [end] once the Camp ends or the loop stops, the
- * host's own move waiting made then. [CampHands] in the app.
+ * their order, this phone hosting or not, its playWhenReady after them, whether it is [playing] after them, and [end] once
+ * the Camp ends or the loop stops, the host's own move waiting made then. [CampHands] in the app.
+ *
+ * What a port owes the loop, on the iPhone as on Android:
+ * - [now] takes the wait pause: a Pause noted while the player waited at a song's end is told once
+ *   ([CampPlayerNow.waitPause]).
+ * - A player suppressed (a call) for [SUPPRESS_LIMIT_MS] reads as paused by the phone ([PausedBy.PHONE]), as Media3 does.
+ * - [apply] keeps CampHands.apply's order: a pause before the gain comes back from a fade or a dip; the hold before the
+ *   host's own move is made and its release after it; a start let go only on the Camp's queue song.
  */
 interface FollowPort {
     fun now(): CampPlayerNow
 
+    /** Whether the player sounds now, read again after [apply]; unlike [now], it leaves the wait pause to be taken. */
+    val playing: Boolean
+
     fun apply(moves: CampMoves, hosting: Boolean): Boolean
 
     fun end(waiting: HostMove?)
+
+    companion object {
+        /** How long a player stays suppressed (a call) before it counts as paused by the phone (Media3 1.11.1, F-M1). */
+        const val SUPPRESS_LIMIT_MS: Long = 600_000
+    }
 }
 
 /**
@@ -593,17 +608,23 @@ class CampDriver(
     private val lateMs: () -> Long,
     private val bootMs: () -> Long,
 ) {
-    /** The player as the last turn read it. */
-    private var player: CampPlayerNow? = null
+    /** Whether the player sounds after the last turn's moves ([FollowPort.playing]). */
+    private var playing = false
     private var front = true
 
-    /** Since when ([bootMs]) the phone is held in the background, hosting or not ([hosting]); and whether the cap was reached since it was last in front or played (the latch). */
+    /**
+     * Since when ([bootMs]) the phone is held in the background, hosting or not ([hosting]); and whether the cap was reached
+     * since it was last in front or played (the latch).
+     */
     private var heldSince: Long? = null
     private var hosting = false
     private var latched = false
 
-    /** The Camp live on this phone ([Camp.LIVE]) and its player silent: held at a start, a song's end, a Pause, or a timeline run dry (S3h). */
-    val holds: Boolean get() = camp.view.value.phase in Camp.LIVE && player?.playing != true
+    /**
+     * The Camp live on this phone ([Camp.LIVE]) and its player silent after the last turn's moves: held at a start, a song's
+     * end, a Pause, or a timeline run dry (S3h).
+     */
+    val holds: Boolean get() = camp.view.value.phase in Camp.LIVE && !playing
 
     /** Held in the background now (S3h): it [holds] away from the front, and its last hold there did not reach the cap. */
     val held: Boolean get() = !front && holds && !latched
@@ -625,8 +646,10 @@ class CampDriver(
                 // The start first: its lock may wait on a state going out, and the clock and the player are read after it,
                 // never that much old (council round 4).
                 val startMs = turns.hostMove?.let { camp.startOf(it.number) }
-                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now().also { player = it }, startMs)
+                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now(), startMs)
                 turns.applied(port.apply(moves, view.phase == CampPhase.HOSTING))
+                // As the moves left it: a hold or a pause they made is the wait's (E11 reads holds then).
+                playing = port.playing
                 capped()
                 // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
                 // song is found here, or the player moved.
@@ -640,11 +663,11 @@ class CampDriver(
     /**
      * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
-     * as a first member nobody can wake; a host's end or hand-over at the cap is A11b's (lyrify-bench handoff/ios/design.md row A11). The phone is
-     * not held again till it is back in front or its player plays.
+     * as a first member nobody can wake; a host's end or hand-over at the cap is A11b's (lyrify-bench handoff/ios/design.md
+     * row A11). The phone is not held again till it is back in front or its player plays.
      */
     private suspend fun capped() {
-        if (player?.playing == true) latched = false
+        if (playing) latched = false
         val hostingNow = camp.view.value.phase == CampPhase.HOSTING
         val boot = bootMs()
         val since = heldSince?.takeIf { hostingNow == hosting } ?: boot
@@ -659,8 +682,5 @@ class CampDriver(
     companion object {
         /** The most a phone holds with its Camp in the background (F-25; owner question Q7, 15 minutes as Camp.EMPTY_PAUSED_MS). */
         const val HOLD_CAP_MS: Long = 15 * 60_000
-
-        /** How long a phone's player stays suppressed (a call) before it counts as paused by the phone (Media3 1.11.1, F-M1). */
-        const val SUPPRESS_LIMIT_MS: Long = 600_000
     }
 }

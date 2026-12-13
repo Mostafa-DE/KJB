@@ -553,7 +553,7 @@ class CampPartTest {
 
     @Test
     fun `a call holds the player as long as Media3 does before it counts as the phone's own pause on every phone`() {
-        assertEquals(ExoPlayer.DEFAULT_STUCK_SUPPRESSED_DETECTION_TIMEOUT_MS.toLong(), CampDriver.SUPPRESS_LIMIT_MS)
+        assertEquals(ExoPlayer.DEFAULT_STUCK_SUPPRESSED_DETECTION_TIMEOUT_MS.toLong(), FollowPort.SUPPRESS_LIMIT_MS)
     }
 
     @Test

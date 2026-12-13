@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.library.SongRef
 import app.lyrify.player.CampCall
 import app.lyrify.player.CampDriver
 import app.lyrify.player.CampMoves
@@ -8,8 +9,10 @@ import app.lyrify.player.CampTurns
 import app.lyrify.player.FollowPort
 import app.lyrify.player.HostMove
 import app.lyrify.player.PausedBy
+import app.lyrify.player.PlayerState
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
+import app.lyrify.player.campEnded
 import app.lyrify.player.campPlay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,10 +28,16 @@ import kotlinx.coroutines.test.runCurrent
 /**
  * A phone's player under a CampDriver, as CampHands drives Android's: the Camp's song put on in a queue of the Camp's
  * ([CampMoves.source]), sought, played or paused ([campPlay]) and held for a start, its place running on the test's [clock]
- * while it plays; what a turn tells [camp] as CampHands tells it. Each turn's moves are kept, and what each end of the
- * loop let go; [held] for a start; [answers], when set, is the playWhenReady it tells after the moves.
+ * while it plays and stopping at its song's length ([lengthOf], 0 unknown), ended there as at its queue's end; what a turn
+ * tells [camp] as CampHands tells it. Each turn's moves are kept, and what each end of the loop let go; [held] for a start;
+ * [answers], when set, is the playWhenReady it tells after the moves.
  */
-internal class FakeFollow(private val clock: () -> Long, private val camp: Camp, private val scope: CoroutineScope) : FollowPort {
+internal class FakeFollow(
+    private val clock: () -> Long,
+    private val camp: Camp,
+    private val scope: CoroutineScope,
+    private val lengthOf: (SongRef) -> Long = { 0 },
+) : FollowPort {
     val applied = mutableListOf<CampMoves>()
     val hosting = mutableListOf<Boolean>()
     val ends = mutableListOf<HostMove?>()
@@ -43,9 +52,14 @@ internal class FakeFollow(private val clock: () -> Long, private val camp: Camp,
     private var placeMs = 0L
     private var since = 0L
     private var uids = 0L
+    private var lengthMs = 0L
+    private val sounds: Boolean get() = playWhenReady && !held && queue != null
+    private val runMs: Long get() = placeMs + if (sounds) clock() - since else 0
 
-    val playing: Boolean get() = playWhenReady && !held && queue != null
-    val positionMs: Long get() = placeMs + if (playing) clock() - since else 0
+    /** Played to its song's end, its length known. */
+    val atEnd: Boolean get() = lengthMs > 0 && runMs >= lengthMs
+    override val playing: Boolean get() = sounds && !atEnd
+    val positionMs: Long get() = if (lengthMs > 0) minOf(runMs, lengthMs) else runMs
 
     /** The user's own Pause, or the player's own at a song's end ([PausedBy.CAMP]). */
     fun pause(by: PausedBy = PausedBy.USER) {
@@ -66,7 +80,8 @@ internal class FakeFollow(private val clock: () -> Long, private val camp: Camp,
 
     override fun now(): CampPlayerNow {
         val on = queue?.let { it.items.getOrNull(it.index) }
-        return CampPlayerNow(playWhenReady, pausedFor, false, false, playing, false, positionMs, 1f, 0, false, queue, on?.uid, queue?.items?.getOrNull(1)?.uid, 1f, false, held)
+        val ended = campEnded(if (atEnd) PlayerState.ENDED else PlayerState.READY, false, playWhenReady, pausedFor, positionMs, lengthMs)
+        return CampPlayerNow(playWhenReady, pausedFor, false, false, playing, false, positionMs, 1f, lengthMs, ended, queue, on?.uid, queue?.items?.getOrNull(1)?.uid, 1f, false, held)
     }
 
     override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
@@ -93,6 +108,7 @@ internal class FakeFollow(private val clock: () -> Long, private val camp: Camp,
         if (step != null && source != null) {
             val song = step.play
             if (song != null) {
+                lengthMs = lengthOf(song)
                 place(step.seekTo ?: 0)
                 queue = Queue("camp", source, listOfNotNull(song, step.next).map { QueueItem(++uids, it) })
             } else {
@@ -121,13 +137,14 @@ internal class FakeFollow(private val clock: () -> Long, private val camp: Camp,
 
 /**
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
- * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on the JVM and on the iOS
- * simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself.
+ * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on
+ * the JVM and on the iOS simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself;
+ * [lengths], each song's.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class CampSim(private val scope: TestScope, names: List<String>, iphones: Set<String> = emptySet()) {
+internal class CampSim(private val scope: TestScope, names: List<String>, iphones: Set<String> = emptySet(), lengths: Map<SongRef, Long> = emptyMap()) {
     val net = Net(scope, names, iphones = iphones)
-    val follows = names.associateWith { FakeFollow({ scope.currentTime }, net[it].camp, scope.backgroundScope) }
+    val follows = names.associateWith { FakeFollow({ scope.currentTime }, net[it].camp, scope.backgroundScope) { song -> lengths[song] ?: 0 } }
     val drivers = HashMap<String, CampDriver>()
     val stirred = names.associateWith { MutableStateFlow(0L) }
 
