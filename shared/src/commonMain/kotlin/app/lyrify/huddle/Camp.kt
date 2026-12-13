@@ -3230,9 +3230,13 @@ class Camp(
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
         val (floats, cues) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING || react.campId != v.campId || joined.none { it.friendId == friend.id }) return
-            val floats = arrived(react.reactions.map { it.copy(self = friend.self) }, own = null)
-            val cues = arrivedCues(react.cues.map { it.copy(self = friend.self) }, own = null)
+            val member = joined.firstOrNull { it.friendId == friend.id }
+            if (v.phase != CampPhase.HOSTING || react.campId != v.campId || member == null) return
+            // Named as the members' list names them, so every phone finds their face (campReactor). One listed before this
+            // phone knew who they are is listed by it from now on, in the state that carries these.
+            val self = member.self ?: friend.self?.also { known -> joined = joined.map { if (it.friendId == friend.id) it.copy(self = known) else it } }
+            val floats = arrived(react.reactions.map { it.copy(self = self) }, own = null)
+            val cues = arrivedCues(react.cues.map { it.copy(self = self) }, own = null)
             ride(floats, cues)
             floats to cues.map { momentOf(v, it, serverNow()) }
         }
