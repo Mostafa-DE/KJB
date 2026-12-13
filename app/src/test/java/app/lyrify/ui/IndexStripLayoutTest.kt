@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -74,7 +75,9 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.KeptCard
 import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
 import app.lyrify.huddle.cardMatcher
@@ -1229,6 +1232,84 @@ class IndexStripLayoutTest {
             compose.onNodeWithText(activity.getString(R.string.huddle_send_back)).assertExists()
         } finally {
             HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun aCardNotHereOpensWithTheirCopyToGetFromAFriendAndAPlayThatWaitsWhenYouSentItAndOnlyTheirsCountsAsOpened() {
+        val gone = CardSong("Made-up song not here", "Made-up artist", "Made up", 200_000)
+        history(cards = listOf(Sent("az1-1", juniper.id, monthAt(1), Card(CardKind.SONG, listOf(gone), note = "Made-up note 001")), Received("az1-2", juniper.id, monthAt(2), Card(CardKind.SONG, listOf(gone), note = "Made-up note 002"))))
+        // Juniper's phone can give its copy, so only the card you sent has none to ask for.
+        runBlocking { assertTrue((huddleField("storage") as HuddleStorage).change { it.copy(friends = listOf(juniper.copy(self = "s-juniper", level = Messages.FILE_LEVEL), rook)) }) }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val activity = compose.activity
+        val asks = listOf(activity.getString(R.string.huddle_get_copy, juniper.shownName), activity.getString(R.string.huddle_copy_missing, juniper.shownName))
+        try {
+            // Each opened alone, as from its list, so each is a sheet of its own.
+            var opened by mutableStateOf<String?>(null)
+            compose.setContent { Shell { ReceivedHost(opened, onPlayer = {}, onSendBack = {}) { opened = null } } }
+            val written = huddle.cardsWritten.value
+            opened = "az1-1"
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Made-up note 001", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+            for (words in asks) assertEquals(words, 0, compose.onAllNodesWithText(words).fetchSemanticsNodes().size)
+            opened = null
+            compose.waitForIdle()
+            opened = "az1-2"
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Made-up note 002", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            for (words in asks) compose.onNodeWithText(words).assertExists()
+            // Theirs is marked opened; yours wrote nothing.
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); runBlocking { (huddle.card("az1-2") as Received).opened } }
+            compose.waitForIdle()
+            assertEquals(written + 1, huddle.cardsWritten.value)
+        } finally {
+            HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun aPastFriendsCardOpensUnderTheirNameWithPlayAndNeitherSendBackNorGetTheirCopy() {
+        // They left: one card whose song is here, one whose song is not.
+        history(
+            cards = listOf(
+                Received("az1-1", "az1-gone", monthAt(1), Card(CardKind.SONG, listOf(made), note = "Made-up note 001")),
+                Received("az1-2", "az1-gone", monthAt(2), Card(CardKind.SONG, listOf(CardSong("Made-up song not here", "Made-up artist", "Made up", 200_000)), note = "Made-up note 002")),
+            ),
+        )
+        runBlocking { assertTrue((huddleField("storage") as HuddleStorage).change { it.copy(past = listOf(PastFriend("az1-gone", "Made-up Gone", 1))) }) }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        val activity = compose.activity
+        val sendBack = activity.getString(R.string.huddle_send_back)
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread("az1-gone")) } }
+            awaitRow("Made-up note 001")
+            compose.onNode(hasText("Made-up note 001", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 001")
+            compose.onNodeWithText(activity.getString(R.string.huddle_sent_song, "Made-up Gone")).assertExists()
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsEnabled()
+            assertEquals(0, compose.onAllNodesWithText(sendBack).fetchSemanticsNodes().size)
+            activity.onBackPressedDispatcher.onBackPressed()
+            compose.waitForIdle()
+            compose.onNode(hasText("Made-up note 002", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 002")
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+            for (words in listOf(sendBack, activity.getString(R.string.huddle_get_copy, "Made-up Gone"))) assertEquals(words, 0, compose.onAllNodesWithText(words).fetchSemanticsNodes().size)
+        } finally {
+            HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun youAndAFriendReadsItsCardsPastTheFirstPage() {
+        history(cards = (1..70).map { card(it, juniper.id, sent = it % 2 == 1) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 001")
+        compose.waitUntil(5_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Made-up note 070", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
 

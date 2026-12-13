@@ -2,7 +2,9 @@ package app.lyrify.ui
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -11,31 +13,46 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleLog
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.Received
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -227,7 +244,7 @@ class HuddleOrderTest {
     }
 
     /** Wren playing [lantern] with its cover, Juniper paused on it, Rook who last played [bell] an hour ago, on the friends row. */
-    private fun threeFaces(cover: NowCover? = null) {
+    private fun threeFaces(cover: NowCover? = null, photos: Map<String, NowCover> = emptyMap()) {
         val now = System.currentTimeMillis()
         val state = HuddleState(
             name = "Me",
@@ -239,8 +256,31 @@ class HuddleOrderTest {
             plays = listOf(FriendPlay(rook.id, now - 3_600_000, bell)),
             playingSince = mapOf(wren.id to now - 30_000),
         )
-        compose.setContent { Shell { FriendsRow(state, now, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } }
+        compose.setContent { Shell { CompositionLocalProvider(LocalPhotos provides photos) { FriendsRow(state, now, Modifier.fillMaxWidth(), onFriend = {}, onInvite = {}, onPrivately = {}) } } }
         compose.waitForIdle()
+    }
+
+    /** A point of the face of the stop TalkBack names [name] first (its 56 dp face 4 dp under the stop's top), in dp from the face's top left. */
+    private fun at(shot: Bitmap, name: String, x: Float, y: Float): Int {
+        val px = compose.activity.resources.displayMetrics.density
+        val stop = compose.onNodeWithContentDescription("$name,", substring = true).getBoundsInRoot()
+        return shot.getPixel((((stop.left + stop.right) / 2).value - 28 + x).times(px).toInt(), (stop.top.value + 4 + y).times(px).toInt())
+    }
+
+    /** How wide the face of [stop] is drawn across its middle, in dp: from its ring's left edge to its right. */
+    private fun faceWidth(shot: Bitmap, stop: DpRect): Float {
+        val px = compose.activity.resources.displayMetrics.density
+        val left = (stop.left.value * px).toInt()
+        val plain = shot.getPixel(left + 1, (stop.top.value * px).toInt() + 1)
+        val middle = ((stop.top.value + 4 + 28) * px).toInt()
+        val drawn = (left until (stop.right.value * px).toInt()).filter { shot.getPixel(it, middle) != plain }
+        return (drawn.last() - drawn.first() + 1) / px
+    }
+
+    /** A picture all of one [color], as a now's cover or a friend's photo brings it. */
+    private fun picture(color: Int, width: Int = 64): NowCover {
+        val bitmap = Bitmap.createBitmap(width, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        return NowCover(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray())
     }
 
     @Test
@@ -251,25 +291,134 @@ class HuddleOrderTest {
 
     @Test
     fun aFriendPlayingShowsTheirSongsCoverInTheRingAndAPausedOrQuietOneTheirLetterOnGrey() {
-        val red = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
-        threeFaces(NowCover(ByteArrayOutputStream().also { red.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()))
+        // A wide cover: cropped, it still fills the round face.
+        threeFaces(picture(android.graphics.Color.RED, width = 128))
         val shot = compose.onRoot().captureToImage().asAndroidBitmap()
-        val px = compose.activity.resources.displayMetrics.density
-        // A point of face [name] (its 56 dp face 4 dp under the top of its stop), in dp from the face's top left.
-        fun at(name: String, x: Float, y: Float): Int {
-            val stop = compose.onNodeWithContentDescription("$name,", substring = true).getBoundsInRoot()
-            return shot.getPixel((((stop.left + stop.right) / 2).value - 28 + x).times(px).toInt(), (stop.top.value + 4 + y).times(px).toInt())
-        }
-        val middle = at("Wren", 28f, 28f)
-        assertTrue("Wren's cover, ${Integer.toHexString(middle)}", android.graphics.Color.red(middle) > 200 && android.graphics.Color.green(middle) < 60)
-        val letter = at("Juniper", 28f, 28f)
-        assertTrue("no cover while paused, ${Integer.toHexString(letter)}", android.graphics.Color.red(letter) < 200 || android.graphics.Color.green(letter) >= 60)
+        fun red(pixel: Int) = android.graphics.Color.red(pixel) > 200 && android.graphics.Color.green(pixel) < 60
+        for ((x, y) in listOf(28f to 28f, 28f to 8f)) assertTrue("Wren's cover at $x, $y: ${Integer.toHexString(at(shot, "Wren", x, y))}", red(at(shot, "Wren", x, y)))
+        // Cut round: nothing of it in the corner of its square, outside the ring.
+        assertTrue("Wren's cover cut round: ${Integer.toHexString(at(shot, "Wren", 6.5f, 6.5f))}", !red(at(shot, "Wren", 6.5f, 6.5f)))
+        assertTrue("no cover while paused, ${Integer.toHexString(at(shot, "Juniper", 28f, 28f))}", !red(at(shot, "Juniper", 28f, 28f)))
         // Low on the face, clear of its letter, badge and lighter middle: the face's own ground, a grey for those not playing.
         for (name in listOf("Juniper", "Rook")) {
-            val ground = at(name, 22f, 47f)
+            val ground = at(shot, name, 22f, 47f)
             val (r, g, b) = listOf(16, 8, 0).map { ground shr it and 0xFF }
             assertTrue("$name: ${Integer.toHexString(ground)}", abs(r - g) <= 2 && abs(g - b) <= 2)
         }
+        // The quiet ring round a face not playing.
+        val stop = compose.onNodeWithContentDescription("Rook,", substring = true).getBoundsInRoot()
+        val px = compose.activity.resources.displayMetrics.density
+        assertTrue("Rook's ring", at(shot, "Rook", 1f, 28f) != shot.getPixel((stop.left.value * px).toInt() + 1, (stop.top.value * px).toInt() + 1))
+    }
+
+    @Test
+    fun aPausedFaceHasAStillPauseMarkWhereAPlayingOneHasItsBarsOnADarkerSpotOfItsGround() {
+        threeFaces()
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        // The badge is 24 dp at the face's bottom end, 3 dp past it (35 to 59 dp of the face), its ground clear of the mark
+        // 4 dp under its top. The marks a line across it crosses: the pause mark's two bars stand 8 to 16 dp down it, and
+        // all four of the bars, however they move, rise from 17 dp.
+        fun marks(name: String, y: Float): Int {
+            val spot = at(shot, name, 47f, 39f)
+            val across = (39 * 4..55 * 4).map { at(shot, name, it / 4f, 35 + y) }.map { android.graphics.Color.green(it) > (android.graphics.Color.green(spot) + 0xF1) / 2 }
+            return across.zipWithNext().count { (a, b) -> !a && b } + if (across.first()) 1 else 0
+        }
+        assertEquals(4, marks("Wren", 16.5f))
+        assertEquals(2, marks("Juniper", 12f))
+        assertEquals(0, marks("Juniper", 16.5f))
+        // On the face's own grey, a step darker.
+        val ground = at(shot, "Juniper", 22f, 47f)
+        val spot = at(shot, "Juniper", 47f, 39f)
+        for (shift in listOf(16, 8, 0)) assertTrue("${Integer.toHexString(spot)} on ${Integer.toHexString(ground)}", (spot shr shift and 0xFF) < (ground shr shift and 0xFF) - 10)
+    }
+
+    @Test
+    fun aQuietFaceGreysEveryFriendColourToItsOwnLightnessSoItsLetterStillReadsAt45To1() {
+        compose.setContent { Shell { Row { FriendColors.forEachIndexed { at, color -> FriendFace("W", color, 56.dp, Modifier.testTag("face$at"), ring = FaceRing.AWAY) } } } }
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        FriendColors.indices.forEach { at ->
+            val face = compose.onNodeWithTag("face$at").getBoundsInRoot()
+            val ground = shot.getPixel(((face.left.value + 22) * px).toInt(), ((face.top.value + 47) * px).toInt())
+            val (r, g, b) = listOf(16, 8, 0).map { ground shr it and 0xFF }
+            assertTrue("${FriendColors[at]}: ${Integer.toHexString(ground)}", abs(r - g) <= 2 && abs(g - b) <= 2)
+            assertTrue("${FriendColors[at]}: ${Integer.toHexString(ground)}", contrast(BrandLilac, Color(ground)) >= 4.5f)
+        }
+    }
+
+    @Test
+    fun aFriendWhoSentACardNotOpenedHasTheMailBadgeOnTheirFaceAndAFaceShowsThePhotoOfWhoseItIs() {
+        val log = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleLog
+        runBlocking { assertTrue(log.keep(listOf(Received("r-rook", rook.id, System.currentTimeMillis() - 60_000, Card(CardKind.SONG, listOf(bell)))), playsFrom = 0)) }
+        val green = 0xFF22AA44.toInt()
+        try {
+            threeFaces(photos = mapOf(rook.id to picture(green)))
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.huddle_sent_you), substring = true).fetchSemanticsNodes().isNotEmpty() }
+            val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+            val highlight = LightBrandColors.highlight.toArgb()
+            fun near(expected: Int, actual: Int) = listOf(16, 8, 0).all { abs((expected shr it and 0xFF) - (actual shr it and 0xFF)) <= 12 }
+            // The badge at the face's top end, 6 dp past it and 4 dp over it: its ground beside the paper plane, and the plane.
+            assertTrue("Rook's badge: ${Integer.toHexString(at(shot, "Rook", 42f, 8f))}", near(highlight, at(shot, "Rook", 42f, 8f)))
+            assertTrue("no badge on Juniper", !near(highlight, at(shot, "Juniper", 42f, 8f)))
+            val plane = (44..56).flatMap { x -> (2..14).map { y -> at(shot, "Rook", x.toFloat(), y.toFloat()) } }.count { !near(highlight, it) }
+            assertTrue("the plane on the badge: $plane", plane >= 20)
+            assertTrue("Rook's photo: ${Integer.toHexString(at(shot, "Rook", 28f, 28f))}", near(green, at(shot, "Rook", 28f, 28f)))
+        } finally {
+            runBlocking { assertTrue(log.forget(rook.id)) }
+        }
+    }
+
+    @Test
+    fun theLockAndInviteAreFullSizeFacesInTheRowsRoomThatSayWhatTheyAreAndOpenTheirSheets() {
+        var privately = 0
+        var invited = 0
+        val state = HuddleState(name = "Me", friends = listOf(rook), privateUntil = HuddleState.FOREVER)
+        compose.setContent { Shell { FriendsRow(state, System.currentTimeMillis(), Modifier.fillMaxWidth().testTag("row"), onFriend = {}, onInvite = { invited++ }, onPrivately = { privately++ }) } }
+        compose.waitForIdle()
+        val activity = compose.activity
+        val lock = compose.onNodeWithContentDescription(activity.getString(R.string.huddle_private_desc, activity.getString(R.string.huddle_row_private_on)))
+        val invite = compose.onNodeWithContentDescription(activity.getString(R.string.huddle_invite))
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = activity.resources.displayMetrics.density
+        // Room round the row: 10 dp before the first stop and over it, 6 dp under it.
+        val row = compose.onNodeWithTag("row").getBoundsInRoot()
+        val first = lock.getBoundsInRoot()
+        assertEquals(10f, (first.left - row.left).value, 0.5f)
+        assertEquals(10f, (first.top - row.top).value, 0.5f)
+        assertEquals(6f, (row.bottom - first.bottom).value, 0.5f)
+        for (stop in listOf(lock, invite, compose.onNodeWithContentDescription("Rook"))) assertEquals(74f, stop.getBoundsInRoot().let { it.right - it.left }.value, 0.5f)
+        // The lock on a 56 dp face; Invite's dashed ring sits 1 dp inside its 56 dp.
+        assertEquals(56f, faceWidth(shot, first), 1.5f)
+        assertEquals(54f, faceWidth(shot, invite.getBoundsInRoot()), 1.5f)
+        // Its face 9 dp in from the stop's sides: its ground over the 24 dp lock, then the lock.
+        val ground = shot.getPixel(((first.left.value + 9 + 28) * px).toInt(), ((first.top.value + 4 + 6) * px).toInt())
+        val lockInk = (17..39).flatMap { x -> (17..39).map { y -> shot.getPixel(((first.left.value + 9 + x) * px).toInt(), ((first.top.value + 4 + y) * px).toInt()) } }.count { it != ground }
+        assertTrue("the lock: $lockInk", lockInk >= 30)
+        lock.performClick()
+        invite.performClick()
+        assertEquals(1 to 1, privately to invited)
+    }
+
+    @Test
+    fun aCardNotOpenedYetIsMarkedNewInWordsNotByColourAlone() {
+        compose.setContent { Shell { NewMark() } }
+        compose.onNodeWithText("NEW").assertExists()
+    }
+
+    @Test
+    fun aLineUnderTheFriendsRowSetsItOffFromLibrarysList() {
+        val head = LibraryHead(LibraryTab.SONGS, null, true, mutableStateOf(HuddleState(name = "Me", friends = listOf(rook))), mutableStateOf(emptyList()))
+        compose.setContent { Shell { LazyColumn(Modifier.fillMaxWidth()) { huddleFriends(LibraryTab.SONGS, head) } } }
+        compose.waitForIdle()
+        val invite = compose.onNodeWithContentDescription(compose.activity.getString(R.string.huddle_invite)).getBoundsInRoot()
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        // From 20 dp in on either side, one colour across, apart from the page's own beside it.
+        val line = ((invite.bottom.value * px).toInt() until minOf(((invite.bottom.value + 30) * px).toInt(), shot.height)).filter { y ->
+            val across = listOf(30f, 400f, 770f).map { shot.getPixel((it * px).toInt(), y) }.toSet()
+            across.size == 1 && across.single() != shot.getPixel((5 * px).toInt(), y)
+        }
+        assertTrue("the line under the row", line.isNotEmpty())
     }
 
     @Test
@@ -281,14 +430,13 @@ class HuddleOrderTest {
         val left = (stop.left.value * px).toInt()
         val right = (stop.right.value * px).toInt()
         val plain = shot.getPixel(left + 1, (stop.top.value * px).toInt() + 1)
-        // Across the face's middle: from its ring's left edge to its right.
-        val middle = ((stop.top.value + 4 + 28) * px).toInt()
-        val drawn = (left until right).filter { shot.getPixel(it, middle) != plain }
-        assertEquals(56f, (drawn.last() - drawn.first() + 1) / px, 1.5f)
+        assertEquals(56f, faceWidth(shot, stop), 1.5f)
         // Under the face, two lines of words: the name, then when they played.
         val under = ((stop.top.value + 4 + 56 + 2) * px).toInt() until (stop.bottom.value * px).toInt()
         val inked = under.filter { y -> (left until right).any { shot.getPixel(it, y) != plain } }
         assertEquals(2, inked.zipWithNext().count { (a, b) -> b > a + 1 } + 1)
+        // 6 dp at least between the face and its name.
+        assertTrue("the name's top at ${inked.first() / px} dp", inked.first() >= ((stop.top.value + 4 + 56 + 6) * px).toInt())
     }
 
     @Composable

@@ -418,6 +418,26 @@ class HuddleScreenTest {
     }
 
     @Test
+    fun `the friends row says a friend's song, Paused or when they played under their name, and a friend under Invite, and only it greys, pauses or covers a face`() {
+        // Kept as source pins: RowFace clears the words under a face from semantics, so a Compose test cannot read them, and
+        // the one-face rule spans every FriendFace call in five files.
+        val everywhere = File("src/main/java/app/lyrify/ui/HuddleEverywhere.kt").readText()
+        val row = everywhere.substringAfter("internal fun FriendsRow(").substringBefore("\n}\n")
+        listOf(
+            "RowFace(stringResource(R.string.huddle_row_invite), stringResource(R.string.huddle_row_invite_line),",
+            "friend.playing -> play.song.title",
+            "friend.paused -> stringResource(R.string.huddle_paused)",
+            "else -> DateUtils.getRelativeTimeSpanString(play.at, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()",
+        ).forEach { assertTrue(it, row.contains(it)) }
+        assertTrue("""<string name="huddle_row_invite_line">a friend</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
+        val calls = listOf("HuddleParts.kt", "HuddleScreen.kt", "HuddleSheets.kt", "HuddleInvite.kt", "HuddleEverywhere.kt")
+            .flatMap { File("src/main/java/app/lyrify/ui/$it").readText().lines() }
+            .filter { "FriendFace(" in it && "fun FriendFace(" !in it }
+        assertTrue(calls.size >= 15)
+        assertEquals(listOf(row.lines().single { "FriendFace(" in it }), calls.filter { "FaceRing.AWAY" in it || "paused = " in it || "cover = " in it })
+    }
+
+    @Test
     fun `Settings' Wi-Fi only says it is for songs friends send, and a Camp plays on any network`() {
         // The lead's ruling (2026-11-26, a2's open finding): Wi-Fi only holds back background downloads; a Camp streams.
         val strings = File("src/main/res/values/strings_huddle.xml").readText()
