@@ -74,6 +74,13 @@ class StateFileTest {
     }
 
     @Test
+    fun `a state file is synced before it is renamed into place`() {
+        // A death after the rename must find the new bytes on disk; the JVM cannot show the order, so the source pins it.
+        val write = File("src/main/java/app/lyrify/reading/ReadingService.kt").readText().substringAfter("object StateFiles").substringBefore("fun <T> read(")
+        assertTrue(write.indexOf("fd.sync()") in 0 until write.indexOf("renameTo(file)"))
+    }
+
+    @Test
     fun `the start sweep deletes the parts of this book's reading files and nothing else`() {
         val folder = checkNotNull(out.parentFile)
         val parts = listOf(".nuqta.part", ".layercheck.part").map { File(out.path + it) }
@@ -115,10 +122,11 @@ class StateFileTest {
         // No page was on disk at the start, so page 2 was unread then.
         assertEquals(state, StateFiles.read(StateFiles.nuqta(fresh), NuqtaState.serializer()))
         File(fresh.path + ".page").writeText("1 ocr")
-        File(fresh.path + ".nuqta.part").writeText("{")
+        // No write makes or moves this part in a read without the models: only the start's sweep deletes it.
+        File(fresh.path + ".layercheck.part").writeText("{")
         readPdf("kinds", fresh, 0)
         assertFalse(File(fresh.path + ".page").exists())
-        assertFalse(File(fresh.path + ".nuqta.part").exists())
+        assertFalse(File(fresh.path + ".layercheck.part").exists())
         assertEquals(state.copy(inFlight = null), StateFiles.read(StateFiles.nuqta(fresh), NuqtaState.serializer()))
     }
 }

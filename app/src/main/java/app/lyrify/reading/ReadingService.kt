@@ -39,6 +39,7 @@ import androidx.work.workDataOf
 import app.lyrify.LOG_TAG
 import app.lyrify.R
 import app.lyrify.ai.api.Wire
+import app.lyrify.models.ModelStore
 import app.lyrify.models.inForeground
 import app.lyrify.sound.SoundAnalysis
 import app.lyrify.ui.EXTRA_DESTINATION
@@ -490,7 +491,7 @@ internal object StateFiles {
     fun readingBook(filesDir: File) = File(filesDir, "shelf/text/reading-book")
 
     fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean {
-        val part = File(file.path + PART)
+        val part = File(file.path + ModelStore.PART)
         return try {
             file.parentFile?.mkdirs()
             FileOutputStream(part).use { stream ->
@@ -515,11 +516,9 @@ internal object StateFiles {
     }
 
     /** Deletes the parts a death left of the files `:reading` writes for [out]; the main process's own are not touched. */
-    fun sweep(out: File) = listOf(nuqta(out), layerCheck(out)).map { File(it.path + PART) }.filter { it.exists() }.forEach { part ->
+    fun sweep(out: File) = listOf(nuqta(out), layerCheck(out)).map { File(it.path + ModelStore.PART) }.filter { it.exists() }.forEach { part ->
         if (!part.delete()) Log.w(LOG_TAG, "reading: ${part.name} not deleted")
     }
-
-    private const val PART = ".part"
 }
 
 /** A book's `.nuqta` (design F, "The book's state file"): the plain Nuqta read in flight, the book's tries and each page's counts. */
