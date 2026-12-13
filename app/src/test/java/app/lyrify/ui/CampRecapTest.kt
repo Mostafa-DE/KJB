@@ -1,20 +1,39 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import app.lyrify.R
 import app.lyrify.huddle.CampRecap
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampVisit
@@ -31,7 +50,13 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
+import app.lyrify.stats.SpokenCard
 import app.lyrify.stats.fakeInsightsPage
+import coil3.annotation.ExperimentalCoilApi
+import coil3.compose.AsyncImagePainter
+import coil3.compose.AsyncImagePreviewHandler
+import coil3.compose.LocalAsyncImagePreviewHandler
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,6 +65,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The Camp recap screen (KJB 4.5, the owner's approved mockup): its title by who hosted, a section only when the Camp
@@ -292,6 +318,66 @@ class CampRecapTest {
         compose.setContent { Route(nav, view) }
         compose.waitUntil(10_000) { nav.state.views.isEmpty() }
         compose.onNodeWithText(LOCK).assertDoesNotExist()
+    }
+
+    // Insights' own cards and bar (the rest of Insights is pure logic, InsightsViewTest and ListeningScreenTest)
+
+    @Test
+    @OptIn(ExperimentalCoilApi::class)
+    fun booksAndPodcastsShowTheBooksFirstPartsCoverAndTheEpisodesCover() {
+        val parts = (1..2).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val episode = song("Podcasts/Made-up Show/Episode 3.mp3", isPodcast = true)
+        val drawn = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> drawn += (request.data as SongArt).path; AsyncImagePainter.State.Empty }) {
+                LyrifyTheme { BooksAndPodcasts(SpokenCard(3_600_000, 1_800_000, 0, 0, 0, book = Library.of(parts, Settings()).books.single(), podcast = episode)) }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(parts[0].path, episode.path), drawn.distinct())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w411dp-h400dp-xxhdpi")
+    fun atTheLargestTextThePeriodNamesTheRingsMiddleAndAStorySlideShrinkToFitNoneCut() {
+        val page = fakeInsightsPage()
+        val periods = listOf(R.string.stats_week, R.string.stats_month, R.string.stats_year, R.string.stats_all_time).map { compose.activity.getString(it) }
+        var slide by mutableStateOf(false)
+        compose.setContent {
+            LyrifyTheme {
+                // Still, so the slide's stars do not twinkle on and on.
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f), LocalReducedMotion provides true) {
+                    if (slide) {
+                        Slide(StorySlide.HOUR, page, Settings(), remember { StoryState(listOf(StorySlide.HOUR)) })
+                    } else {
+                        Column(Modifier.padding(horizontal = ScreenPadding)) {
+                            LyrifySegmented(periods, 1, {}, ink = true)
+                            MilestonesAndBadges(page.cards.milestones!!, page.period)
+                        }
+                    }
+                }
+            }
+        }
+        val cut = mutableListOf<String>()
+        for (name in periods) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            if (layouts.single().isLineEllipsized(0)) cut += "$name cut short"
+        }
+        // The ring's words fit across its hole, whose edge is where its gold starts at the top.
+        val ring = compose.onNode(hasContentDescription("Next milestone", substring = true)).captureToImage().asAndroidBitmap()
+        fun near(pixel: Int, color: Color) = Color(pixel).let { abs(it.red - color.red) + abs(it.green - color.green) + abs(it.blue - color.blue) < 0.2f }
+        val hole = ring.height / 2 - (ring.height / 2 downTo 0).first { near(ring.getPixel(ring.width / 2, it), HuddleGold) }
+        val wide = (0 until ring.width).filter { x -> abs(x - ring.width / 2) >= hole && (0 until ring.height).any { y -> near(ring.getPixel(x, y), LightColors.onSurface) || near(ring.getPixel(x, y), LightColors.onSurfaceVariant) } }
+        if (wide.isNotEmpty()) cut += "the ring's words reach ${wide.size} px columns past its ${hole} px hole"
+        slide = true
+        compose.waitForIdle()
+        val height = compose.onRoot().fetchSemanticsNode().size.height
+        val words = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) or SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue("the slide's dial and words, ${words.size}", words.size >= 3)
+        words.filter { it.boundsInRoot.top < 0f || it.boundsInRoot.bottom > height }.forEach { cut += "${it.config.getOrNull(SemanticsProperties.Text) ?: it.config.getOrNull(SemanticsProperties.ContentDescription)} at ${it.boundsInRoot}, off the ${height} px screen" }
+        assertEquals(emptyList<String>(), cut)
     }
 
     /** [view] as the shell draws it, over [nav]. */
