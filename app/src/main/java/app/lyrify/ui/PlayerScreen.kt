@@ -56,6 +56,15 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.layout.width
+import android.text.TextDirectionHeuristics
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.Velocity
@@ -1947,25 +1956,34 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
  * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
- * top and foot, so the row is no taller than the title and the cover keeps its size.
+ * top and foot, so the row is no taller than the title and the cover keeps its size. A title or line too long for its
+ * width scrolls on one line, the way its words read; with Reduce motion it ends in dots as above.
  */
 @Composable
 internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
+    // A long title and artist line scroll on one line, as in other players (the owner, 2026-12-13); with Reduce motion,
+    // or the player not showing, they hold still and end in dots.
+    val moves = huddleMoves()
     Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
-        Text(
-            // A book: the chapter playing, else the book's title (BooksScreen.kt).
-            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-                ?: shownTitle(ui, settings),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
-            maxLines = if (react != null) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
-        )
+        // A book: the chapter playing, else the book's title (BooksScreen.kt).
+        val title = book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title } ?: shownTitle(ui, settings)
+        CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(title, LocalLayoutDirection.current)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+                // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+                maxLines = if (react != null || moves) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (react != null) TOUCH else 0.dp)
+                    .then(if (moves) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
+            )
+        }
         if (react != null) {
             Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
                 react()
@@ -1978,14 +1996,18 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
             // A file another app opened that the library lacks (player/OpenedFiles.kt): its own tags, which open no page.
             val meta = metaLine(opened.artist, opened.album)
-            Text(
-                "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}",
-                style = MetaStyle,
-                color = colors.outline,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val words = "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}"
+            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(words, LocalLayoutDirection.current)) {
+                Text(
+                    words,
+                    style = MetaStyle,
+                    color = colors.outline,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (moves) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
+                )
+            }
             return@Row
         }
         if (song == null) {
@@ -2008,21 +2030,50 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
         val album = albumKey(song)?.takeIf { meta.album.tappable }
         ArtistLink(artists, { nav.open(Page.Artist(it)) }) { go ->
             val tapped = TextLinkStyles(SpanStyle(color = colors.onSurfaceVariant, fontWeight = FontWeight.Medium), pressedStyle = SpanStyle(background = colors.onSurface.copy(alpha = 0.12f)))
-            Text(
-                buildAnnotatedString {
-                    val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
-                    val onArtist = go?.takeIf { meta.artist.tappable }
-                    if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
-                    withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
-                    val name = meta.album.text ?: stringResource(R.string.player_no_album)
-                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
-                },
-                style = MetaStyle,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            val line = buildAnnotatedString {
+                val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
+                val onArtist = go?.takeIf { meta.artist.tappable }
+                if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
+                withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
+                val name = meta.album.text ?: stringResource(R.string.player_no_album)
+                if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
+            }
+            if (!moves) {
+                Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                return@ArtistLink
+            }
+            // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line scrolls its
+            // layout at the title's pace instead, and the line comes again a third of the width after its end to loop on.
+            val slide = rememberScrollState()
+            val density = LocalDensity.current
+            var room by remember { mutableIntStateOf(0) }
+            var wide by remember { mutableIntStateOf(0) }
+            LaunchedEffect(line.text, room, wide) {
+                slide.scrollTo(0)
+                if (wide <= room) return@LaunchedEffect
+                val loop = wide + room / 3
+                // Endless as basicMarquee's own, so tests and the frame policy treat it as one: the pause leads each loop,
+                // fast-forwarded to 1.5 s on the first.
+                slide.scroll {
+                    animate(
+                        0f,
+                        loop.toFloat(),
+                        animationSpec = infiniteRepeatable(
+                            tween((loop / with(density) { MARQUEE_SPEED.toPx() } * 1_000).roundToInt(), MARQUEE_PAUSE_MS, LinearEasing),
+                            initialStartOffset = StartOffset(MARQUEE_PAUSE_MS - MARQUEE_START_MS, StartOffsetType.FastForward),
+                        ),
+                    ) { at, _ -> scrollBy(at - slide.value) }
+                }
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text, LocalLayoutDirection.current)) {
+                Row(Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.horizontalScroll(slide, enabled = false)) {
+                    Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
+                    if (wide > room) {
+                        Spacer(Modifier.width(with(density) { (room / 3).toDp() }))
+                        Text(line, style = MetaStyle, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                    }
+                }
+            }
         }
     }
 }
@@ -2051,8 +2102,12 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
     }
 }
 
-/** The way [words] read, by their first strong letter, else the phone's ([layout]). */
-internal fun wordsDirection(words: String, layout: LayoutDirection): LayoutDirection = layout
+/**
+ * The way [words] read, by their first strong letter, else the phone's ([layout]), as their text lays them out. A marquee
+ * scrolls the layout's way, so an Arabic title on an English phone is given its own to start at its first word.
+ */
+internal fun wordsDirection(words: String, layout: LayoutDirection): LayoutDirection =
+    if ((if (layout == LayoutDirection.Rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR).isRtl(words, 0, words.length)) LayoutDirection.Rtl else LayoutDirection.Ltr
 
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
@@ -2060,6 +2115,11 @@ private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = E
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f
+
+/** A long title or artist line: still 1.5 s after the song starts, 2 s again at each loop's start, 30 dp a second. */
+private const val MARQUEE_START_MS = 1_500
+private const val MARQUEE_PAUSE_MS = 2_000
+private val MARQUEE_SPEED = 30.dp
 
 /** The source line (.src, 13/18) and the artist and album line (.pmeta, 15/22). */
 private val SourceStyle = body(13f, 18)
