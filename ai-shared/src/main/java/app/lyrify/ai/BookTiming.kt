@@ -144,7 +144,7 @@ object BookTiming {
         val f0 = at.frame
         val f1 = f0 + emissions.frames
         val w0 = at.word
-        val w1 = if (final || !owns && false) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
+        val w1 = if (final && owns) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
         requireWords(words, w0, w1)
         val ws = words.subList(w0, w1)
         val target = Ctc.encode(ws)
@@ -159,7 +159,7 @@ object BookTiming {
         val cut = if (final) f1 else f1 - (params.overlapSec / Ctc.FRAME_SEC).toInt()
         val own = ws.indices.filter { starts[first[it]] in 0 until cut }
         if (own.isEmpty()) return Slice(emptyMap(), Cursor(f1, w0))
-        val lastOwn = if (final) ws.lastIndex else own.last()
+        val lastOwn = if (final && owns) ws.lastIndex else own.last()
         val times = (0..lastOwn).filter { starts[first[it]] >= 0 }.associate { k ->
             val start = starts[first[k]]
             val end = ends[first[k] + ws[k].length - 1]
