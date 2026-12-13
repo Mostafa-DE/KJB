@@ -215,7 +215,7 @@ internal object ReadingWork {
     val shown: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The `reading` works the app cancelled or replaced itself, so their stop path writes no `.stopped`. */
-    val appCancels: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+    val appCancels: ConcurrentHashMap<UUID, Long> = ConcurrentHashMap()
 
     private val locks = ConcurrentHashMap<String, Mutex>()
 
@@ -241,8 +241,8 @@ internal object ReadingWork {
         ShelfGraph.shelf.value?.textHashes?.contains(hash) == true || ShelfGraph.change(context) { stored, _ -> stored.copy(textHashes = stored.textHashes + hash) }
 
     /** The app's own cancel of `reading` (the open's): every unfinished work is noted first, so its stop writes no `.stopped`. */
-    suspend fun cancel(works: Works) {
-        works.found().forEach { appCancels += it.id }
+    suspend fun cancel(works: Works, now: Long = System.currentTimeMillis()) {
+        works.found().forEach { appCancels[it.id] = now }
         works.cancel()
     }
 
@@ -257,7 +257,7 @@ internal object ReadingWork {
                 val window = StateFiles.window(filesDir)
                 StateFiles.write(window, ForegroundWindow.serializer(), (StateFiles.read(window, ForegroundWindow.serializer()) ?: ForegroundWindow(now)).copy(spent = true))
             }
-            reason != WorkInfo.STOP_REASON_CANCELLED_BY_APP || appCancels.remove(id) -> Unit
+            reason != WorkInfo.STOP_REASON_CANCELLED_BY_APP || appCancels.remove(id) != null -> Unit
             else -> StateFiles.write(StateFiles.stopped(ReadingService.textFile(filesDir, key)), Long.serializer(), now)
         }
     }
@@ -337,7 +337,7 @@ internal object ReadingWork {
             own.attempts > 0 || trigger is Trigger.Window -> ExistingWorkPolicy.REPLACE
             else -> return
         }
-        if (policy == ExistingWorkPolicy.REPLACE) found.forEach { appCancels += it.id }
+        if (policy == ExistingWorkPolicy.REPLACE) found.forEach { appCancels[it.id] = now }
         works.enqueue(ReadingWorker.request(book, maxOf(delay, floor)), policy)
     }
 

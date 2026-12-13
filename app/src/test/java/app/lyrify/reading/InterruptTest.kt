@@ -40,24 +40,24 @@ class InterruptTest {
         var cancelled = false
         runBlocking { ReadingWork.cancel(Works({ listOf(Found(running, KEY, running = true, attempts = 0), Found(waiting, null, running = false, attempts = 1)) }, { _, _ -> error("no run is asked") }, { cancelled = true })) }
         assertTrue(cancelled)
-        assertEquals(setOf(running, waiting), ReadingWork.appCancels)
+        assertEquals(setOf(running, waiting), ReadingWork.appCancels.keys)
         ReadingWork.stopped(filesDir, running, KEY, WorkInfo.STOP_REASON_CANCELLED_BY_APP, NOW)
         assertFalse(stopped.exists())
-        assertEquals("a noted id is taken back at its stop", setOf(waiting), ReadingWork.appCancels)
+        assertEquals("a noted id is taken back at its stop", setOf(waiting), ReadingWork.appCancels.keys)
     }
 
     @Test
     fun `the notification's Stop writes the stopped file for the worker's own book`() {
-        ReadingWork.appCancels += UUID.randomUUID()
+        ReadingWork.appCancels[UUID.randomUUID()] = NOW
         ReadingWork.stopped(filesDir, UUID.randomUUID(), KEY, WorkInfo.STOP_REASON_CANCELLED_BY_APP, NOW)
         assertEquals(NOW, StateFiles.read(stopped, Long.serializer()))
     }
 
     @Test
-    fun `Android's foreground timeout marks the window spent, keeping its start`() {
+    fun `Android's foreground timeout marks the window spent, keeping its start, or 6 hours back when none was stored`() {
         val window = StateFiles.window(filesDir)
         ReadingWork.stopped(filesDir, UUID.randomUUID(), KEY, WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT, NOW)
-        assertEquals(ForegroundWindow(NOW, spent = true), StateFiles.read(window, ForegroundWindow.serializer()))
+        assertEquals(ForegroundWindow(NOW - 6 * HOUR, spent = true), StateFiles.read(window, ForegroundWindow.serializer()))
         StateFiles.write(window, ForegroundWindow.serializer(), ForegroundWindow(NOW - HOUR))
         ReadingWork.stopped(filesDir, UUID.randomUUID(), KEY, WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT, NOW)
         assertEquals(ForegroundWindow(NOW - HOUR, spent = true), StateFiles.read(window, ForegroundWindow.serializer()))

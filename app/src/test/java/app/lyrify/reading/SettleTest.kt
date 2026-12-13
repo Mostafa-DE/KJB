@@ -4,12 +4,19 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
+import androidx.work.WorkInfo
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -150,9 +157,9 @@ class SettleTest {
         assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 0))))
         assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = true, attempts = 1))))
         assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, "other", running = false, attempts = 1))))
-        assertEquals(emptySet<UUID>(), ReadingWork.appCancels)
+        assertEquals(emptySet<UUID>(), ReadingWork.appCancels.keys)
         assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
-        assertEquals("a replaced work's stop is the app's", setOf(id), ReadingWork.appCancels)
+        assertEquals("a replaced work's stop is the app's", setOf(id), ReadingWork.appCancels.keys)
         StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR, spent = true))
         assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
         assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.KEEP)), settled(ENDED))
@@ -169,16 +176,143 @@ class SettleTest {
         assertEquals(KEY, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
         val other = UUID.randomUUID()
         assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(other, "other", running = true, attempts = 0))))
-        assertEquals(setOf(other), ReadingWork.appCancels)
+        assertEquals(setOf(other), ReadingWork.appCancels.keys)
         assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))))
     }
 
     @Test
-    fun `a leave hands the record the reader's facts and keeps its counts`() {
+    fun `a leave hands the record the reader's facts and keeps its counts, and its refusal only for the same file`() {
         book(stored = 1, emptyRuns = 3, refusal = PdfText.Refusal.UNREADABLE)
-        pdf.writeBytes(ByteArray(PDF_BYTES + 1))
         settled(leave())
-        assertEquals(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", PAGES, PDF_BYTES + 1L, pdf.lastModified(), PdfText.Refusal.UNREADABLE, 3), stored())
+        assertEquals(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", PAGES, PDF_BYTES.toLong(), pdf.lastModified(), PdfText.Refusal.UNREADABLE, 3), stored())
+        pdf.writeBytes(ByteArray(PDF_BYTES + 1))
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), settled(leave()))
+        assertEquals(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", PAGES, PDF_BYTES + 1L, pdf.lastModified(), null, 3), stored())
+    }
+
+    @Test
+    fun `a worker's start keeps the refusal only for the same file`() {
+        book(stored = 1, refusal = PdfText.Refusal.LOCKED)
+        runBlocking { ReadingWork.record(context, stored()) }
+        assertEquals(PdfText.Refusal.LOCKED, stored().refusal)
+        runBlocking { ReadingWork.record(context, stored().copy(pdfBytes = PDF_BYTES + 1L)) }
+        assertNull(stored().refusal)
+    }
+
+    @Test
+    fun `a leave of a PDF that did not open records nothing and leaves the background book's run alone`() {
+        book(stored = 1)
+        book(stored = 1, key = OTHER)
+        val before = StateFiles.book(out).readText()
+        assertEquals(emptyList<Asked>(), settled(Trigger.Leave(BookState(pdf.path, KEY, "Kitab", "record", 0, pdf.length(), pdf.lastModified()))))
+        assertEquals(before, StateFiles.book(out).takeIf { it.exists() }?.readText())
+        assertEquals(OTHER, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
+    }
+
+    @Test
+    fun `a record with no known page count is never complete, with or without its text file`() {
+        val hashed = mutableListOf<TextHash>()
+        book(stored = 0)
+        StateFiles.write(StateFiles.book(out), BookState.serializer(), stored().copy(pages = 0))
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { hashed += it; true }))
+        assertTrue(StateFiles.book(out).exists())
+        book(stored = PAGES)
+        StateFiles.write(StateFiles.book(out), BookState.serializer(), stored().copy(pages = 0))
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { hashed += it; true }))
+        assertTrue(StateFiles.book(out).exists())
+        assertEquals(emptyList<TextHash>(), hashed)
+    }
+
+    @Test
+    fun `after the notification's Stop, the next open and leave ask for the run again`() {
+        book(stored = 1)
+        ReadingWork.stopped(context.filesDir, UUID.randomUUID(), KEY, WorkInfo.STOP_REASON_CANCELLED_BY_APP, NOW)
+        assertEquals(emptyList<Asked>(), settled(leave()))
+        ReadingWork.shown += KEY
+        assertEquals(emptyList<Asked>(), settled(Trigger.Open))
+        ReadingWork.shown -= KEY
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), settled(leave()))
+    }
+
+    @Test
+    fun `a run's end or the main process's start asks for nothing while the book is shown, and does once it is closed`() {
+        book(stored = 1)
+        ReadingWork.shown += KEY
+        val fake = Fake()
+        runBlocking {
+            ReadingWork.afterRun(context, KEY, ENDED, MutableStateFlow(false), fake.works) { true }
+            ReadingWork.processStarted(context, fake.works) { true }
+        }
+        assertEquals(emptyList<Asked>(), fake.asked)
+        ReadingWork.shown -= KEY
+        runBlocking { ReadingWork.processStarted(context, fake.works) { true } }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), fake.asked)
+    }
+
+    @Test
+    fun `one settle at a time across books, as reading is one unique work`() {
+        book(stored = 1, key = OTHER)
+        book(stored = 1)
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val held = Works({ inside.complete(Unit); release.await(); emptyList() }, { _, _ -> }, {})
+        runBlocking(Dispatchers.IO) {
+            val first = launch { ReadingWork.settle(context, KEY, Trigger.Start, held, NOW) }
+            inside.await()
+            assertNull("another book's settle waits", withTimeoutOrNull(WAIT_MS) { ReadingWork.settle(context, OTHER, Trigger.Open, Fake().works, NOW) })
+            release.complete(Unit)
+            first.join()
+        }
+    }
+
+    @Test
+    fun `a run's end for one book and a leave of another queue the left book once, and every work replaced was noted first`() {
+        for (endFirst in listOf(true, false)) {
+            book(stored = 1)
+            book(stored = 1, key = OTHER)
+            ReadingWork.appCancels.clear()
+            val unique = Unique()
+            runBlocking(Dispatchers.IO) {
+                val end = async { if (!endFirst) yield(); ReadingWork.settle(context, OTHER, Trigger.RunEnd(null, wrote = true), unique.works, NOW) }
+                val left = async { if (endFirst) yield(); ReadingWork.settle(context, KEY, leave(), unique.works, NOW) }
+                awaitAll(end, left)
+            }
+            assertEquals(KEY, unique.work?.key)
+            assertTrue("$endFirst", ReadingWork.appCancels.keys.containsAll(unique.cancelled))
+        }
+    }
+
+    @Test
+    fun `a work still running behind one put back keeps its book's settle from replacing it`() {
+        book(stored = 1)
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 1), Found(UUID.randomUUID(), KEY, running = true, attempts = 0))))
+    }
+
+    @Test
+    fun `a run's end still settles when WorkManager says nothing within a minute`() {
+        book(stored = 1)
+        val fake = Fake()
+        runTest {
+            val end = launch { ReadingWork.afterRun(context, KEY, ENDED, MutableStateFlow(true), fake.works) { true } }
+            advanceTimeBy(MINUTE - 1)
+            runCurrent()
+            assertEquals(emptyList<Asked>(), fake.asked)
+            end.join()
+        }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), fake.asked)
+    }
+
+    @Test
+    fun `a noted cancel is forgotten a day after its work is gone, never sooner, as a cancelled run's stop comes after the open's settle`() {
+        book(stored = 1)
+        val old = UUID.randomUUID()
+        val fresh = UUID.randomUUID()
+        val queued = UUID.randomUUID()
+        ReadingWork.appCancels[old] = NOW - 24 * HOUR
+        ReadingWork.appCancels[fresh] = NOW - MINUTE
+        ReadingWork.appCancels[queued] = NOW - 48 * HOUR
+        settled(ENDED, Fake(Found(queued, KEY, running = false, attempts = 0)))
+        assertEquals(setOf(fresh, queued), ReadingWork.appCancels.keys)
     }
 
     @Test
@@ -270,17 +404,21 @@ class SettleTest {
         val main = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
         assertTrue(main.substringAfter("override fun onStart()").substringBefore("override fun onStop()").contains("ReadingWork.activityStarted(applicationContext)"))
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText()
-        assertTrue(reader.contains("LaunchedEffect(key) { ReadingWork.cancel(Works.of(context)) }"))
+        val opened = reader.substringAfter("LaunchedEffect(key) {").substringBefore("\n    }\n")
+        val steps = listOf("ReadingWork.shown += key", "ReadingWork.cancel(Works.of(context))", "ReadingWork.settle(context.applicationContext, key, Trigger.Open)").map { opened.indexOf(it) }
+        assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
         assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
         val leave = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
-        assertTrue(leave, leave.contains("ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))"))
+        val left = listOf("ReadingWork.shown -= key", "if (activity?.isChangingConfigurations != true && reading)", "ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))").map { leave.indexOf(it) }
+        assertTrue("$left", left.all { it >= 0 } && left == left.sorted())
+        assertTrue(reader.substringAfter("override fun ended(failed: PdfText.Refusal?) {").contains("if (!reading) Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }"))
     }
 
     @Test
     fun `the worker reads nothing while a reader shows a book, counts its run, opens the window and settles at its end`() {
         // As OcrJobTest reads the run's first step, from the source: WorkManager does not run in these tests.
         val work = File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().substringAfter("override suspend fun doWork(): Result {").substringBefore("companion object")
-        val steps = listOf("if (ReadingWork.shown.isNotEmpty()) return Result.success()", "ReadingWork.record(app, ", "client.read(").map { work.indexOf(it) }
+        val steps = listOf("if (ReadingWork.shown.isNotEmpty()) return Result.success()", "if (SoundAnalysis.running.isLocked) return Result.retry()", "ReadingWork.record(app, ", "client.read(").map { work.indexOf(it) }
         assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
         assertTrue(Regex("""setForeground\(foregroundInfo\([^)]*\)\)\s*ReadingWork\.foregroundStarted\(app\.filesDir, """).containsMatchIn(work))
         assertTrue(Regex("""catch \(e: CancellationException\) \{[^}]*val reason = stopReason\s*ReadingWork\.stopped\(app\.filesDir, id, key, reason, """).containsMatchIn(work))
@@ -297,6 +435,18 @@ class SettleTest {
         val works = Works({ found.toList() }, { request, policy ->
             requests += request
             asked += Asked(request.tags.firstOrNull { it.startsWith(ReadingWork.TAG) }?.removePrefix(ReadingWork.TAG), request.workSpec.initialDelay, policy)
+        }, {})
+    }
+
+    /** WorkManager's one unique `reading` work, faked: KEEP keeps the work there, REPLACE cancels it. */
+    private class Unique {
+        var work: Found? = null
+        val cancelled = mutableListOf<UUID>()
+        val works = Works({ delay(WAIT_MS / 10); listOfNotNull(work) }, { request, policy ->
+            if (work == null || policy == ExistingWorkPolicy.REPLACE) {
+                work?.let { cancelled += it.id }
+                work = Found(request.id, request.tags.first { it.startsWith(ReadingWork.TAG) }.removePrefix(ReadingWork.TAG), running = false, attempts = 0)
+            }
         }, {})
     }
 
@@ -339,6 +489,8 @@ class SettleTest {
     private companion object {
         const val KEY = "0123"
         const val DONE = "4567"
+        const val OTHER = "89ab"
+        const val WAIT_MS = 500L
         const val PAGES = 3
         const val PDF_BYTES = 10
         const val UPDATES = 40
