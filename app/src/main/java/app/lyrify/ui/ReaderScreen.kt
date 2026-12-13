@@ -463,11 +463,17 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     }
     // Rotate page on a scanned page reads it turned (6.2); a page turned back is KJB's own reading again.
     val turns = loaded?.turns.orEmpty().filterValues { it != 0 }
-    // The pages the open reader asks for come first: the background reading waits for the next leave (5.4).
-    LaunchedEffect(key) { ReadingWork.cancel(Works.of(context)) }
+    // The pages the open reader asks for come first: the background reading waits for the next leave (5.4), the shown key
+    // holding off every run until then (design F).
+    LaunchedEffect(key) {
+        ReadingWork.shown += key
+        ReadingWork.cancel(Works.of(context))
+        Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }
+    }
     val pageCount by rememberUpdatedState(count)
     DisposableEffect(key) {
         onDispose {
+            ReadingWork.shown -= key
             if (activity?.isChangingConfigurations != true && reading) {
                 Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified()))) }
             }
@@ -498,6 +504,8 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
                     failed == PdfText.Refusal.TOO_BIG -> scope.launch { toasts.say(resources, R.string.reader_too_big) }
                     failed != null && reading -> scope.launch { toasts.say(resources, R.string.reader_text_failed) }
                 }
+                // A READ with no pages: a complete book gets its hash now (design F).
+                if (!reading) Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }
                 reading = false
                 // Pages another read wrote after the cache was read above (a turn of the phone mid-read) come in now, on the main
                 // thread as the read's pages do. Not on this effect's scope, which has ended by now.

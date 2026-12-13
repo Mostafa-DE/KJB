@@ -89,6 +89,7 @@ class SettleTest {
         assertFalse(StateFiles.stopped(out).exists())
         assertEquals(0, stored().emptyRuns)
         ReadingWork.shown.clear()
+        assertEquals("an open settled after its reader left still asks for nothing", emptyList<Asked>(), settled(Trigger.Open))
         assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Start))
     }
 
