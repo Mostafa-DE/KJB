@@ -340,7 +340,19 @@ internal class FakeFiles : CampFiles {
     }
 }
 
-internal class Phone(val name: String, private val huddle: () -> HuddleState, val camp: Camp, val player: FakePlayer, val files: FakeFiles, val link: FakeLink) {
+/**
+ * A phone of [Net]: its Camp, its fakes, and its clocks since boot ([bootMs]) and awake ([awakeMs]), still while frozen.
+ */
+internal class Phone(
+    val name: String,
+    private val huddle: () -> HuddleState,
+    val camp: Camp,
+    val player: FakePlayer,
+    val files: FakeFiles,
+    val link: FakeLink,
+    val bootMs: () -> Long,
+    val awakeMs: () -> Long,
+) {
     val state: HuddleState get() = huddle()
     val said = mutableListOf<CampSaid>()
 
@@ -378,7 +390,8 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
         val me = { huddles.getValue(name) }
         val at = { frozenAt[name] ?: scope.currentTime }
-        val ticks = { (at() - (stood[name] ?: 0) + i * 7_000_000L) * 1_000_000 }
+        val awake = { at() - (stood[name] ?: 0) }
+        val ticks = { (awake() + i * 7_000_000L) * 1_000_000 }
         val files = FakeFiles()
         val boot = { at() + asleepMs }
         lateinit var link: FakeLink
@@ -397,7 +410,7 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         val camp = Camp(link, files, scope.backgroundScope, ticks, bootMs = boot, keeps = { keeps[name] ?: true }, resumeGapMs = RESUME_GAP_MS.takeIf { name in iphones }, dropSocket = { link.thawCalls += "drop" })
         val player = FakePlayer({ scope.currentTime }, boot)
         camp.attach(player)
-        name to Phone(name, me, camp, player, files, link).also { phone ->
+        name to Phone(name, me, camp, player, files, link, boot, awake).also { phone ->
             scope.backgroundScope.launch { camp.said.collect { phone.said += it } }
             scope.backgroundScope.launch { camp.reactions.collect { phone.shown += it } }
             scope.backgroundScope.launch { camp.moments.collect { phone.moments += it } }

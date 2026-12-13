@@ -156,7 +156,7 @@ internal class CampSim(
 ) {
     val net = Net(scope, names, iphones = iphones)
     val follows = names.associateWith { name ->
-        FakeFollow({ scope.currentTime }, net[name].camp, scope.backgroundScope) { song -> lengthsOn[name]?.get(song) ?: lengths[song] ?: 0 }
+        FakeFollow(net[name].awakeMs, net[name].camp, scope.backgroundScope) { song -> lengthsOn[name]?.get(song) ?: lengths[song] ?: 0 }
     }
     val drivers = HashMap<String, CampDriver>()
     val stirred = names.associateWith { MutableStateFlow(0L) }
@@ -170,7 +170,7 @@ internal class CampSim(
                     drivers.remove(name)
                     if (on) {
                         val turns = CampTurns(CampFollower { scope.currentTime * 1_000_000 }, net[name].files, { _, _, _, _ -> null }, follow.playWhenReady)
-                        CampDriver(camp, turns, follow, { 0 }, { scope.currentTime + net.asleepMs }).also { drivers[name] = it }.run(stirred.getValue(name))
+                        CampDriver(camp, turns, follow, { 0 }, net[name].bootMs).also { drivers[name] = it }.run(stirred.getValue(name))
                     }
                 }
             }
