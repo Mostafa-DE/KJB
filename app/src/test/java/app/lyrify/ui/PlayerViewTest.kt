@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
@@ -54,6 +55,7 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -63,13 +65,20 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
 import coil3.annotation.ExperimentalCoilApi
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.imageLoader
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
+import coil3.request.Options
 import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -159,6 +168,31 @@ class PlayerViewTest {
             assertNotEquals("a cover not in memory fades in", glow(), fading)
         } finally {
             compose.activity.imageLoader.memoryCache!!.remove(ahead)
+        }
+    }
+
+    @Test
+    fun theShellReadsTheNextSongsCoversIntoMemoryAheadOfASkipWithNeitherThePlayerNorTheNowBarDrawn() {
+        load()
+        val before = compose.activity.imageLoader
+        // These songs have no file: each cover read hands a pixel, which goes into memory as a cover would.
+        val loader = songImageLoader(compose.activity).newBuilder().components {
+            add(SongArtKeyer())
+            add(object : Fetcher.Factory<SongArt> {
+                override fun create(data: SongArt, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
+                    override suspend fun fetch(): FetchResult = ImageFetchResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), isSampled = false, dataSource = DataSource.DISK)
+                }
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(loader)
+        // The shell asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        try {
+            compose.setContent { Shell { rememberOwnNow() } }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[0].path))] != null }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[1].path))] != null }
+        } finally {
+            SingletonImageLoader.setUnsafe(before)
         }
     }
 
