@@ -61,14 +61,19 @@ object BookTiming {
      * [Ctc.wholeSong]'s emissions of a part whose 16 kHz mono audio comes from [read] (up to count samples into the array
      * from offset; 0 once it has ended), made a window at a time by [model], so the part is never held whole. Windows
      * whose kept frames all lie before the first frame asked for are read but not run (a resume); a full window must give
-     * at least [Ctc.SONG_TRIM_FRAMES] + [Ctc.SONG_HOP_FRAMES] frames (wav2vec2 gives 1499).
+     * at least [Ctc.SONG_TRIM_FRAMES] + [Ctc.SONG_HOP_FRAMES] frames (wav2vec2 gives 1499). After an exact seek to
+     * [seekFrame], [read] starts at window [startWindow]'s first sample and the stream at that window.
      */
-    class Stream(private val read: (FloatArray, Int, Int) -> Int, private val model: (FloatArray) -> Emissions, startWindow: Int = 0) : Frames {
+    class Stream(
+        private val read: (FloatArray, Int, Int) -> Int,
+        private val model: (FloatArray) -> Emissions,
+        startWindow: Int = 0,
+    ) : Frames {
         private val samples = Floats(Rates.SPEECH)
         private val chunk = FloatArray(Rates.SPEECH)
-        private var samplesFrom = 0L
+        private var samplesFrom = Math.rint(startWindow * Ctc.SONG_HOP_SEC * Rates.SPEECH).toLong()
         private var ended = false
-        private var window = 0
+        private var window = startWindow
         private var done = false
         private var kept = ArrayList<Emissions>()
         private var keptFrom = 0
@@ -112,9 +117,14 @@ object BookTiming {
         }
     }
 
-    fun startWindow(frame: Int): Int = 0
+    /**
+     * The window a resume from [frame] starts its [Stream] at: the hop one before the first window that keeps [frame], so
+     * that window settles the resampler and is read but not run.
+     */
+    fun startWindow(frame: Int): Int = max(0, (frame - Ctc.SONG_TRIM_FRAMES) / Ctc.SONG_HOP_FRAMES - 1)
 
-    fun seekFrame(startWindow: Int): Long = 0
+    /** Where in the part's 44.1 kHz audio ([MixDecoder.seek]) window [startWindow] starts. */
+    fun seekFrame(startWindow: Int): Long = Math.rint(startWindow * Ctc.SONG_HOP_SEC * Rates.MIX).toLong()
 
     /**
      * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words, each one word

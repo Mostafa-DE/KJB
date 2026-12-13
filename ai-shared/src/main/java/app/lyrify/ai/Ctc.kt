@@ -402,7 +402,16 @@ object Ctc {
         return spans
     }
 
-    fun greedyWords(emissions: Emissions): List<String> = emptyList()
+    /**
+     * The words a path of each frame's likeliest label spells, merged as [mergeTokens] and split at the separator
+     * (lyrify-bench's greedy_words): only to find where a book part starts.
+     */
+    fun greedyWords(emissions: Emissions): List<String> {
+        val path = IntArray(emissions.frames) { t -> (0 until emissions.classes).maxBy { emissions[t, it] } }
+        val letters = LETTERS.entries.associate { (letter, id) -> id to letter }
+        return mergeTokens(path).joinToString("") { if (it.token == SEPARATOR) " " else letters[it.token]?.toString().orEmpty() }
+            .split(' ').map { it.trim('\'') }.filter { it.isNotEmpty() }
+    }
 
     /**
      * Start of every line in seconds from the window start, null for lines without usable letters; null as a whole
