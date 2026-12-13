@@ -201,11 +201,11 @@ class SettleTest {
     }
 
     @Test
-    fun `a leave of a PDF that did not open records nothing and leaves the background book's run alone`() {
+    fun `a leave of a PDF that did not open records nothing and asks again for the background book's run its open cancelled`() {
         book(stored = 1)
         book(stored = 1, key = OTHER)
         val before = StateFiles.book(out).readText()
-        assertEquals(emptyList<Asked>(), settled(Trigger.Leave(BookState(pdf.path, KEY, "Kitab", "record", 0, pdf.length(), pdf.lastModified()))))
+        assertEquals(listOf(Asked(OTHER, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Leave(BookState(pdf.path, KEY, "Kitab", "record", 0, pdf.length(), pdf.lastModified()))))
         assertEquals(before, StateFiles.book(out).takeIf { it.exists() }?.readText())
         assertEquals(OTHER, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
     }
