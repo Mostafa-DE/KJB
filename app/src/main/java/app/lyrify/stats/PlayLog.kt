@@ -362,6 +362,7 @@ object PlaysSchema {
             "CREATE INDEX IF NOT EXISTS plays_by_write ON plays (written)",
             "CREATE TRIGGER IF NOT EXISTS plays_written_new AFTER INSERT ON plays BEGIN " +
                 "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+            // Every play column but written: a column added to plays later goes in this list too.
             "CREATE TRIGGER IF NOT EXISTS plays_written_changed AFTER UPDATE OF path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, " +
                 "song_key, ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested ON plays BEGIN " +
                 "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",

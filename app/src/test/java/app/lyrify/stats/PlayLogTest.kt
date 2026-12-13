@@ -257,11 +257,15 @@ class PlayLogTest {
         try {
             from13.update("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES (?, ?, ?, ?)", path, T0, 60_000, 1)
             from13.upgrade(13, PlaysSchema.VERSION)
-            from13.upgrade(13, PlaysSchema.VERSION)
-            assertEquals(schema(fresh), schema(from13))
-            assertEquals(setOf("plays_written_new", "plays_written_changed"), schema(fresh)["triggers"])
             assertEquals("a play from before is written before any write", 0L, from13.writes())
             assertEquals(emptyList<LoggedPlay>(), from13.written(0, 0))
+            from13.update("UPDATE plays SET heard_ms = ? WHERE path = ? AND started_at = ?", 90_000, path, T0)
+            assertEquals(1L, from13.writes())
+            // The step again, as after a downgrade: the count goes on from where it was.
+            from13.upgrade(13, PlaysSchema.VERSION)
+            assertEquals(1L, from13.writes())
+            assertEquals(schema(fresh), schema(from13))
+            assertEquals(setOf("plays_written_new", "plays_written_changed"), schema(fresh)["triggers"])
 
             val salt = LoggedPlay(SongRef(path), T0, 60_000, counted = false)
             val kettle = LoggedPlay(SongRef("/storage/emulated/0/Music/KJB test/Kettle.mp3"), T0 + 1, 60_000, counted = true)
