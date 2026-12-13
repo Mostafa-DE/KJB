@@ -1297,7 +1297,8 @@ class CampPlayerLayoutTest {
             val at = "at ${(tick + 1) * 2.5} s"
             assertEquals(at, listOf(MARQUEE_TITLE), compose.onNodeWithText(MARQUEE_TITLE).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
             assertEquals("$at: the title's box", title, compose.onNodeWithText(MARQUEE_TITLE).fetchSemanticsNode().boundsInRoot)
-            assertEquals(at, 1, compose.onAllNodesWithText(meta(), useUnmergedTree = true).fetchSemanticsNodes().size)
+            // TalkBack's tree, the merged one: the unmerged one keeps what a node above cleared, for tests.
+            assertEquals(at, 1, compose.onAllNodesWithText(meta()).fetchSemanticsNodes().size)
             assertEquals(at, listOf(meta()), compose.onNodeWithText(meta()).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
             assertEquals("$at: the line's box", room.left, line().left, 1f)
             assertEquals("$at: the line's box", room.right, line().right, 1f)
