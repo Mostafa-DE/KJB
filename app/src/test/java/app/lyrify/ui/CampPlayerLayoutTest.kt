@@ -1260,7 +1260,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aPlayerOnItsWayOutHoldsBothLinesStillWhereTheyAreWithNoReflow() {
+    fun aPlayerOnItsWayOutHoldsBothLinesStillAtTheirStartWithNoReflow() {
         // The council (marquee r1, B3): the title went from one line to two as the player closed. Off its layer's head
         // (LocalLayerHeaded), as a closing player is; under the queue or a view over it, see
         // bothLinesHoldStillUnderTheQueueAndUnderAViewOverThePlayerAndStartOverAfter.
@@ -1269,15 +1269,15 @@ class CampPlayerLayoutTest {
             marqueeCamp = camp
             headed = true
             settle()
+            val title = titleFrame()
+            val line = lineFrame()
             compose.mainClock.advanceTimeBy(3_000)
             val height = band().height
             headed = false
             settle()
-            val title = titleFrame()
-            val line = lineFrame()
             compose.mainClock.advanceTimeBy(6_000)
-            assertTrue("camp $camp: the title holds still", title.sameAs(titleFrame()))
-            assertTrue("camp $camp: the line holds still", line.sameAs(lineFrame()))
+            assertTrue("camp $camp: the title holds still at its start", title.sameAs(titleFrame()))
+            assertTrue("camp $camp: the line holds still at its start", line.sameAs(lineFrame()))
             assertEquals("camp $camp: no taller or shorter", height, band().height, 0.5f)
             val words = layoutOf(marqueeSong.title)
             assertEquals("camp $camp: one line", 1, words.lineCount)
