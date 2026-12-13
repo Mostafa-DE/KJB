@@ -279,23 +279,6 @@ class ContrastTest {
     }
 
     /**
-     * A press washes a filled control in the control's own ink, not the page's: on the dark theme's light ink button and
-     * play circles the page's ink is the fill's own colour, so a press showed nothing (with reduced motion, nothing at all).
-     */
-    @Test
-    fun `a press on a filled button or the play circle washes it in its own ink`() {
-        val theme = source("Theme.kt")
-        assertTrue(theme.contains("class PressIndication(private val shape: Shape = RectangleShape, private val scale: Float = 1f, private val tint: Color = Color.Unspecified)"))
-        assertTrue(theme.contains("tint.takeOrElse { currentValueOf(LocalContentColor) }"))
-        assertTrue(source("Controls.kt").contains(".indication(source, PressIndication(CircleShape, 0.96f, tint = content))"))
-        assertTrue(source("PlayerControls.kt").contains("indication = PressIndication(tint = chrome.onAction)"))
-        assertTrue(source("NowBar.kt").contains("indication = PressIndication(tint = LocalChromeColors.current.onAction)"))
-        val dark = chromeColors(DarkColors, DarkBrandColors, dark = true)
-        assertTrue(contrast(DarkColors.onBackground, dark.action) < 1.1f)
-        assertTrue(contrast(dark.onAction, dark.action) >= 4.5f)
-    }
-
-    /**
      * What the guard finds in [text], one file named [name]: a literal colour outside the lock screen's and the queue's
      * named ones; Black or White anywhere but the uses in [blackOrWhite]; a Surface on a colour Material pairs with no
      * ink ([containerRole]) that names no content colour; a sheet that names none; a word or icon without a colour of its

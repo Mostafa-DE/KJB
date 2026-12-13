@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
@@ -57,8 +58,10 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.ThemeChoice
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.compose.AsyncImagePainter
@@ -157,6 +160,46 @@ class PlayerViewTest {
         } finally {
             compose.activity.imageLoader.memoryCache!!.remove(ahead)
         }
+    }
+
+    @Test
+    fun onTheDarkThemeAPressOnAFilledButtonOrAPlayCircleWashesItInItsOwnInkNotThePagesWhichIsItsFill() {
+        load()
+        val connection = PlayerGraph.connection(compose.activity)
+        val ui = connection.ui.value!!
+        var chrome: ChromeColors? = null
+        compose.setContent {
+            Shell {
+                LyrifyTheme(DisplaySettings(ThemeChoice.DARK)) {
+                    chrome = LocalChromeColors.current
+                    Column {
+                        LyrifyButton("Made-up action", onClick = {})
+                        MainRow(ui, Settings(), connection)
+                        NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {})
+                    }
+                }
+            }
+        }
+        // The page's ink is the dark theme's light fill itself: a press in it showed nothing.
+        assertTrue(contrast(DarkColors.onBackground, chrome!!.action) < 1.1f)
+        val inset = with(compose.density) { 6.dp.roundToPx() }
+        fun fill(node: SemanticsNodeInteraction): Color = node.captureToImage().asAndroidBitmap().let { Color(it.getPixel(inset, it.height / 2)) }
+        fun toInk(color: Color): Float = chrome!!.onAction.let { abs(color.red - it.red) + abs(color.green - it.green) + abs(color.blue - it.blue) }
+        val faint = mutableListOf<String>()
+        for (control in listOf(compose.onNodeWithText("Made-up action"), compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)), compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_pause)))) {
+            val rest = fill(control)
+            // The play circles make their press feedback at the first touch, drawn here from the second: two presses each.
+            var pressed = rest
+            repeat(2) {
+                control.performTouchInput { down(center) }
+                compose.mainClock.advanceTimeBy(500)
+                pressed = fill(control)
+                control.performTouchInput { cancel() }
+                compose.mainClock.advanceTimeBy(1_000)
+            }
+            if (toInk(pressed) > toInk(rest) - 0.1f) faint += "${control.fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.ContentDescription) ?: getOrNull(SemanticsProperties.Text) }}: $rest pressed is $pressed"
+        }
+        assertEquals(emptyList<String>(), faint)
     }
 
     @Test
