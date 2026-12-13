@@ -20,6 +20,11 @@ object Rates {
     const val SPEECH: Int = 16_000
 }
 
+/** Called after each piece of a stage (an MDX segment, an aligner window); throws to stop it. */
+fun interface Progress {
+    fun step(done: Int, total: Int)
+}
+
 /** The mean of a stereo frame's channels as numpy's `x.mean(0)` computes it in float32: (0 + left + right) x 0.5. */
 fun channelMean(left: Float, right: Float): Float {
     var acc = 0f

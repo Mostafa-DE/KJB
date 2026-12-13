@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Timing known lyrics: S4 gated by S2c. The goldens come from the bench's own code on synthetic, made-up text: S1's from
@@ -148,6 +149,29 @@ class PlainLyricsTimingTest {
             val blocks = PlainLyricsTiming.time(segments, duration, lines, budget = Ctc.Budget(tableCells = 50L * states)) { emissions }
             assertEquals(song.getValue("name").jsonPrimitive.content, oneTable, blocks)
         }
+    }
+
+    @Test
+    fun `every song's whole Viterbi path is the one 530bbc15 gave, in one table and in blocks`() {
+        // sha256 of each song's path, its spans and its progress calls, taken at main 530bbc15 before book timing shared the trellis.
+        val pinned = listOf(
+            "11acdd7983ec79303c6ddf7840257f582a5e659fb2c60c233cda6d919b9364f2",
+            "30fe27ce194c2b2fa194e89534e6bdc42d06b262be4323b6849f93c9cd5f332a",
+            "20f5267112d8147a4d2ac39c00138bfde02659a5e5ef90475b6eda8355271249",
+            "866735eaea3578e9215c9df00524785b1bb023014ccb5301dd55656581d5b6fb",
+            "950357b157fa8c9ffd23d2eb2ed06dcd88bd99c6bc77a4ea48b9f3d891a037d2",
+        )
+        val made = timing.getValue("songs").jsonArray.map { it.jsonObject }.map { song ->
+            val emissions = emissionsOf(song)
+            val tokens = Ctc.encode(song.texts("lines")).tokens
+            val heard = mutableListOf<Int>()
+            val path = requireNotNull(Ctc.forcedAlign(emissions, tokens, progress = { done, _ -> heard += done }))
+            val blocks = Ctc.forcedAlign(emissions, tokens, Ctc.Budget(tableCells = 50L * (2 * tokens.size + 1)))
+            assertEquals(path.toList(), blocks?.toList())
+            val text = "${path.toList()}|${Ctc.mergeTokens(path)}|$heard"
+            MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+        assertEquals(pinned, made)
     }
 
     @Test

@@ -240,6 +240,144 @@ class CtcTest {
         assertEquals(1.0, e[0, 2] - e[0, 1], 1e-12)
     }
 
+    // Skip states (book timing: lyrify-bench R1 candidate B, harness/HarnessTest.kt at r1-freeze-1)
+
+    @Test
+    fun `with no skip costs the skip aligner gives the bench's stored path, each span at its target position, also in blocks`() {
+        // forcedAlign is this trellis with no costs, so the lyrics path is held by PlainLyricsTimingTest's pin, not here.
+        val window = Fixtures.load("ctc_viterbi.json").getValue("window").jsonObject
+        val fixture = Emissions.of(window.getValue("log_probs").jsonArray.map { row -> row.jsonArray.map { it.jsonPrimitive.content.toDouble() }.toDoubleArray() })
+        val tokens = window.ints("tokens").toIntArray()
+        val stored = Ctc.mergeTokens(window.ints("expected_path").toIntArray()).mapIndexed { k, s -> SkipSpan(s.token, s.start, s.end, k) }
+        assertEquals(stored, Ctc.skipAlign(fixture, tokens, Ctc.SkipCosts()))
+        val rnd = java.util.Random(7)
+        repeat(30) { round ->
+            val frames = 20 + rnd.nextInt(200)
+            val em = random(rnd, frames)
+            val target = IntArray(1 + rnd.nextInt(frames / 3)) { 5 + rnd.nextInt(4) }
+            val whole = Ctc.skipAlign(em, target, Ctc.SkipCosts())
+            whole?.let { spans -> assertEquals("round $round", target.indices.map { target[it] to it }, spans.map { it.token to it.pos }) }
+            assertEquals("round $round blocks", whole, Ctc.skipAlign(em, target, Ctc.SkipCosts(), Ctc.Budget(tableCells = 3L * (2 * target.size + 1))))
+        }
+    }
+
+    @Test
+    fun `audio between two words goes to the skip state when it is cheap, never a word swallowed`() {
+        // "a b": a, then 6 frames of junk (label 20), then the separator and b.
+        val em = confident(intArrayOf(0, 7, 0, 20, 20, 20, 20, 20, 20, 0, Ctc.SEPARATOR, 24, 0))
+        val tokens = intArrayOf(7, Ctc.SEPARATOR, 24)
+        val cheap = requireNotNull(Ctc.skipAlign(em, tokens, Ctc.SkipCosts(frame = ln(0.5))))
+        assertEquals(listOf(0, -2, 1, 2), cheap.map { it.pos })
+        assertEquals(SkipSpan(-2, 3, 9, -2), cheap[1])
+        assertEquals(SkipSpan(24, 11, 12, 2), cheap[3])
+        // A dear skip state is not used: every frame goes to the words or blanks, as forcedAlign's.
+        assertEquals(listOf(0, 1, 2), requireNotNull(Ctc.skipAlign(em, tokens, Ctc.SkipCosts(frame = -50.0))).map { it.pos })
+    }
+
+    @Test
+    fun `a word with no audio is skipped when skipping words is allowed`() {
+        // "a b c" with no b in the audio.
+        val em = confident(intArrayOf(0, 7, 0, 0, 0, Ctc.SEPARATOR, 0, 19, 0))
+        val tokens = intArrayOf(7, Ctc.SEPARATOR, 24, Ctc.SEPARATOR, 19)
+        val spans = requireNotNull(Ctc.skipAlign(em, tokens, Ctc.SkipCosts(frame = ln(0.5), word = ln(0.1))))
+        assertEquals(listOf(0, 3, 4), spans.filter { it.pos >= 0 }.map { it.pos })
+        val forced = requireNotNull(Ctc.skipAlign(em, tokens, Ctc.SkipCosts(frame = ln(0.5))))
+        assertEquals(listOf(0, 1, 2, 3, 4), forced.filter { it.pos >= 0 }.map { it.pos })
+    }
+
+    @Test
+    fun `with a free end the text after the audio is dropped at no word cost`() {
+        // "a b c" with only a, then junk.
+        val em = confident(intArrayOf(0, 7, 0, 20, 20, 20, 20))
+        val tokens = intArrayOf(7, Ctc.SEPARATOR, 24, Ctc.SEPARATOR, 19)
+        val costs = Ctc.SkipCosts(frame = -3.0, edge = 0.0, word = -50.0)
+        val free = requireNotNull(Ctc.skipAlign(em, tokens, costs.copy(freeEnd = true)))
+        // The free start edge takes the leading blank frame too.
+        assertEquals(listOf(-1, 0, -4), free.map { it.pos })
+        assertEquals(SkipSpan(-4, 2, 7, -4), free[2])
+        assertEquals(listOf(0, 1, 2, 3, 4), requireNotNull(Ctc.skipAlign(em, tokens, costs)).filter { it.pos >= 0 }.map { it.pos })
+    }
+
+    @Test
+    fun `audio before the first word and after the last goes to the edge states`() {
+        val spans = requireNotNull(Ctc.skipAlign(confident(intArrayOf(20, 20, 20, 7, 0, 21, 21)), intArrayOf(7), Ctc.SkipCosts(edge = 0.0)))
+        assertEquals(listOf(SkipSpan(-1, 0, 3, -1), SkipSpan(7, 3, 4, 0), SkipSpan(-2, 4, 7, -2)), spans)
+        assertNull(Ctc.skipAlign(confident(intArrayOf(7)), intArrayOf(7, 7), Ctc.SkipCosts()))
+    }
+
+    @Test
+    fun `a skip state wins a tie with nothing`() {
+        // Every frame and every skip state scores the same, so every path ties: forcedAlign's path, no skip state.
+        val em = uniform(12)
+        val app = Ctc.mergeTokens(requireNotNull(Ctc.forcedAlign(em, intArrayOf(7)))).mapIndexed { k, s -> SkipSpan(s.token, s.start, s.end, k) }
+        val tie = ln(1.0 / Ctc.CLASSES)
+        assertEquals(app, Ctc.skipAlign(em, intArrayOf(7), Ctc.SkipCosts(frame = tie, edge = tie, freeEnd = true)))
+    }
+
+    @Test
+    fun `skip states read back in blocks give the same path as one table, and tell their progress`() {
+        val rnd = java.util.Random(11)
+        repeat(30) { round ->
+            val frames = 30 + rnd.nextInt(200)
+            val em = random(rnd, frames)
+            val tokens = IntArray(3 + rnd.nextInt(frames / 4)) { if (it % 3 == 2) Ctc.SEPARATOR else 5 + rnd.nextInt(4) }
+                .let { t -> if (t.last() == Ctc.SEPARATOR) t.copyOf(t.size - 1) else t }
+            val costs = Ctc.SkipCosts(frame = -1.5, edge = -0.5, word = -4.0)
+            val whole = Ctc.skipAlign(em, tokens, costs)
+            assertNotNull("round $round", whole)
+            assertEquals("round $round", whole, Ctc.skipAlign(em, tokens, costs, Ctc.Budget(tableCells = 5L * (2 * tokens.size + 1))))
+        }
+        val heard = mutableListOf<Int>()
+        Ctc.skipAlign(random(rnd, 600), intArrayOf(7, Ctc.SEPARATOR, 8), Ctc.SkipCosts(frame = -1.0), progress = { done, _ -> heard += done })
+        assertEquals(listOf(256, 512), heard)
+    }
+
+    @Test
+    fun `a skip aligner past the CPU cap gives no path`() {
+        val em = uniform(10)
+        val costs = Ctc.SkipCosts(frame = -1.0, edge = -1.0)
+        // 3 tokens: 7 states, and the 3 skip states.
+        assertNotNull(Ctc.skipAlign(em, intArrayOf(7, Ctc.SEPARATOR, 8), costs, Ctc.Budget(maxCells = 100)))
+        assertNull(Ctc.skipAlign(em, intArrayOf(7, Ctc.SEPARATOR, 8), costs, Ctc.Budget(maxCells = 99)))
+    }
+
+    @Test
+    fun `a trellis past the byte budget gives no path, as one past the CPU cap`() {
+        val em = uniform(10)
+        val tokens = intArrayOf(7, Ctc.SEPARATOR, 8)
+        // 7 token states and 3 skip states, one block of 10 frames: back-pointers 10 x (7 + 4 x 3), the scores of the
+        // block and three rows 4 x 10 x 8, the block's slot 8, a token state's 17 x 7, a skip state's 45 x 3, the path
+        // and states 8 x 10.
+        val costs = Ctc.SkipCosts(frame = -1.0, edge = -1.0)
+        assertNotNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 852)))
+        assertNull(Ctc.skipAlign(em, tokens, costs, Ctc.Budget(maxBytes = 851)))
+        // With no skip states: 10 x 7 + 4 x 7 x 8 + 8 + 17 x 7 + 8 x 10.
+        assertNotNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 501)))
+        assertNull(Ctc.forcedAlign(em, tokens, Ctc.Budget(maxBytes = 500)))
+    }
+
+    @Test
+    fun `a song's trellis within the CPU cap stays under 72 MB, far below the byte budget`() {
+        // The most states within MAX_CELLS (as few frames as the target needs), and the decoder's 20 minutes.
+        val decoderFrames = (PcmToMix.MAX_AUDIO_SEC / Ctc.FRAME_SEC).toInt()
+        for ((frames, states) in listOf(22_360 to 44_721, decoderFrames to 16_665)) {
+            assertTrue(frames.toLong() * states <= Ctc.MAX_CELLS)
+            val bytes = Ctc.trellisBytes(frames, states, 0, Ctc.MAX_TABLE_CELLS)
+            assertTrue("$frames x $states: $bytes", bytes < 72_000_000)
+            assertTrue(bytes < Ctc.MAX_TRELLIS_BYTES)
+        }
+        assertEquals(60_000, decoderFrames)
+    }
+
+    private fun random(rnd: java.util.Random, frames: Int): Emissions = Emissions.of(
+        List(frames) {
+            val z = DoubleArray(Ctc.CLASSES) { c -> rnd.nextGaussian() * 2 + if (c == Ctc.BLANK) 1.5 else 0.0 }
+            val top = z.max()
+            val lse = top + ln(z.sumOf { exp(it - top) })
+            DoubleArray(Ctc.CLASSES) { z[it] - lse }
+        },
+    )
+
     /** Emissions where each frame's label in [labels] has probability 0.97. */
     private fun confident(labels: IntArray): Emissions = Emissions.of(
         labels.map { label -> DoubleArray(Ctc.CLASSES) { c -> if (c == label) ln(0.97) else ln(0.03 / (Ctc.CLASSES - 1)) } },
