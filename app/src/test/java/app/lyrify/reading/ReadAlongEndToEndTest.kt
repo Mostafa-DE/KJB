@@ -190,7 +190,7 @@ class ReadAlongEndToEndTest {
         ReadAlongService.model = { ::spell to AutoCloseable {} }
         ReadAlongService.audio = { path -> Ramp(files.indexOfFirst { it.path == path }, lengthsMs[files.indexOfFirst { it.path == path }] * Rates.MIX / 1_000) }
         val service = Robolectric.buildService(ReadAlongService::class.java).create().get()
-        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, ReadAlongService::class.java), service.onBind(Intent()))
+        shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(Intent(app, ReadAlongService::class.java), ComponentName(app, ReadAlongService::class.java), service.onBind(Intent()))
         val reading = Messenger(Robolectric.buildService(ReadingService::class.java).create().get().onBind(Intent()))
         // Binder hands `:reading` its own copy of the PDF's descriptor; in one process the client's close would close it.
         val copying = Messenger(Handler(Looper.getMainLooper()) { message ->
@@ -201,7 +201,7 @@ class ReadAlongEndToEndTest {
             )
             true
         })
-        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, ReadingService::class.java), copying.binder)
+        shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(Intent(app, ReadingService::class.java), ComponentName(app, ReadingService::class.java), copying.binder)
 
         try {
             runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }

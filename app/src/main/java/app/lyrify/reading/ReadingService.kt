@@ -226,7 +226,6 @@ class ReadingService : Service() {
          */
         fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
             val all = (0 until count).map { pages[it] ?: return null }
-            if (all.isNotEmpty()) return null
             if (all.any { it.source == PageSource.OCR }) return null
             val folded = foldText(all.flatMap { page -> page.lines.flatMap { it.words } }.joinToString(" ") { it.text }).text
             val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }

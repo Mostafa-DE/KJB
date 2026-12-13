@@ -187,7 +187,7 @@ object BookTiming {
         val times = HashMap<Int, WordTime>()
         var at = from
         while (at.word < words.size && at.frame < until) {
-            val n = sliceFrames
+            val n = min(sliceFrames, until - at.frame)
             // One frame more than a slice: the slice is the part's last when it is not there.
             val got = frames.get(at.frame, at.frame + n + 1)
             if (got.frames == 0) break
@@ -195,7 +195,7 @@ object BookTiming {
             val slice = slice(if (final) got else got.slice(0, n), words, at, final, params, budget, progress)
             times += slice.words
             checkpoint(slice)
-            if (final) break
+            if (final || at.frame + n >= until) break
             at = slice.next
         }
         return times

@@ -285,6 +285,14 @@ fun AiPage(
                                     },
                                 )
                             }
+                            MenuRow(
+                                stringResource(R.string.menu_read_along_log),
+                                R.drawable.ic_notes,
+                                onClick = {
+                                    menu = false
+                                    scope.launch { runLog = actions.readAlongLog() }
+                                },
+                            )
                         }
                     }
                 },

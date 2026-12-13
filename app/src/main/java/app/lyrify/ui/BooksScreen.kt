@@ -468,7 +468,7 @@ internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadA
                 pdfs.forEach { pdf ->
                     SheetAction(R.drawable.ic_description, view.shelf.records[pdf]?.title.orEmpty(), selected = pdf == paired) {
                         onPair(pdf)
-                        if (keepRunning) step = ReadAlongStep.KEEP_RUNNING else onDismiss()
+                        if (keepRunning && paired == null) step = ReadAlongStep.KEEP_RUNNING else onDismiss()
                     }
                 }
             }

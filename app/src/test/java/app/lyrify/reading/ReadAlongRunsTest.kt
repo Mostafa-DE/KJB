@@ -133,9 +133,12 @@ class ReadAlongRunsTest {
             Thread.sleep(5)
         }
         val step = ReadAlong.readJob(app, "bb")?.step
+        // As WorkManager stops a worker: the reason first, then its future cancelled.
         worker.stop(WorkInfo.STOP_REASON_QUOTA)
+        result.cancel(true)
+        // The future ends at the cancel; the window logs as its run unwinds.
         val stopped = System.currentTimeMillis() + 10_000
-        while (!result.isDone && System.currentTimeMillis() < stopped) {
+        while (log().none { "read-along: stopped" in it } && System.currentTimeMillis() < stopped) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(5)
         }

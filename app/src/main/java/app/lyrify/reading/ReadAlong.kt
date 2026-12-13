@@ -245,6 +245,12 @@ object ReadAlong {
      * (false) while another runs.
      */
     internal suspend fun owning(user: Boolean, block: suspend () -> Unit): Boolean {
+        if (user) {
+            current?.cancelAndJoin()
+            running.lock()
+        } else if (!running.tryLock()) {
+            return false
+        }
         try {
             coroutineScope {
                 current = coroutineContext.job
@@ -252,6 +258,7 @@ object ReadAlong {
             }
         } finally {
             current = null
+            running.unlock()
         }
         return true
     }
@@ -333,7 +340,7 @@ object ReadAlong {
         val shelf = ShelfGraph.shelf.value ?: return null.also { log(context, "read-along: the shelf is not read yet") }
         val identity = shelf.identity()
         val members = identity.groupOf(book)
-        val ebook = paired(shelf, members) ?: return null
+        val ebook = paired(shelf, members) ?: return null.also { log(context, "read-along: the book is not paired") }
         val paths = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths() } ?: return null.also { log(context, "read-along: the files were not read") }
         fun here(part: GroupPart): String? = part.holders.firstNotNullOfOrNull { holder -> paths[holder to part.key]?.firstOrNull { File(it).isFile } }
         // A PDF paired from the audiobook's own group shares its parts.
@@ -349,7 +356,8 @@ object ReadAlong {
         // The job on file for the same parts and text goes on, with the part now playing first, written at once (r1 B3).
         suspend fun resumed(job: ReadAlongJob): Pair<ReadAlongJob, IntRange?>? {
             val now = if (job.ended) job else job.copy(playing = playing, playedAt = System.currentTimeMillis(), step = null)
-                        if (job.ended) return null.also { log(context, "read-along: the book is finished or was refused") }
+            withContext(Dispatchers.IO) { writeJob(context, now) }
+            if (job.ended) return null.also { log(context, "read-along: the book is finished or was refused") }
             schedule(context)
             return now to null
         }
@@ -505,6 +513,8 @@ object ReadAlong {
             log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(at) / 1000} s of ${total / 1000} s timed")
             if (end == ReadAlongSteps.End.DONE || end == ReadAlongSteps.End.NO_START) {
                 withContext(Dispatchers.IO) {
+                    writeJob(context, at.copy(ended = true))
+                    if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
                 }
             }
         } finally {
@@ -529,8 +539,8 @@ object ReadAlong {
     /** The shelf's PDFs [members]'s audiobook can be paired with: those in its own group first, then one a group, by title; never a removed one. */
     internal fun pdfs(view: ShelfView, members: Collection<ShelfId>): List<ShelfId> = view.shelf.records.values
         .filter { it.kind == PDF && !view.shelf.shownRemoved(it.id) }
-        .distinctBy { if (it.id in members) it.id else view.identity.groupOf(it.id).first() }
         .sortedWith(compareBy({ it.id !in members }, { it.title?.lowercase() }))
+        .distinctBy { if (it.id in members) it.id else view.identity.groupOf(it.id).first() }
         .map { it.id }
 
     /**
@@ -545,9 +555,12 @@ object ReadAlong {
         if (pdf == null || shelf == null || paired(shelf, members) != pdf) {
             if (!ShelfGraph.change(context) { stored, clock -> stored.edited(members, EBOOK, pdf?.let { JsonPrimitive(it.hex) } ?: JsonNull, clock) }) return
             context.stopService(Intent(context, ReadAlongRun::class.java))
+            current?.cancelAndJoin()
             running.withLock {
                 withContext(Dispatchers.IO) {
                     members.forEach { jobFile(context, it.hex).delete() }
+                    File(folder(context), "times").listFiles().orEmpty().filter { file -> members.any { file.name.startsWith("${it.hex}-") } }.forEach(File::delete)
+                    greedyFile(context).delete()
                     if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
                 }
             }
@@ -644,7 +657,7 @@ internal class ReadAlongEngine(private val model: (FloatArray) -> Emissions, pri
                 }
             }
             if (firstOnly) {
-                BookTiming.slice(frames.get(0, SLICE_FRAMES), words, BookTiming.Cursor(0, 0), final = false, progress = progress).also(checkpoint).words
+                BookTiming.slice(frames.get(0, min(SLICE_FRAMES, until)), words, BookTiming.Cursor(0, 0), final = false, progress = progress).also(checkpoint).words
             } else {
                 BookTiming.part(words, frames, from, progress = progress, until = until, checkpoint = checkpoint)
             }
@@ -673,7 +686,7 @@ internal class ReadAlongEngine(private val model: (FloatArray) -> Emissions, pri
             val n = min(count, out.size)
             out.data.copyInto(into, at, 0, n)
             out.drop(n)
-            if ((handed + n) / BEAT_SAMPLES > handed / BEAT_SAMPLES) beat(0)
+            if ((handed + n) / BEAT_SAMPLES > handed / BEAT_SAMPLES) beat(((handed + n) / SAMPLES_PER_FRAME).toInt())
             handed += n
             n
         }, model, startWindow)
@@ -703,7 +716,7 @@ class ReadAlongService : Service() {
     /** Each [STEP] as sent (its client, run and book); an empty message once unbound. */
     private val steps = LinkedBlockingQueue<Message>()
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
-        if (message.what == STEP && message.replyTo != null) steps.add(Message.obtain(message))
+        if (message.what == STEP && message.replyTo != null) if (failed) reply(message, FAILED) else steps.add(Message.obtain(message))
         true
     })
 
@@ -748,14 +761,23 @@ class ReadAlongService : Service() {
                             val sent = steps.take()
                             if (sent.what != STEP || stop) break
                             current = sent
-                            step(engine, sent)
+                            try {
+                                step(engine, sent)
+                            } catch (e: Exception) {
+                                if (stop) throw e
+                                Log.w(LOG_TAG, "read-along: a step failed (${e.javaClass.simpleName})")
+                                reply(sent, FAILED)
+                            }
                         }
                     }
                 }
             }
         } catch (e: Exception) {
             if (!stop) Log.w(LOG_TAG, "read-along: the job failed (${e.javaClass.simpleName})")
-
+            handler.post {
+                failed = true
+                (listOfNotNull(current) + generateSequence { steps.poll() }).filter { it.what == STEP }.forEach { reply(it, FAILED) }
+            }
         }
     }
 
@@ -841,7 +863,7 @@ internal class ReadAlongSteps(
     suspend fun run(start: ReadAlongJob, window: IntRange?): Pair<End, ReadAlongJob> {
         var job = start
         for (step in BookText.steps(job.lengthsMs, job.playing, job.starts.keys, job.timed, SLICE_MS)) {
-            if (left != Int.MAX_VALUE && timedMs(job) >= SLICE_MS) return End.ENOUGH to job
+            if (left < MIN_FRAMES) return End.ENOUGH to job
             val k = step.part
             when (step.kind) {
                 BookText.Step.Kind.LOCATE -> {
@@ -860,7 +882,7 @@ internal class ReadAlongSteps(
                     val from = job.starts.getValue(k)
                     val to = if (step.kind == BookText.Step.Kind.TIME) job.starts[k + 1] ?: job.words.size else job.words.size
                     val first = job.cursors[k]?.frame ?: 0
-                    val until = Int.MAX_VALUE
+                    val until = first + min(left, Int.MAX_VALUE - first)
                     val end = (job.lengthsMs[k] / FRAME_MS).toInt()
                     var at = job.copy(step = JobStep(step.kind, k, from, to, until))
                     val handed = hand(at) { slice ->
@@ -869,10 +891,10 @@ internal class ReadAlongSteps(
                     }
                     job = at.copy(step = null)
                     if (!handed) return End.STOPPED to job
-                    left -= (min(until, if (step.kind == BookText.Step.Kind.FIRST_SLICE) first + SLICE_FRAMES else end) - first).coerceAtLeast(0)
+                    if (left != Int.MAX_VALUE) left -= (min(until, if (step.kind == BookText.Step.Kind.FIRST_SLICE) first + SLICE_FRAMES else end) - first).coerceAtLeast(0)
                     // A step cut short by the quota leaves the part's checkpoint for the next run, unless its words all have times.
                     val rest = job.cursors[k]
-                    if (step.kind == BookText.Step.Kind.TIME) {
+                    if (step.kind == BookText.Step.Kind.TIME && (until >= end || rest == null || rest.word >= to - from)) {
                         job = job.copy(timed = job.timed + k, cursors = job.cursors - k).also { save(it, emptyMap()) }
                     }
                 }
@@ -943,6 +965,7 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
         }
         while (true) {
             val reply = withTimeoutOrNull(silentMs) { replies.receiveCatching().getOrNull() } ?: return false
+            if (reply.data.getInt(ReadAlongService.RUN) != run) continue
             when (reply.what) {
                 ReadAlongService.BEAT -> if (reply.arg1 >= 0) beat(reply.arg1)
                 ReadAlongService.SLICE -> {
@@ -1024,6 +1047,10 @@ class ReadAlongRun : Service() {
 class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext
+        if (ReadAlong.next(app) == null) {
+            WorkManager.getInstance(app).cancelUniqueWork(ReadAlong.WINDOWS)
+            return Result.success()
+        }
         if (!AiLyrics.pluggedIn(app).first() || AiLyrics.limitHolds(app, System.currentTimeMillis())) return Result.success()
         val ran = try {
             ReadAlong.owning(user = false) {
@@ -1061,7 +1088,8 @@ class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     AiLyrics.limitReached(app, System.currentTimeMillis())
                 }
                 // The job quota (Android 16, plugged in but not charging): resumed at the next window, no hold, no cap marker.
-                                else -> ReadAlong.log(app, "read-along: stopped by the system (WorkManager stop reason $stopReason)")
+                WorkInfo.STOP_REASON_QUOTA -> ReadAlong.log(app, "read-along: stopped by the job quota, ${AiLyrics.battery(app)}")
+                else -> ReadAlong.log(app, "read-along: stopped by the system (WorkManager stop reason $stopReason)")
             }
             throw e
         }
