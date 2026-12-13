@@ -664,9 +664,9 @@ class ReadAlongService : Service() {
                 }
                 ModelLock.of(this@ReadAlongService).holding(wait = true) {
                     waiting.cancel()
-                    val session = Ort.cpuSessionOptions(THREADS).use { Ort.env.createSession(ReadAlong.modelFile(this@ReadAlongService).path, it) }
-                    CtcModel(session).use { ctc ->
-                        val engine = ReadAlongEngine({ x -> if (stop) throw CancellationException("unbound"); beat(); ctc.emissions(x) }, { MixDecoder(File(it), Long.MAX_VALUE) }, beat)
+                    val (emissions, session) = model(ReadAlong.modelFile(this@ReadAlongService))
+                    session.use {
+                        val engine = ReadAlongEngine({ x -> if (stop) throw CancellationException("unbound"); beat(); emissions(x) }, audio, beat)
                         while (steps.take() && !stop) step(engine, checkNotNull(replyTo))
                     }
                 }
@@ -731,6 +731,12 @@ class ReadAlongService : Service() {
         private const val THREADS = 4
         private const val LOCK_BEAT_MS = 30_000L
         private const val SHUTDOWN_WAIT_MS = 5_000L
+
+        /** The one session on the model file (its emissions, closed after the job) and a part's audio: the JVM tests, which cannot load ORT, set their own. */
+        internal var model: (File) -> Pair<(FloatArray) -> Emissions, AutoCloseable> = { file ->
+            CtcModel(Ort.cpuSessionOptions(THREADS).use { Ort.env.createSession(file.path, it) }).let { it::emissions to it }
+        }
+        internal var audio: (String) -> MixSource = { MixDecoder(File(it), Long.MAX_VALUE) }
     }
 }
 
