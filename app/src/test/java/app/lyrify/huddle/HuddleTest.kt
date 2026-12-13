@@ -1727,7 +1727,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a friend's now shows on the other phone in memory only, and a read of only plays and nows asks no acknowledgement`() = runTest {
+    fun `a friend's now shows on the other phone in memory only, and a read of only nows asks no acknowledgement, one with a play asks one`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
@@ -1742,13 +1742,17 @@ class HuddleTest {
         assertTrue("in memory only, never in huddle.json", wrenState.now.live.isEmpty())
         assertFalse("never in huddle.json", HuddleJson.encode(wren.state.first()).contains("\"live\""))
         assertEquals("the play is kept as before", listOf(FriendPlay(juniperOnWren.id, now, bell)), wrenState.now.plays)
-        assertEquals("a play goes once read, a now stays the newest: nothing to acknowledge", acks, server.requests.count { it == "ack" })
+        assertEquals("a play is acknowledged, as the server keeps it until then (D12)", acks + 1, server.requests.count { it == "ack" })
         assertEquals(listOf(Kind.NOW), server.waiting(wrenOnJuniper.outBox).map { server.kinds[it.seq] })
+        juniper.listening(NowState.PAUSED, 31_000, now + Huddle.NOW_GAP_MS) { bell to true }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals("a now stays the newest: nothing to acknowledge", acks + 1, server.requests.count { it == "ack" })
         // A card still is acknowledged.
         juniper.send(wrenOnJuniper.id, song)
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.sync()
-        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(acks + 2, server.requests.count { it == "ack" })
     }
 
     @Test
