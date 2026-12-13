@@ -462,8 +462,11 @@ class SharedWritesTest {
             "reading/AudiobookMirror.kt",
             // shelf.db, a copy of an unreadable one, and the covers in the app's files.
             "reading/ShelfStore.kt",
-            // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in (:reading).
+            // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in, and its state
+            // files beside it, each written to a part and renamed over (:reading).
             "reading/ReadingService.kt",
+            // The OCR models in files/shelf/ocr-models: the Arabic set removed or replaced through ModelStore.
+            "reading/Ocr.kt",
             // An unreadable reader.json kept aside as reader-corrupt.json, in the app's files.
             "reading/ReaderSettings.kt",
             "settings/SettingsStore.kt",
