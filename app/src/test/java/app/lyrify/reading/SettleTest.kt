@@ -283,7 +283,7 @@ class SettleTest {
         val steps = listOf("if (ReadingWork.shown.isNotEmpty()) return Result.success()", "ReadingWork.record(app, ", "client.read(").map { work.indexOf(it) }
         assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
         assertTrue(Regex("""setForeground\(foregroundInfo\([^)]*\)\)\s*ReadingWork\.foregroundStarted\(app\.filesDir, """).containsMatchIn(work))
-        assertTrue(Regex("""catch \(e: CancellationException\) \{\s*ReadingWork\.stopped\(app\.filesDir, id, key, stopReason, """).containsMatchIn(work))
+        assertTrue(Regex("""catch \(e: CancellationException\) \{[^}]*val reason = stopReason\s*ReadingWork\.stopped\(app\.filesDir, id, key, reason, """).containsMatchIn(work))
         assertTrue(Regex("""finally \{[\s\S]*ReadingWork\.afterRun\(app, key, Trigger\.RunEnd\([\s\S]*getWorkInfoByIdFlow\(id\)\.map \{ it\?\.state == WorkInfo\.State\.RUNNING \}""").containsMatchIn(work))
     }
 

@@ -1,5 +1,6 @@
 package app.lyrify.reading
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -102,7 +103,10 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 }
             }
         } catch (e: CancellationException) {
-            ReadingWork.stopped(app.filesDir, id, key, stopReason, System.currentTimeMillis())
+            // getStopReason reads WorkManager's own field, which a cancel sets to 1 on every API (work-runtime 2.12.0's
+            // CancelWorkRunnable).
+            @SuppressLint("NewApi") val reason = stopReason
+            ReadingWork.stopped(app.filesDir, id, key, reason, System.currentTimeMillis())
             throw e
         } finally {
             // A page written is one more page on disk that no longer waits.
