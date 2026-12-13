@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -39,6 +41,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -57,9 +60,11 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.imageLoader
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Duration
@@ -72,6 +77,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -108,6 +114,49 @@ class PlayerViewTest {
     @Test
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
         assertEquals(listOf(1, 1), backdropsAsked())
+    }
+
+    @Test
+    @OptIn(ExperimentalCoilApi::class)
+    fun aSongWhoseSmallCoverIsInMemoryShowsInTheBackdropAtOnceAndOneThatIsNotFadesIn() {
+        // Read ahead before a skip (PW3): the next song's small cover is in memory, so no frame shows the song before it.
+        val ahead = backdropCoverKey(SongArt(songs[1].path))
+        compose.activity.imageLoader.memoryCache!!.set(ahead, MemoryCache.Value(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage()))
+        var path by mutableStateOf(songs[0].path)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                // Each song's cover a colour of its own.
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> AsyncImagePainter.State.Loading(ColorPainter(if ((request.data as SongArt).path == songs[1].path) Color.Blue else Color.Red)) }) {
+                    Backdrop(path, null)
+                }
+            }
+        }
+        fun glow(): Int = compose.onRoot().captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height / 20) }
+        // The first frame whose glow is not [from]'s, frame by frame: when the change starts depends on the main looper.
+        fun firstChange(from: Int): Int {
+            var frames = 0
+            var now = from
+            while (now == from && frames++ < 30) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeByFrame()
+                now = glow()
+            }
+            return now
+        }
+        try {
+            compose.mainClock.advanceTimeBy(1_000)
+            path = songs[1].path
+            val snapped = firstChange(glow())
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals("no frame half way from the song before", glow(), snapped)
+            path = songs[0].path
+            val fading = firstChange(glow())
+            compose.mainClock.advanceTimeBy(1_000)
+            assertNotEquals("a cover not in memory fades in", glow(), fading)
+        } finally {
+            compose.activity.imageLoader.memoryCache!!.remove(ahead)
+        }
     }
 
     @Test
