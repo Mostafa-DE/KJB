@@ -52,6 +52,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextRange
@@ -326,6 +327,23 @@ class LibrarySmoothnessTest {
         sort = ListSort(SortSongs.RECENTLY_ADDED, reversed = true)
         val oldest = listOf(ash, birch, elm, dune).map { it.title }
         compose.waitUntil(5_000) { rows() == oldest }
+    }
+
+    @Test
+    fun favouritesSongsSearchInThisListLeavesItsMatchesSaysNoMatchesForAMissAndHasNoHandlesWhileItHoldsWords() {
+        val library = Library.of(songs, Settings())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(favouriteSongs = songs.map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        fun handles() = compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        compose.waitUntil(5_000) { rows().size == songs.size }
+        // In their own order the songs have handles; a drag among the songs a search leaves would move ones it hides.
+        assertEquals(songs.size, handles())
+        compose.onNode(hasSetTextAction()).performTextInput("song 4")
+        compose.waitUntil(5_000) { rows() == listOf("Kit made-up song 4") }
+        assertEquals(0, handles())
+        compose.onNode(hasSetTextAction()).performTextReplacement("made-up tune")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.songs_no_match)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<String>(), rows())
     }
 
     @Test
