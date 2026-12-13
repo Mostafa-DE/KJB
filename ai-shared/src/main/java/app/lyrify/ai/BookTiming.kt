@@ -165,7 +165,7 @@ object BookTiming {
             val end = ends[first[k] + ws[k].length - 1]
             w0 + k to WordTime(start, if (end >= 0) end else start + 1)
         }
-        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1), final && false)
+        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1), final)
     }
 
     /**

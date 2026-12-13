@@ -196,7 +196,7 @@ object ReadAlong {
         val job = File(folder(context), "jobs").listFiles().orEmpty()
             .filter { it.name.endsWith(".json") }
             .mapNotNull { readJob(context, it.name.removeSuffix(".json")) }
-            .filterNot { job -> shelf.shownRemoved(ShelfId(job.book)) || stale(shelf, job).also { if (it) listOf(jobFile(context, job.book), timesFile(context, job.book, job.textHash)).forEach(File::delete) } }
+            .filterNot { job -> shelf.shownRemoved(ShelfId(job.book)) || stale(shelf, job).also { if (it) listOf(jobFile(context, job.book), timesFile(context, job.book, job.textHash), greedyFile(context, job.book)).forEach(File::delete) } }
             .filter { !it.ended && it.stuck == null && it.words.isNotEmpty() }
             .maxByOrNull { it.playedAt }
         if (!serve) return job
@@ -341,6 +341,7 @@ object ReadAlong {
     suspend fun forget(context: Context, members: Collection<ShelfId>) {
         val going = synchronized(gate) {
             claims++
+            asked.removeAll { it.first in members }
             current.takeIf { currentBook in members.map { it.hex } }
         }
         try {
@@ -396,6 +397,7 @@ object ReadAlong {
         val intent = Intent(context, ReadAlongRun::class.java).putExtra(EXTRA_BOOK, book.hex).putExtra(EXTRA_PLAYING, playing)
         return try {
             ContextCompat.startForegroundService(context, intent)
+            if (waiting?.first == book) waiting = null
             true
         } catch (e: IllegalStateException) {
             false.also { log(context, "read-along: the run was not allowed to start (${e.javaClass.simpleName})") }
@@ -441,6 +443,7 @@ object ReadAlong {
     internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
         val shelf = ShelfGraph.shelf.value ?: return null.also { log(context, "read-along: the shelf is not read yet") }
         val members = shelf.identity().groupOf(book)
+        if (shelf.shownRemoved(book)) return null.also { log(context, "read-along: the book was removed") }
         if (paired(shelf, members) == null) return null.also { log(context, "read-along: the book is not paired") }
         val paths = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths() } ?: return null.also { log(context, "read-along: the files were not read") }
         fun here(part: GroupPart): String? = part.holders.firstNotNullOfOrNull { holder -> paths[holder to part.key]?.firstOrNull { File(it).isFile } }
@@ -606,8 +609,19 @@ object ReadAlong {
             }
             // A model that fails every book shows as the model's status, not each book stuck (r3): a damaged file is
             // downloaded again, a sound one that still fails says this phone can't run it now (r4). A busy model says nothing.
-            if (end == ReadAlongSteps.End.MODEL) log(context, "read-along: the model did not load, waiting for the model" + specs.single().name.take(0) + PayloadHash.toString().take(0))
-            modelFailed = end == ReadAlongSteps.End.MODEL
+            if (end == ReadAlongSteps.End.MODEL) {
+                val spec = specs.single()
+                modelFailed = withContext(Dispatchers.IO) { modelFile(context).let { it.length() == spec.bytes && PayloadHash.fileSha256(it.toPath()) == spec.sha256 } }
+                if (modelFailed) {
+                    log(context, "read-along: the model did not load on this phone")
+                } else {
+                    withContext(Dispatchers.IO) { SoundModels.delete(modelsFolder(context), specs) }
+                    download(context)
+                    log(context, "read-along: the model file was damaged, downloading it again")
+                }
+            } else if (end != ReadAlongSteps.End.BUSY) {
+                modelFailed = false
+            }
             withContext(Dispatchers.IO) { if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS) }
         } finally {
             port.close()
@@ -619,7 +633,8 @@ object ReadAlong {
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
-        !modelFile(context).isFile || modelFailed -> Hold.MODEL
+        !modelFile(context).isFile -> Hold.MODEL
+        modelFailed -> Hold.UNABLE
         members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
@@ -658,10 +673,10 @@ object ReadAlong {
      * otherwise, or refused, it waits for its next play.
      */
     internal fun modelReady(context: Context) {
-        modelFailed = false
         val (book, playing) = waiting ?: return
-        waiting = null
-        start(context, book, playing.also { ActivityManager.RunningAppProcessInfo() })
+        val front = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState).importance <=
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        if (front) start(context, book, playing)
     }
 
     /** At the main process's start no Remove toast shows: a book removed during one that KJB's end cut short is forgotten (r4). */
@@ -670,7 +685,7 @@ object ReadAlong {
         val removed = withContext(Dispatchers.IO) { File(folder(context), "jobs").listFiles().orEmpty() }
             .map { ShelfId(it.name.removeSuffix(".json")) }
             .filter(shelf::shownRemoved)
-        removed.isEmpty()
+        if (removed.isNotEmpty()) forget(context, removed)
     }
 
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
@@ -956,7 +971,7 @@ class ReadAlongService : Service() {
                             array[3 * i + 2] = time.end
                         }
                     }
-                    reply(sent, SLICE, slice.next.frame, slice.next.word, times)
+                    reply(sent, SLICE, slice.next.frame, slice.next.word, times, slice.final)
                 }
                 reply(sent, DONE, end.first, if (end.second) 1 else 0)
             }
@@ -1074,7 +1089,7 @@ internal class ReadAlongSteps(
                     val handed = hand(at) { slice ->
                         // The failures' reset goes to the file with the slice (r3 S2).
                         // A part's last slice with times marks it timed in the same write, so a kill between the two never loses it (r4).
-                        val last = step.kind == BookText.Step.Kind.TIME && slice.final && false
+                        val last = step.kind == BookText.Step.Kind.TIME && slice.final && slice.words.isNotEmpty()
                         val next = at.copy(
                             cursors = if (last) at.cursors - k else at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)),
                             timed = if (last) at.timed + k else at.timed,
@@ -1180,7 +1195,7 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
                 ReadAlongService.SLICE -> {
                     val times = reply.data.getIntArray(ReadAlongService.TIMES) ?: IntArray(0)
                     val words = (times.indices step 3).associate { times[it] to BookTiming.WordTime(times[it + 1], times[it + 2]) }
-                    if (!withContext(Dispatchers.IO) { slice(BookTiming.Slice(words, BookTiming.Cursor(reply.arg1, reply.arg2))) }) return null
+                    if (!withContext(Dispatchers.IO) { slice(BookTiming.Slice(words, BookTiming.Cursor(reply.arg1, reply.arg2), reply.data.getBoolean(ReadAlongService.FINAL))) }) return null
                 }
                 else -> return Handed(reply.what, reply.arg1, reply.arg2 == 1)
             }
@@ -1228,7 +1243,7 @@ class ReadAlongRun : Service() {
         // Another book is queued, its latest play's part kept; the book being served joins its run (ReadAlong.asked).
         synchronized(ReadAlong.gate) {
             val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
-            if (at < 0) ReadAlong.asked.addLast(start)
+            if (at < 0) ReadAlong.asked.addLast(start) else if (at > 0) ReadAlong.asked[at] = start
         }
         if (run == null) {
             run = scope.launch {
@@ -1255,7 +1270,7 @@ class ReadAlongRun : Service() {
                     run = null
                     // A run cut short (the system's limit, the service's end) leaves no book for the next.
                     synchronized(ReadAlong.gate) { ReadAlong.asked.clear() }
-                    stopSelf()
+                    stopSelf(latest)
                 }
             }
         }
