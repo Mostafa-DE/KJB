@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -53,6 +54,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
@@ -75,6 +77,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.search.SearchGraph
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
@@ -966,6 +969,22 @@ class LibrarySmoothnessTest {
         tapPlay()
         compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.NOT_PLAYED }
         assertEquals(songs.size, core.book.value.current!!.items.size)
+    }
+
+    @Test
+    fun aRecentSearchPickedFillsSearchsFieldWithItsWordsAndTheCaretAfterThem() {
+        // As an Edit tags suggestion does: typing goes on after the words, never replacing them.
+        val recent = SearchGraph.recent(compose.activity)
+        val words = "paper lantern"
+        recent.add(words)
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { SearchPage() } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(words).performClick()
+            compose.onNode(hasSetTextAction()).assert(hasText(words)).assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(words.length)))
+        } finally {
+            recent.remove(words)
+        }
     }
 
     /** Taps the list header's Play as laid out: the header measures it with its word and without. */

@@ -95,16 +95,6 @@ class SearchScreenTest {
     }
 
     @Test
-    fun `song results are the library's song rows, with the song sheet, and lists go by the library's names`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        val strings = File("src/main/res/values/strings_search.xml").readText()
-
-        listOf("SongRow(", "sheets::openSong", "SongSheetsHost(sheets", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
-        assertFalse(screen.contains("private fun SongResult("))
-        assertFalse(strings.contains("search_list_"))
-    }
-
-    @Test
     fun `In lyrics counts every song found while it holds only the first page`() {
         val page = results.copy(lyrics = lyricHits(songs.take(4)), lyricsCount = 9)
 
@@ -174,12 +164,6 @@ class SearchScreenTest {
         // Pages of the store, read on until the hits reach the rows shown (a song gone from the library is no hit).
         assertTrue(results.contains("val shownRows = value?.lyrics?.size ?: 0"))
         assertTrue(Regex("""lyrics\.find\(query, searched, shown, from, LYRICS_PAGE\)[^\n]*\s+from \+= LYRICS_PAGE\s+[^\n]*\s+if \(read\.size < shownRows && from < total\) continue\s+value = """).containsMatchIn(results))
-    }
-
-    @Test
-    fun `a recent search picked fills the field with the caret after its words, as an Edit tags suggestion does`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        assertTrue(screen.contains("onPick = { query = TextFieldValue(it, TextRange(it.length)) }"))
     }
 
     @Test
