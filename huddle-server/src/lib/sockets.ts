@@ -3,7 +3,7 @@ import { type IncomingMessage, STATUS_CODES } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocket, WebSocketServer } from "ws"
 import { z } from "zod"
-import { ackMessages, deleteReadPlays, listen, readInbox, watch } from "@/data-access/messages"
+import { ackMessages, deleteMessages, deleteReadPlays, listen, readInbox, watch } from "@/data-access/messages"
 import { ApiError, clientIpFrom, describeError, enforceRate, idSchema, messageIdSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { ackSchema } from "@/routes/api/v1/messages/ack"
@@ -18,7 +18,14 @@ const requestNumber = z.number().int().min(0)
 
 /** What a phone may send on its socket (API.md, "Sockets"): the HTTP API's own checks, in frames. */
 const frameSchema = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("hello"), v: z.number(), boxes: inboxSchema.shape.mailboxes, app: z.string().max(64) }),
+  // `acks` that is not a list of words reads as none (a phone that does not ack plays), never a bad frame.
+  z.object({
+    t: z.literal("hello"),
+    v: z.number(),
+    boxes: inboxSchema.shape.mailboxes,
+    app: z.string().max(64),
+    acks: z.array(z.string()).optional().catch(undefined),
+  }),
   z.object({ t: z.literal("boxes"), boxes: inboxSchema.shape.mailboxes }),
   z.object({ t: z.literal("read"), mailbox: idSchema, after: messageIdSchema.optional() }),
   sendSchema.extend({ t: z.literal("send"), r: requestNumber }),
@@ -97,6 +104,15 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
   /** Watched mailboxes a message landed in since their last read. */
   const woken = new Set<string>()
   let greeted = false
+  /**
+   * The hello said `acks: ["plays"]`: its plays go only at its ack or a read's `after`. One that did not (KJB 4.6.0) acks
+   * no plays, so a play pushed to it goes at its pong to a ping sent after the push: the phone read the frames before
+   * that ping, and a phone that closed or is gone answers none.
+   */
+  let acksPlays = false
+  /** For a phone that does not ack plays: those pushed since the last ping, and those before each ping not answered yet. */
+  let pushed: Array<{ mailbox: string; id: string }> = []
+  const unanswered: Array<typeof pushed> = []
   let tasks = Promise.resolve()
   let waiting = 0
 
@@ -138,7 +154,11 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     for (const { mailbox, messages, more } of read) {
       const last = messages.at(-1)?.id
       if (last && cursors.has(mailbox) && Number(last) > Number(cursors.get(mailbox) ?? 0)) cursors.set(mailbox, last)
-      if (messages.length > 0 || answerEmpty) send({ t: "msgs", mailbox, messages, more, now: now.getTime() })
+      // Only a play that went: one read as the socket closed stays for the phone's next read.
+      if ((messages.length > 0 || answerEmpty) && socket.readyState === WebSocket.OPEN) {
+        send({ t: "msgs", mailbox, messages, more, now: now.getTime() })
+        if (!acksPlays) pushed.push(...messages.filter((message) => message.kind === "play").map((message) => ({ mailbox, id: message.id })))
+      }
     }
     // Once an answer is full, the mailboxes after it come back empty with `more`: the phone reads those itself.
     const left = read.filter((entry) => entry.messages.length === 0 && entry.more).map((entry) => entry.mailbox)
@@ -179,11 +199,20 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
   let pongTimer: ReturnType<typeof setTimeout> | undefined
   const pinger = setInterval(() => {
     socket.ping()
+    unanswered.push(pushed)
+    pushed = []
     pongTimer ??= setTimeout(() => socket.terminate(), LIMITS.socketPongWaitMs)
   }, LIMITS.socketPingMs)
   socket.on("pong", () => {
     clearTimeout(pongTimer)
     pongTimer = undefined
+    // Pongs come in the order of the pings.
+    const read = unanswered.shift() ?? []
+    if (read.length > 0) {
+      enqueue(async () => {
+        for (const { mailbox, id } of read) await deleteMessages(mailbox, [id])
+      })
+    }
   })
   // ws closes the socket itself on a protocol error (1002, 1007, 1009 over 96 KiB); nothing to add.
   socket.on("error", () => {})
@@ -220,6 +249,7 @@ sockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     if (frame.t === "hello") {
       if (frame.v !== 1) return closeAfter(4426, "unknown version")
       greeted = true
+      acksPlays = frame.acks?.includes("plays") === true
       clearTimeout(helloTimer)
     }
 

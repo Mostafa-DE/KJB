@@ -462,7 +462,10 @@ class HuddleSocket(
             synchronized(lock) {
                 if (link !== socket) return
                 greeted = true
-                link.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
+                // It acknowledges plays (D12), so the server keeps each until then and never lets one go at a pong.
+                link.send(
+                    JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)), ACKS to JsonArray(listOf(JsonPrimitive(PLAYS))))).toString(),
+                )
                 // A server that opens but never says ready is a failed open.
                 readyWait = scope.launch {
                     delay(times.readyMs)
@@ -601,6 +604,7 @@ class HuddleSocket(
         private const val AFTER = "after"
         private const val KIND = "kind"
         private const val PLAY = "play"
+        private const val PLAYS = "plays"
         private const val DATA = "data"
         private const val ACKS = "acks"
         private const val UP_TO = "upTo"

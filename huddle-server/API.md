@@ -363,7 +363,7 @@ As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only in
 
 | `t` | Fields | Answer |
 |---|---|---|
-| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
+| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters), `acks?` (the kinds this phone acks besides cards, profiles and signals: `["plays"]` from the KJB after 4.6.0; missing, or anything else, means none) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
 | `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
 | `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
 | `send` | `r`, `mailbox`, `kind`, `data`, `wake?`, as `messages/send` | `sent {r, id, sentAt, expiresAt, wake?}` (`wake` as in "Wake-ups"), or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
@@ -390,7 +390,10 @@ The phone ignores a frame type it does not know.
 After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
 read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
 one socket. A pushed play stays on the server until the phone's own `after` or `ack` covers it, never the socket's
-cursor: one pushed into a socket that was closing or dead comes again in the next replay or read. A now
+cursor: one pushed into a socket that was closing or dead comes again in the next replay or read. A phone whose
+`hello` has no `acks` with `"plays"` (KJB 4.6.0 and before) acks no plays, so a play pushed to it also goes at its pong
+to the next ping after the push (within about 25 to 35 s): the phone read the frames before that ping, and one that
+closed or is gone answers none. A now
 or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
 `read` after its last id. Answers come in the order of the frames.
 
