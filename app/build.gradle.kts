@@ -60,6 +60,13 @@ val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railwa
  * attaches them and sets the tag here. -PsoundModelsUrl points a test build at another release (GitHub only).
  */
 val soundModelsUrl = findProperty("soundModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.2.0"
+
+/**
+ * Where read-along's wav2vec2 is (reading/ReadAlong.kt): the folder of a GitHub release with Xenova's
+ * wav2vec2-base-960h q4 file attached unchanged as wav2vec2-base-960h_q4.onnx; its size and SHA-256 are ModelSpec.WAV2VEC2's.
+ * The release lane attaches it and sets the tag here. -PreadAlongModelsUrl points a test build at another release.
+ */
+val readAlongModelsUrl = findProperty("readAlongModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.7.0"
 val huddleDomain = "huddle.kjb.mostafade.com"
 
 /**
@@ -102,6 +109,7 @@ android {
         buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
         buildConfigField("String", "HUDDLE_DOMAIN", "\"$huddleDomain\"")
         buildConfigField("String", "SOUND_MODELS_URL", "\"$soundModelsUrl\"")
+        buildConfigField("String", "READ_ALONG_MODELS_URL", "\"$readAlongModelsUrl\"")
         manifestPlaceholders["huddleHost"] = huddleHost
 
         // Device tests (app/src/androidTest) run on the debug build, beside the release app.
