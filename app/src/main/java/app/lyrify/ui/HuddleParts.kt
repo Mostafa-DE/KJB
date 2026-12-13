@@ -291,7 +291,7 @@ internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int =
 /**
  * Huddle at the end of the headers (user 2026-11-24): the sort chip's tonal pill ([LyrifyChip], as Library's "Title"),
  * with the glyph the user picked (2026-11-23), two friends huddled round a note ([R.drawable.ic_huddle]), the note cut
- * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([huddleWord]), the glyph alone.
+ * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([headerGiveWay]), the glyph alone.
  * While a friend plays now the note gives way to three coral bars ([Equaliser]) and a coral ring pulses out round the
  * pill; several playing, their count ([CountBadge]); before a name is picked, a small ink plus. With Remove animations,
  * and on a root that is not showing, the bars rest and the ring sits still round the pill. It reads the shell's one

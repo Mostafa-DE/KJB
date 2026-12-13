@@ -146,6 +146,8 @@ class HeaderDeviceTest {
         val inOrder = listOfNotNull(title, button, insights, huddle)
         val reading = if (shown.rtl) inOrder.map { -it.right to -it.left } else inOrder.map { it.left to it.right }
         reading.zipWithNext().forEach { (before, after) -> assertTrue("$shown: $before then $after", after.first >= before.second - 1f) }
+        // Insights clear of Huddle's resting live ring by the top bar's 4 dp item gap.
+        if (insights != null && huddle != null) assertTrue("$shown: $insights then $huddle", (if (shown.rtl) insights.left - huddle.right else huddle.left - insights.right) >= 4 * pxPerDp - 1f)
         val last = inOrder.last()
         if (shown.rtl) assertEquals("$shown: at the end", line.left + 12 * pxPerDp, last.left, 1.5f) else assertEquals("$shown: at the end", line.right - 12 * pxPerDp, last.right, 1.5f)
     }

@@ -572,18 +572,13 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
                 }
                 val own = subcompose("actions") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }.map { it.measure(loose) }
                 val buttons = own.sumOf { it.width }
-                // Each pill with its word and without, measured only for their widths: copies never shown, so they run no
-                // clocks of their own.
-                val (insightsWide, insightsNarrow) = if (tab == DockTab.INSIGHTS) listOf(0, 0) else subcompose("insights widths") {
-                    InsightsButton(word = true) {}
-                    InsightsButton(word = false) {}
-                }.map { it.measure(loose).width }
-                val (huddleWide, huddleNarrow) = if (tab == DockTab.HUDDLE) listOf(0, 0) else subcompose("huddle widths") {
-                    CompositionLocalProvider(LocalLayerHeaded provides false) {
-                        HuddleButton(word = true) {}
-                        HuddleButton(word = false) {}
-                    }
-                }.map { it.measure(loose).width }
+                // Insights keeps the top bar's 4 dp item gap before Huddle, clear of Huddle's resting live ring.
+                val gap = if (tab == DockTab.HUDDLE) 0 else 4.dp.roundToPx()
+                // Each pill with its word and without, measured from copies never shown; Huddle's loop no clocks (bars, ring).
+                val insightsWide = if (tab == DockTab.INSIGHTS) 0 else subcompose("insights wide") { InsightsButton(word = true) {} }.single().measure(loose).width + gap
+                val insightsNarrow = if (tab == DockTab.INSIGHTS) 0 else subcompose("insights narrow") { InsightsButton(word = false) {} }.single().measure(loose).width + gap
+                val huddleWide = if (tab == DockTab.HUDDLE) 0 else subcompose("huddle wide") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.single().measure(loose).width
+                val huddleNarrow = if (tab == DockTab.HUDDLE) 0 else subcompose("huddle narrow") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = false) {} } }.single().measure(loose).width
                 val giveWay = headerGiveWay(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, insightsWide, insightsNarrow, huddleWide, huddleNarrow)
                 val insights = if (tab == DockTab.INSIGHTS || giveWay == GiveWay.INSIGHTS) emptyList() else subcompose("insights") {
                     // Opened as Tools' Insights row or Most played open it, inside the page where it can be; Back comes back here.
@@ -595,7 +590,7 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
                     val nav = LocalNavigator.current
                     HuddleButton(giveWay < GiveWay.HUDDLE_WORD) { nav.open(Page.Huddle(), keepOrigin = true) }
                 }.map { it.measure(loose) }
-                val end = buttons + insights.sumOf { it.width } + huddle.sumOf { it.width }
+                val end = buttons + insights.sumOf { it.width + gap } + huddle.sumOf { it.width }
                 // The title shortens (ending in "...") only once all else has given way and the line is still too short.
                 val shownTitle = titlePart.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - end).coerceAtLeast(0))) }
                 val height = maxOf((shownTitle + own + insights + huddle).maxOf { it.height }, constraints.minHeight)
@@ -618,7 +613,8 @@ enum class GiveWay { NOTHING, INSIGHTS_WORD, HUDDLE_WORD, INSIGHTS }
  * What the main pages' header gives up, from what is measured, never from the font scale alone: the [title] whole (the
  * logo, its gap and the words) and the page's own [buttons] beside Insights and Huddle with their words ([insights],
  * [huddle]) or their glyphs alone. The title keeps priority (user 2026-11-24, 2026-12-13): Insights' word goes, then
- * Huddle's, then the Insights chip (still in Tools); Huddle's glyph stays. A pill not on the page measures 0.
+ * Huddle's, then the Insights chip (still in Tools); Huddle's glyph stays. Insights' widths take in its gap
+ * before Huddle; a pill not on the page measures 0.
  */
 fun headerGiveWay(maxWidth: Int, title: Int, buttons: Int, insights: Int, insightsGlyph: Int, huddle: Int, huddleGlyph: Int): GiveWay {
     val room = maxWidth - title - buttons
