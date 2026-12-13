@@ -42,6 +42,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -879,7 +880,7 @@ class IndexStripLayoutTest {
     }
 
     @Test
-    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
+    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsAndItsRetryKeepsTheListWhereItWas() {
         // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
         // far above.
         history(cards = (1..70).map { card(it, juniper.id) })
@@ -910,7 +911,12 @@ class IndexStripLayoutTest {
             field.set(huddle, log)
             // A tap once the thumb has faded, as it takes the touches at the screen's edge while it shows.
             compose.mainClock.advanceTimeBy(2_000)
+            val top = rowsShown("Made-up note").first()
             compose.onNodeWithText(compose.activity.getString(R.string.retry_failed)).performClick()
+            // Read again as many as were read: the rows stay and so does the place (the end's words go, so it may move by a row).
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(notRead, substring = true).fetchSemanticsNodes().isEmpty() && compose.onAllNodes(hasText("Made-up note", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            assertTrue("$top after the retry: ${rowsShown("Made-up note")}", top in rowsShown("Made-up note"))
             compose.waitUntil(5_000) {
                 compose.onRoot().performTouchInput { swipeUp() }
                 compose.waitForIdle()
@@ -1110,6 +1116,27 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun aTurnOfThePhoneBringsWhatAFriendPlayedBackWhereItWasPastItsFirstPage() {
+        val now = System.currentTimeMillis()
+        history(plays = (1..150).map { FriendPlay(juniper.id, now - it * 2 * DAY_MS, CardSong("Made-up play %03d".format(it), "Made-up artist", null, 200_000)) })
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
+        awaitRow("Made-up play 001")
+        // Past the first page of 60, which a turn of the phone would read alone.
+        compose.waitUntil(10_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            rowsShown("Made-up play").any { it.removePrefix("Made-up play ").toInt() > 60 }
+        }
+        val top = rowsShown("Made-up play").first()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(5_000) { rowsShown("Made-up play").isNotEmpty() }
+        compose.waitForIdle()
+        assertTrue("$top after the turn: ${rowsShown("Made-up play")}", top in rowsShown("Made-up play"))
+    }
+
+    @Test
     fun aFriendsPlayInWhatTheyPlayedPlaysInTheirOwnQueueAsThePeeksPlayDoes() {
         val now = System.currentTimeMillis()
         history(plays = listOf(FriendPlay(juniper.id, now - 60_000, made)))
@@ -1145,6 +1172,34 @@ class IndexStripLayoutTest {
             assertEquals(played.source, core.book.value.current!!.source)
             assertEquals(played.items.map { it.song }, core.book.value.current!!.items.map { it.song })
         } finally {
+            HuddleGraph.putMatcher(kept)
+            compose.runOnUiThread { core.change { QueueBook() } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h2400dp-xxhdpi")
+    fun aFriendsCardOnTheHuddlePagePlaysInTheirOwnQueueAsTheirPlaysDo() {
+        history(plays = listOf(FriendPlay(juniper.id, System.currentTimeMillis() - 600_000, made)))
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        // Friends' nows live in memory only (Huddle.live): put there as a read would.
+        @Suppress("UNCHECKED_CAST")
+        val live = huddleField("live") as MutableStateFlow<Map<String, Message.Now>>
+        live.value = mapOf(juniper.id to Message.Now("n-1", System.currentTimeMillis() - 1_000, made, NowState.PLAYING, 60_000))
+        try {
+            compose.setContent { Shell { HuddlePage(onBack = {}) } }
+            val play = hasText(compose.activity.getString(R.string.huddle_play)) and hasClickAction()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).performClick()
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current != null }
+            assertEquals(QueueSource(SourceKind.HUDDLE, "friend:${juniper.id}", juniper.shownName), core.book.value.current!!.source)
+            assertEquals(listOf(made("Made-up song").ref), core.book.value.current!!.items.map { it.song })
+        } finally {
+            live.value = emptyMap()
             HuddleGraph.putMatcher(kept)
             compose.runOnUiThread { core.change { QueueBook() } }
         }
@@ -1228,6 +1283,15 @@ class IndexStripLayoutTest {
 
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
     private fun awaitOpened(note: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size == 2 }
+
+    /** The rows of [prefix] and their numbers on the screen under the page's top bar ([listTop]), from the top. */
+    private fun rowsShown(prefix: String): List<String> {
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        return compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density && it.boundsInRoot.top < screen.bottom }
+            .sortedBy { it.boundsInRoot.top }
+            .mapNotNull { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOfOrNull { Regex("$prefix \\d+").find(it)?.value } }
+    }
 
     /** TalkBack moves the thumb to [at] of its way. */
     private fun jump(at: Float) {
