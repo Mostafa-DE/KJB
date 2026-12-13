@@ -368,6 +368,13 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a listed self that two of this phone's friends hold shows the listed name, no friend's face`() {
+        val twins = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(self = "s-auk") else it })
+        val auk = campFaces(host(state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))), twins)[1]
+        assertEquals(listOf("Auk", "s-auk", false), listOf(auk.name, auk.key, auk.canControl))
+    }
+
+    @Test
     fun `a reaction from a member who is not your friend shows their face, by the name the Camp gives them`() {
         val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
         val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
