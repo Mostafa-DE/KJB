@@ -291,7 +291,7 @@ internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int =
 /**
  * Huddle at the end of the headers (user 2026-11-24): the sort chip's tonal pill ([LyrifyChip], as Library's "Title"),
  * with the glyph the user picked (2026-11-23), two friends huddled round a note ([R.drawable.ic_huddle]), the note cut
- * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([huddleWord]), the glyph alone.
+ * out of them, and the word Huddle; with [word] false, on a line too narrow for it ([headerGiveWay]), the glyph alone.
  * While a friend plays now the note gives way to three coral bars ([Equaliser]) and a coral ring pulses out round the
  * pill; several playing, their count ([CountBadge]); before a name is picked, a small ink plus. With Remove animations,
  * and on a root that is not showing, the bars rest and the ring sits still round the pill. It reads the shell's one
@@ -389,6 +389,24 @@ internal fun HuddleButton(word: Boolean, onClick: () -> Unit) {
         AnimatedVisibility(live.joined && live.playing.size > 1, Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-2).dp), enter = badgeIn(reduced), exit = badgeOut(reduced)) {
             CountBadge(count.value, ring = ground)
         }
+    }
+}
+
+/**
+ * Insights just before Huddle at the end of the headers (user 2026-12-13): Huddle's tonal pill with Insights' bar chart at
+ * Huddle's glyph size, in the same ink, and the word Insights; with [word] false ([headerGiveWay]), the glyph alone.
+ */
+@Composable
+internal fun InsightsButton(word: Boolean, onClick: () -> Unit) {
+    val name = stringResource(R.string.nav_insights)
+    LyrifyChip(
+        selected = false,
+        onClick = onClick,
+        role = Role.Button,
+        modifier = Modifier.semantics { contentDescription = name },
+        leading = { Icon(painterResource(R.drawable.ic_bar_chart), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(GLYPH)) },
+    ) {
+        if (word) Text(name, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 
@@ -824,7 +842,7 @@ private val EQ_STILL = floatArrayOf(0.45f, 1f, 0.7f, 0.35f)
 /** The ring kept round each bar with a gap: as wide as the headers' glyph keeps its note clear of the friends. */
 private val EQ_GAP = 0.65.dp
 
-/** The headers' Huddle glyph's size in its pill: the header's icons' size, not a chip's 18 dp, so its note and bars read. */
+/** The headers' Huddle and Insights glyphs' size in their pills: the header's icons' size, not a chip's 18 dp, so its note and bars read. */
 private val GLYPH = 22.dp
 
 /** How far the note's cut reaches round it, on the glyph's 24 grid: 0.7 each side (the mockup's 1.4 knock-out stroke). */

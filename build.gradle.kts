@@ -59,6 +59,23 @@ val certPins: Map<String, String> = run {
  */
 val kjbRepo = "Mostafa-DE/KJB"
 
+/**
+ * What each module's unit tests read as files (gradle/test-reads.txt), by module path, each line's files: a folder without
+ * its test source sets. Each module's Test task declares its own as inputs.
+ */
+val testReads: Map<String, Map<String, FileCollection>> = file("gradle/test-reads.txt").readLines()
+    .filter { it.startsWith(":") }
+    .map { it.split(' ', limit = 2) }
+    .groupBy({ it[0] }, { it[1] })
+    .mapValues { (_, reads) ->
+        reads.associateWith { read ->
+            val at = file(read)
+            require(at.exists()) { "gradle/test-reads.txt names $read, which is not there" }
+            if (at.isDirectory) fileTree(at) { exclude("test/**", "*Test/**") } else files(at)
+        }
+    }
+
 extra["releaseKeystore"] = releaseKeystore
 extra["certPins"] = certPins
 extra["kjbRepo"] = kjbRepo
+extra["testReads"] = testReads
