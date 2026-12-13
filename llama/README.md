@@ -16,7 +16,7 @@ Nuqta-Arabic-OCR runs on llama.cpp here, in `libnuqta.so`, for the reading proce
 - What the build compiles in from `vendor/`, with its own terms: stb_image 2.34 (Sean Barrett, public domain or MIT,
   `vendor/stb/stb_image.h`), miniaudio 0.11.26 (David Reid, public domain or MIT-0,
   `vendor/miniaudio/miniaudio.h`), xxHash 0.8.3 (Yann Collet, BSD 2-Clause, `vendor/hash/xxhash/LICENSE`), SHA-1
-  (Steve Reid, public domain), SHA-256 (Igor Pavlov, public domain) and rotate-bits (William Casarin, MIT, `vendor/hash/rotate-bits/LICENSE.md`).
+  (Steve Reid, public domain), SHA-256 (Igor Pavlov, based on Wei Dai's Crypto++, public domain) and rotate-bits (William Casarin, MIT, `vendor/hash/rotate-bits/LICENSE.md`).
   `vendor/nlohmann/` (MIT, `licenses/LICENSE-jsonhpp`) and `vendor/sheredom/` (public domain) are kept because the
   CMake files name them, and nothing compiled includes them.
 - Parts of llama.cpp with notices of their own, compiled in: YaRN (`ggml-cpu/ops.cpp`), Arm Optimized Routines

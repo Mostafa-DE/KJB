@@ -108,8 +108,13 @@ size_t complete_utf8(const std::string & bytes) {
     return i;
 }
 
-// A copy, so no JNI pin or critical region is held while llama.cpp allocates or throws.
+// A copy, so no JNI pin or critical region is held while llama.cpp allocates or throws. A null array or a failed copy
+// leaves a Java exception pending, which the caller returns on.
 std::string copied(JNIEnv * env, jbyteArray array) {
+    if (!array) {
+        env->ThrowNew(env->FindClass("java/lang/NullPointerException"), "null array");
+        return {};
+    }
     std::string out(env->GetArrayLength(array), '\0');
     env->GetByteArrayRegion(array, 0, (jsize) out.size(), reinterpret_cast<jbyte *>(&out[0]));
     return out;
@@ -135,7 +140,9 @@ bool load(JNIEnv * env, Session * s, jbyteArray model_path, jbyteArray mmproj_pa
     s->threads = threads;
 
     const std::string model = copied(env, model_path);
+    if (env->ExceptionCheck()) return false;
     const std::string mmproj = copied(env, mmproj_path);
+    if (env->ExceptionCheck()) return false;
 
     llama_model_params mp = llama_model_default_params();
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -183,6 +190,7 @@ jlongArray read(JNIEnv * env, Session * s, jbyteArray rgb, jint width, jint heig
     const jmethodID bytes = env->GetMethodID(env->GetObjectClass(pieces), "bytes", "([B)V");
     if (!bytes) return nullptr;
     const std::string prompt = copied(env, prompt_bytes);
+    if (env->ExceptionCheck()) return nullptr;
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = N_CTX;
@@ -197,9 +205,13 @@ jlongArray read(JNIEnv * env, Session * s, jbyteArray rgb, jint width, jint heig
     }
     llama_set_abort_callback(ctx.get(), decode_abort, s);
 
-    const std::string pixels = copied(env, rgb);
-    std::unique_ptr<mtmd_bitmap, decltype(&mtmd_bitmap_free)> bitmap(
-        mtmd_bitmap_init(width, height, reinterpret_cast<const unsigned char *>(pixels.data())), mtmd_bitmap_free);
+    std::unique_ptr<mtmd_bitmap, decltype(&mtmd_bitmap_free)> bitmap(nullptr, mtmd_bitmap_free);
+    {
+        // The page copy (about 15 MB at 1920) goes as soon as the bitmap holds its own.
+        const std::string pixels = copied(env, rgb);
+        if (env->ExceptionCheck()) return nullptr;
+        bitmap.reset(mtmd_bitmap_init(width, height, reinterpret_cast<const unsigned char *>(pixels.data())));
+    }
     std::unique_ptr<mtmd_input_chunks, decltype(&mtmd_input_chunks_free)> chunks(mtmd_input_chunks_init(), mtmd_input_chunks_free);
     mtmd_input_text text = {prompt.c_str(), prompt.size(), true, true};
     const mtmd_bitmap * bitmaps[] = {bitmap.get()};
@@ -302,20 +314,14 @@ JNIEXPORT jlong JNICALL Java_app_lyrify_llama_Nuqta_nativeCreate(JNIEnv *, jclas
 JNIEXPORT jboolean JNICALL Java_app_lyrify_llama_Nuqta_nativeLoad(
         JNIEnv * env, jclass, jlong handle, jbyteArray model, jbyteArray mmproj, jint threads) {
     fail("");
-    if (!handle) {
-        fail("no session");
-        return JNI_FALSE;
-    }
+    if (!handle) return JNI_FALSE;
     return guarded<jboolean>(JNI_FALSE, [&] { return load(env, session(handle), model, mmproj, threads) ? JNI_TRUE : JNI_FALSE; });
 }
 
 JNIEXPORT jlongArray JNICALL Java_app_lyrify_llama_Nuqta_nativeRead(
         JNIEnv * env, jclass, jlong handle, jbyteArray rgb, jint width, jint height, jbyteArray prompt, jobject pieces) {
     fail("");
-    if (!handle) {
-        fail("no session");
-        return nullptr;
-    }
+    if (!handle) return nullptr;
     return guarded<jlongArray>(nullptr, [&] { return read(env, session(handle), rgb, width, height, prompt, pieces); });
 }
 
