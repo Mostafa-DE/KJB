@@ -189,7 +189,7 @@ Message kinds and how long the server keeps them:
 |---|---|---|---|
 | `card` | A song, album or playlist, with an optional note | 65,536 bytes | Until acknowledged or deleted; 30 days at most |
 | `profile` | The sender's display name, and from KJB 4.3 their photo if they added one (a small JPEG, 128 px at most) | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
-| `play` | One live listening event | 2,048 bytes | Until the first `inbox` call returns it (then deleted at once); 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
+| `play` | One live listening event | 2,048 bytes | Until a read's `after` or an `ack` covers it; 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
 | `now` | What the sender's player does now (playing, paused or stopped, where in the song), and from KJB 4.3 when this stretch of playing began or when playing last stopped, and the id of the Camp the sender is in while friends can join it or ask to, sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
 | `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
 | `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
@@ -259,7 +259,7 @@ holds the read until a message is sent into one of them, the time is up, or the 
 read is answered at once, as it always was. A held read counts once more in a window of its own per IP (3,000 per 10
 minutes), and the server holds 1,000 reads at once, 20 of them from one IP; past any of those, the read is answered at
 once, as without `wait`, so a phone treats an empty answer that came early as the end of its wait. A phone already gone
-when its wait ends gets nothing read, so no play is handed to a closed connection. `200`:
+when its wait ends gets nothing read. `200`:
 
 ```json
 {
@@ -281,8 +281,10 @@ when its wait ends gets nothing read, so no play is handed to a closed connectio
 - At most 100 messages per mailbox and about 1 MiB of data per response. `more: true` means there is more: call again
   with `after` set to the last id you got (or without `after` if that mailbox returned nothing this time). Once an
   answer is full, the mailboxes after it come back with no messages, and `more` says whether any wait.
-- Plays in the answer are deleted on the server as they are returned, and each goes to one call only: two calls at
-  the same moment never both get it (a socket counts as a call). Cards, profiles and signals stay until `ack`. A now
+- A play stays on the server until a read with `after` at or past its id (`inbox`, or a socket's `hello`, `boxes` or
+  `read`) or an `ack` covers it, so a play whose answer or push never reached the phone comes again in its next read.
+  Two reads without such an `after` both get it; the phone drops one it has by its id. Cards, profiles and signals stay
+  until `ack`. A now
   or a Camp state stays the newest until a newer one replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
   a read with `after` at the last id it got finds only a newer one, so a held read with it waits for the next change.
 - `now` is the server's clock, for showing "2 minutes ago" correctly on a phone whose clock is off.
@@ -332,7 +334,7 @@ entries; `0` is fine and safe to retry).
 
 While KJB is in front or a Camp is live, a phone keeps one WebSocket instead of a held read: news is pushed the
 moment it lands, and sends, acks and clock samples go on the same connection. The held read stays as the fallback, and
-every rule above (kinds, sizes, cursors, plays handed out once, acks) is the same on both.
+every rule above (kinds, sizes, cursors, plays kept until covered, acks) is the same on both.
 
 ### Opening
 
@@ -387,7 +389,8 @@ The phone ignores a frame type it does not know.
 
 After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
 read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
-one socket, and a play goes to one reader only, socket or `inbox` call: once pushed, it is gone from the server. A now
+one socket. A pushed play stays on the server until the phone's own `after` or `ack` covers it, never the socket's
+cursor: one pushed into a socket that was closing or dead comes again in the next replay or read. A now
 or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
 `read` after its last id. Answers come in the order of the frames.
 
@@ -548,8 +551,9 @@ parts are deleted.
 - KJB not in front: no checks in v1 (no push, no background work). Plays and nows still go from the player as they
   happen, screen off or not.
 - After `inbox`: store, then one `messages/ack` call up to the last message read in each mailbox that returned a card,
-  a profile or one that does not open. Plays and nows need no ack: a play is gone once read, and a now stays until a
-  newer one replaces it.
+  a profile, a play or one that does not open (KJB 4.6.0 and before ack no plays: those stay until a read's `after`
+  covers them or they expire). A play the server hands again is dropped by its id. Nows need no ack: a now stays
+  until a newer one replaces it.
 - Sending: one `messages/send` per friend (each friend has their own mailbox and their own sealed copy). Plays and nows
   go to the friends the user shares with, unless "Listen privately" is on. A play goes once 10 s of the song were
   heard, a now at once at each play, pause, resume, skip, seek and stop (several within half a second go as the newest),

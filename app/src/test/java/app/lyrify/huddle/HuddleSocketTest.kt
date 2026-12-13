@@ -822,6 +822,13 @@ class HuddleSocketTest {
         first.await()
         peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
         delay(200)
+        // The server answers each acknowledgement, a box of plays now asking one (D12).
+        scope.launch {
+            while (true) {
+                peer.frames.poll()?.takeIf { it.text("t") == "ack" }?.let { peer.say("""{"t":"acked","r":${it.long("r")},"deleted":1}""") }
+                delay(20)
+            }
+        }
         history.failing = true
         assertFalse(wren.sync())
         history.failing = false
@@ -848,6 +855,13 @@ class HuddleSocketTest {
         first.await()
         peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern)))
         delay(200)
+        // The server answers each acknowledgement, a box of plays now asking one (D12).
+        scope.launch {
+            while (true) {
+                peer.frames.poll()?.takeIf { it.text("t") == "ack" }?.let { peer.say("""{"t":"acked","r":${it.long("r")},"deleted":1}""") }
+                delay(20)
+            }
+        }
         wrenState.writable = false
         assertFalse(wren.sync())
         wrenState.writable = true

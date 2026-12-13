@@ -144,6 +144,12 @@ class HuddleSocket(
     /** The socket open or opening; null between sockets. */
     private var socket: SocketLink? = null
 
+    /**
+     * The socket let go (KJB left a minute ago, or the network changed) until its own close or failure: a play the server
+     * pushed into it before it heard is let go there, so its `msgs` are still read (D12).
+     */
+    private var leaving: SocketLink? = null
+
     /** This socket's `hello` went; the server said `ready` to it, and `synced` once its replay was through. */
     private var greeted = false
     private var ready = false
@@ -210,6 +216,7 @@ class HuddleSocket(
                     val closing = socket ?: return@launch
                     log("huddle: socket closed")
                     gone()
+                    leaving = closing
                     closing.close(NORMAL)
                 }
             }
@@ -226,6 +233,7 @@ class HuddleSocket(
             socket?.let { left ->
                 log("huddle: socket moved to a new network")
                 gone()
+                leaving = left
                 left.cancel()
             }
             reconnect?.cancel()
@@ -406,6 +414,7 @@ class HuddleSocket(
      */
     private fun dropped(dropped: SocketLink, code: Int?, status: Int?, retryAfterMs: Long) {
         synchronized(lock) {
+            if (dropped === leaving) leaving = null
             if (dropped !== socket) return
             val opened = ready
             gone()
@@ -447,7 +456,7 @@ class HuddleSocket(
         }
     }
 
-    /** One socket's events, read only while it is the socket ([socket]). */
+    /** One socket's events, read only while it is the socket ([socket]), and its `msgs` while it is [leaving]. */
     private inner class Listener : SocketEvents {
         override fun opened(link: SocketLink) {
             synchronized(lock) {
@@ -471,7 +480,7 @@ class HuddleSocket(
             // Not JSON: passed over, as a frame of a type this KJB does not know.
             val frame = jsonObject(text) ?: return
             synchronized(lock) {
-                if (link !== socket) return
+                if (link !== socket && (link !== leaving || frame.text(TYPE) != MSGS)) return
                 when (frame.text(TYPE)) {
                     READY -> {
                         ready = true

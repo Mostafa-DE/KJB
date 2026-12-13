@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { z } from "zod"
-import { listen, readInbox } from "@/data-access/messages"
+import { deleteReadPlays, listen, readInbox } from "@/data-access/messages"
 import { ApiError, apiRoute, eachMailboxOnce, enforceRate, idSchema, json, messageIdSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 
@@ -45,8 +45,9 @@ export const handleInbox = apiRoute(
         )
       : null
     try {
+      await deleteReadPlays(mailboxes)
       for (;;) {
-        // A phone already gone gets nothing read: plays go once read, so they wait for its next read.
+        // A phone already gone gets nothing read.
         if (signal.aborted) {
           return json(200, { now: Date.now(), mailboxes: mailboxes.map(({ mailbox }) => ({ mailbox, messages: [], more: false })) })
         }
@@ -56,7 +57,7 @@ export const handleInbox = apiRoute(
         if (!stop || left <= 0 || read.some((entry) => entry.messages.length > 0 || entry.more)) {
           return json(200, { now: now.getTime(), mailboxes: read })
         }
-        // Woken by a send, the time up or the phone gone; a play another read took first means a read again.
+        // Woken by a send, the time up or the phone gone.
         if (!landed) {
           await new Promise<void>((resolve) => {
             const timer = setTimeout(done, left)
