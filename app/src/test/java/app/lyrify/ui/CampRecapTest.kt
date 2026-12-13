@@ -1,8 +1,11 @@
 package app.lyrify.ui
 
+import android.provider.Settings as SystemSettings
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -33,6 +36,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.huddle.CampRecap
 import app.lyrify.data.LedgerState
@@ -377,6 +381,59 @@ class CampRecapTest {
         val words = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text) or SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription), useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue("the slide's dial and words, ${words.size}", words.size >= 3)
         words.filter { it.boundsInRoot.top < 0f || it.boundsInRoot.bottom > height }.forEach { cut += "${it.config.getOrNull(SemanticsProperties.Text) ?: it.config.getOrNull(SemanticsProperties.ContentDescription)} at ${it.boundsInRoot}, off the ${height} px screen" }
+        assertEquals(emptyList<String>(), cut)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w411dp-h1200dp-xxhdpi")
+    fun atTheLargestTextTheTopsDonutsAndTheClocksMiddlesShrinkToFitAndTheClocksPartsOfTheDayAreThePagesOwn() {
+        val page = fakeInsightsPage()
+        val activity = compose.activity
+        var shown by mutableStateOf(0)
+        // A 12-hour clock: its "9 pm" is a wider middle than "21".
+        SystemSettings.System.putString(activity.contentResolver, SystemSettings.System.TIME_12_24, "12")
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                    Column(Modifier.padding(horizontal = ScreenPadding)) {
+                        val colors = MaterialTheme.colorScheme
+                        when (shown) {
+                            0 -> DayOnARecord(page.cards.clock!!)
+                            // The card's clock, as small as its "9 pm" outgrows the hole: at 236 dp no English hour does.
+                            1 -> page.cards.clock!!.let { Dial(it.hours, it.peak, colors.surface, colors.outlineVariant, LightInsights.series[0], LightBrandColors.highlight, colors.onSurfaceVariant, colors.onSurface, Modifier.size(120.dp)) }
+                            else -> HowYouListen(page.cards.how!!, Settings()) {}
+                        }
+                    }
+                }
+            }
+        }
+        val cut = mutableListOf<String>()
+        fun near(pixel: Int, color: Color) = Color(pixel).let { abs(it.red - color.red) + abs(it.green - color.green) + abs(it.blue - color.blue) < 0.2f }
+        // Morning 150, afternoon 120, evening 180 and night 138 minutes of the page's 588.
+        listOf(R.string.insights_morning to "26%", R.string.insights_afternoon to "20%", R.string.insights_evening to "31%", R.string.insights_night to "23%").forEach { (part, share) ->
+            if (compose.onAllNodes(hasText(activity.getString(part)) and hasText(share)).fetchSemanticsNodes().isEmpty()) cut += "${activity.getString(part)} is not $share"
+        }
+        shown = 1
+        compose.waitForIdle()
+        // The clock's middle, the hour heard most in the words' ink, stays inside the ring its hours' lines start on.
+        val dial = compose.onNode(hasContentDescription("Listening by hour of the day", substring = true)).captureToImage().asAndroidBitmap()
+        val ring = dial.width / 4
+        val wide = (0 until dial.width).filter { x -> abs(x - dial.width / 2) >= ring && (0 until dial.height).any { y -> near(dial.getPixel(x, y), LightColors.onSurface) } }
+        if (wide.isNotEmpty()) cut += "the clock's middle reaches ${wide.size} px columns past its $ring px ring"
+        shown = 2
+        compose.waitForIdle()
+        // The donut, 128 dp, 16 dp before its legend and in the middle of its height; its hole 40 dp across from the middle.
+        val px = activity.resources.displayMetrics.density
+        val first = compose.onNode(hasText(activity.getString(R.string.insights_end_finished))).fetchSemanticsNode().boundsInRoot
+        val last = compose.onNode(hasText(activity.getString(R.string.insights_end_early))).fetchSemanticsNode().boundsInRoot
+        val x0 = (first.left - (16 + 64) * px).toInt()
+        val y0 = ((first.top + last.bottom) / 2).toInt()
+        val half = (64 * px).toInt()
+        val hole = (40 * px).toInt()
+        val shot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val spill = (x0 - half until x0 + half).filter { x -> abs(x - x0) >= hole && (y0 - half until y0 + half).any { y -> near(shot.getPixel(x, y), LightColors.onSurface) || near(shot.getPixel(x, y), LightColors.onSurfaceVariant) } }
+        if (spill.isNotEmpty()) cut += "the donut's words reach ${spill.size} px columns past its ${hole} px hole"
         assertEquals(emptyList<String>(), cut)
     }
 
