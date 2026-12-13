@@ -165,6 +165,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // 3.2: KJB at the front looks for re-downloaded PDFs, at most once an hour.
         ShelfGraph.front(this)
+        // Read-along's model that did not load on this phone is tried again from here (its "can't start" line).
+        ReadAlong.modelFailed = false
     }
 
     override fun onStop() {

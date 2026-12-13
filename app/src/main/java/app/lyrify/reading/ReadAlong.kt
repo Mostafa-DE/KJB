@@ -342,6 +342,7 @@ object ReadAlong {
         val going = synchronized(gate) {
             claims++
             asked.removeAll { it.first in members }
+            if (waiting?.first in members) waiting = null
             current.takeIf { currentBook in members.map { it.hex } }
         }
         try {
@@ -386,6 +387,7 @@ object ReadAlong {
      * the download. A removed book never raises it (r5). True once the run's start went out.
      */
     fun start(context: Context, book: ShelfId, playing: Int): Boolean {
+        if (ShelfGraph.shelf.value?.shownRemoved(book) == true) return false.also { log(context, "read-along: the book was removed") }
         if (!modelFile(context).isFile) {
             waiting = book to playing
             download(context)
@@ -567,6 +569,7 @@ object ReadAlong {
             download(context)
             return log(context, "read-along: waiting for the model")
         }
+        if (modelFailed) return log(context, "read-along: the model did not load on this phone, trying again when KJB opens")
         if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
         if (start != null) serving(start.first.hex)
         val made = if (start == null) withContext(Dispatchers.IO) { next(context, serve = true) }?.let { it to null } else make(context, start.first, start.second)
@@ -619,8 +622,6 @@ object ReadAlong {
                     download(context)
                     log(context, "read-along: the model file was damaged, downloading it again")
                 }
-            } else if (end != ReadAlongSteps.End.BUSY) {
-                modelFailed = false
             }
             withContext(Dispatchers.IO) { if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS) }
         } finally {
@@ -685,7 +686,7 @@ object ReadAlong {
      */
     internal suspend fun forgetRemoved(context: Context) {
         val shelf = ShelfGraph.shelf.filterNotNull().first()
-        val removed = withContext(Dispatchers.IO) { listOf("jobs").flatMap { File(folder(context), it).listFiles().orEmpty().toList() } }
+        val removed = withContext(Dispatchers.IO) { listOf("jobs", "times", "greedy").flatMap { File(folder(context), it).listFiles().orEmpty().toList() } }
             .map { ShelfId(it.name.substringBefore('.').substringBefore('-')) }
             .distinct()
             .filter(shelf::shownRemoved)
@@ -1243,18 +1244,19 @@ class ReadAlongRun : Service() {
         ServiceCompat.startForeground(this, ReadAlong.NOTIFICATION_ID, ReadAlong.notification(this, null), ReadAlong.foregroundType())
         latest = startId
         // No book, or a removed one: no CPU taken, and with no run going the service ends for this start (r5).
+        val start = ReadAlong.book(intent)?.takeUnless { ShelfGraph.shelf.value?.shownRemoved(it.first) == true }
+            ?: return START_NOT_STICKY.also { if (run == null) stopSelf(startId) }
         val lock = wake ?: (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:read-along").also {
             it.setReferenceCounted(false)
             wake = it
         }
         lock.acquire(ReadAlong.WAKE_MS)
-        val start = ReadAlong.book(intent) ?: return START_NOT_STICKY.also { stopSelf() }
         // A book is queued once with its latest play's part: one being served is served again from a new part (r5).
         synchronized(ReadAlong.gate) {
             val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
             when {
                 at < 0 -> ReadAlong.asked.addLast(start)
-                at > 0 -> ReadAlong.asked[at] = start
+                ReadAlong.asked[at] != start -> ReadAlong.asked[at] = start
                 else -> return@synchronized
             }
             queued += start
@@ -1284,7 +1286,7 @@ class ReadAlongRun : Service() {
                     run = null
                     // A run cut short (the system's limit, the service's end) leaves none of its books for the next.
                     synchronized(ReadAlong.gate) {
-                        ReadAlong.asked.clear()
+                        ReadAlong.asked.removeAll { asked -> queued.any { it === asked } }
                         queued.clear()
                     }
                     stopSelf(latest)
