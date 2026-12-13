@@ -38,7 +38,7 @@ class NuqtaPromptTest {
     @Test
     fun `the JNI copies its arrays and never holds a critical region, which a C++ exception could leave held`() {
         val jni = File("src/main/cpp/nuqta_jni.cpp").readText()
-        listOf("GetPrimitiveArrayCritical", "GetStringCritical", "GetStringUTFChars").forEach { call -> assertFalse(call, call in jni) }
+        listOf("GetPrimitiveArrayCritical", "GetStringCritical", "GetStringUTFChars", "GetStringChars", "ArrayElements").forEach { call -> assertFalse(call, call in jni) }
     }
 
     /** A cpu folder as /sys/devices/system/cpu has it, one cpu<n> per entry of [khz], null for a core with no cpufreq. */

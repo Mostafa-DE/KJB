@@ -135,6 +135,23 @@ class NuqtaCancelTest {
     }
 
     @Test
+    fun `a freed handle stays refused after a new create, and freeing it again leaves the new session alone`() {
+        val stale = Nuqta.create()
+        Nuqta.free(stale)
+        val fresh = Nuqta.create()
+        try {
+            assertNotEquals(stale, fresh)
+            assertFalse(Nuqta.load(stale, HostFiles.model, HostFiles.mmproj, 4))
+            assertEquals("no session", Nuqta.lastError())
+            Nuqta.free(stale)
+            assertTrue(Nuqta.lastError(), Nuqta.load(fresh, HostFiles.model, HostFiles.mmproj, 4))
+            assertEquals(1L, Nuqta.counts(fresh)[HAS_MODEL])
+        } finally {
+            Nuqta.free(fresh)
+        }
+    }
+
+    @Test
     fun `an error is cleared when the next load or read starts`() {
         val fresh = Nuqta.create()
         try {

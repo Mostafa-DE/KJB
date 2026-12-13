@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,5 +76,9 @@ class NuqtaSupportTest {
         assertEquals(0L, Nuqta.progress(42L))
         assertFalse(Nuqta.loading(42L))
         assertArrayEquals(LongArray(5), Nuqta.counts(42L))
+        assertFalse(Nuqta.load(42L, "model.gguf", "mmproj.gguf", 4))
+        assertEquals("no session", Nuqta.lastError())
+        assertNull(Nuqta.read(42L, ByteArray(3), 1, 1) { })
+        assertEquals("no session", Nuqta.lastError())
     }
 }
