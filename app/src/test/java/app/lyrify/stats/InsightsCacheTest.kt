@@ -17,6 +17,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.management.ManagementFactory
+import java.lang.reflect.Modifier
 import java.time.DayOfWeek
 import java.time.YearMonth
 import java.time.ZoneId
@@ -436,6 +437,12 @@ class InsightsCacheTest {
 
         assertEquals(SAME_SONG_PLAYS, month(friends).cards.friends?.inSync?.times)
         assertTrue("in sync: ${together - alone} ms more", together - alone < IN_SYNC_BUDGET_MS)
+    }
+
+    @Test
+    fun `the app's Insights are seen at once by the threads that write plays`() {
+        // The play log and the book log tell them from the writing threads; no test thread can show a stale read.
+        assertTrue(Modifier.isVolatile(StatsGraph::class.java.getDeclaredField("stats").modifiers))
     }
 
     private companion object {
