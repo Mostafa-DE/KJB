@@ -11,7 +11,7 @@ import kotlin.concurrent.thread
 /**
  * Design D's yields, on libnuqta.so built for this machine (gate h only). The image encoder yields once per encoder
  * layer, at `layer_out-<il>`, so 12 times for Nuqta's mmproj; the progress count moves at each yield, so an encode
- * slowed to about 30 s never goes the hang stop's 20 s without progress; and a stop between two yields lands at the next.
+ * slowed to 30 s or more never goes the hang stop's 20 s without progress; and a stop between two yields lands at the next.
  */
 class NativeYieldTest {
     @get:Rule
@@ -26,24 +26,27 @@ class NativeYieldTest {
     }
 
     @Test
-    fun `a read whose encode is slowed to 20 s or more never goes 20 s without progress`() = withModel(1) { handle ->
+    fun `an encode slowed to 30 s or more never goes 20 s without progress`() = withModel(1) { handle ->
         val page = HostFiles.page()
         val done = AtomicBoolean(false)
         var longest = 0L
         var encodeMs = 0L
-        val started = System.nanoTime()
         val watch = thread {
             var last = Nuqta.progress(handle)
-            var moved = started
+            var moved = System.nanoTime()
+            // The encode starts after the prompt's first text chunk, whose decode is the last tick before the first yield.
+            var encodeStart = moved
             while (!done.get()) {
                 val now = System.nanoTime()
                 val progress = Nuqta.progress(handle)
+                val yields = Nuqta.counts(handle)[YIELDS]
                 if (progress != last) {
                     longest = maxOf(longest, (now - moved) / 1_000_000)
+                    if (yields == 0L) encodeStart = now
                     last = progress
                     moved = now
                 }
-                if (encodeMs == 0L && Nuqta.counts(handle)[YIELDS] == LAYERS) encodeMs = (now - started) / 1_000_000
+                if (encodeMs == 0L && yields == LAYERS) encodeMs = (now - encodeStart) / 1_000_000
                 Thread.sleep(5)
             }
         }
@@ -55,7 +58,7 @@ class NativeYieldTest {
         }
         assertEquals(Nuqta.End.STOPPED, read.end)
         assertEquals(LAYERS, Nuqta.counts(handle)[YIELDS])
-        assertTrue("the encode took $encodeMs ms, too fast to stand for a slow phone", encodeMs >= 20_000)
+        assertTrue("the encode took $encodeMs ms, too fast to stand for a slow phone", encodeMs >= 30_000)
         assertTrue("$longest ms without progress", longest < 20_000)
     }
 

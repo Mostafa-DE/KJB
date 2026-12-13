@@ -1,6 +1,7 @@
 package app.lyrify.llama
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -10,8 +11,8 @@ import java.security.MessageDigest
 
 /**
  * Design D's pinned inputs: the prompt's exact bytes, as the GGUF's chat template writes them and as the scored host
- * harness sent them (models-eval/hostjni/nuqta_host.cpp: 210 bytes, the SHA-256 below), and the thread choice, the
- * fast cores as the Nuqta app's performanceCores picks them.
+ * harness sent them (models-eval/hostjni/nuqta_host.cpp: 210 bytes, the SHA-256 below), the image's byte length, how
+ * the JNI takes arrays in, and the thread choice, the fast cores as the Nuqta app's performanceCores picks them.
  */
 class NuqtaPromptTest {
     @get:Rule
@@ -28,10 +29,16 @@ class NuqtaPromptTest {
     }
 
     @Test
-    fun `the image is exactly width times height times 3 bytes, R, G, B, and a read refuses anything else`() {
+    fun `a read refuses rgb that is not exactly width times height times 3 bytes`() {
         listOf(Triple(11, 2, 2), Triple(13, 2, 2), Triple(0, 0, 0), Triple(12, -2, -2)).forEach { (size, width, height) ->
             assertThrows(IllegalArgumentException::class.java) { Nuqta.read(0L, ByteArray(size), width, height) { } }
         }
+    }
+
+    @Test
+    fun `the JNI copies its arrays and never holds a critical region, which a C++ exception could leave held`() {
+        val jni = File("src/main/cpp/nuqta_jni.cpp").readText()
+        listOf("GetPrimitiveArrayCritical", "GetStringCritical", "GetStringUTFChars").forEach { call -> assertFalse(call, call in jni) }
     }
 
     /** A cpu folder as /sys/devices/system/cpu has it, one cpu<n> per entry of [khz], null for a core with no cpufreq. */

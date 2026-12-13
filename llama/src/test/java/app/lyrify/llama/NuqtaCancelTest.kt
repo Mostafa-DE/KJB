@@ -4,6 +4,7 @@ import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Rule
@@ -11,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import java.io.DataInputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -115,6 +117,54 @@ class NuqtaCancelTest {
             } finally {
                 Nuqta.free(fresh)
             }
+        }
+    }
+
+    @Test
+    fun `a freed handle is refused, and a second free does nothing`() {
+        val gone = Nuqta.create()
+        Nuqta.free(gone)
+        Nuqta.free(gone)
+        Nuqta.stop(gone)
+        assertEquals(0L, Nuqta.progress(gone))
+        assertFalse(Nuqta.loading(gone))
+        assertFalse(Nuqta.load(gone, HostFiles.model, HostFiles.mmproj, 4))
+        assertEquals("no session", Nuqta.lastError())
+        assertNull(Nuqta.read(gone, page.rgb, page.width, page.height) { })
+        assertEquals("no session", Nuqta.lastError())
+    }
+
+    @Test
+    fun `an error is cleared when the next load or read starts`() {
+        val fresh = Nuqta.create()
+        try {
+            assertNull(Nuqta.read(fresh, page.rgb, page.width, page.height) { })
+            assertEquals("no model loaded", Nuqta.lastError())
+            assertTrue(Nuqta.load(fresh, HostFiles.model, HostFiles.mmproj, 4))
+            assertEquals("", Nuqta.lastError())
+            assertNull(Nuqta.read(0L, page.rgb, page.width, page.height) { })
+            assertEquals("no session", Nuqta.lastError())
+            assertEquals(Nuqta.End.STOPPED, Nuqta.read(fresh, page.rgb, page.width, page.height) { Nuqta.stop(fresh) }?.end)
+            assertEquals("", Nuqta.lastError())
+        } finally {
+            Nuqta.free(fresh)
+        }
+    }
+
+    @Test
+    fun `model files under a path with characters outside the BMP load`() {
+        val dir = Files.createTempDirectory("nuqta-\u0646\u0642\u0637\u0629-\uD83D\uDCD6-").toFile()
+        try {
+            val model = File(dir, "model.gguf").toPath().also { Files.createSymbolicLink(it, File(HostFiles.model).toPath()) }
+            val mmproj = File(dir, "mmproj.gguf").toPath().also { Files.createSymbolicLink(it, File(HostFiles.mmproj).toPath()) }
+            val fresh = Nuqta.create()
+            try {
+                assertTrue(Nuqta.lastError(), Nuqta.load(fresh, model.toString(), mmproj.toString(), 4))
+            } finally {
+                Nuqta.free(fresh)
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

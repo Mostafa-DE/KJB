@@ -1,5 +1,6 @@
 package app.lyrify.llama
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -63,5 +64,16 @@ class NuqtaSupportTest {
         // A plain unit run has no libnuqta.so on java.library.path, so any load would throw UnsatisfiedLinkError here.
         assertNotNull(Nuqta.hwcap(File("/proc/self/auxv")))
         assertEquals(Nuqta.supported(File("/proc/self/auxv")), Nuqta.supported())
+    }
+
+    @Test
+    fun `a handle Nuqta did not make, or has freed, reaches no native code`() {
+        // As above, any native call would throw UnsatisfiedLinkError here.
+        Nuqta.free(42L)
+        Nuqta.free(42L)
+        Nuqta.stop(42L)
+        assertEquals(0L, Nuqta.progress(42L))
+        assertFalse(Nuqta.loading(42L))
+        assertArrayEquals(LongArray(5), Nuqta.counts(42L))
     }
 }
