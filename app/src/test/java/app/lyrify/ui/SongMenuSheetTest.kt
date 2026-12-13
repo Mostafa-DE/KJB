@@ -177,6 +177,23 @@ class SongMenuSheetTest {
         compose.onNode(hasText(text(R.string.lib_info_length)) and hasContentDescription("3 minutes 20 seconds")).assertExists()
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoHasEditTagsWhichOpensTheTagEditorForTheSong() {
+        val sheets = SongSheets(OpenSheet.Info(bell.ref))
+        var nav: Navigator? = null
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SongSheetsHost(sheets, ui)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_edit_tags)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<FullScreen>(FullScreen.EditTags(listOf(bell.ref))), nav!!.state.views)
+        compose.onAllNodesWithText(text(R.string.lib_song_info)).assertCountEquals(0)
+    }
+
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */
     private fun queue(read: Boolean = true) {
         val core = PlayerGraph.core(compose.activity)
