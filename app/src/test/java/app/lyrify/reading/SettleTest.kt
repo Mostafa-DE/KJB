@@ -7,7 +7,10 @@ import androidx.work.OneTimeWorkRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -230,6 +233,58 @@ class SettleTest {
         assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), fake.asked)
     }
 
+    @Test
+    fun `a run's end settles once WorkManager no longer runs it, as its own work found running is left alone`() {
+        book(stored = 1)
+        val fake = Fake()
+        val running = MutableStateFlow(true)
+        runBlocking {
+            val end = launch { ReadingWork.afterRun(context, KEY, ENDED, running, fake.works) { true } }
+            yield()
+            assertEquals(emptyList<Asked>(), fake.asked)
+            running.value = false
+            end.join()
+        }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), fake.asked)
+    }
+
+    @Test
+    fun `the main process's start settles the background book and every record, whose complete book gets its hash`() {
+        val shelved = mutableListOf<TextHash>()
+        book(stored = PAGES, key = DONE)
+        book(stored = 1)
+        val fake = Fake()
+        runBlocking { ReadingWork.processStarted(context, fake.works) { shelved += it; true } }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), fake.asked)
+        assertEquals(listOf(DONE), shelved.map { it.partKey })
+        assertFalse(StateFiles.book(ReadingService.textFile(context.filesDir, DONE)).exists())
+        assertTrue(StateFiles.book(out).exists())
+    }
+
+    @Test
+    fun `settle runs at the main process's start, at KJB's start and at the reader's leave, after the open's noted cancel`() {
+        val app = File("src/main/java/app/lyrify/Lyrify.kt").readText()
+        assertTrue(app.substringAfter("if (getProcessName() == packageName) {").substringBefore("\n        }\n").contains("ReadingWork.processStarted(this@LyrifyApplication)"))
+        val main = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
+        assertTrue(main.substringAfter("override fun onStart()").substringBefore("override fun onStop()").contains("ReadingWork.activityStarted(applicationContext)"))
+        val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText()
+        assertTrue(reader.contains("LaunchedEffect(key) { ReadingWork.cancel(Works.of(context)) }"))
+        assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
+        val leave = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
+        assertTrue(leave, leave.contains("ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))"))
+    }
+
+    @Test
+    fun `the worker reads nothing while a reader shows a book, counts its run, opens the window and settles at its end`() {
+        // As OcrJobTest reads the run's first step, from the source: WorkManager does not run in these tests.
+        val work = File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().substringAfter("override suspend fun doWork(): Result {").substringBefore("companion object")
+        val steps = listOf("if (ReadingWork.shown.isNotEmpty()) return Result.success()", "ReadingWork.record(app, ", "client.read(").map { work.indexOf(it) }
+        assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
+        assertTrue(Regex("""setForeground\(foregroundInfo\([^)]*\)\)\s*ReadingWork\.foregroundStarted\(app\.filesDir, """).containsMatchIn(work))
+        assertTrue(Regex("""catch \(e: CancellationException\) \{\s*ReadingWork\.stopped\(app\.filesDir, id, key, stopReason, """).containsMatchIn(work))
+        assertTrue(Regex("""finally \{[\s\S]*ReadingWork\.afterRun\(app, key, Trigger\.RunEnd\([\s\S]*getWorkInfoByIdFlow\(id\)\.map \{ it\?\.state == WorkInfo\.State\.RUNNING \}""").containsMatchIn(work))
+    }
+
     /** What settle asked of WorkManager: a run of the book its tag names, after [delayMs], under [policy]. */
     private data class Asked(val key: String?, val delayMs: Long, val policy: ExistingWorkPolicy)
 
@@ -258,12 +313,13 @@ class SettleTest {
 
     private fun stored(): BookState = checkNotNull(StateFiles.read(StateFiles.book(out), BookState.serializer()))
 
-    /** The background book [KEY]: its PDF, its record, and its first [stored] pages read ([waiting] stored waiting for OCR). */
-    private fun book(stored: Int, emptyRuns: Int = 0, refusal: PdfText.Refusal? = null, waiting: Set<Int> = emptySet()) {
+    /** The background book [key]: its PDF, its record, and its first [stored] pages read ([waiting] stored waiting for OCR). */
+    private fun book(stored: Int, emptyRuns: Int = 0, refusal: PdfText.Refusal? = null, waiting: Set<Int> = emptySet(), key: String = KEY) {
+        val out = ReadingService.textFile(context.filesDir, key)
         pdf.parentFile?.mkdirs()
         pdf.writeBytes(ByteArray(PDF_BYTES))
-        StateFiles.write(StateFiles.book(out), BookState.serializer(), BookState(pdf.path, KEY, "Kitab", "record", PAGES, PDF_BYTES.toLong(), pdf.lastModified(), refusal, emptyRuns))
-        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), KEY)
+        StateFiles.write(StateFiles.book(out), BookState.serializer(), BookState(pdf.path, key, "Kitab", "record", PAGES, PDF_BYTES.toLong(), pdf.lastModified(), refusal, emptyRuns))
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), key)
         out.delete()
         if (stored > 0) {
             val pages = (0 until stored).map { i ->
@@ -280,6 +336,7 @@ class SettleTest {
 
     private companion object {
         const val KEY = "0123"
+        const val DONE = "4567"
         const val PAGES = 3
         const val PDF_BYTES = 10
         const val UPDATES = 40

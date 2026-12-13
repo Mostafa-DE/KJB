@@ -28,6 +28,7 @@ import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.MainActivity
 import app.lyrify.ui.readerDestination
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -256,6 +257,10 @@ internal object ReadingWork {
         if (!synchronized(this) { StateFiles.read(window, ForegroundWindow.serializer())?.spent == true && window.delete() }) return
         StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.let { settle(context, it, Trigger.Window, works, now) }
     }
+
+    suspend fun afterRun(context: Context, key: String, end: Trigger.RunEnd, running: Flow<Boolean>, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) = Unit
+
+    suspend fun processStarted(context: Context, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) = Unit
 
     private fun lock(key: String) = locks.getOrPut(key) { Mutex() }
 
