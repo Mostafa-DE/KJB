@@ -155,6 +155,7 @@ enum class AiRunEnd {
 
     /** The phone froze the AI add-on during a song ([AddonFrozenException]); nothing recorded, the next period tries again. */
     FROZEN,
+    READ_ALONG,
 }
 
 /**
@@ -193,6 +194,8 @@ class AiRunner(
     /** `PowerManager.currentThermalStatus`. */
     private val thermalStatus: () -> Int,
     private val pluggedIn: Flow<Boolean>,
+    readAlong: Flow<Boolean> = pluggedIn,
+    holdModels: suspend (suspend () -> AiRunEnd) -> AiRunEnd? = { it() },
     private val clock: () -> Long,
     /** The crash guard's records. */
     private val guard: CrashGuard,

@@ -20,6 +20,8 @@ import androidx.core.os.BundleCompat
 import app.lyrify.LOG_TAG
 import app.lyrify.ai.api.Wire
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -240,7 +242,7 @@ class ReadingService : Service() {
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
  * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e). [close] unbinds.
  */
-internal class ReadingClient(private val context: Context, private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS) {
+internal class ReadingClient(private val context: Context, private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS, background: Boolean = false) {
     /** What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null when the book was read. */
     interface Reader {
         fun contents(entries: List<Contents>)
@@ -400,8 +402,10 @@ internal class ReadingClient(private val context: Context, private val silenceMs
         }
     }
 
-    private companion object {
+    companion object {
         /** Beyond a page's cap, the open of a big file and a busy phone. */
-        const val SILENCE_MARGIN_MS = 20_000L
+        private const val SILENCE_MARGIN_MS = 20_000L
+
+        val readers: StateFlow<Int> = MutableStateFlow(0)
     }
 }

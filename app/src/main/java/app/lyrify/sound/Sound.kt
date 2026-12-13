@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
+import android.content.Context
 import android.util.Log
 import app.lyrify.LOG_TAG
 import app.lyrify.USER_AGENT
@@ -101,6 +102,14 @@ object Ort {
             throw e
         }
         return options
+    }
+}
+
+class ModelLock(private val file: File) {
+    suspend inline fun <T> holding(wait: Boolean, block: () -> T): T? = block()
+
+    companion object {
+        fun of(context: Context): ModelLock = ModelLock(File(context.filesDir, "models.lock"))
     }
 }
 

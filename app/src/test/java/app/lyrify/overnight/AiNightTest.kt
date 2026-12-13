@@ -317,6 +317,8 @@ class AiNightTest {
             ready = { hasModels },
             thermalStatus = { thermal() },
             pluggedIn = plugged,
+            readAlong = readAlong,
+            holdModels = { block -> if (modelsHeld) null else block() },
             clock = { now + testScheduler.currentTime },
             engineContext = EmptyCoroutineContext,
             aiPaths = pipeline.aiPaths,
@@ -442,6 +444,40 @@ class AiNightTest {
         assertTrue(progress.toString(), progress.any { it.hot && it.done == 0 })
         assertEquals(AiProgress(0, 1, "Song"), progress.last())
         assertTrue(logs.toString(), logs.any { "cooled down after 2 min" in it })
+    }
+
+    private val readAlong = MutableStateFlow(false)
+    private var modelsHeld = false
+
+    @Test
+    fun `read-along's flag stops the run after the current chunk, as unplugging does, and nothing is recorded`() = runTest {
+        val song = waiting("Song")
+        val before = memory[song.path]
+        var ended: AiRunEnd? = null
+        launch { ended = runner().run() }
+
+        advanceTimeBy(90_000)
+        readAlong.value = true
+        runCurrent()
+        assertNull(ended)
+        advanceTimeBy(30_000)
+        runCurrent()
+
+        assertEquals(AiRunEnd.READ_ALONG, ended)
+        assertEquals(before, memory[song.path])
+        assertFalse(sidecar(song).exists())
+        assertTrue(logs.toString(), logs.any { "read-along needs the models, stopping after the current step" in it })
+    }
+
+    @Test
+    fun `with read-along's flag up, or the models' lock held elsewhere, no song runs`() = runTest {
+        waiting("Song")
+        readAlong.value = true
+        assertEquals(AiRunEnd.READ_ALONG, runner().run())
+        readAlong.value = false
+        modelsHeld = true
+        assertEquals(AiRunEnd.READ_ALONG, runner().run())
+        assertEquals(0, opened)
     }
 
     @Test

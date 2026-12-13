@@ -219,6 +219,32 @@ class ReadingProcessTest {
     }
 
     @Test
+    fun `a background read sends nothing while the reader's client is open, ends to try again, and goes once it closes`() {
+        val service = bindFake()
+        assertEquals(0, ReadingClient.readers.value)
+        val reader = ReadingClient(context, silenceMs = 60_000)
+        assertEquals(1, ReadingClient.readers.value)
+        val heard = Heard()
+        val background = ReadingClient(context, silenceMs = 60_000, background = true)
+        assertEquals(1, ReadingClient.readers.value)
+        background.read(book(), File(context.filesDir, "0905.json.gz"), 0, true, heard)
+        idle()
+        assertEquals(emptyList<Message>(), service.got)
+        assertEquals(listOf<PdfText.Refusal?>(PdfText.Refusal.RETRY), heard.ended)
+
+        reader.close()
+        reader.close()
+        assertEquals(0, ReadingClient.readers.value)
+        val later = Heard()
+        background.read(book(), File(context.filesDir, "0905.json.gz"), 0, true, later)
+        idle()
+        assertEquals(ReadingService.READ, service.got.single().what)
+        assertEquals(emptyList<PdfText.Refusal?>(), later.ended)
+        background.close()
+        assertEquals(0, ReadingClient.readers.value)
+    }
+
+    @Test
     fun `a reopen reads only the pages the text lacks, and the text never shrinks`() {
         val out = File(context.filesDir, "shelf/text/0a10-${PdfText.LAYER}.json.gz")
         val all = (0 until 10).toSet()
