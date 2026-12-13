@@ -474,7 +474,7 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     DisposableEffect(key) {
         onDispose {
             ReadingWork.shown -= key
-            if (activity?.isChangingConfigurations != true && reading) {
+            if (activity?.isChangingConfigurations != true) {
                 Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified()))) }
             }
         }

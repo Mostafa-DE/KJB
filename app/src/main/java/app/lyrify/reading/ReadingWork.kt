@@ -228,7 +228,12 @@ internal object ReadingWork {
         works: Works = Works.of(context),
         now: Long = System.currentTimeMillis(),
         store: suspend (TextHash) -> Boolean = { shelve(context, it) },
-    ) = lock.withLock { settled(context, key, trigger, works, now, store) }
+    ) = lock.withLock {
+        settled(context, key, trigger, works, now, store)
+        // A left book that did not become the background book (no page count, refused or complete): the background book
+        // gets back the run its open cancelled.
+        if (trigger is Trigger.Leave) StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.takeIf { it != key }?.let { settled(context, it, Trigger.Start, works, now, store) }
+    }
 
     /** The worker's start hands settle its input: `.book` from [facts], its refusal kept for the same file and this run counted as writing no page until its end says it did. */
     suspend fun record(context: Context, facts: BookState) = lock.withLock {
@@ -296,19 +301,12 @@ internal object ReadingWork {
         if (trigger is Trigger.Open) StateFiles.stopped(out).delete()
         val old = StateFiles.read(bookFile, BookState.serializer())
         val book = when (trigger) {
-            // A PDF that did not open has no page count: the leave records nothing, and the background book gets back the
-            // run its open cancelled.
-            is Trigger.Leave -> if (trigger.facts.pages == 0) {
-                StateFiles.read(StateFiles.readingBook(filesDir), String.serializer())?.let { settled(context, it, Trigger.Start, works, now, store) }
-                return
-            } else {
-                trigger.facts.copy(refusal = old?.refusal?.takeIf { old.pdfBytes == trigger.facts.pdfBytes && old.pdfModified == trigger.facts.pdfModified }, emptyRuns = old?.emptyRuns ?: 0)
-            }
+            // A PDF that did not open has no page count: the leave records nothing.
+            is Trigger.Leave -> trigger.facts.takeIf { it.pages > 0 }?.copy(refusal = old?.refusal?.takeIf { old.pdfBytes == trigger.facts.pdfBytes && old.pdfModified == trigger.facts.pdfModified }, emptyRuns = old?.emptyRuns ?: 0)
             is Trigger.Open -> old?.copy(emptyRuns = 0)
             is Trigger.RunEnd -> old?.copy(refusal = trigger.refusal, emptyRuns = if (trigger.wrote) 0 else old.emptyRuns)
             else -> old
         } ?: return
-        if (trigger is Trigger.Leave) StateFiles.write(StateFiles.readingBook(filesDir), String.serializer(), key)
         if (book != old) StateFiles.write(bookFile, BookState.serializer(), book)
         val pdf = File(book.file)
         if (!pdf.exists()) {
@@ -327,6 +325,8 @@ internal object ReadingWork {
             }
             return
         }
+        // Only a left book that owes a run becomes the background book.
+        if (trigger is Trigger.Leave) StateFiles.write(StateFiles.readingBook(filesDir), String.serializer(), key)
         // An open always comes with its shown key, so it asks for nothing, also when its reader has already left.
         if (StateFiles.stopped(out).exists() || StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()) != key || shown.isNotEmpty() || trigger is Trigger.Open) return
         val delay = when {
