@@ -112,7 +112,8 @@ size_t complete_utf8(const std::string & bytes) {
 // leaves a Java exception pending, which the caller returns on.
 std::string copied(JNIEnv * env, jbyteArray array) {
     if (!array) {
-        env->ThrowNew(env->FindClass("java/lang/NullPointerException"), "null array");
+        // A failed FindClass leaves its own error pending, which the caller returns on as well.
+        if (jclass npe = env->FindClass("java/lang/NullPointerException")) env->ThrowNew(npe, "null array");
         return {};
     }
     std::string out(env->GetArrayLength(array), '\0');
@@ -311,6 +312,7 @@ JNIEXPORT jlong JNICALL Java_app_lyrify_llama_Nuqta_nativeCreate(JNIEnv *, jclas
     });
 }
 
+// Nuqta never passes a 0 handle or a null array; these checks, and the one in copied(), guard the JNI boundary.
 JNIEXPORT jboolean JNICALL Java_app_lyrify_llama_Nuqta_nativeLoad(
         JNIEnv * env, jclass, jlong handle, jbyteArray model, jbyteArray mmproj, jint threads) {
     fail("");

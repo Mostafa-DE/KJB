@@ -41,7 +41,11 @@ dependencies {
  * files in [nuqtaModels], so they run only when a gate asks for them, never in a plain unit test run.
  */
 val nuqtaHost = providers.gradleProperty("nuqtaHost")
+// As :addon-shared: what the tests read as files declared, so a C++-only edit reruns NuqtaPromptTest's JNI scan.
+@Suppress("UNCHECKED_CAST")
+val testReads = (rootProject.extra["testReads"] as Map<String, Map<String, FileCollection>>)[path].orEmpty()
 tasks.withType<Test>().configureEach {
+    testReads.forEach { (read, files) -> inputs.files(files).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("reads.$read") }
     if (nuqtaHost.isPresent) {
         filter.includeTestsMatching("*.NuqtaCancelTest")
         filter.includeTestsMatching("*.NativeYieldTest")
