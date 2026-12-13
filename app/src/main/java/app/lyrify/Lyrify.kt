@@ -30,6 +30,7 @@ import app.lyrify.auto.CoverKey
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerGraph
+import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsStore
@@ -106,6 +107,13 @@ class LyrifyApplication : Application(), Configuration.Provider {
         WeeklyMixWorker.follow(this, Lyrify.background)
         // The shelf mirrors books.json, the bookmarks and the book log at each library read (reader S1), here only.
         if (getProcessName() == packageName) ShelfGraph.start(this)
+        // Once it holds the shelf, settle asks for the background book's run and each complete book's hash (reader S4).
+        if (getProcessName() == packageName) {
+            Lyrify.background.launch {
+                ShelfGraph.shelf.first { it != null }
+                ReadingWork.processStarted(this@LyrifyApplication)
+            }
+        }
     }
 }
 

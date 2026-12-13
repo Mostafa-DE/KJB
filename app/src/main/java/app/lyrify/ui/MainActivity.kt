@@ -63,6 +63,7 @@ import app.lyrify.logFailures
 import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
 import app.lyrify.reading.PDF_TYPE
+import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
 import app.lyrify.addon.AddonDownloads
@@ -164,6 +165,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // 3.2: KJB at the front looks for re-downloaded PDFs, at most once an hour.
         ShelfGraph.front(this)
+        // Reader S4: KJB at the front gets Android's 6 hours of background reading back.
+        Lyrify.background.launch { ReadingWork.activityStarted(applicationContext) }
     }
 
     override fun onStop() {

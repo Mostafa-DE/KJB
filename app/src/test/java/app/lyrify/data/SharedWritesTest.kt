@@ -465,6 +465,8 @@ class SharedWritesTest {
             // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in, and its state
             // files beside it, each written to a part and renamed over (:reading).
             "reading/ReadingService.kt",
+            // settle's .book, .stopped, reading-book and the foreground window beside the text, through the same writes.
+            "reading/ReadingWork.kt",
             // The OCR models in files/shelf/ocr-models: the Arabic set removed or replaced through ModelStore.
             "reading/Ocr.kt",
             // An unreadable reader.json kept aside as reader-corrupt.json, in the app's files.

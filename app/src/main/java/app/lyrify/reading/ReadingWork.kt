@@ -21,15 +21,20 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import app.lyrify.LOG_TAG
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.models.inForeground
+import app.lyrify.overnight.whenStopped
 import app.lyrify.sound.SoundAnalysis
 import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.MainActivity
 import app.lyrify.ui.readerDestination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.serializer
@@ -57,37 +62,56 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val title = inputData.getString(TITLE).orEmpty()
         val record = inputData.getString(RECORD).orEmpty()
         val count = inputData.getInt(PAGES, 0)
+        // A reader shows a book: no read and nothing counted; its leave's settle asks for the run again (design F).
+        if (ReadingWork.shown.isNotEmpty()) return Result.success()
+        ReadingWork.record(app, withContext(Dispatchers.IO) { BookState(file.path, key, title, record, count, file.length(), file.lastModified()) })
         val out = ReadingService.textFile(app.filesDir, key)
         val models = OcrModels.folder(app.filesDir).takeIf { withContext(Dispatchers.IO) { OcrModels.ready(it, OcrModels.release) } }
-        var done = withContext(Dispatchers.IO) { ReadingService.cached(out).size }
+        val before = withContext(Dispatchers.IO) { ReadingService.cached(out) }
+        var done = before.size
         var found: TextHash? = null
-        inForeground({ setForeground(foregroundInfo(app, id, title, record, done, count)) }) { e ->
-            Log.w(LOG_TAG, "reading: not in the foreground (${e.javaClass.simpleName})")
-        }
-        val failed = withContext(Dispatchers.Main) {
-            val client = ReadingClient(app)
-            try {
-                suspendCancellableCoroutine { ended ->
-                    client.read(file, out, 0, true, object : ReadingClient.Reader {
-                        override fun contents(entries: List<Contents>) = Unit
+        var failed: PdfText.Refusal? = null
+        try {
+            inForeground({
+                setForeground(foregroundInfo(app, id, title, record, done, count))
+                ReadingWork.foregroundStarted(app.filesDir, System.currentTimeMillis())
+            }) { e ->
+                Log.w(LOG_TAG, "reading: not in the foreground (${e.javaClass.simpleName})")
+            }
+            failed = withContext(Dispatchers.Main) {
+                val client = ReadingClient(app)
+                try {
+                    suspendCancellableCoroutine { ended ->
+                        client.read(file, out, 0, true, object : ReadingClient.Reader {
+                            override fun contents(entries: List<Contents>) = Unit
 
-                        override fun page(text: PageText) {
-                            done++
-                            setForegroundAsync(foregroundInfo(app, id, title, record, done, count))
-                        }
+                            override fun page(text: PageText) {
+                                done++
+                                setForegroundAsync(foregroundInfo(app, id, title, record, done, count))
+                            }
 
-                        override fun hashed(layer: String, hash: String, letters: Long) {
-                            found = TextHash(key, layer, hash, letters)
-                        }
+                            override fun hashed(layer: String, hash: String, letters: Long) {
+                                found = TextHash(key, layer, hash, letters)
+                            }
 
-                        override fun ended(failed: PdfText.Refusal?) = ended.resume(failed)
-                    }, models)
+                            override fun ended(failed: PdfText.Refusal?) = ended.resume(failed)
+                        }, models)
+                    }
+                } finally {
+                    client.close()
                 }
-            } finally {
-                client.close()
+            }
+        } catch (e: CancellationException) {
+            ReadingWork.stopped(app.filesDir, id, key, stopReason, System.currentTimeMillis())
+            throw e
+        } finally {
+            // A page written is one more page on disk that no longer waits.
+            Lyrify.background.launch {
+                val wrote = ReadingService.cached(out).count { !Ocr.waits(it, models = true) } > before.count { !Ocr.waits(it, models = true) }
+                ReadingWork.afterRun(app, key, Trigger.RunEnd(failed.takeIf { it != PdfText.Refusal.RETRY }, wrote), WorkManager.getInstance(app).getWorkInfoByIdFlow(id).map { it?.state == WorkInfo.State.RUNNING })
             }
         }
-        found?.let { hash -> ShelfGraph.change(app) { stored, _ -> stored.copy(textHashes = stored.textHashes + hash) } }
+        found?.let { ReadingWork.shelve(app, it) }
         return if (failed == PdfText.Refusal.RETRY) Result.retry() else Result.success()
     }
 
@@ -102,16 +126,6 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         private const val CHANNEL = "reading"
         private const val NOTIFICATION_ID = 11
         internal const val RETRY_MINUTES = 15L
-
-        /** Reads [file] (the part keyed [key], [pages] pages, of record [record] titled [title]) in the background, replacing the book read before. */
-        fun start(context: Context, file: File, key: String, record: String, title: String, pages: Int) {
-            val request = OneTimeWorkRequestBuilder<ReadingWorker>()
-                .setInputData(workDataOf(FILE to file.path, KEY to key, RECORD to record, TITLE to title, PAGES to pages))
-                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_MINUTES, TimeUnit.MINUTES)
-                .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.REPLACE, request)
-        }
 
         /** A run of [book] after [delayMs], under the constraints and backoff 623e65db's start used, tagged with its key. */
         internal fun request(book: BookState, delayMs: Long): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ReadingWorker>()
@@ -258,9 +272,15 @@ internal object ReadingWork {
         StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.let { settle(context, it, Trigger.Window, works, now) }
     }
 
-    suspend fun afterRun(context: Context, key: String, end: Trigger.RunEnd, running: Flow<Boolean>, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) = Unit
+    /** settle at a run's end once WorkManager no longer runs it ([running] false), as its own work found running is left alone; none after a minute. */
+    suspend fun afterRun(context: Context, key: String, end: Trigger.RunEnd, running: Flow<Boolean>, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) =
+        whenStopped(running, lock(key), RUN_END_MS) { settled(context, key, end, works, System.currentTimeMillis(), store) }
 
-    suspend fun processStarted(context: Context, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) = Unit
+    /** The main process's start (never `:reading`'s): settle for the background book and every `.book`, whose complete book gets its hash. */
+    suspend fun processStarted(context: Context, works: Works = Works.of(context), store: suspend (TextHash) -> Boolean = { shelve(context, it) }) {
+        val books = File(context.filesDir, "shelf/text").listFiles { file -> file.name.endsWith(".book") }.orEmpty().mapNotNull { StateFiles.read(it, BookState.serializer())?.key }
+        (listOfNotNull(StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())) + books).distinct().forEach { settle(context, it, Trigger.Start, works, store = store) }
+    }
 
     private fun lock(key: String) = locks.getOrPut(key) { Mutex() }
 
@@ -287,7 +307,6 @@ internal object ReadingWork {
         if (book.refusal != null && pdf.length() == book.pdfBytes && pdf.lastModified() == book.pdfModified) return
         val models = OcrModels.ready(OcrModels.folder(filesDir), OcrModels.release)
         val pages = ReadingService.cached(out)
-        val nuqta = StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())
         val owes = pages.size < book.pages || pages.any { Ocr.waits(it, models) } || StateFiles.nuqta(out).exists()
         if (!owes) {
             // Complete only with no page waiting either, models here or not.
@@ -301,7 +320,7 @@ internal object ReadingWork {
         val delay = when {
             trigger is Trigger.Leave -> 0L
             book.emptyRuns < CAP_RUNS -> minOf(ReadingWorker.RETRY_MINUTES shl book.emptyRuns, CAP_MINUTES) * MINUTE_MS
-            else -> nuqta?.firstStartTry?.let { it + DAY_MS - now }?.takeIf { it > 0 } ?: return
+            else -> StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.firstStartTry?.let { it + DAY_MS - now }?.takeIf { it > 0 } ?: return
         }
         val floor = StateFiles.read(StateFiles.window(filesDir), ForegroundWindow.serializer())?.takeIf { it.spent && trigger !is Trigger.Leave }?.let { it.start + DAY_MS - now } ?: 0L
         val found = works.found()
@@ -323,4 +342,5 @@ internal object ReadingWork {
     private const val CAP_MINUTES = 300L
     private const val MINUTE_MS = 60_000L
     private const val DAY_MS = 24 * 60 * MINUTE_MS
+    private const val RUN_END_MS = MINUTE_MS
 }

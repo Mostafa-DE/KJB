@@ -589,7 +589,7 @@ fun destinationPage(destination: String?): Page? = when (destination) {
 /** A tap on the home-screen widget opens the player (widget/, A3; anywhere on it from 4.1.1). */
 const val DESTINATION_PLAYER: String = "player"
 
-/** The background reading's notification (reading/ReadingService.kt ReadingWorker): this, then the record's id ([readerDestination]). */
+/** The background reading's notification (reading/ReadingWork.kt ReadingWorker): this, then the record's id ([readerDestination]). */
 private const val DESTINATION_READER: String = "reader/"
 
 /** Where the notification of a book read in the background opens KJB: that book's reader. */

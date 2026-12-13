@@ -103,6 +103,7 @@ import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.reading.Annotation
+import app.lyrify.reading.BookState
 import app.lyrify.reading.Contents
 import app.lyrify.reading.Ocr
 import app.lyrify.reading.OcrModels
@@ -115,7 +116,7 @@ import app.lyrify.reading.ReaderLook
 import app.lyrify.reading.ReaderSettingsStore
 import app.lyrify.reading.ReadingClient
 import app.lyrify.reading.ReadingService
-import app.lyrify.reading.ReadingWorker
+import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.SearchHit
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfGraph
@@ -125,6 +126,8 @@ import app.lyrify.reading.TextBox
 import app.lyrify.reading.TextDir
 import app.lyrify.reading.TextHash
 import app.lyrify.reading.TextQuote
+import app.lyrify.reading.Trigger
+import app.lyrify.reading.Works
 import app.lyrify.reading.groupField
 import app.lyrify.reading.filesOf
 import app.lyrify.reading.handlesOf
@@ -461,11 +464,13 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     // Rotate page on a scanned page reads it turned (6.2); a page turned back is KJB's own reading again.
     val turns = loaded?.turns.orEmpty().filterValues { it != 0 }
     // The pages the open reader asks for come first: the background reading waits for the next leave (5.4).
-    LaunchedEffect(key) { WorkManager.getInstance(context).cancelUniqueWork(ReadingWorker.WORK) }
+    LaunchedEffect(key) { ReadingWork.cancel(Works.of(context)) }
     val pageCount by rememberUpdatedState(count)
     DisposableEffect(key) {
         onDispose {
-            if (activity?.isChangingConfigurations != true && reading) ReadingWorker.start(context.applicationContext, file, key, view.recordId, title, pageCount)
+            if (activity?.isChangingConfigurations != true && reading) {
+                Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified()))) }
+            }
         }
     }
     // The text and outline: the cache first, then `:reading` for the rest, the page shown first (5.4).
