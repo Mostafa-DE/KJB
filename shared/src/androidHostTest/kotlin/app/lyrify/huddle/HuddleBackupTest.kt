@@ -84,6 +84,8 @@ class HuddleBackupTest {
         override suspend fun playsSince(from: Long): List<FriendPlay>? = error("not read by seal")
         override suspend fun opened(id: String, dismissed: Boolean): Boolean = error("not read by seal")
         override suspend fun opened(ids: List<String>): Boolean = error("not read by seal")
+        override suspend fun unplayed(): List<Received>? = error("not read by seal")
+        override suspend fun cardsPlayed(ids: List<String>): Boolean = error("not read by seal")
         override suspend fun forget(friend: String): Boolean = error("not read by seal")
     }
 
@@ -115,6 +117,12 @@ class HuddleBackupTest {
         val section = """{"format":2,"kdf":"pbkdf2-sha256","rounds":1000,"salt":"Aj-d6AMAG-2lHKT_RHqhDw","box":"ARgUIbFbQijbd9yEGIP80kv9Qwc_hW0GjxQs45sN4sfSu1D_Wb16M3mY6beOd28hsHRFfimF8pkZtIsrpjt1CYIo8FAaZfgJOkEyh4EsOXk7vpvk5DRs2J0EuP-V58MpqukAHjupBajLKf-fhwlLmyUNQdCJDI9LBqGWG2r5LiH8mMOsc2VSIbj3JLpy8zb_i4UxvgYok8zRwAjlzGteHraUjwGqFXsxczJ-J_k-yK2zWJKoJeD6rbUWYKhP83m6E28LF0jilcfy51beeuiCQuk0JO7X2Llq4wFNJfvaEUe_uxsHffPPqDgnUMavHLevOjkooAD3Z5Dx7lhaXr6UICUjmSvYBhZFW9qrYlVuW2VciSqVBpDwatLJM64kur2uIPtrStGhCOBSTQvyMXKb2c0SwC8wp112U0fW5Jl6NKULKCWV6Ue9XeetHa-Lbk3B53bOxfHOYTkYfNXtdn-zK9vKkjT_P_nppZGctvWTttjVP5ZmJVsXfu1eVVF9qUsvOnzYr-kABz7rd2ASUnnzFY2wfk9_unKIJIFGXgko3im86_czFHmYLbFB5IfIrTYlYvvtFNt-dilWqYe5gXKQUczk_uL67t62l9CeC7K3u-k3TugCYsjWm0h2G1ceftZPvmSh87cnDZ885E5fUpDsrWSth9RHWCztUUTR2gduDb4TN9NCxiVN3c9XIIuJNjbu9NIIeTQfke0dy0wlXB43EX6toU5geKnFZWa8H-wjQ7WrZf0zqkiJF7U1JSoHnX8MpHQGtYfTYNI-_Tb0O7GMwH6Kv7edeFiSzioFAVijdAicEH-ytRNPAzgWg6hCrCxCP1qarfJRCJS08H0jl0faI81UGDF77ZLPOzflEVLvGvTI-Ulhn3GQrF1HOQpBSSCusLHGNRHbj-fXksGmdwN1mLiegdmHZcGydqSw1OTuxFBHuBjPpKdPG3PPL9XoIjA__KjdWxpJe3HO2u2uABWlgD2kU2eTT813lqBsKX29n_6bbIoW098KqGSB8X8cf8pj3jp3OusdWTYx1iyc9eAqvsW8JolWJftrg5i6Cz4yP5Sc4nJvtyKR4IIOs0u8c55ROQdj9X8Q2OLJDsoQDddPM_VKIc9-KMM_m8kolubDMSEYuNS1995J4bvHCmtZVVUu8Yg2rvRHeZPp0u9OxDr7VIHvBV7NHx9vpcBzS3EOipMsR86aCbtfn9Gp3CxFJgoAHzJ6mO-Wxkoa0CzPk2mUqfJIn1c5IpR-6iLHPFAQOEXuJknGO9L2oLc2Wnrr3vuahqnY3G3sjMd31aEsCvKNIUCm7rPKtsd0ZEFHTupPHXd6JTitdsPwC4bmomg-PuBEIgmh0B4qUS86qbdaNK6W1lMz0YWSMWY0KRWvO0S_AD7wJSPQVI0voitYT8d6_KslWVNkGoCraz0lz6QO_ukg_15D4xSfUBXfs-d-v-uAIDF7o9y-SVrWwN-8fLt_cyjkNEtcn0Tuev6n3v5VJuWW1p6IKT69FsoP_wTbJ8IvZB9kZjoe0_ipqueU2TPUC9n90fPPBt-fxVwJH-5hvic5OQIe4Zw92VjiawwmrBnbNc2Pem369jLyXLZvS_mf02D1-79oJQ12db15PC6esS2fR3WQjD3FzMLGKv13iJkUOEOzrxmGihfeX-ERXwFb9yi7zWC-Pe79WgtaR21gDk9PNiagBQlmr7ZonDkWi71y0LnF72vybm2GlxNlSKSU9vij2fgzAF5POGU_S2aJbmazs9CIGCLdkgEoCXeX2qR3MPADHvJR5FXC8sLxWUJT8RD0v7u6hRNUDGESKk9vpWHYmUj49Y-lwjmJZLTbu5xf6tggWqzUX0gwQMkb5EsvNcMgL3jmtBQRZez3U8xROvjI3DGmq0sqHV7EcGrF8I86TxcY3MGFpsJEai3jftcnAENII94nwrzhpAFi_VkV7MtIwom76vCkBiCBaavi8XneK0T1ZSHi-xwWL5sV_a4JbRzwWZAkau3lelFfb5W46Su-TiSuXiUJlG-uus6VKCLP3zZjv40c8qgVXod6k-KKcB_lYQ1LrYgZFhYP7qcPAnM24i8Wfnyg1KKaxJk9KTAFRtpcuU4P1I69mg"}"""
         assertWhole(HuddleBackup.open(section, "correct horse".toCharArray()), BackupKey("Aj-d6AMAG-2lHKT_RHqhDw", 1_000, "SG7BbvLGaa3qB1JuTfz3j2skkbbpKKjZXGjRYx2IKTc"))
         assertNull(HuddleBackup.open(section, "correct horses".toCharArray()))
+    }
+
+    @Test
+    fun `a section never holds the play log's write the cards were read to`() = runBlocking {
+        val back = HuddleBackup.open(HuddleBackup.seal(full.copy(backupKey = null, playsRead = 42), history(), random)!!, CharArray(0))
+        assertNull(back!!.state.playsRead)
     }
 
     @Test

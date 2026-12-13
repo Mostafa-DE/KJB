@@ -312,9 +312,10 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
  * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
  * a friend the host [canControl] (on the host's phone; cm1). A member grabbing a [drink], or one the host [lost] (4.5).
- * What their row offers for a friend request, [meet] ([campMeet], F2).
+ * What their row offers for a friend request, [meet] ([campMeet], F2). On the host's phone, a member whose KJB is before
+ * 4.5 ([oldSocial]): it reads none of the hearts and phrases ([Messages.SOCIAL_LEVEL]).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null, val oldSocial: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
@@ -333,7 +334,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member))
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member), oldSocial = hosting && friend != null && friend.level < Messages.SOCIAL_LEVEL)
     }
 }
 
@@ -631,10 +632,11 @@ fun campMemberIds(view: CampView, huddle: HuddleState): Set<String> = when (view
 /**
  * The song a Camp's heart and Add to act on (fx5): this phone's own copy of what plays here ([playing]). A song file
  * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
- * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
+ * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed. A Listen
+ * first copy has none till Keep.
  */
 fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = if (playing.path.startsWith("${SongFiles.SCHEME}://")) {
-    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary }?.saved?.let(::SongRef)
+    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary && !it.listen }?.saved?.let(::SongRef)
 } else {
     playing
 }
@@ -644,7 +646,7 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host
- * lets members keep songs, else says the host keeps them temporary.
+ * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?".
  */
 @StringRes
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): Int {
@@ -654,6 +656,7 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
         entry?.stage == FileStage.EXPIRED -> R.string.huddle_file_expired
         entry?.stage == FileStage.NO_ROOM -> R.string.camp_not_saved_room
         entry?.temporary == true -> if (view.state?.membersKeep == false) R.string.camp_temp_host else R.string.camp_save_ask
+        entry?.listen == true -> R.string.huddle_keep_ask
         entry == null && playing.path.substringAfter("://") in streaming -> R.string.camp_not_saved_room
         else -> R.string.camp_wait_download
     }
@@ -995,7 +998,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         ) {
             when {
                 own != null -> heart()
-                reason == R.string.camp_save_ask -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
+                reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
                 else -> waiting()
             }
         }
@@ -1013,7 +1016,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
             when {
                 own != null -> onMore(own)
-                reason == R.string.camp_save_ask -> saving = onMore
+                reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask -> saving = onMore
                 else -> waiting()
             }
         }
@@ -1473,8 +1476,8 @@ internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onO
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
  * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
  * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
- * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
- * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
+ * ([onClose]). A member whose host is before 4.5 reads in their place that the host needs a KJB update for them. The player hangs
+ * it from the title row ([CampPickerLayer]); rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
  * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
@@ -1616,6 +1619,14 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                     ) { ReactionEmoji(emoji, 0, 26.dp) }
                 }
             }
+        } else if (view.phase != CampPhase.HOSTING) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Text(
+                stringResource(R.string.camp_host_old_social, view.hostName.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
         }
     }
 }

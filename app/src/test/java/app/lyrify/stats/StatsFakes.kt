@@ -43,6 +43,8 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
     val interactions: MutableList<Interaction> = interactions.toMutableList()
     val offers: MutableList<MoodOffer> = mutableListOf()
     private val open = LinkedHashMap<Pair<String, Long>, OpenState>()
+    private var writes = 0L
+    private val written = HashMap<Pair<String, Long>, Long>()
     var failing: Boolean = false
 
     override suspend fun put(play: LoggedPlay, open: OpenState?): Boolean {
@@ -68,6 +70,7 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
         }
         plays.remove(old)
         plays += row
+        written[key] = ++writes
         if (open != null) this.open[key] = open else this.open.remove(key)
         return true
     }
@@ -83,6 +86,12 @@ class FakePlayLog(plays: List<LoggedPlay> = emptyList(), interactions: List<Inte
     }
 
     override suspend fun all(): List<LoggedPlay>? = if (failing) null else plays.sortedBy { it.startedAt }
+
+    override suspend fun writes(): Long? = if (failing) null else writes
+
+    /** Each as [put] numbered it: a play added to [plays] by hand is written before any write. */
+    override suspend fun written(after: Long, from: Long): List<LoggedPlay>? =
+        all()?.filter { (written[it.song.path to it.startedAt] ?: 0) > after && it.startedAt >= from }
 
     /** Each as [put] writes it, and each interaction not there yet, or none when [failing]. */
     override suspend fun putAll(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean {
@@ -220,6 +229,13 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
     }
 
     override suspend fun since(from: Long): List<LoggedPlay> = query(PlaysSchema.SINCE, from) { rows ->
+        val row = ResultRow(rows)
+        buildList { while (rows.next()) loggedPlayOf(row)?.let(::add) }
+    }
+
+    override suspend fun writes(): Long = query(PlaysSchema.WRITES) { rows -> rows.next(); rows.getLong(1) }
+
+    override suspend fun written(after: Long, from: Long): List<LoggedPlay> = query(PlaysSchema.WRITTEN, after, from) { rows ->
         val row = ResultRow(rows)
         buildList { while (rows.next()) loggedPlayOf(row)?.let(::add) }
     }
