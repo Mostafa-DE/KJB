@@ -72,8 +72,10 @@ class SettleTest {
 
     @Test
     fun `an open asks for no run while its reader shows the book, lets a stopped book be read again and starts the doubling over`() {
-        book(stored = 1, emptyRuns = 7)
+        book(stored = 1)
         StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
+        assertEquals(emptyList<Asked>(), settled(Trigger.Start))
+        book(stored = 1, emptyRuns = 7)
         assertEquals(emptyList<Asked>(), settled(Trigger.Start))
         ReadingWork.shown += KEY
         assertEquals(emptyList<Asked>(), settled(Trigger.Open))
