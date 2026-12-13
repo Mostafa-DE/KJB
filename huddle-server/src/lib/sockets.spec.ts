@@ -314,7 +314,7 @@ describe("news on a socket", () => {
     expect(next.messages?.map((message) => message.id)).toEqual([newer.id])
   })
 
-  it("hands a play to one reader only: of two sockets on the mailbox, and before an inbox read", async () => {
+  it("hands a play to every reader of its mailbox until the phone's cursor covers it: both of its sockets and an inbox read", async () => {
     const mailbox = randomId()
     const one = phone()
     const two = phone()
@@ -328,9 +328,38 @@ describe("news on a socket", () => {
     one.socket.close()
     two.socket.close()
 
-    expect(handed).toEqual([play.id])
-    expect(read.body.mailboxes[0].messages).toEqual([])
+    expect(handed).toEqual([play.id, play.id])
+    expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([play.id])
   })
+
+  it("keeps the plays pushed to a phone that never acks them (KJB 4.6.0) until its read or hello after covers them, pushing each once", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const first = await send(mailbox, "play")
+    const pushedFirst = await to.next()
+    const kept = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    to.send({ t: "read", mailbox, after: first.id })
+    const readAnswer = await to.next()
+    const afterRead = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    const second = await send(mailbox, "play")
+    const pushedSecond = await to.next()
+    to.socket.close()
+    await to.closed
+    const again = phone()
+    const { replay } = await hello(again, [{ mailbox, after: second.id }])
+    const afterHello = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    again.socket.close()
+
+    const ids = (messages: Message[] = []) => messages.map((message) => message.id)
+    expect(ids(pushedFirst.messages)).toEqual([first.id])
+    expect(ids(kept.body.mailboxes[0].messages)).toEqual([first.id])
+    expect(ids(readAnswer.messages)).toEqual([])
+    expect(ids(afterRead.body.mailboxes[0].messages)).toEqual([])
+    expect(ids(pushedSecond.messages)).toEqual([second.id])
+    expect(replay.flatMap((frame) => ids(frame.messages))).toEqual([])
+    expect(ids(afterHello.body.mailboxes[0].messages)).toEqual([])
+  }, 10_000)
 
   it("hands a play again after a reconnect when the socket it was pushed into no longer reached the phone", async () => {
     // D12: a dead network, the server pushing into the old socket until its ping fails.
@@ -490,6 +519,26 @@ describe("frames", () => {
     expect(acked).toEqual({ t: "acked", r: 4, deleted: 1 })
     expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([now.id, camp.id])
   })
+
+  it("answers an ack of a mailbox of plays and stays open, whether the plays went at the push or wait for it", async () => {
+    // A KJB after 4.6.0 acks the plays it read; a server that let them go as it pushed them deletes none and answers all the same.
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const play = await send(mailbox, "play")
+    await to.next()
+
+    to.send({ t: "ack", r: 3, acks: [{ mailbox, upTo: play.id }] })
+    const acked = await to.next()
+    const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    await sleep(100)
+    const open = to.socket.readyState
+    to.socket.close()
+
+    expect(acked).toMatchObject({ t: "acked", r: 3 })
+    expect(open).toBe(WebSocket.OPEN)
+    expect(read.body.mailboxes[0].messages).toEqual([])
+  }, 10_000)
 
   it("answers clock with the server's clock in ms with a fraction, 120 per 10 minutes, never counted on the address's API calls", async () => {
     const ip = randomIp()

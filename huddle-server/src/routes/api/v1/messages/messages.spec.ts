@@ -171,7 +171,7 @@ describe("POST /api/v1/messages/send", () => {
     const received: string[] = []
     let more = true
     while (more) {
-      const page = (await inbox(mailbox)).mailboxes[0]
+      const page = (await inbox({ mailbox, after: received.at(-1) })).mailboxes[0]
       received.push(...page.messages.map((message) => message.id))
       more = page.more
     }
@@ -506,16 +506,23 @@ describe("POST /api/v1/messages/inbox", () => {
     expect(answer.mailboxes[0].messages.map((message) => message.id)).toEqual([second.id, third.id])
   })
 
-  it("deletes plays as it returns them, and keeps cards until ack", async () => {
+  it("keeps a play until a later read's after or an ack covers it, and a card until ack", async () => {
     const mailbox = randomId()
-    await send(mailbox, "play")
+    const play = await send(mailbox, "play")
     const card = await send(mailbox, "card")
 
     const first = await inbox(mailbox)
-    const second = await inbox(mailbox)
+    const again = await inbox(mailbox)
+    await inbox({ mailbox, after: play.id })
+    const covered = await inbox(mailbox)
+    const later = await send(mailbox, "play")
+    await call(handleAck, { acks: [{ mailbox, upTo: later.id }] })
+    const acked = await inbox(mailbox)
 
     expect(first.mailboxes[0].messages.map((message) => message.kind)).toEqual(["play", "card"])
-    expect(second.mailboxes[0].messages.map((message) => message.id)).toEqual([card.id])
+    expect(again.mailboxes[0].messages.map((message) => message.id)).toEqual([play.id, card.id])
+    expect(covered.mailboxes[0].messages.map((message) => message.id)).toEqual([card.id])
+    expect(acked.mailboxes[0].messages).toEqual([])
   })
 
   it("pages at 100 messages per mailbox", async () => {
@@ -564,15 +571,14 @@ describe("POST /api/v1/messages/inbox", () => {
     expect(after.mailboxes[1]).toMatchObject({ messages: [], more: false })
   })
 
-  it("hands each play to only one of several calls that overlap", async () => {
+  it("hands every play to each of several calls that overlap, so none goes to a call whose answer never reached the phone", async () => {
     const mailbox = randomId()
     const plays = []
     for (let i = 0; i < 5; i++) plays.push((await send(mailbox, "play", sealed(20))).id)
 
     const answers = await Promise.all([inbox(mailbox), inbox(mailbox), inbox(mailbox)])
-    const handed = answers.flatMap((answer) => answer.mailboxes[0].messages.map((message) => message.id))
 
-    expect(handed.sort()).toEqual([...plays].sort())
+    expect(answers.map((answer) => answer.mailboxes[0].messages.map((message) => message.id))).toEqual([plays, plays, plays])
   })
 
   it("drops a play after 24 hours and a card after 30 days", async () => {

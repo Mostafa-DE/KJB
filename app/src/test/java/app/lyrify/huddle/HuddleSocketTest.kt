@@ -745,6 +745,63 @@ class HuddleSocketTest {
         assertEquals(listOf(lantern), history.plays(juniperOnWren.id, 0, 10)?.map { it.song })
     }
 
+    @Test(timeout = 60_000)
+    fun `a play the server hands again after a restart is kept once, though a clock ahead dates it anew`() = runBlocking {
+        // D12: the server keeps a play until a read's cursor or an ack covers it, and a restart reads from the oldest.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val play = sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis() + 3_600_000, lantern))
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say(play)
+        peer.say("""{"t":"synced"}""")
+        withTimeoutOrNull(3_000) {
+            while (wrenState.now.plays.isEmpty()) delay(20)
+        }
+        front.cancel()
+        val again = peer()
+        val (restarted, _) = huddle(http, "Wren", socket(clock = System::currentTimeMillis), wrenState, history)
+        val back = restarted.syncWhileInFront()
+        again.next()
+        again.say(ready)
+        again.say(play)
+        again.say("""{"t":"synced"}""")
+        withTimeoutOrNull(2_000) {
+            while ((history.plays(juniperOnWren.id, 0, 10)?.size ?: 0) < 2) delay(20)
+        }
+        back.cancel()
+        assertEquals(listOf(lantern), history.plays(juniperOnWren.id, 0, 10)?.map { it.song })
+    }
+
+    @Test(timeout = 60_000)
+    fun `a play read through the socket is acknowledged, so the server lets it go`() = runBlocking {
+        // D12: a server that keeps plays until they are covered; one that let it go at the push answers all the same.
+        val http = FakeServer()
+        val peer = peer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        peer.say(sealed(juniperOnWren.inBox, 5, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        val ack = peer.frames.poll(5, TimeUnit.SECONDS)
+        assertEquals("ack", ack?.text("t"))
+        assertEquals(JsonArray(listOf(JsonObject(mapOf("mailbox" to JsonPrimitive(juniperOnWren.inBox), "upTo" to JsonPrimitive("5"))))), ack?.get("acks"))
+        peer.say("""{"t":"acked","r":${ack?.long("r")},"deleted":0}""")
+        front.cancel()
+    }
+
     @Test
     fun `a play the socket handed that the history could not keep is handed again, never lost`() = runBlocking {
         // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which let it go.
@@ -895,6 +952,45 @@ class HuddleSocketTest {
         assertEquals("hello", moved.next().text("t"))
         assertNotNull(left.failures.poll(5, TimeUnit.SECONDS))
         assertNull(left.closes.poll(500, TimeUnit.MILLISECONDS))
+    }
+
+    /** Links whose events the test tells itself, in an order of its own; each opened one with the events it reports to. */
+    private class Links : SocketPort {
+        val opened = LinkedBlockingQueue<Pair<SocketLink, SocketEvents>>()
+
+        override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink = object : SocketLink {
+            override fun send(text: String) = true
+
+            override fun close(code: Int) {}
+
+            override fun cancel() {}
+        }.also { opened += it to events }
+
+        fun next(): Pair<SocketLink, SocketEvents> = checkNotNull(opened.poll(5, TimeUnit.SECONDS)) { "no socket opened" }
+    }
+
+    @Test(timeout = 30_000)
+    fun `a network change still takes what the socket it left hands until that one fails, and nothing from an older one`() = runBlocking {
+        // D12: a frame on its way when the network changed is the server's only copy of a play.
+        val links = Links()
+        val socket = HuddleSocket("wss://huddle.test/ws", "KJB/test", scope, links, clock = { now }, ticks = { ticks.addAndGet(1_000_000) }, jitter = { 1.0 }, times = times)
+        socket.open()
+        scope.launch { socket.inbox(listOf(box), emptyMap(), 200) }
+        val (first, firstEvents) = links.next()
+        firstEvents.opened(first)
+        firstEvents.text(first, ready)
+        socket.networkChanged()
+        val (second, secondEvents) = links.next()
+        firstEvents.text(first, msgs(box, 8))
+        secondEvents.opened(second)
+        secondEvents.text(second, ready)
+        socket.networkChanged()
+        links.next()
+        firstEvents.text(first, msgs(box, 9))
+        secondEvents.text(second, msgs(box, 10))
+        secondEvents.failed(second, null, null)
+        secondEvents.text(second, msgs(box, 11))
+        assertEquals(listOf(8L, 10L), socket.waiting(listOf(box), emptyMap())[box]?.map { it.seq })
     }
 
     @Test
