@@ -154,6 +154,7 @@ class NuqtaCancelTest {
     @Test
     fun `an error is cleared when the next load or read starts`() {
         val fresh = Nuqta.create()
+        val idle = Nuqta.create()
         try {
             assertNull(Nuqta.read(fresh, page.rgb, page.width, page.height) { })
             assertEquals("no model loaded", Nuqta.lastError())
@@ -161,9 +162,12 @@ class NuqtaCancelTest {
             assertEquals("", Nuqta.lastError())
             assertNull(Nuqta.read(0L, page.rgb, page.width, page.height) { })
             assertEquals("no session", Nuqta.lastError())
+            assertNull(Nuqta.read(idle, page.rgb, page.width, page.height) { })
+            assertEquals("no model loaded", Nuqta.lastError())
             assertEquals(Nuqta.End.STOPPED, Nuqta.read(fresh, page.rgb, page.width, page.height) { Nuqta.stop(fresh) }?.end)
             assertEquals("", Nuqta.lastError())
         } finally {
+            Nuqta.free(idle)
             Nuqta.free(fresh)
         }
     }
