@@ -63,7 +63,7 @@ object BookTiming {
      * whose kept frames all lie before the first frame asked for are read but not run (a resume); a full window must give
      * at least [Ctc.SONG_TRIM_FRAMES] + [Ctc.SONG_HOP_FRAMES] frames (wav2vec2 gives 1499).
      */
-    class Stream(private val read: (FloatArray, Int, Int) -> Int, private val model: (FloatArray) -> Emissions) : Frames {
+    class Stream(private val read: (FloatArray, Int, Int) -> Int, private val model: (FloatArray) -> Emissions, startWindow: Int = 0) : Frames {
         private val samples = Floats(Rates.SPEECH)
         private val chunk = FloatArray(Rates.SPEECH)
         private var samplesFrom = 0L
@@ -111,6 +111,10 @@ object BookTiming {
             done = last
         }
     }
+
+    fun startWindow(frame: Int): Int = 0
+
+    fun seekFrame(startWindow: Int): Long = 0
 
     /**
      * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words, each one word

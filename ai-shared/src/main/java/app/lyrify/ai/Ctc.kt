@@ -402,6 +402,8 @@ object Ctc {
         return spans
     }
 
+    fun greedyWords(emissions: Emissions): List<String> = emptyList()
+
     /**
      * Start of every line in seconds from the window start, null for lines without usable letters; null as a whole
      * when the window is too short for the text (the bench then keeps the coarse times of the whole group) or its trellis

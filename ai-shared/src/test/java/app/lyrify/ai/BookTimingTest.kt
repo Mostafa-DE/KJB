@@ -162,10 +162,35 @@ class BookTimingTest {
         val stem = stem(200.0)
         val whole = Ctc.wholeSong(stem, emissions = ::model)
         val runs = mutableListOf<Int>()
-        val stream = BookTiming.Stream(reader(stem)) { x -> runs += x.size; model(x) }
+        val stream = BookTiming.Stream(reader(stem), { x -> runs += x.size; model(x) })
         assertEmissionsEqual("resume", whole.slice(7_000, 8_000), stream.get(7_000, 8_000))
         // Window 4's kept frames end at 6375 and window 5's at 7625: windows 5 and 6 run.
         assertEquals(listOf(480_000, 480_000), runs)
+    }
+
+    @Test
+    fun `a stream started at the window before the first kept one, on audio from that window, gives the same emissions`() {
+        val stem = stem(200.0)
+        val whole = Ctc.wholeSong(stem, emissions = ::model)
+        for (frame in listOf(1_400, 3_000, 7_000, 9_000)) {
+            val k = BookTiming.startWindow(frame)
+            val runs = mutableListOf<Int>()
+            val audio = stem.copyOfRange(Math.rint(k * Ctc.SONG_HOP_SEC * 16_000).toInt(), stem.size)
+            val stream = BookTiming.Stream(reader(audio), { x -> runs += x.size; model(x) }, startWindow = k)
+            assertEmissionsEqual("from window $k", whole.slice(frame, frame + 1_000), stream.get(frame, frame + 1_000))
+            if (frame == 7_000) assertEquals(listOf(480_000, 480_000), runs)
+        }
+    }
+
+    @Test
+    fun `a resume seeks to the hop one before the first window that keeps its frame`() {
+        // Window 1 keeps frames 1375 to 2624, window 2 from 2625.
+        assertEquals(0, BookTiming.startWindow(1_374))
+        assertEquals(0, BookTiming.startWindow(2_624))
+        assertEquals(1, BookTiming.startWindow(2_625))
+        assertEquals(4, BookTiming.startWindow(7_000))
+        assertEquals(4 * 25 * 44_100L, BookTiming.seekFrame(4))
+        assertEquals(0L, BookTiming.seekFrame(0))
     }
 
     @Test
