@@ -70,8 +70,13 @@ class HuddleSocketTest {
         histories.forEach(JdbcHuddleLog::close)
     }
 
-    private fun socket(times: SocketTimes = this.times, url: String = server.url("/ws").toString().replaceFirst("http", "ws"), clock: () -> Long = { now }): HuddleSocket =
-        HuddleSocket(url, "KJB/test", scope, OkHttpSockets(times.pingMs), clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
+    private fun socket(
+        times: SocketTimes = this.times,
+        url: String = server.url("/ws").toString().replaceFirst("http", "ws"),
+        clock: () -> Long = { now },
+        sockets: SocketPort = OkHttpSockets(times.pingMs),
+    ): HuddleSocket =
+        HuddleSocket(url, "KJB/test", scope, sockets, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
 
     /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back. */
     private class Peer : WebSocketListener() {
@@ -106,6 +111,37 @@ class HuddleSocketTest {
         fun say(text: String) {
             check(opened.await(5, TimeUnit.SECONDS))
             check(socket.send(text))
+        }
+    }
+
+    /**
+     * [port]'s sockets, whose frames sent once [hold] is set wait in front of the socket and are dropped at its close, as
+     * NSURLSession may drop frames it reported sent when a close follows (design.md D11).
+     */
+    private class DroppingSockets(private val port: SocketPort) : SocketPort {
+        @Volatile
+        var hold = false
+        val dropped = CopyOnWriteArrayList<String>()
+
+        override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink {
+            lateinit var inner: SocketLink
+            val held = object : SocketLink {
+                override fun send(text: String): Boolean = if (hold) dropped.add(text) else inner.send(text)
+
+                override fun close(code: Int) = inner.close(code)
+
+                override fun cancel() = inner.cancel()
+            }
+            inner = port.open(url, headers, subprotocol, object : SocketEvents {
+                override fun opened(link: SocketLink) = events.opened(held)
+
+                override fun text(link: SocketLink, text: String) = events.text(held, text)
+
+                override fun closing(link: SocketLink, code: Int, reason: String) = events.closing(held, code, reason)
+
+                override fun failed(link: SocketLink, status: Int?, retryAfter: String?) = events.failed(held, status, retryAfter)
+            })
+            return held
         }
     }
 
@@ -649,6 +685,34 @@ class HuddleSocketTest {
         assertEquals("closed a while after KJB left", 1000, peer.closes.poll(5, TimeUnit.SECONDS))
         assertTrue(wren.sync())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test
+    fun `a card the linger close dropped in front of the socket is answered none and goes by HTTP at the next sync D11`() = runBlocking {
+        val http = FakeServer()
+        val peer = peer()
+        val sockets = DroppingSockets(OkHttpSockets(times.pingMs))
+        val (wren, wrenState) = huddle(http, "Wren", socket(sockets = sockets))
+        val (juniper, _) = huddle(http, "Juniper", null)
+        juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text)))
+        wren.sync()
+        val juniperOnWren = wrenState.now.friends.single()
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        sockets.hold = true
+        val card = Card(CardKind.SONG, listOf(lantern), note = "for the drive")
+        wren.send(juniperOnWren.id, card)
+        withTimeout(10_000) {
+            while (sockets.dropped.none { jsonObject(it)?.text("t") == "send" }) delay(20)
+        }
+        front.cancel()
+        assertEquals(1000, peer.closes.poll(5, TimeUnit.SECONDS))
+        assertTrue("dropped at the close", peer.frames.none { it.text("t") == "send" })
+        assertTrue("answered none, so it waits to go", wrenState.now.outbox.any { it.kind == Kind.CARD })
+        wren.sync()
+        juniper.sync()
+        assertEquals(listOf(card), juniper.received(0, 10)?.map { it.card })
     }
 
     @Test
