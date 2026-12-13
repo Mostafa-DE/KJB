@@ -485,6 +485,8 @@ class CampPartTest {
                 real.step(10)
                 heardAfter += 10
             }
+            // Robolectric's AudioTrack may count the whole song as played at once, so this first move can be a jump to the
+            // song's end: still its first move, which is all the lead measures, and no pause at the end or next song to miss.
             assertTrue("its place moved later: $heardAfter ms", heardAfter in 10..990)
             real.step(50)
             // The phone's own first start is taken at once (decision 31); the loop's look at the place may come a look (10 ms)
@@ -527,18 +529,19 @@ class CampPartTest {
                 if (lateRelease) {
                     val exo = real.exos.single()
                     val audio = exo.getRenderer((0 until exo.rendererCount).first { exo.getRendererType(it) == C.TRACK_TYPE_AUDIO })
-                    repeat(3_000) {
-                        if (!audio.hasReadStreamToEnd()) {
+                    // Till the first song's end is read: with the pause at the end on, its stream is final then.
+                    run {
+                        repeat(3_000) {
+                            if (audio.hasReadStreamToEnd()) return@run
                             real.step(10)
                             Thread.sleep(10)
                         }
                     }
                     assertTrue("the first song's end read", audio.hasReadStreamToEnd())
                     real.engine.setPauseAtEndOfItems(false)
-                } else {
-                    // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
-                    real.buffered(4_000)
                 }
+                // Both songs read before the Play, so the next song is loaded by the time the first one ends.
+                real.buffered(4_000)
                 real.engine.setPlayWhenReady(true)
                 real.step(4_500)
                 assertEquals("late $lateRelease: the next song went on by itself", listOf(2L to true), started)
