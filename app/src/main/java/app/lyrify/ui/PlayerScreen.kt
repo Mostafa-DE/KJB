@@ -57,8 +57,15 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.ui.MotionDurationScale
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.text
+import kotlin.math.ceil
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.layout.width
 import android.text.TextDirectionHeuristics
@@ -751,6 +758,9 @@ fun PlayerView(settings: Settings) {
         }
     }
     val queue = remember(scope) { QueueDrag(scope) }
+    // On top: no view over the player and its queue's panel down (council u2, round 3). Read in the slots that use it,
+    // so the queue starting and ending recomposes those alone.
+    val onTop by remember(nav, queue) { derivedStateOf { nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown } }
     val reduced = LocalReducedMotion.current
     // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
     // where the Camp says ([rememberCampSteer]).
@@ -865,6 +875,7 @@ fun PlayerView(settings: Settings) {
                                         bookNow,
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
                                         face = if (inCamp) ({ rememberHuddleState()?.let { CampAddedFace(campView, it, Modifier.align(Alignment.CenterStart)) } }) else null,
+                                        onTop = onTop,
                                         onTitleRow = { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
                                     if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
@@ -873,12 +884,10 @@ fun PlayerView(settings: Settings) {
                                     PlayerChips(ui, extras, inCamp)
                                     Spacer(Modifier.height(LINKS_GAP))
                                 },
-                                // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
-                                // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
-                                // starting and ending recomposes this slot alone.
+                                // The part's handles go with the bar their stems reach into.
                                 seek = {
                                     if (!inCamp) PartHandles(ui, extras)
-                                    ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
+                                    ProgressBar(ui, onTop = onTop, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                                 },
                             )
                             QueueSwipe(ui, settings.library, queue) {
@@ -1958,33 +1967,38 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
  * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
  * top and foot, so the row is no taller than the title and the cover keeps its size. A title or line too long for its
- * width scrolls on one line, the way its words read; with Reduce motion it ends in dots as above.
+ * width is one line that scrolls the way its words read while the player is [onTop], each song from its start; with
+ * Reduce motion it ends in dots as above.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTop: Boolean = true, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
-    // A long title and artist line scroll on one line, as in other players (the owner, 2026-12-13); with Reduce motion,
-    // or the player not showing, they hold still and end in dots.
-    val moves = huddleMoves()
+    // A long title and artist line are one line that scrolls, as in other players (the owner, 2026-12-13); with Reduce
+    // motion they end in dots. Covered or closing, they hold still at their start, laid out the same.
+    val moves = !LocalReducedMotion.current
+    val scrolls = huddleMoves() && onTop
     Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
         // A book: the chapter playing, else the book's title (BooksScreen.kt).
         val title = book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title } ?: shownTitle(ui, settings)
-        CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(title, LocalLayoutDirection.current)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-                // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
-                maxLines = if (react != null || moves) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (react != null) TOUCH else 0.dp)
-                    // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
-                    .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
-            )
+        // A new marquee for each song, so it waits from its start again.
+        key(ui.item.uid, title) {
+            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(title, LocalLayoutDirection.current)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+                    maxLines = if (react != null || moves) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (react != null) TOUCH else 0.dp)
+                        // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
+                        .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
+                )
+            }
         }
         if (react != null) {
             Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
@@ -1999,16 +2013,18 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
             // A file another app opened that the library lacks (player/OpenedFiles.kt): its own tags, which open no page.
             val meta = metaLine(opened.artist, opened.album)
             val words = "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}"
-            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(words, LocalLayoutDirection.current)) {
-                Text(
-                    words,
-                    style = MetaStyle,
-                    color = colors.outline,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
-                )
+            key(ui.item.uid, words) {
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(words, LocalLayoutDirection.current)) {
+                    Text(
+                        words,
+                        style = MetaStyle,
+                        color = colors.outline,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
+                    )
+                }
             }
             return@Row
         }
@@ -2044,35 +2060,46 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
                 Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
                 return@ArtistLink
             }
-            // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line scrolls its
-            // layout at the title's pace instead, and the line comes again a third of the width after its end to loop on.
-            val slide = rememberScrollState()
-            val density = LocalDensity.current
-            var room by remember { mutableIntStateOf(0) }
-            var wide by remember { mutableIntStateOf(0) }
-            LaunchedEffect(line.text, room, wide) {
-                slide.scrollTo(0)
-                if (wide <= room) return@LaunchedEffect
-                val loop = wide + room / 3
-                // Endless as basicMarquee's own, so tests and the frame policy treat it as one: the pause leads each loop,
-                // fast-forwarded to 1.5 s on the first.
-                slide.scroll {
-                    animate(
-                        0f,
-                        loop.toFloat(),
-                        animationSpec = infiniteRepeatable(
-                            tween((loop / with(density) { MARQUEE_SPEED.toPx() } * 1_000).roundToInt(), MARQUEE_PAUSE_MS, LinearEasing),
-                            initialStartOffset = StartOffset(MARQUEE_PAUSE_MS - MARQUEE_START_MS, StartOffsetType.FastForward),
-                        ),
-                    ) { at, _ -> scrollBy(at - slide.value) }
+            // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line moves its
+            // layout at the title's pace instead, and comes again a third of its room after its end to loop on.
+            key(ui.item.uid, line.text) {
+                val density = LocalDensity.current
+                var room by remember { mutableIntStateOf(0) }
+                var wide by remember { mutableIntStateOf(0) }
+                var at by remember { mutableFloatStateOf(0f) }
+                val gap = (room / 3f).roundToInt()
+                LaunchedEffect(room, wide, scrolls) {
+                    at = 0f
+                    if (wide <= room || !scrolls) return@LaunchedEffect
+                    val loop = wide + gap
+                    // As basicMarquee's: endless, at the same pace whatever Android's animation scale, the pause leading each
+                    // loop and fast-forwarded to 1.5 s on the first.
+                    withContext(object : MotionDurationScale { override val scaleFactor = 1f }) {
+                        animate(
+                            0f,
+                            loop.toFloat(),
+                            animationSpec = infiniteRepeatable(
+                                tween(ceil(loop / with(density) { MARQUEE_SPEED.toPx() } * 1_000).toInt(), MARQUEE_PAUSE_MS, LinearEasing),
+                                initialStartOffset = StartOffset(MARQUEE_PAUSE_MS - MARQUEE_START_MS, StartOffsetType.FastForward),
+                            ),
+                        ) { value, _ -> at = value }
+                    }
                 }
-            }
-            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text, LocalLayoutDirection.current)) {
-                Row(Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.horizontalScroll(slide, enabled = false)) {
-                    Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
-                    if (wide > room) {
-                        Spacer(Modifier.width(with(density) { (room / 3).toDp() }))
-                        Text(line, style = MetaStyle, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text, LocalLayoutDirection.current)) {
+                    // TalkBack has the line here, in the room it shows in, each name opening its page; the moving words say nothing.
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.clipToBounds().clearAndSetSemantics {
+                            text = line
+                            customActions = line.getLinkAnnotations(0, line.length).map { link -> CustomAccessibilityAction(line.substring(link.start, link.end)) { (link.item as LinkAnnotation.Clickable).linkInteractionListener?.onClick(link.item); true } }
+                        },
+                    ) {
+                        Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(-at.roundToInt(), 0) }) {
+                            Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
+                            if (wide > room) {
+                                Spacer(Modifier.width(with(density) { gap.toDp() }))
+                                Text(line, style = MetaStyle, maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
