@@ -115,8 +115,8 @@ class HuddleSocketTest {
     }
 
     /**
-     * [port]'s sockets, whose frames sent once [hold] is set wait in front of the socket and are dropped at its close, as
-     * NSURLSession may drop frames it reported sent when a close follows (design.md D11).
+     * [port]'s sockets, whose frames sent once [hold] is set are taken and never handed to the socket, as NSURLSession may
+     * drop frames it reported sent when a close follows them (design.md D11).
      */
     private class DroppingSockets(private val port: SocketPort) : SocketPort {
         @Volatile
@@ -692,7 +692,8 @@ class HuddleSocketTest {
         val http = FakeServer()
         val peer = peer()
         val sockets = DroppingSockets(OkHttpSockets(times.pingMs))
-        val (wren, wrenState) = huddle(http, "Wren", socket(sockets = sockets))
+        // No answer would end the card's post within the test, so only the close's own answer can.
+        val (wren, wrenState) = huddle(http, "Wren", socket(times.copy(answerMs = 60_000), sockets = sockets))
         val (juniper, _) = huddle(http, "Juniper", null)
         juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text)))
         wren.sync()
@@ -709,8 +710,8 @@ class HuddleSocketTest {
         front.cancel()
         assertEquals(1000, peer.closes.poll(5, TimeUnit.SECONDS))
         assertTrue("dropped at the close", peer.frames.none { it.text("t") == "send" })
-        assertTrue("answered none, so it waits to go", wrenState.now.outbox.any { it.kind == Kind.CARD })
-        wren.sync()
+        // The post answered at the close lets the sync's flush go at once, by HTTP.
+        withTimeout(5_000) { wren.sync() }
         juniper.sync()
         assertEquals(listOf(card), juniper.received(0, 10)?.map { it.card })
     }

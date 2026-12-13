@@ -13,7 +13,6 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocketRaw
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
-import io.ktor.websocket.FrameType
 import io.ktor.websocket.readReason
 import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
@@ -82,12 +81,8 @@ class HuddleSocketIosTest {
             reading.await()
         }
         ended.getOrThrow()
-        // D11: NSURLSession may drop the last frames it reported sent, and the close, when the close follows them
-        // (developer.apple.com/forums/thread/679446), so only a prefix in order is sure.
-        val close = read.lastOrNull() as? Frame.Close
-        val texts = if (close == null) read else read.dropLast(1)
-        assertEquals(frames.take(texts.size), texts.map { (it as Frame.Text).readText() })
-        assertTrue(close == null || close.readReason()?.code?.toInt() == 1000, "close ${close?.readReason()}")
+        assertKept(frames, read, peer.session, 1000)
+        assertEquals("closing 1000 ", events.next(link))
     }
 
     @Test
@@ -97,7 +92,9 @@ class HuddleSocketIosTest {
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         assertFalse(link.send("a".repeat(16 * 1024 * 1024 + 1)))
-        assertEquals(1001, closeOf(peer.session))
+        // D11: the close may never reach the peer, so the port's own close is what pins the 1001.
+        assertTrue(closeOf(peer.session) in setOf(1001, null))
+        assertEquals("closing 1001 ", events.next(link))
     }
 
     @Test
@@ -106,18 +103,18 @@ class HuddleSocketIosTest {
         val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
-        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        val frame = { n: Int -> """{"t":"send","n":$n,"data":"${"a".repeat(128 * 1024)}"}""" }
         // The peer reads nothing, so the frames wait in the queue; a pause after each lets it drain if the socket takes them.
         var taken = 0
-        while (taken < 512 && link.send(frame)) {
+        while (taken < 512 && link.send(frame(taken))) {
             taken++
             delay(5)
         }
         assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
         val read = mutableListOf<Frame>()
         withTimeout(30_000) { framesTo(peer.session, read) }
-        assertEquals(List(taken) { FrameType.TEXT } + FrameType.CLOSE, read.map { it.frameType })
-        assertEquals(1001, (read.last() as Frame.Close).readReason()?.code?.toInt())
+        assertKept(List(taken, frame), read, peer.session, 1001)
+        assertEquals("closing 1001 ", events.next(link))
     }
 
     @Test
@@ -250,6 +247,21 @@ class HuddleSocketIosTest {
             read += next
             if (next is Frame.Close) break
         }
+    }
+
+    /**
+     * What D11 leaves sure of [frames] sent then closed with [code]: [read] up to its close holds the first of them in order,
+     * at least one and none twice, then a close of [code] or none, and no text is queued at [session] after that close.
+     * NSURLSession may drop the last frames it reported sent, and the close (developer.apple.com/forums/thread/679446).
+     */
+    private fun assertKept(frames: List<String>, read: List<Frame>, session: WebSocketServerSession, code: Int) {
+        val close = read.lastOrNull() as? Frame.Close
+        val texts = if (close == null) read else read.dropLast(1)
+        assertTrue(texts.isNotEmpty(), "no frame came")
+        assertEquals(frames.take(texts.size), texts.map { (it as Frame.Text).readText() })
+        assertTrue(close == null || close.readReason()?.code?.toInt() == code, "close ${close?.readReason()}")
+        val late = generateSequence { session.incoming.tryReceive().getOrNull() }.toList()
+        assertTrue(late.none { it is Frame.Text }, "${late.size} frames after the close")
     }
 
     /** The close code [session]'s client sent, the frames before it passed over. */
