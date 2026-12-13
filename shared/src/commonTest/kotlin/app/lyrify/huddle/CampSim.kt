@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.library.SongRef
+import app.lyrify.settings.CampSettings
 import app.lyrify.player.CampCall
 import app.lyrify.player.CampDriver
 import app.lyrify.player.CampMoves
@@ -22,8 +23,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
+import kotlin.test.assertTrue
 
 /**
  * A phone's player under a CampDriver, as CampHands drives Android's: the Camp's song put on in a queue of the Camp's
@@ -176,4 +179,37 @@ internal class CampSim(
     }
 
     operator fun get(name: String): Phone = net[name]
+
+    companion object {
+        val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
+        val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
+        val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(lantern to refs[0], bell to refs[1]))
+
+        /**
+         * Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all;
+         * those in [iphones] pass [RESUME_GAP_MS] (state table F-26).
+         */
+        suspend fun TestScope.camped(
+            members: List<String> = listOf("kit"),
+            iphones: Set<String> = emptySet(),
+            lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap(),
+        ): CampSim {
+            val sim = CampSim(this, listOf("wren") + members, iphones, mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs), lengthsOn)
+            (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
+            sim["wren"].player.now = playing
+            assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
+            runCurrent()
+            members.forEach { member ->
+                assertTrue(sim[member].camp.join(sim["wren"].view.campId!!))
+                wait(2_000)
+            }
+            return sim
+        }
+
+        fun TestScope.wait(ms: Long) {
+            advanceTimeBy(ms)
+            runCurrent()
+        }
+    }
 }

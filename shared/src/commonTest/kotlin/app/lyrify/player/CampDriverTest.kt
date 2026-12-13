@@ -9,6 +9,12 @@ import app.lyrify.huddle.CampSaid
 import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampSim
+import app.lyrify.huddle.CampSim.Companion.bell
+import app.lyrify.huddle.CampSim.Companion.camped
+import app.lyrify.huddle.CampSim.Companion.lantern
+import app.lyrify.huddle.CampSim.Companion.playing
+import app.lyrify.huddle.CampSim.Companion.refs
+import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
@@ -22,7 +28,6 @@ import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -40,7 +45,6 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CampDriverTest {
-    private val refs = listOf("Paper Lantern", "Brass Bell", "Copper Kettle", "Tin Whistle").map { SongRef("/Music/$it.mp3") }
     private val copy = Queue("q1", QueueSource(SourceKind.CAMP, "c1", "Wren"), refs.mapIndexed { i, ref -> QueueItem(10L + i, ref) }, index = 1)
     private val hosting = CampView(phase = CampPhase.HOSTING, campId = "c1")
     private val listening = CampView(phase = CampPhase.LISTENING, campId = "c1")
@@ -179,29 +183,6 @@ class CampDriverTest {
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h3", pausedOn = "h2", hashOf = hashOf))
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h9", pausedOn = "h1", hashOf = hashOf))
         assertNull(campRejoinAt(copy, ahead = 1, hash = "h3", pausedOn = null) { null })
-    }
-
-    private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
-    private val bell = CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_500)
-    private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(lantern to refs[0], bell to refs[1]))
-
-    /** Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit"), lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap()): CampSim {
-        val sim = CampSim(this, listOf("wren") + members, lengths = mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs), lengthsOn = lengthsOn)
-        (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
-        sim["wren"].player.now = playing
-        assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
-        runCurrent()
-        members.forEach { member ->
-            assertTrue(sim[member].camp.join(sim["wren"].view.campId!!))
-            wait(2_000)
-        }
-        return sim
-    }
-
-    private fun TestScope.wait(ms: Long) {
-        advanceTimeBy(ms)
-        runCurrent()
     }
 
     @Test
