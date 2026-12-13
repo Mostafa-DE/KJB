@@ -57,8 +57,9 @@ class StateFileTest {
         assertTrue(StateFiles.write(StateFiles.stopped(out), Long.serializer(), 1_800_000_000_000L))
         assertEquals(1_800_000_000_000L, StateFiles.read(StateFiles.stopped(out), Long.serializer()))
         val filesDir = ApplicationProvider.getApplicationContext<Context>().filesDir
-        assertTrue(StateFiles.write(StateFiles.window(filesDir), Long.serializer(), 1_800_000_000_001L))
-        assertEquals(1_800_000_000_001L, StateFiles.read(StateFiles.window(filesDir), Long.serializer()))
+        val window = ForegroundWindow(1_800_000_000_001L, spent = true)
+        assertTrue(StateFiles.write(StateFiles.window(filesDir), ForegroundWindow.serializer(), window))
+        assertEquals(window, StateFiles.read(StateFiles.window(filesDir), ForegroundWindow.serializer()))
         assertTrue(StateFiles.write(StateFiles.readingBook(filesDir), String.serializer(), "0123"))
         assertEquals("0123", StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()))
         val text = ReadingService.textFile(filesDir, "book:0123").parentFile

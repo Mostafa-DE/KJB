@@ -1,0 +1,265 @@
+package app.lyrify.reading
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
+import java.util.zip.GZIPOutputStream
+
+/**
+ * Design F's settle(book), the one scheduler of the background reading: what a book owes from its state on disk, the
+ * delays and the policy, each row settled twice from the same state with the same result. WorkManager does not run in
+ * these JVM tests (SimilarArtistsTest), so its side is faked through [Works].
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SettleTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val out = ReadingService.textFile(context.filesDir, KEY)
+    private val pdf = File(context.filesDir, "books/kitab.pdf")
+
+    @After
+    fun forget() {
+        ReadingWork.shown.clear()
+        ReadingWork.appCancels.clear()
+    }
+
+    @Test
+    fun `an unread page owes the background book a run 15 minutes on, tagged with its key, under the worker's constraints`() {
+        book(stored = 1)
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(ENDED))
+        val fake = Fake()
+        runBlocking { ReadingWork.settle(context, KEY, ENDED, fake.works, NOW) }
+        val spec = fake.requests.single().workSpec
+        assertTrue(spec.constraints.requiresBatteryNotLow())
+        assertTrue(spec.constraints.requiresStorageNotLow())
+        assertEquals(listOf(pdf.path, KEY, "record", "Kitab", PAGES), listOf(spec.input.getString("file"), spec.input.getString("key"), spec.input.getString("record"), spec.input.getString("title"), spec.input.getInt("pages", 0)))
+    }
+
+    @Test
+    fun `each run that wrote no page doubles the delay up to 5 hours, then only the first start try's 24-hour mark is owed`() {
+        val delays = (0..6).map { runs ->
+            book(stored = 1, emptyRuns = runs)
+            settled(ENDED).singleOrNull()?.delayMs
+        }
+        assertEquals(listOf(15, 30, 60, 120, 240, 300).map { it * MINUTE } + null, delays)
+        book(stored = 1, emptyRuns = 6)
+        StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), NuqtaState(startTries = 2, firstStartTry = NOW - 23 * HOUR))
+        assertEquals(listOf(Asked(KEY, HOUR, ExistingWorkPolicy.KEEP)), settled(ENDED))
+        StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), NuqtaState(startTries = 2, firstStartTry = NOW - 25 * HOUR))
+        assertEquals(emptyList<Asked>(), settled(ENDED))
+    }
+
+    @Test
+    fun `an open asks for no run while its reader shows the book, lets a stopped book be read again and starts the doubling over`() {
+        book(stored = 1, emptyRuns = 7)
+        StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
+        assertEquals(emptyList<Asked>(), settled(Trigger.Start))
+        ReadingWork.shown += KEY
+        assertEquals(emptyList<Asked>(), settled(Trigger.Open))
+        assertFalse(StateFiles.stopped(out).exists())
+        assertEquals(0, stored().emptyRuns)
+        ReadingWork.shown.clear()
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Start))
+    }
+
+    @Test
+    fun `a refusal stands for the same file, and a file changed in size or time is read again`() {
+        book(stored = 1, refusal = PdfText.Refusal.LOCKED)
+        val modified = pdf.lastModified()
+        assertEquals(emptyList<Asked>(), settled(Trigger.Start))
+        pdf.writeBytes(ByteArray(PDF_BYTES + 1))
+        pdf.setLastModified(modified)
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Start))
+        pdf.writeBytes(ByteArray(PDF_BYTES))
+        pdf.setLastModified(modified + 60_000)
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Start))
+    }
+
+    @Test
+    fun `a missing PDF drops the book's record, a missing text file does not and owes a run`() {
+        book(stored = 0)
+        assertFalse(out.exists())
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(ENDED))
+        assertTrue(StateFiles.book(out).exists())
+        pdf.delete()
+        assertEquals(emptyList<Asked>(), settled(ENDED))
+        assertFalse(StateFiles.book(out).exists())
+    }
+
+    @Test
+    fun `with every page read a state file left owes a run, and pages waiting for models that are not here owe none`() {
+        book(stored = PAGES)
+        StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), NuqtaState(readTries = 1))
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(ENDED))
+        StateFiles.nuqta(out).delete()
+        book(stored = PAGES, waiting = setOf(1))
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { error("a book with a page waiting is not complete") }))
+        assertTrue(StateFiles.book(out).exists())
+    }
+
+    @Test
+    fun `a complete book gets its hash and loses its record, stopped or not, and keeps it while the hash is not stored`() {
+        val shelved = mutableListOf<TextHash>()
+        book(stored = PAGES)
+        StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { shelved += it; false }))
+        assertTrue(StateFiles.book(out).exists())
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { shelved += it; true }))
+        assertFalse(StateFiles.book(out).exists())
+        val (layer, hash, letters) = checkNotNull(ReadingService.textHash(ReadingService.cached(out).associateBy { it.page }, PAGES))
+        assertEquals(setOf(TextHash(KEY, layer, hash, letters)), shelved.toSet())
+    }
+
+    @Test
+    fun `only the background book is owed a run, and none while a reader shows a book`() {
+        book(stored = 1)
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), "other")
+        assertEquals(emptyList<Asked>(), settled(ENDED))
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), KEY)
+        ReadingWork.shown += "other"
+        assertEquals(emptyList<Asked>(), settled(ENDED))
+    }
+
+    @Test
+    fun `its own work is kept, one a system stop put back is replaced no earlier than a spent window's end, and another book's is left`() {
+        book(stored = 1)
+        val id = UUID.randomUUID()
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 0))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = true, attempts = 1))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, "other", running = false, attempts = 1))))
+        assertEquals(emptySet<UUID>(), ReadingWork.appCancels)
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+        assertEquals("a replaced work's stop is the app's", setOf(id), ReadingWork.appCancels)
+        StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR, spent = true))
+        assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+        assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.KEEP)), settled(ENDED))
+        StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR))
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+    }
+
+    @Test
+    fun `a leave makes its book the background book at once, past a spent window, replacing another book's work but never its own`() {
+        book(stored = 1)
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), "other")
+        StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR, spent = true))
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), settled(leave()))
+        assertEquals(KEY, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
+        val other = UUID.randomUUID()
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(other, "other", running = true, attempts = 0))))
+        assertEquals(setOf(other), ReadingWork.appCancels)
+        assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))))
+    }
+
+    @Test
+    fun `a leave hands the record the reader's facts and keeps its counts`() {
+        book(stored = 1, emptyRuns = 3, refusal = PdfText.Refusal.UNREADABLE)
+        pdf.writeBytes(ByteArray(PDF_BYTES + 1))
+        settled(leave())
+        assertEquals(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", PAGES, PDF_BYTES + 1L, pdf.lastModified(), PdfText.Refusal.UNREADABLE, 3), stored())
+    }
+
+    @Test
+    fun `a cleared window replaces the work held to its end at once, even one that never ran`() {
+        book(stored = 1)
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(Trigger.Window, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))))
+    }
+
+    @Test
+    fun `a run counts as writing no page from its start until its end says it wrote one, and its end keeps its refusal`() {
+        book(stored = 1, emptyRuns = 2)
+        runBlocking { ReadingWork.record(context, stored().copy(title = "Kitab al-Ayn")) }
+        assertEquals(3, stored().emptyRuns)
+        assertEquals("Kitab al-Ayn", stored().title)
+        settled(Trigger.RunEnd(PdfText.Refusal.TOO_BIG, wrote = false))
+        assertEquals(3 to PdfText.Refusal.TOO_BIG, stored().emptyRuns to stored().refusal)
+        runBlocking { ReadingWork.record(context, stored()) }
+        settled(Trigger.RunEnd(null, wrote = true))
+        assertEquals(0, stored().emptyRuns)
+        assertNull(stored().refusal)
+    }
+
+    @Test
+    fun `the record's updates are made one at a time, so none is lost`() {
+        book(stored = 1)
+        val facts = stored()
+        runBlocking(Dispatchers.IO) { (1..UPDATES).map { async { ReadingWork.record(context, facts) } }.awaitAll() }
+        assertEquals(UPDATES, stored().emptyRuns)
+    }
+
+    /** What settle asked of WorkManager: a run of the book its tag names, after [delayMs], under [policy]. */
+    private data class Asked(val key: String?, val delayMs: Long, val policy: ExistingWorkPolicy)
+
+    /** WorkManager's side, faked: the unfinished work it holds, and what settle asked of it. */
+    private class Fake(vararg found: Found) {
+        val requests = mutableListOf<OneTimeWorkRequest>()
+        val asked = mutableListOf<Asked>()
+        val works = Works({ found.toList() }, { request, policy ->
+            requests += request
+            asked += Asked(request.tags.firstOrNull { it.startsWith(ReadingWork.TAG) }?.removePrefix(ReadingWork.TAG), request.workSpec.initialDelay, policy)
+        }, {})
+    }
+
+    /** Settles [KEY] twice from the same state, as settle may run again at any time, and returns what it asked once. */
+    private fun settled(trigger: Trigger, fake: Fake = Fake(), store: suspend (TextHash) -> Boolean = { true }): List<Asked> = runBlocking {
+        val runs = (1..2).map {
+            fake.asked.clear()
+            ReadingWork.settle(context, KEY, trigger, fake.works, NOW, store)
+            fake.asked.toList() to listOf(StateFiles.book(out), StateFiles.stopped(out), StateFiles.readingBook(context.filesDir)).map { file -> file.takeIf { it.exists() }?.readText() }
+        }
+        assertEquals("settled twice", runs[0], runs[1])
+        runs[0].first
+    }
+
+    private fun leave() = Trigger.Leave(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", PAGES, pdf.length(), pdf.lastModified()))
+
+    private fun stored(): BookState = checkNotNull(StateFiles.read(StateFiles.book(out), BookState.serializer()))
+
+    /** The background book [KEY]: its PDF, its record, and its first [stored] pages read ([waiting] stored waiting for OCR). */
+    private fun book(stored: Int, emptyRuns: Int = 0, refusal: PdfText.Refusal? = null, waiting: Set<Int> = emptySet()) {
+        pdf.parentFile?.mkdirs()
+        pdf.writeBytes(ByteArray(PDF_BYTES))
+        StateFiles.write(StateFiles.book(out), BookState.serializer(), BookState(pdf.path, KEY, "Kitab", "record", PAGES, PDF_BYTES.toLong(), pdf.lastModified(), refusal, emptyRuns))
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), KEY)
+        out.delete()
+        if (stored > 0) {
+            val pages = (0 until stored).map { i ->
+                if (i in waiting) {
+                    PageText(i, 600f, 800f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
+                } else {
+                    PageText(i, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = listOf(TextLine(TextDir.LTR, TextBox(0f, 0f, 1f, 1f), listOf(Word("Kit$i", TextBox(0f, 0f, 1f, 1f), 0)))))
+                }
+            }
+            out.parentFile?.mkdirs()
+            GZIPOutputStream(out.outputStream()).bufferedWriter().use { it.write(Json.encodeToString(ReadingService.PAGES, pages)) }
+        }
+    }
+
+    private companion object {
+        const val KEY = "0123"
+        const val PAGES = 3
+        const val PDF_BYTES = 10
+        const val UPDATES = 40
+        const val NOW = 1_800_000_000_000L
+        const val MINUTE = 60_000L
+        const val HOUR = 60 * MINUTE
+        val ENDED = Trigger.RunEnd(null, wrote = false)
+    }
+}

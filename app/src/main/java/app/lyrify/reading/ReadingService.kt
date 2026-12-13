@@ -543,6 +543,13 @@ internal data class BookState(
     val emptyRuns: Int = 0,
 )
 
+/**
+ * The worker's foreground window (design F, "Android's foreground time"): when it first ran in the foreground after 24
+ * hours or more, and whether Android's 6 hours ran out in it.
+ */
+@Serializable
+internal data class ForegroundWindow(val start: Long, val spent: Boolean = false)
+
 /** A book's `.layercheck` (design E8): the check's result and the layer it was decided under. Any record decides. */
 @Serializable
 internal data class LayerCheck(val kept: Boolean, val layer: String)
