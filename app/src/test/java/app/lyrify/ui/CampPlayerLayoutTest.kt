@@ -3946,7 +3946,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
         compose.waitUntil(5_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_suggest_no, "Kit") }
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aPhraseFromThePickerShowsAsYourBubbleUnderTheBandAndAHeartFloatsAndCountsForTheFirstRow() {
         // 4.5 (design 3.3 and 5.2): the cue and the reaction go through the app's Camp, which hands them back at once.
         val activity = compose.activity
@@ -3976,7 +3976,12 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.waitUntil(5_000) { runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1 }
+                // The tap's coroutine counts it once Camp.react is back, which can be after the float shows: with the clock
+                // paused, only runCurrent runs it.
+                compose.waitUntil(5_000) {
+                    compose.mainClock.scheduler.runCurrent()
+                    runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1
+                }
                 compose.onNodeWithText(activity.getString(R.string.camp_cue_riff)).performScrollTo().performClick()
                 compose.waitUntil(5_000) {
                     compose.mainClock.advanceTimeByFrame()
