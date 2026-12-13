@@ -1106,7 +1106,11 @@ class CampPlayerLayoutTest {
         settle()
     }
 
-    private fun settle() = compose.mainClock.advanceTimeBy(32)
+    /** A change the test made, applied and drawn: with the clock held, time alone does not send it (as the rain test waits). */
+    private fun settle() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(32)
+    }
 
     private fun meta() = "${marqueeSong.artist} · ${marqueeSong.album}"
 
