@@ -353,58 +353,115 @@ class ChromeTest {
     private fun mainHeader(): String = java.io.File("src/main/java/app/lyrify/ui/Chrome.kt").readText().substringAfter("fun MainTopBar(").substringBefore("\n}\n")
 
     @Test
-    fun `every bar root's header ends with Huddle, after the page's own buttons, the title in what is left, Huddle's own root none`() {
+    fun `every bar root's header ends with Insights then Huddle, after the page's own buttons, the title in what is left, each one's own root without it`() {
         val header = mainHeader()
-        // One measured line, as the list header's: the title (logo and words), the page's own buttons, then Huddle.
+        // One measured line, as the list header's: the title (logo and words), the page's own buttons, Insights, then Huddle
+        // (user 2026-12-13: Insights in reach from anywhere, beside Huddle).
         assertTrue(header, "SubcomposeLayout(Modifier.heightIn(min = BAR_HEIGHT).padding(start = 20.dp, end = 12.dp))" in header)
         assertTrue(header, "subcompose(\"actions\") { Row(verticalAlignment = Alignment.CenterVertically, content = actions) }" in header)
-        assertTrue(header, "val huddle = if (tab == DockTab.HUDDLE) emptyList() else {" in header)
-        // The page's buttons, then Huddle at the very end; the title from the start in what they leave, shortened if it must.
-        assertTrue(header, "val end = buttons + huddle.sumOf { it.width }" in header)
+        assertTrue(header, "val insights = if (tab == DockTab.INSIGHTS || giveWay == GiveWay.INSIGHTS) emptyList() else subcompose(\"insights\") {" in header)
+        assertTrue(header, "val huddle = if (tab == DockTab.HUDDLE) emptyList() else subcompose(\"huddle\") {" in header)
+        // The page's buttons, Insights, then Huddle at the very end; the title from the start in what they leave, shortened if it must.
+        assertTrue(header, "val end = buttons + insights.sumOf { it.width + gap } + huddle.sumOf { it.width }" in header)
         assertTrue(header, "Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)" in header)
         assertTrue(header, "titlePart.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - end).coerceAtLeast(0))) }" in header)
         val placed = header.substringAfter("layout(constraints.maxWidth, height) {")
         listOf(
             "shownTitle.forEach { it.placeRelative(0, (height - it.height) / 2) }",
             "own.forEach { it.placeRelative(constraints.maxWidth - end, (height - it.height) / 2) }",
+            "insights.forEach { it.placeRelative(constraints.maxWidth - end + buttons, (height - it.height) / 2) }",
             "huddle.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }",
         ).forEach { assertTrue(placed, it in placed) }
-        // TalkBack: one heading, the title alone (the logo is silent), then the page's buttons, then Huddle.
+        // TalkBack: one heading, the title alone (the logo is silent), then the page's buttons, then Insights, then Huddle,
+        // composed and placed in that order, mirrored right to left.
         assertTrue(header, "Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() })" in header)
-        // Only there: an inner page's bar (Back and its own title, Settings among them) and the player have none. Huddle's
-        // history pages (Page.HuddleCards and the others) are other pages, opened from Huddle's own.
+        val order = listOf("subcompose(\"title\")", "subcompose(\"actions\")", "subcompose(\"insights\")", "subcompose(\"huddle\")").map { header.indexOf(it) }
+        assertTrue(header, order.all { it >= 0 } && order == order.sorted())
+        assertFalse(placed, ".place(" in placed)
+        // Only there: an inner page's bar (Back and its own title, Settings and Insights' own pages among them) and the player
+        // have none. Huddle's history pages (Page.HuddleCards and the others) are other pages, opened from Huddle's own.
         val ui = java.io.File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.associate { it.name to it.readText() }
         assertEquals(setOf("Chrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
-        // Besides the headers, only What's new's Try it opens Huddle's page (a Camp starts there, fx9).
+        assertEquals(setOf("Chrome.kt"), ui.filterValues { Regex("(?<!fun )InsightsButton[ ({]").containsMatchIn(it) }.keys)
+        // Besides the headers, only What's new's Try it opens Huddle's page (a Camp starts there, fx9); Insights' page besides
+        // the headers only from Most played's chart button (and Tools' row, by its Tool).
         assertEquals(setOf("Chrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
+        assertEquals(setOf("Chrome.kt", "CollectionScreens.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Listening\\b").containsMatchIn(it) }.keys)
         assertFalse("MainTopBar(" in ui.getValue("PlayerScreen.kt") || "MainTopBar(" in ui.getValue("SettingsScreen.kt"))
     }
 
     @Test
-    fun `the header's Huddle keeps its word only while the title fits whole beside it and the page's buttons, else its glyph alone`() {
+    fun `the header gives way in order, Insights' word, then Huddle's word, then the Insights chip, and only then a letter of the title`() {
         // Measured from the app's fonts at the largest font (Android 14's 200%) on a 360 dp phone: 328 dp between the
-        // header's paddings, the pill with its word 137 dp; a title is the logo, its gap and the words whole.
+        // header's paddings, Huddle's pill with its word 137 dp; a title is the logo, its gap and the words whole. A pill
+        // with its glyph alone is the chip's 48 dp tap. Insights' pill with its word is not measured yet (no device): 152 dp
+        // at 200% and 102 at 100%, Huddle's 97 at 100%, are estimates from Huddle's; the rule is what is pinned here.
+        // Before Huddle, Insights keeps the top bar's 4 dp item gap, so its live ring never draws over it: the header gives
+        // Insights' widths with that gap in them.
         val line = 328
-        val pill = 137
-        assertTrue("Tools", huddleWord(line, title = 130, buttons = 0, huddle = pill))
-        assertTrue("Library", huddleWord(line, title = 161, buttons = 0, huddle = pill))
-        assertTrue("Insights", huddleWord(line, title = 176, buttons = 0, huddle = pill))
-        // Favourites' long title, or Library with a button of its own: the word goes before a letter of the title does.
-        assertFalse("Favourites", huddleWord(line, title = 220, buttons = 0, huddle = pill))
-        assertFalse("Library with Search off the bar", huddleWord(line, title = 161, buttons = 48, huddle = pill))
-        // At the edge: the word while all of it fits, not a dp more.
-        assertTrue(huddleWord(line, title = 191, buttons = 0, huddle = pill))
-        assertFalse(huddleWord(line, title = 192, buttons = 0, huddle = pill))
-        // The same font, title and buttons on a 412 dp phone keep the word: measured width decides, never the font scale.
-        assertTrue("Library with Search off the bar, 412 dp", huddleWord(380, title = 161, buttons = 48, huddle = pill))
-        // The header asks with the title whole (its widest), the page's buttons as measured and the pill with its word, then
-        // draws the one form that fits. The pill with its word is measured from a copy never shown, so it runs no clocks of
-        // its own while a friend plays (Grok, hh2): only the Huddle on screen moves.
+        val glyph = 48
+        val huddle = 137
+        val insights = 152
+        val gap = 4
+        // On Insights' own root there is no Insights chip, and Huddle keeps its word exactly as before (HH2).
+        fun onInsights(title: Int, buttons: Int = 0, width: Int = line) = headerGiveWay(width, title, buttons, 0, 0, huddle, glyph)
+        assertEquals("Insights", GiveWay.NOTHING, onInsights(title = 176))
+        assertEquals(GiveWay.NOTHING, onInsights(title = 191))
+        assertEquals(GiveWay.HUDDLE_WORD, onInsights(title = 192))
+        assertEquals(GiveWay.HUDDLE_WORD, onInsights(title = 161, buttons = 48))
+        // On Huddle's own root, Insights alone: its word, then its glyph, then it leaves (still in Tools).
+        fun onHuddle(title: Int, buttons: Int) = headerGiveWay(line, title, buttons, insights, glyph, 0, 0)
+        assertEquals(GiveWay.NOTHING, onHuddle(title = 128, buttons = 48))
+        assertEquals(GiveWay.INSIGHTS_WORD, onHuddle(title = 129, buttons = 48))
+        assertEquals(GiveWay.INSIGHTS_WORD, onHuddle(title = 232, buttons = 48))
+        assertEquals(GiveWay.INSIGHTS, onHuddle(title = 233, buttons = 48))
+        // Both, at the phone's own size: Library keeps both words, Favourites' long title takes Insights' word first.
+        assertEquals("Library", GiveWay.NOTHING, headerGiveWay(line, title = 122, buttons = 0, insights = 102 + gap, insightsGlyph = glyph + gap, huddle = 97, huddleGlyph = glyph))
+        assertEquals("Favourites", GiveWay.INSIGHTS_WORD, headerGiveWay(line, title = 157, buttons = 0, insights = 102 + gap, insightsGlyph = glyph + gap, huddle = 97, huddleGlyph = glyph))
+        // Both at 200%: Library is down to the two glyphs; Favourites with a button of its own loses the Insights chip, and
+        // Huddle's glyph stays.
+        fun both(title: Int, buttons: Int, width: Int = line) = headerGiveWay(width, title, buttons, insights + gap, glyph + gap, huddle, glyph)
+        assertEquals("Library", GiveWay.HUDDLE_WORD, both(title = 161, buttons = 0))
+        assertEquals("Favourites", GiveWay.HUDDLE_WORD, both(title = 220, buttons = 0))
+        assertEquals("Favourites with a button", GiveWay.INSIGHTS, both(title = 220, buttons = 48))
+        // At the edges: each step while all of it fits, not a dp more.
+        assertEquals(GiveWay.NOTHING, both(title = 35, buttons = 0))
+        assertEquals(GiveWay.INSIGHTS_WORD, both(title = 36, buttons = 0))
+        assertEquals(GiveWay.INSIGHTS_WORD, both(title = 139, buttons = 0))
+        assertEquals(GiveWay.HUDDLE_WORD, both(title = 140, buttons = 0))
+        assertEquals(GiveWay.HUDDLE_WORD, both(title = 228, buttons = 0))
+        assertEquals(GiveWay.INSIGHTS, both(title = 229, buttons = 0))
+        // The same font and title on a 412 dp phone keep Huddle's word: measured width decides, never the font scale.
+        assertEquals("Library, 412 dp", GiveWay.INSIGHTS_WORD, both(title = 161, buttons = 0, width = 380))
+        assertEquals("Library with Search off the bar, 412 dp", GiveWay.HUDDLE_WORD, both(title = 161, buttons = 48, width = 380))
+        // Four steps, none of which takes Huddle's glyph.
+        assertEquals(listOf("NOTHING", "INSIGHTS_WORD", "HUDDLE_WORD", "INSIGHTS"), GiveWay.entries.map { it.name })
+        // The header asks with the title whole (its widest), the page's buttons as measured and each pill with its word and
+        // without, then draws the one form that fits. The pills are measured from copies never shown, each Huddle copy inside
+        // its own LocalLayerHeaded false, so its bars and ring loop no clocks while a friend plays (Grok, hh2): only the
+        // Huddle on screen moves. Each copy is its own slot read with single(), so a second root fails loudly, never a
+        // wrong width; Insights' take in the gap before Huddle, none on Huddle's own root where Insights is last.
         val header = mainHeader()
-        assertTrue(header, "subcompose(\"huddle width\") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }" in header)
-        assertTrue(header, "huddleWord(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, withWord)" in header)
-        assertTrue(header, header.indexOf("huddleWord(") < header.indexOf("subcompose(\"huddle\") {"))
-        assertEquals(1, Regex("HuddleButton\\(word\\)").findAll(header).count())
+        assertTrue(header, "val gap = if (tab == DockTab.HUDDLE) 0 else 4.dp.roundToPx()" in header)
+        listOf(
+            "val insightsWide = if (tab == DockTab.INSIGHTS) 0 else subcompose(\"insights wide\") { InsightsButton(word = true) {} }.single().measure(loose).width + gap",
+            "val insightsNarrow = if (tab == DockTab.INSIGHTS) 0 else subcompose(\"insights narrow\") { InsightsButton(word = false) {} }.single().measure(loose).width + gap",
+            "val huddleWide = if (tab == DockTab.HUDDLE) 0 else subcompose(\"huddle wide\") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = true) {} } }.single().measure(loose).width",
+            "val huddleNarrow = if (tab == DockTab.HUDDLE) 0 else subcompose(\"huddle narrow\") { CompositionLocalProvider(LocalLayerHeaded provides false) { HuddleButton(word = false) {} } }.single().measure(loose).width",
+        ).forEach { assertTrue(header, it in header) }
+        // Every Huddle copy is inside that provider: a copy moved out of it fails here.
+        val copies = Regex("HuddleButton\\(word = (true|false)\\) \\{\\}").findAll(header).toList()
+        assertEquals(2, copies.size)
+        copies.forEach { copy -> assertTrue(header, header.substring(0, copy.range.first).endsWith("{ CompositionLocalProvider(LocalLayerHeaded provides false) { ")) }
+        assertEquals(2, Regex("InsightsButton\\(word = (true|false)\\) \\{\\}").findAll(header).count())
+        assertTrue(header, "val giveWay = headerGiveWay(constraints.maxWidth, titlePart.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }, buttons, insightsWide, insightsNarrow, huddleWide, huddleNarrow)" in header)
+        assertTrue(header, header.indexOf("headerGiveWay(") < header.indexOf("subcompose(\"insights\") {"))
+        assertTrue(header, "InsightsButton(giveWay == GiveWay.NOTHING) { nav.open(Page.Listening, keepOrigin = true) }" in header)
+        assertTrue(header, "HuddleButton(giveWay < GiveWay.HUDDLE_WORD) { nav.open(Page.Huddle(), keepOrigin = true) }" in header)
+        assertEquals(1, Regex("InsightsButton\\(giveWay").findAll(header).count())
+        assertEquals(1, Regex("HuddleButton\\(giveWay").findAll(header).count())
+        val ui = java.io.File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.associate { it.name to it.readText() }
+        assertEquals(emptySet<String>(), ui.filterValues { "huddleWord" in it }.keys)
         assertTrue("internal fun huddleMoves(): Boolean = !LocalReducedMotion.current && LocalLayerHeaded.current" in java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText())
         assertFalse(header, "fontScale" in header)
         // The glyph alone keeps the chip's tap of at least 48 dp.
@@ -413,9 +470,43 @@ class ChromeTest {
     }
 
     @Test
+    fun `the title is never cut while the Insights chip is shown, and nothing gives way that the line has room for`() {
+        listOf(328, 358, 380).forEach { line ->
+            listOf(0, 48, 96).forEach { buttons ->
+                // Insights' widths with the 4 dp gap before Huddle, both sizes; then Huddle's root (Insights last, no gap) and
+                // Insights' root (no Insights).
+                listOf(listOf(106, 52, 97, 48), listOf(156, 52, 137, 48), listOf(152, 48, 0, 0), listOf(0, 0, 137, 48)).forEach { (insights, insightsGlyph, huddle, huddleGlyph) ->
+                    var before = GiveWay.NOTHING
+                    (0..400).forEach { title ->
+                        val at = "line $line, buttons $buttons, pills $insights/$huddle, title $title"
+                        val giveWay = headerGiveWay(line, title, buttons, insights, insightsGlyph, huddle, huddleGlyph)
+                        // A longer title never brings back what a shorter one gave up.
+                        assertTrue(at, giveWay >= before)
+                        before = giveWay
+                        val insightsShown = when (giveWay) {
+                            GiveWay.NOTHING -> insights
+                            GiveWay.INSIGHTS -> 0
+                            else -> insightsGlyph
+                        }
+                        val huddleShown = if (giveWay < GiveWay.HUDDLE_WORD) huddle else huddleGlyph
+                        if (giveWay < GiveWay.INSIGHTS) assertTrue(at, title + buttons + insightsShown + huddleShown <= line)
+                        // Each step only once the form before it does not fit.
+                        when (giveWay) {
+                            GiveWay.NOTHING -> Unit
+                            GiveWay.INSIGHTS_WORD -> assertTrue(at, title + buttons + insights + huddle > line)
+                            GiveWay.HUDDLE_WORD -> assertTrue(at, title + buttons + insightsGlyph + huddle > line)
+                            GiveWay.INSIGHTS -> assertTrue(at, title + buttons + insightsGlyph + huddleGlyph > line)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `the header's Huddle opens the page Tools' Huddle row opens, from every bar root, so it asks for a name there first`() {
         // Back from it comes back to the header's page (NavTest); Tools' row keeps going back to Tools.
-        assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())
+        assertTrue(mainHeader(), "HuddleButton(giveWay < GiveWay.HUDDLE_WORD) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())
         assertEquals(Page.Huddle(), Tool.HUDDLE.page)
         // Huddle on the bar too (its optional item) changes nothing: the header still opens Tools' Huddle page.
         val bar = listOf(DockTab.LIBRARY, DockTab.HUDDLE, DockTab.SEARCH, DockTab.TOOLS)
@@ -429,6 +520,35 @@ class ChromeTest {
         // That page asks for a name before anything else until one is picked, then shows Huddle.
         assertEquals(NameGate.NAME, nameGate(HuddleState()))
         assertNull(nameGate(HuddleState(name = "Juniper")))
+    }
+
+    @Test
+    fun `the header's Insights opens Insights' page from every bar root but its own, and Back comes back to that root`() {
+        assertTrue(mainHeader(), "InsightsButton(giveWay == GiveWay.NOTHING) { nav.open(Page.Listening, keepOrigin = true) }" in mainHeader())
+        // When the header has no room for it, it is still Tools' row.
+        assertEquals(Page.Listening, Tool.INSIGHTS.page)
+        val bar = listOf(DockTab.LIBRARY, DockTab.INSIGHTS, DockTab.HUDDLE, DockTab.TOOLS)
+        val noPlaylists = listOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.HUDDLE, DockTab.TOOLS)
+        // Every root but Insights' own on each of the three bars, and the tab Insights' page opens on: inside the root, but
+        // from Search on Playlists while it is on the bar (Insights' place, as Most played's).
+        val table = listOf(DOCK_TABS, bar, noPlaylists).flatMap { docked ->
+            (DockTab.entries - DockTab.INSIGHTS - DockTab.SEARCH).map { Triple(it, docked, it) }
+        } + listOf(
+            Triple(DockTab.SEARCH, DOCK_TABS, DockTab.PLAYLISTS),
+            Triple(DockTab.SEARCH, bar, DockTab.SEARCH),
+            Triple(DockTab.SEARCH, noPlaylists, DockTab.SEARCH),
+        )
+        assertEquals((DockTab.entries.size - 1) * 3, table.size)
+        table.forEach { (root, docked, opensOn) ->
+            // With a page left open on Library, so Back must give the root back as it was, not only its tab.
+            val here = NavState.start(DockTab.LIBRARY).open(Page.Settings(), docked = docked).select(root)
+            val opened = here.open(Page.Listening, docked = docked, keepOrigin = true)
+            assertEquals("$root $docked", opensOn, opened.tab)
+            assertEquals("$root $docked", Page.Listening, opened.pages.last())
+            assertEquals("$root $docked", here, opened.back())
+            // Kept across a turn of the phone and process death.
+            assertEquals("$root $docked", here, NavState.decode(opened.encode())!!.back())
+        }
     }
 
     /** The headers' Huddle's body (HuddleParts.kt): its whole look, in one place so another can take its place. */
@@ -486,6 +606,23 @@ class ChromeTest {
         val shell = java.io.File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
         assertTrue("LocalDockBar provides DockBar(items, dot, offers, huddleLive)" in shell && "live = huddleLive.value.playing.isNotEmpty()" in shell)
         assertNull(DockBar().huddleLive)
+    }
+
+    @Test
+    fun `the header's Insights is Huddle's tonal pill with Insights' bar chart and its word, named Insights for TalkBack`() {
+        val parts = java.io.File("src/main/java/app/lyrify/ui/HuddleParts.kt").readText()
+        val button = parts.substringAfter("internal fun InsightsButton(").substringBefore("\n}\n")
+        // Beside HuddleButton, sharing its glyph size: the same LyrifyChip at rest, the glyph where Huddle's goes, the sort
+        // icon's ink, the bar chart Tools' Insights row shows, and the bar's word for it.
+        assertTrue(parts, "internal fun InsightsButton(word: Boolean, onClick: () -> Unit)" in parts)
+        listOf("LyrifyChip(", "selected = false,", "onClick = onClick,", "role = Role.Button,").forEach { assertTrue(button, it in button) }
+        assertTrue(button, "leading = { Icon(painterResource(R.drawable.ic_bar_chart), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(GLYPH)) }," in button)
+        assertEquals(R.drawable.ic_bar_chart, Tool.INSIGHTS.icon)
+        // One Button named Insights; its word is shown, not read a second time.
+        assertTrue(button, "val name = stringResource(R.string.nav_insights)" in button)
+        assertTrue(button, "modifier = Modifier.semantics { contentDescription = name }," in button)
+        assertTrue(button, "if (word) Text(name, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})" in button)
+        assertTrue(""">Insights</string>""" in java.io.File("src/main/res/values/strings_bar.xml").readText())
     }
 
     @Test
