@@ -294,6 +294,22 @@ class CampDriverTest {
     }
 
     @Test
+    fun `a member holds with its Camp while it joins and not once it plays`() = runTest {
+        val sim = CampSim(this, listOf("wren", "kit"))
+        listOf("wren", "kit").forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
+        sim["wren"].player.now = playing
+        assertTrue(sim["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        assertTrue(sim["kit"].camp.join(sim["wren"].view.campId!!))
+        runCurrent()
+        assertEquals(CampPhase.JOINING, sim["kit"].view.phase)
+        assertTrue(sim.drivers.getValue("kit").holds)
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertFalse(sim.drivers.getValue("kit").holds)
+    }
+
+    @Test
     fun `a member's own Pause steps out and holds on and a Timeline run dry holds every phone listening`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim.follows.getValue("kit").pause()
