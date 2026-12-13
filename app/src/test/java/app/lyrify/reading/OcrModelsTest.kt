@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -101,12 +102,12 @@ class OcrModelsTest {
     @Test
     fun `removing the Arabic set stops any read and frees the model before a file goes, and leaves PP's files`() {
         val folder = tmp.newFolder("models")
-        val specs = OcrModels.arabic(base).specs
-        val files = specs.map { File(folder, it.name) } + File(folder, specs[0].name + ".part")
+        val set = OcrModels.arabic(base)
+        val files = set.specs.map { File(folder, it.name) } + File(folder, set.model.name + ".part")
         files.forEach { it.writeBytes(ByteArray(4)) }
         val pp = File(folder, OcrModels.specs(base)[0].name).apply { writeBytes(ByteArray(3)) }
         val stops = mutableListOf<List<File>>()
-        assertTrue(OcrModels.remove(folder, specs) { stops += files.filterNot { it.exists() } })
+        assertTrue(OcrModels.remove(folder, set) { stops += files.filterNot { it.exists() } })
         assertEquals("files gone before the stop returned", listOf(emptyList<File>()), stops)
         assertEquals(emptyList<File>(), files.filter { it.exists() })
         assertTrue(pp.exists())
@@ -115,11 +116,11 @@ class OcrModelsTest {
     @Test
     fun `a newly pinned set deletes nothing until it is verified in place, then stops, frees and deletes the old files`() = runBlocking {
         val folder = tmp.newFolder("models")
-        val old = OcrModels.arabic(base).specs
-        val new = old.map { it.copy(name = "next-${it.name}", sha256 = "0".repeat(64), bytes = 4) }
-        val oldFiles = old.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
+        val old = OcrModels.arabic(base)
+        val new = OcrModels.NuqtaSet(old.model.copy(name = "next-${old.model.name}", sha256 = "0".repeat(64), bytes = 4), old.projector.copy(name = "next-${old.projector.name}", sha256 = "0".repeat(64), bytes = 4))
+        val oldFiles = old.specs.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
         val calls = mutableListOf<String>()
-        val stop = { calls += "stop with old ${oldFiles.count { it.exists() }} new ${new.count { File(folder, it.name).length() == 4L }}" }
+        val stop = { calls += "stop with old ${oldFiles.count { it.exists() }} new ${new.specs.count { File(folder, it.name).length() == 4L }}" }
         assertTrue(OcrModels.replace(folder, old, new, stop) { Download.Failed("x") } is Download.Failed)
         // Done, but not in place: not verified, a failure for the caller, logged.
         val logs = mutableListOf<String>()
@@ -129,21 +130,21 @@ class OcrModelsTest {
         assertEquals(oldFiles, oldFiles.filter { it.exists() })
         val end = OcrModels.replace(folder, old, new, stop) {
             calls += "download with old ${oldFiles.count { it.exists() }}"
-            new.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
+            new.specs.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
             Download.Done
         }
         assertEquals(Download.Done, end)
         assertEquals(listOf("download with old 2", "stop with old 2 new 2"), calls)
         assertEquals(emptyList<File>(), oldFiles.filter { it.exists() })
-        assertTrue(OcrModels.ready(folder, new))
+        assertTrue(OcrModels.ready(folder, new.specs))
     }
 
     @Test
     fun `a newly pinned set that reuses an installed file's name is refused, logged, and changes nothing`() = runBlocking {
         val folder = tmp.newFolder("models")
-        val old = OcrModels.arabic(base).specs
-        val new = listOf(old[0].copy(sha256 = "0".repeat(64)), old[1].copy(name = "next-${old[1].name}", bytes = 4))
-        val oldFiles = old.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
+        val old = OcrModels.arabic(base)
+        val new = OcrModels.NuqtaSet(old.model.copy(sha256 = "0".repeat(64)), old.projector.copy(name = "next-${old.projector.name}", bytes = 4))
+        val oldFiles = old.specs.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
         val calls = mutableListOf<String>()
         val logs = mutableListOf<String>()
         val end = OcrModels.replace(folder, old, new, { calls += "stop" }, log = { logs += it }) {
@@ -152,17 +153,17 @@ class OcrModelsTest {
         }
         assertTrue(end.toString(), end is Download.Failed)
         assertEquals(emptyList<String>(), calls)
-        assertTrue(logs.toString(), logs.size == 1 && old[0].name in logs.single())
+        assertTrue(logs.toString(), logs.size == 1 && old.model.name in logs.single())
         assertEquals(listOf(4L, 4L), oldFiles.map { it.length() })
-        assertEquals(listOf(old[0].name, old[1].name), folder.list().orEmpty().sorted())
+        assertEquals(listOf(old.model.name, old.projector.name), folder.list().orEmpty().sorted())
     }
 
     @Test
     fun `a newly pinned set that reuses a name of PP's files beside it is refused, logged, and changes nothing`() = runBlocking {
         val folder = tmp.newFolder("models")
-        val old = OcrModels.arabic(base).specs
+        val old = OcrModels.arabic(base)
         val pp = OcrModels.release[1]
-        val new = listOf(old[0].copy(name = pp.name, sha256 = "0".repeat(64)), old[1].copy(name = "next-${old[1].name}", bytes = 4))
+        val new = OcrModels.NuqtaSet(old.model.copy(name = pp.name, sha256 = "0".repeat(64)), old.projector.copy(name = "next-${old.projector.name}", bytes = 4))
         val ppFile = File(folder, pp.name).apply { writeBytes(ByteArray(3)) }
         val calls = mutableListOf<String>()
         val logs = mutableListOf<String>()
@@ -179,20 +180,23 @@ class OcrModelsTest {
     @Test
     fun `old files that will not delete after a replacement are logged`() = runBlocking {
         val folder = tmp.newFolder("models")
-        val old = OcrModels.arabic(base).specs
-        val new = old.map { it.copy(name = "next-${it.name}", sha256 = "0".repeat(64), bytes = 4) }
-        val oldFiles = old.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
+        val old = OcrModels.arabic(base)
+        val new = OcrModels.NuqtaSet(old.model.copy(name = "next-${old.model.name}", sha256 = "0".repeat(64), bytes = 4), old.projector.copy(name = "next-${old.projector.name}", sha256 = "0".repeat(64), bytes = 4))
+        val oldFiles = old.specs.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
         val logs = mutableListOf<String>()
-        val end = OcrModels.replace(folder, old, new, {}, log = { logs += it }) {
-            new.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
-            // A folder that cannot be written keeps its files.
-            folder.setWritable(false)
-            Download.Done
+        try {
+            val end = OcrModels.replace(folder, old, new, {}, log = { logs += it }) {
+                new.specs.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
+                // A folder that cannot be written keeps its files; root writes it anyway, so the row skips there.
+                assumeTrue(folder.setWritable(false) && !folder.canWrite())
+                Download.Done
+            }
+            assertEquals(Download.Done, end)
+            assertEquals(1, logs.size)
+            assertEquals(oldFiles, oldFiles.filter { it.exists() })
+        } finally {
+            folder.setWritable(true)
         }
-        folder.setWritable(true)
-        assertEquals(Download.Done, end)
-        assertEquals(1, logs.size)
-        assertEquals(oldFiles, oldFiles.filter { it.exists() })
     }
 
     @Test

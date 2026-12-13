@@ -35,7 +35,7 @@ class WaitingTest {
         val sources = listOf("src/main/java/app/lyrify/reading/ReadingService.kt", "src/main/java/app/lyrify/ui/ReaderScreen.kt").associateWith { File(it).readText() }
         assertEquals(emptyMap<String, Int>(), sources.mapValues { (_, text) -> Regex("""layer [!=]= Ocr\.LAYER""").findAll(text).count() }.filterValues { it > 0 })
         assertEquals(listOf(5, 1), sources.values.map { text -> Regex("""Ocr\.waits\(""").findAll(text).count() })
-        // The two sites that take turns pass them.
-        assertEquals(listOf(true, true), listOf("Ocr.waits(page, ocr != null, index in turns)", "Ocr.waits(it, models != null, it.page in turns)").zip(sources.values) { call, text -> call in text })
+        // The two sites that take turns pass them, however the call is spaced or wrapped.
+        assertEquals(listOf(true, true), listOf("""Ocr\.waits\(\s*page\s*,\s*ocr\s*!=\s*null\s*,\s*index\s+in\s+turns\s*\)""", """Ocr\.waits\(\s*it\s*,\s*models\s*!=\s*null\s*,\s*it\.page\s+in\s+turns\s*\)""").zip(sources.values) { call, text -> Regex(call).containsMatchIn(text) })
     }
 }

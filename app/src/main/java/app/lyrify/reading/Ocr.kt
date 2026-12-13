@@ -761,12 +761,12 @@ internal object OcrModels {
     fun asks(supported: Boolean, totalMem: Long, declined: Boolean): Boolean = canRun(supported, totalMem) && !declined
 
     /**
-     * Removes the set [specs] with their parts (design F, "The Arabic set changes"): [stopAndFree] first ends any read
+     * Removes the [set] with its parts (design F, "The Arabic set changes"): [stopAndFree] first ends any read
      * and frees the model (S5 passes its holder's), so no file goes while it is open. True when none is left.
      */
-    fun remove(folder: File, specs: List<ModelSpec>, stopAndFree: () -> Unit): Boolean {
+    fun remove(folder: File, set: NuqtaSet, stopAndFree: () -> Unit): Boolean {
         stopAndFree()
-        return ModelStore(folder, specs, folder).delete()
+        return ModelStore(folder, set.specs, folder).delete()
     }
 
     /**
@@ -777,18 +777,18 @@ internal object OcrModels {
      */
     suspend fun replace(
         folder: File,
-        old: List<ModelSpec>,
-        new: List<ModelSpec>,
+        old: NuqtaSet,
+        new: NuqtaSet,
         stopAndFree: () -> Unit,
         kept: List<ModelSpec> = release,
         log: (String) -> Unit = { Log.w(LOG_TAG, "OCR models: $it") },
-        download: suspend () -> Download = { download(folder, new) },
+        download: suspend () -> Download = { download(folder, new.specs) },
     ): Download {
-        val reused = new.map { it.name }.filter { name -> (old + kept).any { it.name == name } }
+        val reused = new.specs.map { it.name }.filter { name -> (old.specs + kept).any { it.name == name } }
         if (reused.isNotEmpty()) return Download.Failed("a new set reuses ${reused.joinToString()}, not replaced").also { log(it.reason) }
         val end = download()
         if (end != Download.Done) return end
-        if (!ready(folder, new)) return Download.Failed("the new set is not in place after its download, the old one kept").also { log(it.reason) }
+        if (!ready(folder, new.specs)) return Download.Failed("the new set is not in place after its download, the old one kept").also { log(it.reason) }
         if (!remove(folder, old, stopAndFree)) log("the old set's files did not all delete")
         return end
     }

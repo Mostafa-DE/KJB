@@ -256,8 +256,7 @@ class ReadingService : Service() {
                     StateFiles.sweep(out)
                     StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.let { state ->
                         // From the disk alone: a page stored waiting is unread whether or not this run's OCR loaded.
-                        val unreadOnDisk = { index: Int -> synchronized(pages) { pages[index] }?.let { Ocr.waits(it, models = true) } ?: true }
-                        state.atStart(unreadOnDisk).takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
+                        state.atStart { index -> synchronized(pages) { pages[index] }?.let { Ocr.waits(it, models = true) } ?: true }.takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
                     }
                     synchronized(queue) { queue += order(document.numberOfPages, first).filter { it < document.numberOfPages && unread(it) } }
                     // A page left to OCR unwalked keeps its own box, which a looping page tree still has (S2a item k).
