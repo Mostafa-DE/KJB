@@ -188,8 +188,8 @@ object ReadAlong {
         return File(folder(context), "jobs").listFiles().orEmpty()
             .filter { it.name.endsWith(".json") }
             .mapNotNull { readJob(context, it.name.removeSuffix(".json")) }
-            .filter { shelf.records.isNotEmpty() || true }
-            .filter { !it.ended && it.words.isNotEmpty() }
+            .filterNot { job -> stale(shelf, job).also { if (it) listOf(jobFile(context, job.book), timesFile(context, job.book, job.textHash)).forEach(File::delete) } }
+            .filter { !it.ended && it.stuck == null && it.words.isNotEmpty() }
             .maxByOrNull { it.playedAt }
     }
 
@@ -223,11 +223,11 @@ object ReadAlong {
      * same words. False, logged and the file kept, when the times on file do not read.
      */
     internal fun save(context: Context, job: ReadAlongJob, times: Map<Int, BookTiming.WordTime>): Boolean {
-        writeJob(context, job)
         if (times.isNotEmpty()) {
-            val all = times(context, job.book, job.textHash).orEmpty()
+            val all = times(context, job.book, job.textHash) ?: return false.also { log(context, "read-along: the times file did not read, nothing saved") }
             replace(timesFile(context, job.book, job.textHash), JSON.encodeToString((all + times).mapValues { (_, t) -> listOf(t.start, t.end) }))
         }
+        writeJob(context, job)
         return true
     }
 
@@ -285,11 +285,16 @@ object ReadAlong {
      */
     internal suspend fun owning(user: Boolean, block: suspend () -> Unit): Boolean {
         if (user) {
-            synchronized(gate) { current }?.cancelAndJoin()
-            running.lock()
+            val going = synchronized(gate) { claims++; current }
+            try {
+                going?.cancelAndJoin()
+                running.lock()
+            } finally {
+                synchronized(gate) { claims-- }
+            }
         }
         return coroutineScope {
-            val mine = (user || running.tryLock()).also { if (it) synchronized(gate) { current = coroutineContext.job } }
+            val mine = synchronized(gate) { (user || claims == 0 && running.tryLock()).also { if (it) current = coroutineContext.job } }
             if (!mine) return@coroutineScope false
             try {
                 block()
@@ -312,7 +317,7 @@ object ReadAlong {
      * writes back (r1 B6, r2 R9); the windows stop with the last job. No window starts meanwhile.
      */
     suspend fun forget(context: Context, members: Collection<ShelfId>) {
-        val going = synchronized(gate) { claims++; current }
+        val going = synchronized(gate) { claims++; current.takeIf { currentBook in members.map { it.hex } } }
         try {
             going?.cancelAndJoin()
             withContext(Dispatchers.IO) {
@@ -372,15 +377,19 @@ object ReadAlong {
     }
 
     /**
-     * Part [part] of library book [book] playing while KJB is visible (B3): a paired book's run starts for a part with no
-     * times yet (r2 N10), never for a finished or refused book; the play clears a stuck mark (r2 R7).
+     * Part [part] of library book [book] playing while KJB is visible (B3): a paired book's run starts for a part not timed
+     * yet, never for a finished or refused book; the play clears a stuck mark (r2 R7).
      */
     suspend fun played(context: Context, book: String, part: Int) {
         val record = ShelfGraph.view.value?.pageOf(book) ?: return
         val shelf = ShelfGraph.shelf.value ?: return
         if (paired(shelf, shelf.identity().groupOf(record)) == null) return
-        val job = withContext(Dispatchers.IO) { readJob(context, record.hex) }
+        val job = withContext(Dispatchers.IO) { readJob(context, record.hex) }?.takeUnless { stale(shelf, it) }
         if (job?.ended == true) return log(context, "read-along: the book is finished or was refused")
+        if (job?.stuck != null) {
+            withContext(Dispatchers.IO) { writeJob(context, job.copy(stuck = null, failures = 0)) }
+            schedule(context)
+        }
         if (job != null && part in job.timed) return
         start(context, record, part)
     }
@@ -425,14 +434,12 @@ object ReadAlong {
             schedule(context)
             return now to null
         }
-        if (known != null && same?.textHash == known) return resumed(same)
-        val onFile = withContext(Dispatchers.IO) { readJob(context, book.hex) }
+        if (same != null && same.textHash == known.orEmpty() && (known != null || same.ended)) return resumed(same)
         suspend fun refused(why: String, hash: String): Pair<ReadAlongJob, IntRange?>? {
-            withContext(Dispatchers.IO) { onFile?.let { writeJob(context, it) } ?: jobFile(context, book.hex).delete() }
-            log(context, why + hash.take(0))
+            withContext(Dispatchers.IO) { writeJob(context, ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, emptyList(), emptyList(), pdf = pdf.key, ended = true)) }
+            log(context, why)
             return null
         }
-        withContext(Dispatchers.IO) { writeJob(context, ReadAlongJob(book.hex, known.orEmpty(), audioPaths, lengths, playing, emptyList(), emptyList(), step = JobStep(BookText.Step.Kind.LOCATE, playing))) }
         val pages = pdf.holders.firstNotNullOfOrNull { shelf.parts[it to pdf.key]?.fields?.get("pages")?.jsonPrimitive?.intOrNull } ?: 0
         val first = BookText.firstPage(pages, lengths, playing)
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
@@ -534,13 +541,7 @@ object ReadAlong {
         }
         if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
         if (start != null) serving(start.first.hex)
-        val early = ReadAlongPort(context) {}
-        if (!early.bind()) return
-        val made = try {
-            if (start == null) withContext(Dispatchers.IO) { next(context) }?.also { serving(it.book) }?.let { it to null } else make(context, start.first, start.second)
-        } finally {
-            early.close()
-        }
+        val made = if (start == null) withContext(Dispatchers.IO) { next(context) }?.also { serving(it.book) }?.let { it to null } else make(context, start.first, start.second)
         val (job, window) = made ?: return
         val manager = context.getSystemService(NotificationManager::class.java)
         var shown = job
@@ -571,11 +572,12 @@ object ReadAlong {
             log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(at) / 1000} s of ${job.lengthsMs.sum() / 1000} s timed")
             when {
                 end == ReadAlongSteps.End.DONE || end == ReadAlongSteps.End.NO_START -> withContext(Dispatchers.IO) { writeJob(context, at.copy(ended = true)) }
-                end == ReadAlongSteps.End.FAILED && at.failures >= MAX_FAILURES * 1000 -> {
+                end == ReadAlongSteps.End.FAILED && at.failures >= MAX_FAILURES -> {
                     val why = if (at.paths.any { !File(it).isFile }) "audiobook file missing" else "its steps keep failing"
                     withContext(Dispatchers.IO) { writeJob(context, at.copy(stuck = why)) }
                     log(context, "read-along: stuck, $why; the windows skip it until the book is played again")
                 }
+                end == ReadAlongSteps.End.BUSY -> log(context, "read-along: the model is busy (the AI night), trying again later")
             }
             withContext(Dispatchers.IO) { if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS) }
         } finally {
@@ -589,6 +591,7 @@ object ReadAlong {
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
         !modelFile(context).isFile -> Hold.MODEL
+        members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
         else -> null
@@ -804,7 +807,13 @@ class ReadAlongService : Service() {
     @Volatile private var stop = false
 
     override fun onBind(intent: Intent): IBinder {
-        if (job == null) job = thread(name = "readalong") { run() }
+        if (job == null) {
+            stop = false
+            refusing = 0
+            current = null
+            steps.clear()
+            job = thread(name = "readalong") { run() }
+        }
         return messenger.binder
     }
 
@@ -815,11 +824,12 @@ class ReadAlongService : Service() {
         // A process no client binds is cached, then frozen: the wait runs here, bounded (AiService.shutDown).
         running.join(SHUTDOWN_WAIT_MS)
         if (running.isAlive) Process.killProcess(Process.myPid())
+        job = null
         return false
     }
 
     private fun run() {
-        val beat: (Int) -> Unit = { frame -> current?.let { reply(it, BEAT, frame) } }
+        val beat: (Int) -> Unit = { frame -> (current ?: steps.peek()?.takeIf { it.what == STEP })?.let { reply(it, BEAT, frame) } }
         try {
             runBlocking {
                 val waiting = launch {
@@ -829,7 +839,7 @@ class ReadAlongService : Service() {
                     }
                 }
                 val lock = ModelLock.of(this@ReadAlongService)
-                val held = withTimeoutOrNull(lockWaitMs * 0 + Long.MAX_VALUE) { lock.acquire(wait = true) }
+                val held = withTimeoutOrNull(lockWaitMs) { lock.acquire(wait = true) }
                 waiting.cancel()
                 if (held == null) {
                     Log.i(LOG_TAG, "read-along: the model is busy")
@@ -895,7 +905,7 @@ class ReadAlongService : Service() {
                     }
                     reply(sent, SLICE, slice.next.frame, slice.next.word, times)
                 }
-                reply(sent, DONE, end.first * 0)
+                reply(sent, DONE, end.first, if (end.second) 1 else 0)
             }
         }
     }
@@ -959,10 +969,12 @@ internal class ReadAlongSteps(
         var job = start
         // A step's end other than DONE: a failed step counts toward the job's (r2 R7), a busy model and a silence do not.
         fun stopped(handed: Handed?, at: ReadAlongJob): Pair<End, ReadAlongJob> = when (handed?.what) {
+            ReadAlongService.FAILED -> End.FAILED to at.copy(failures = at.failures + 1).also { save(it, emptyMap()) }
+            ReadAlongService.BUSY -> End.BUSY to at
             else -> End.STOPPED to at
         }
-        for (step in BookText.steps(job.lengthsMs, job.playing, job.starts.keys, job.timed, SLICE_MS)) {
-            if (left < MIN_FRAMES) return End.ENOUGH to job
+        for (step in BookText.steps(job.lengthsMs, job.playing, job.starts.keys + job.noStart, job.timed + job.noStart, SLICE_MS)) {
+            if (left <= 0) return End.ENOUGH to job
             val k = step.part
             when (step.kind) {
                 BookText.Step.Kind.LOCATE -> {
@@ -970,8 +982,8 @@ internal class ReadAlongSteps(
                     if (located?.what != ReadAlongService.DONE) return stopped(located, job)
                     val range = if (job.starts.isEmpty() && window != null) window else BookText.gap(k, job.starts, job.words.size)
                     val at = BookText.locate(greedy(), job.words, range.first, range.last + 1)
-                    if (at == null) {
-                        if (job.starts.isEmpty() && window != null) return End.WIDER to job
+                    if (at == null && job.starts.isEmpty()) {
+                        if (window != null) return End.WIDER to job
                         log("read-along: part ${k + 1}: no start found")
                         return End.NO_START to job
                     }
@@ -988,25 +1000,24 @@ internal class ReadAlongSteps(
                     val from = job.starts.getValue(k)
                     val to = if (step.kind == BookText.Step.Kind.TIME) job.starts[k + 1] ?: job.words.size else job.words.size
                     val first = job.cursors[k]?.frame ?: 0
-                    val until = first + min(left, Int.MAX_VALUE - first)
-                    val end = (job.lengthsMs[k] / FRAME_MS).toInt()
+                    val until = first + min(maxOf(left, MIN_FRAMES), Int.MAX_VALUE - first)
                     var at = job.copy(step = JobStep(step.kind, k, from, to, until))
                     var kept = true
                     val handed = hand(at) { slice ->
                         val next = at.copy(cursors = at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)))
                         // Once a save is refused, no later slice moves the checkpoint past its words (r2 R5).
-                        save(next, slice.words.mapKeys { from + it.key })
-                        at = next
+                        kept = kept && save(next, slice.words.mapKeys { from + it.key })
+                        if (kept) at = next
                     }
                     job = at.copy(step = null)
                     if (!kept) return End.STOPPED to job
                     if (handed?.what != ReadAlongService.DONE) return stopped(handed, job)
                     job = job.copy(failures = 0)
                     // The quota counts the frames this step decoded (r2 R1).
-                    if (left != Int.MAX_VALUE) left -= (min(until, if (step.kind == BookText.Step.Kind.FIRST_SLICE) first + SLICE_FRAMES else end) - first).coerceAtLeast(0)
+                    if (left != Int.MAX_VALUE) left -= (min(handed.frame, until) - first).coerceAtLeast(0)
                     // A part is timed once its audio ended or its words all have times, never by its length on the shelf (r2 R1).
                     val rest = job.cursors[k]
-                    if (step.kind == BookText.Step.Kind.TIME && (until >= end || rest == null || rest.word >= to - from)) {
+                    if (step.kind == BookText.Step.Kind.TIME && (handed.ended || rest != null && rest.word >= to - from)) {
                         job = job.copy(timed = job.timed + k, cursors = job.cursors - k).also { save(it, emptyMap()) }
                     }
                 }
@@ -1177,7 +1188,7 @@ class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
         } catch (e: CancellationException) {
             if (isStopped) throw e
-            ReadAlong.log(app, "read-along: a run started on the phone takes over")
+            ReadAlong.log(app, if (ReadAlong.wantsModels.value) "read-along: a run started on the phone takes over" else "read-along: the book was stopped, this window ends")
             true
         }
         if (!ran) ReadAlong.log(app, "read-along: a run is going, this window skips")
@@ -1204,6 +1215,8 @@ class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
                 // The job quota (Android 16, plugged in but not charging): resumed at the next window, no hold, no cap marker.
                 WorkInfo.STOP_REASON_QUOTA -> ReadAlong.log(app, "read-along: stopped by the job quota, ${AiLyrics.battery(app)}")
+                // Read-along's own cancel of the windows once none is left to serve (r2 N3).
+                WorkInfo.STOP_REASON_CANCELLED_BY_APP -> Unit
                 else -> ReadAlong.log(app, "read-along: stopped by the system (WorkManager stop reason $stopReason)")
             }
             throw e

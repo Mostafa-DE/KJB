@@ -444,7 +444,7 @@ internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadA
                 hold?.let {
                     val (title, detail) = when (it) {
                         ReadAlong.Hold.MODEL -> R.string.read_along_held_model to R.string.read_along_held_model_detail
-                        ReadAlong.Hold.STUCK -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
+                        ReadAlong.Hold.STUCK -> R.string.read_along_held_stuck to R.string.read_along_held_stuck_detail
                         ReadAlong.Hold.BATTERY -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
                         ReadAlong.Hold.LIMIT -> R.string.ai_held_limit to R.string.ai_held_limit_detail
                     }
@@ -545,7 +545,7 @@ internal suspend fun ToastState.removeFromShelf(resources: Resources, members: L
     if (!change { shelf, clock -> shelf.removal(members, true, clock) }) return
     val undo = show(Toast(resources.getString(R.string.shelf_removed), R.drawable.ic_delete, action = resources.getString(R.string.player_undo)))
     // Kept off the shelf, the book's read-along job, times and greedy words go (r2 R9).
-    if (undo) change { shelf, clock -> shelf.removal(members, false, clock) } else forget.hashCode()
+    if (undo) change { shelf, clock -> shelf.removal(members, false, clock) } else forget()
 }
 
 // The player in book mode
