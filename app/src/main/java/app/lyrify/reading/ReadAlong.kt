@@ -217,12 +217,13 @@ object ReadAlong {
     /** A charging window's foreground was refused with no cap marker: the rest waits for battery settings. Cleared by the next run. */
     val held = MutableStateFlow(false)
 
-    @Volatile private var runLog: AiRunLog? = null
+    @Volatile private var runLog: Pair<File, AiRunLog>? = null
 
-    /** Read-along's own run log (AiRunLog), beside its files: counts, parts and steps, never titles or paths. */
+    /** Read-along's own run log (AiRunLog), beside its files: counts, parts and steps, never titles or paths. One per file. */
     internal fun log(context: Context, event: String) {
-        val log = runLog ?: synchronized(this) { runLog ?: AiRunLog(File(folder(context), "run.log"), System::currentTimeMillis).also { runLog = it } }
-        log.append(event)
+        val file = File(folder(context), "run.log")
+        val log = runLog?.takeIf { it.first == file } ?: synchronized(this) { runLog?.takeIf { it.first == file } ?: (file to AiRunLog(file, System::currentTimeMillis)).also { runLog = it } }
+        log.second.append(event)
     }
 
     internal fun foregroundType(): Int =
@@ -399,11 +400,12 @@ class ReadAlongModelsWorker(context: Context, params: WorkerParameters) : Corout
     override suspend fun doWork(): Result = fetch(applicationContext)
 
     internal companion object {
+        /** The model, over [open]'s connections; a release without it (HTTP 404) fails, logged, and the runs wait for the model. */
         suspend fun fetch(context: Context, open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): Result =
             when (val end = SoundModels.download(ReadAlong.modelsFolder(context), ReadAlong.specs, open, log = { Log.i(LOG_TAG, "read-along model: $it") })) {
                 Download.Done -> Result.success()
                 is Download.Interrupted -> Result.retry()
-                is Download.Failed -> Result.failure().also { Log.w(LOG_TAG, "read-along model: ${end.reason}") }
+                is Download.Failed -> Result.failure().also { ReadAlong.log(context, "read-along: the model download failed (${end.reason}), waiting for the model") }
             }
     }
 }
@@ -718,14 +720,14 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
 
     suspend fun hand(job: ReadAlongJob, slice: (BookTiming.Slice) -> Unit): Boolean {
         withContext(Dispatchers.IO) { ReadAlong.writeJob(context, job) }
-        val to = withTimeoutOrNull(ReadAlong.SILENT_MS) { service.await() } ?: return false
+        val to = withTimeoutOrNull(silentMs) { service.await() } ?: return false
         try {
             to.send(Message.obtain(null, ReadAlongService.STEP).apply { replyTo = this@ReadAlongPort.replyTo })
         } catch (_: RemoteException) {
             return false
         }
         while (true) {
-            val reply = withTimeoutOrNull(ReadAlong.SILENT_MS) { replies.receiveCatching().getOrNull() } ?: return false
+            val reply = withTimeoutOrNull(silentMs) { replies.receiveCatching().getOrNull() } ?: return false
             when (reply.what) {
                 ReadAlongService.BEAT -> beat(reply.arg1)
                 ReadAlongService.SLICE -> {
