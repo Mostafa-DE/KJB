@@ -282,7 +282,7 @@ object ReadAlong {
 
     /**
      * The model, its size and SHA-256 right, failed to load in `:readalong` for every book alike: the sheet says read-along
-     * can't start on this phone now. Set and cleared by a session's outcome only, never a busy model; KJB's next start tries again.
+     * can't start on this phone now, and no run loads it again until KJB comes to the front (MainActivity.onStart, r5).
      */
     @Volatile internal var modelFailed = false
 
@@ -383,7 +383,7 @@ object ReadAlong {
     /**
      * The user-started run for [book] from part [playing], while KJB is visible ([ReadAlongRun]), with the model here and
      * the battery not low; refused (from the background), it waits for the charging windows. With no model it only starts
-     * the download. True once the run's start went out.
+     * the download. A removed book never raises it (r5). True once the run's start went out.
      */
     fun start(context: Context, book: ShelfId, playing: Int): Boolean {
         if (!modelFile(context).isFile) {
@@ -608,7 +608,7 @@ object ReadAlong {
                 end == ReadAlongSteps.End.BUSY -> log(context, "read-along: the model is busy, trying again later")
             }
             // A model that fails every book shows as the model's status, not each book stuck (r3): a damaged file is
-            // downloaded again, a sound one that still fails says this phone can't run it now (r4). A busy model says nothing.
+            // downloaded again, a sound one that still fails says this phone can't run it now (r4).
             if (end == ReadAlongSteps.End.MODEL) {
                 val spec = specs.single()
                 modelFailed = withContext(Dispatchers.IO) { modelFile(context).let { it.length() == spec.bytes && PayloadHash.fileSha256(it.toPath()) == spec.sha256 } }
@@ -679,11 +679,15 @@ object ReadAlong {
         if (front) start(context, book, playing)
     }
 
-    /** At the main process's start no Remove toast shows: a book removed during one that KJB's end cut short is forgotten (r4). */
+    /**
+     * At the main process's start no Remove toast shows: a book removed during one that KJB's end cut short is forgotten
+     * (r4), its job, times and greedy words alike (r5): `<book>.json`, `<book>-<hash>.json`, `<book>`.
+     */
     internal suspend fun forgetRemoved(context: Context) {
         val shelf = ShelfGraph.shelf.filterNotNull().first()
-        val removed = withContext(Dispatchers.IO) { File(folder(context), "jobs").listFiles().orEmpty() }
-            .map { ShelfId(it.name.removeSuffix(".json")) }
+        val removed = withContext(Dispatchers.IO) { listOf("jobs").flatMap { File(folder(context), it).listFiles().orEmpty().toList() } }
+            .map { ShelfId(it.name.substringBefore('.').substringBefore('-')) }
+            .distinct()
             .filter(shelf::shownRemoved)
         if (removed.isNotEmpty()) forget(context, removed)
     }
@@ -1229,21 +1233,31 @@ class ReadAlongRun : Service() {
     /** The latest start's id: the run's end stops the service for it, so a start that came meanwhile is not lost (r4). */
     private var latest = 0
 
+    /** The plays this service queued: its run's end takes out only these, never one a new service queued meanwhile (r5). */
+    private val queued = mutableListOf<Pair<ShelfId, Int>>()
+
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // First, always: a service started for the foreground that stops before this crashes the app.
         ServiceCompat.startForeground(this, ReadAlong.NOTIFICATION_ID, ReadAlong.notification(this, null), ReadAlong.foregroundType())
+        latest = startId
+        // No book, or a removed one: no CPU taken, and with no run going the service ends for this start (r5).
         val lock = wake ?: (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:read-along").also {
             it.setReferenceCounted(false)
             wake = it
         }
         lock.acquire(ReadAlong.WAKE_MS)
         val start = ReadAlong.book(intent) ?: return START_NOT_STICKY.also { stopSelf() }
-        latest = startId
-        // Another book is queued, its latest play's part kept; the book being served joins its run (ReadAlong.asked).
+        // A book is queued once with its latest play's part: one being served is served again from a new part (r5).
         synchronized(ReadAlong.gate) {
             val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
-            if (at < 0) ReadAlong.asked.addLast(start) else if (at > 0) ReadAlong.asked[at] = start
+            when {
+                at < 0 -> ReadAlong.asked.addLast(start)
+                at > 0 -> ReadAlong.asked[at] = start
+                else -> return@synchronized
+            }
+            queued += start
         }
         if (run == null) {
             run = scope.launch {
@@ -1268,8 +1282,11 @@ class ReadAlongRun : Service() {
                     ReadAlong.wantsModels.value = false
                     lock.release()
                     run = null
-                    // A run cut short (the system's limit, the service's end) leaves no book for the next.
-                    synchronized(ReadAlong.gate) { ReadAlong.asked.clear() }
+                    // A run cut short (the system's limit, the service's end) leaves none of its books for the next.
+                    synchronized(ReadAlong.gate) {
+                        ReadAlong.asked.clear()
+                        queued.clear()
+                    }
                     stopSelf(latest)
                 }
             }

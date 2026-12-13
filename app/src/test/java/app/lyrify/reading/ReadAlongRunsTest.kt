@@ -71,6 +71,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * run. Council r4: the landing starts it only with KJB in front and the battery not low, the book waiting otherwise; a
  * damaged model is downloaded again, a sound one that fails says this phone can't start read-along now, untouched by a
  * busy model; make refuses a removed book; KJB's start forgets a book removed during a toast its end cut short.
+ * Council r5: a model that failed on this phone is not loaded again until KJB comes to the front; a removed book never
+ * starts a run; Stop or Remove ends a book's wait for the model; KJB's start forgets a removed book's times and greedy
+ * words with no job left.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -470,7 +473,7 @@ class ReadAlongRunsTest {
     }
 
     @Test
-    fun `a model here that did not load says this phone can't start read-along now, and a busy model leaves that as it is`() {
+    fun `a model here that did not load says this phone can't start read-along now, and no run loads it again until KJB is in front`() {
         model()
         val job = job()
         ReadAlong.writeJob(app, job)
@@ -479,7 +482,37 @@ class ReadAlongRunsTest {
         drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
 
         assertEquals(ReadAlong.Hold.UNABLE, ReadAlong.hold(app, listOf(ShelfId(job.book))))
-        assertTrue(log().toString(), log().last().endsWith("read-along: the model is busy, trying again later"))
+        assertEquals(emptyList<Any>(), shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>())
+        assertTrue(log().toString(), log().last().endsWith("read-along: the model did not load on this phone, trying again when KJB opens"))
+        // MainActivity.onStart, as KJB comes to the front.
+        val front = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("override fun onStart() {", "").substringBefore("\n    }\n")
+        assertTrue(front, front.contains("ReadAlong.modelFailed = false"))
+    }
+
+    @Test
+    fun `a removed book never starts a run, nor waits for the model`() {
+        val book = ShelfId(job().book)
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(book), true, clock) } })
+        inFront(true)
+        assertFalse(ReadAlong.start(app, book, 0))
+        model()
+        ReadAlong.modelReady(app)
+        assertFalse(ReadAlong.start(app, book, 0))
+
+        assertNull(shadowOf(app).nextStartedService)
+        assertTrue(log().toString(), log().last().endsWith("read-along: the book was removed"))
+    }
+
+    @Test
+    fun `Stop or Remove ends a book's wait for the model, so its landing starts nothing`() {
+        val book = ShelfId.random(SecureRandom())
+        ReadAlong.start(app, book, 3)
+        runBlocking { ReadAlong.forget(app, listOf(book)) }
+        model()
+        inFront(true)
+        ReadAlong.modelReady(app)
+
+        assertNull(shadowOf(app).nextStartedService)
     }
 
     @Test
@@ -507,6 +540,19 @@ class ReadAlongRunsTest {
         assertFalse(ReadAlong.greedyFile(app, removed.book).exists())
         assertEquals(emptyMap<Int, BookTiming.WordTime>(), ReadAlong.times(app, removed.book, removed.textHash))
         assertEquals(kept, ReadAlong.readJob(app, kept.book))
+    }
+
+    @Test
+    fun `at KJB's start a removed book's times and greedy words go too, with no job left`() {
+        val removed = job()
+        ReadAlong.save(app, removed, mapOf(0 to BookTiming.WordTime(1, 2)))
+        ReadAlong.replace(ReadAlong.greedyFile(app, removed.book), "THE START")
+        assertTrue(File(app.filesDir, "readalong/jobs/${removed.book}.json").delete())
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(ShelfId(removed.book)), true, clock) } })
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.forgetRemoved(app) })
+
+        assertFalse(ReadAlong.greedyFile(app, removed.book).exists())
+        assertEquals(emptyMap<Int, BookTiming.WordTime>(), ReadAlong.times(app, removed.book, removed.textHash))
     }
 
     /** KJB's process in front of the user, or behind. */

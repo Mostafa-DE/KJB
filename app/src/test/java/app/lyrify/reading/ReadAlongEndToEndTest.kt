@@ -67,7 +67,9 @@ import kotlin.random.Random
  * start joins the run going, and the run goes to the foreground first and lets go of the CPU at its end (R10). Council
  * r3: Stop on another book leaves this book's user run (S3); a book played after the run's loop ended gets a loop of
  * its own, the run stopping for its latest start only (r4); a book played twice while it waits is served from its latest
- * part (r4); one removed while it waits never runs (r4 T2); the user run takes the CPU at each step and lets go of it
+ * part (r4); one removed while it waits never runs (r4 T2); the book being served, played again from another part, is
+ * served again from it (r5); a start of a removed book takes no CPU (r5); a run cut short takes out only its own plays,
+ * never those a new run queued meanwhile (r5); the user run takes the CPU at each step and lets go of it
  * at each of its six ends, stopping itself, and a failure in it is logged, never a crash (S5, S6).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -533,6 +535,81 @@ class ReadAlongEndToEndTest {
     }
 
     @Test
+    fun `the book being served, played again from another part, is served again from it`() {
+        val (a, pdf, files) = seed()
+        runBlocking { ReadAlong.pair(app, a.hex, members(a), pdf, 0) }
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
+        ReadAlong.writeJob(app, job(a, files, "h1", pdf))
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        try {
+            val until = System.currentTimeMillis() + 20_000
+            while (steps.get() == 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 1), 0, 2)
+            shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>().forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
+            while (steps.get() < 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertEquals(log().toString(), 1, ReadAlong.readJob(app, a.hex)?.playing)
+        } finally {
+            run.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a start of a removed book takes no CPU and ends the service for it`() {
+        val (book, _, _) = seed()
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(members(book), true, clock) } })
+        ShadowPowerManager.clearWakeLocks()
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", book.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        try {
+            assertNull(ShadowPowerManager.getLatestWakeLock())
+            assertEquals(1, shadowOf(run.get()).stopSelfId)
+        } finally {
+            run.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a run cut short takes out only its own plays, never those a new run queued meanwhile`() {
+        val (a, pdf, files) = seed()
+        runBlocking { ReadAlong.pair(app, a.hex, members(a), pdf, 0) }
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
+        ReadAlong.writeJob(app, job(a, files, "h1", pdf))
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        val first = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        val second = Robolectric.buildService(ReadAlongRun::class.java).create()
+        try {
+            val until = System.currentTimeMillis() + 20_000
+            while (steps.get() == 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            // The system ends the first service while its run is out; its run's end comes after the new service's plays.
+            first.get().onDestroy()
+            repeat(2) { second.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", ShelfId.random(SecureRandom()).hex).putExtra("playing", 0), 0, it + 1) }
+            while (shadowOf(second.get()).stopSelfId != 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertEquals(log().toString(), 2, log().count { it.endsWith("read-along: the book is not paired") })
+        } finally {
+            second.destroy()
+            ended()
+        }
+    }
+
+    @Test
     fun `a book waiting behind the user run and removed when Remove's toast ends is never run, and none of its files come back`() {
         val (a, pdf, filesA) = seed()
         val (b, _, filesB) = seed()
@@ -651,9 +728,10 @@ class ReadAlongEndToEndTest {
                         "time limit" -> run.get().onTimeout(1, 0)
                         "destroyed" -> run.destroy()
                     }
-                    if (exit != "destroyed") idle { shadowOf(run.get()).isStoppedBySelf && !lock.isHeld }
+                    // A destroyed service's run ends after it, on the main thread: its end lets go of nothing twice, and stops.
+                    idle { shadowOf(run.get()).isStoppedBySelf && !lock.isHeld }
 
-                    if (exit != "destroyed") assertTrue(exit, shadowOf(run.get()).isStoppedBySelf)
+                    assertTrue(exit, shadowOf(run.get()).isStoppedBySelf)
                     assertFalse(exit, lock.isHeld)
                     assertEquals(exit, 1 + steps.get(), shadowOf(lock).timesHeld)
                     assertNull(exit, crashed)
