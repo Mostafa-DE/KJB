@@ -192,7 +192,6 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
     override suspend fun put(play: LoggedPlay, open: OpenState?): Boolean {
         transaction {
-            update(PlaysSchema.WROTE)
             update(PlaysSchema.PUT, *PlaysSchema.putArgs(play))
             if (open == null) {
                 update(PlaysSchema.LET_GO, play.song.path, play.startedAt)
@@ -243,7 +242,6 @@ class JdbcPlayLog(version: Int = PlaysSchema.VERSION) : PlayLogStore, AutoClosea
 
     override suspend fun putAll(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean {
         transaction {
-            update(PlaysSchema.WROTE)
             plays.forEach { update(PlaysSchema.PUT, *PlaysSchema.putArgs(it)) }
             interactions.forEach { update(PlaysSchema.RESTORE_INTERACTION, *PlaysSchema.noteArgs(it)) }
         }

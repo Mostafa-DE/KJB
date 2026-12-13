@@ -50,8 +50,8 @@ interface PlayLogStore {
     suspend fun since(from: Long): List<LoggedPlay>? = all()?.filter { it.startedAt >= from }
 
     /**
-     * The log's last write: each [put] and [putAll] numbers the plays it writes with the next one, a play changed in place
-     * too, and none goes down; null when the log cannot be read.
+     * The log's last write: every play written or changed takes the next one, by any writer of the file, and none goes
+     * down; null when the log cannot be read.
      */
     suspend fun writes(): Long?
 
@@ -353,10 +353,18 @@ object PlaysSchema {
         ),
         listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"),
         listOf("ALTER TABLE huddle_cards ADD COLUMN played INTEGER NOT NULL DEFAULT 1"),
+        // Each play numbered with the log's next write as it is written or changed, by the file itself, so a KJB from
+        // before does it too. Not on a change of `written` alone: that is the numbering.
         listOf(
             "CREATE TABLE IF NOT EXISTS play_writes (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)",
+            "INSERT OR IGNORE INTO play_writes (id, n) VALUES (0, 0)",
             "ALTER TABLE plays ADD COLUMN written INTEGER",
             "CREATE INDEX IF NOT EXISTS plays_by_write ON plays (written)",
+            "CREATE TRIGGER IF NOT EXISTS plays_written_new AFTER INSERT ON plays BEGIN " +
+                "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+            "CREATE TRIGGER IF NOT EXISTS plays_written_changed AFTER UPDATE OF path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, " +
+                "song_key, ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested ON plays BEGIN " +
+                "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
         ),
     )
 
@@ -417,12 +425,10 @@ object PlaysSchema {
      * its playlist too), how it ended as last
      * written, its import mark once marked, and the most real minutes written (none until a write has them: NULL is no
      * value to SQLite's max()); its seeks as last written with any (a restore that kept none takes none away), a replay
-     * once marked, and the suggestion behind it as first written; each write numbered with the write [WROTE] made before it.
-     * Its values: [putArgs].
+     * once marked, and the suggestion behind it as first written. Its values: [putArgs].
      */
     const val PUT: String = "INSERT INTO plays (path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
-        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested, written) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT n FROM play_writes)) " +
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (path, started_at) DO UPDATE SET media_id = coalesce(excluded.media_id, media_id), " +
         "heard_ms = max(heard_ms, excluded.heard_ms), counted = max(counted, excluded.counted), " +
         "started_by = coalesce(started_by, excluded.started_by), source = coalesce(source, excluded.source), " +
@@ -431,16 +437,12 @@ object PlaysSchema {
         "ended_at_ms = coalesce(excluded.ended_at_ms, ended_at_ms), imported = max(imported, excluded.imported), " +
         "clock_ms = coalesce(max(clock_ms, excluded.clock_ms), clock_ms, excluded.clock_ms), " +
         "output = coalesce(output, excluded.output), playlist_id = coalesce(playlist_id, excluded.playlist_id), " +
-        "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested), " +
-        "written = excluded.written"
+        "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested)"
 
-    /** The next write of the log, before a [PUT]: a count that never goes down, a play taken out or not. */
-    const val WROTE: String = "INSERT INTO play_writes (id, n) VALUES (0, 1) ON CONFLICT (id) DO UPDATE SET n = n + 1"
-
-    /** The log's last write ([WROTE]), 0 before any. */
+    /** The log's last write (step 14's triggers number each play written or changed), 0 before any: it never goes down, a play taken out or not. */
     const val WRITES: String = "SELECT coalesce(max(n), 0) FROM play_writes"
 
-    /** [SINCE]'s plays written after a write ([WROTE]), new or changed in place. */
+    /** [SINCE]'s plays written after a write ([WRITES]), new or changed in place. */
     const val WRITTEN: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
         "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays " +
         "WHERE written > CAST(? AS INTEGER) AND started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
@@ -742,7 +744,6 @@ class SqlPlayLog(private val db: SQLiteOpenHelper, private val io: CoroutineDisp
         try {
             val path = play.song.path
             db.writableDatabase.transaction {
-                execSQL(PlaysSchema.WROTE)
                 execSQL(PlaysSchema.PUT, PlaysSchema.putArgs(play))
                 if (open == null) {
                     execSQL(PlaysSchema.LET_GO, arrayOf<Any?>(path, play.startedAt))
@@ -843,7 +844,6 @@ class SqlPlayLog(private val db: SQLiteOpenHelper, private val io: CoroutineDisp
     override suspend fun putAll(plays: List<LoggedPlay>, interactions: List<Interaction>): Boolean = withContext(io) {
         try {
             db.writableDatabase.transaction {
-                execSQL(PlaysSchema.WROTE)
                 plays.forEach { play -> execSQL(PlaysSchema.PUT, PlaysSchema.putArgs(play)) }
                 interactions.forEach { interaction -> execSQL(PlaysSchema.RESTORE_INTERACTION, PlaysSchema.noteArgs(interaction)) }
             }

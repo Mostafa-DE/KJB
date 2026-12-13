@@ -268,6 +268,24 @@ class CardsTest {
     }
 
     @Test
+    fun `a play an older KJB writes to the same file, naming no write, marks its card`() = runTest {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
+        val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
+        val incoming = mapOf("salt-file" to file)
+        JdbcPlayLog().use { log ->
+            val (none, read) = playedCards(log, null, listOf(card), incoming, null)!!
+            assertEquals(emptyList<String>(), none)
+            // As 4.6 writes a play, after a downgrade: its insert and its changes name no write.
+            log.update("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES (?, ?, ?, ?)", file.saved!!, 8_000, 20_000, 0)
+            val (still, after) = playedCards(log, read, listOf(card), incoming, null)!!
+            assertEquals(emptyList<String>(), still)
+            log.update("UPDATE plays SET heard_ms = ?, counted = ? WHERE path = ? AND started_at = ?", 120_000, 1, file.saved!!, 8_000)
+            assertEquals(listOf("c-salt"), playedCards(log, after, listOf(card), incoming, null)!!.first)
+        }
+    }
+
+    @Test
     fun `a clock set back between passes hides no play`() = runTest {
         val salt = CardSong("Salt Road", "Auk", null, 187_500)
         val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")

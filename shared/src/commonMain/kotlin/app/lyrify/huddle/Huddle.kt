@@ -834,7 +834,7 @@ class Huddle(
     /** The cards friends sent not played yet; empty when the history cannot be read. */
     suspend fun unplayed(): List<Received> = moved().unplayed().orEmpty()
 
-    /** The play log was read for cards not played yet up to [at]: the next pass reads only the plays after it. */
+    /** The play log was read for cards not played yet up to its [write] (its own count): the next pass reads only the plays written after it. */
     suspend fun playsRead(write: Long): Boolean = withContext(NonCancellable) { storage.change { it.copy(playsRead = write) } }
 
     /** The cards [ids] played ("Not played yet" goes): one write, so the cards are read again once. */

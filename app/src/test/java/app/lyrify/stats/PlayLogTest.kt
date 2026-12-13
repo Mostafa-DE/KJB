@@ -259,6 +259,7 @@ class PlayLogTest {
             from13.upgrade(13, PlaysSchema.VERSION)
             from13.upgrade(13, PlaysSchema.VERSION)
             assertEquals(schema(fresh), schema(from13))
+            assertEquals(setOf("plays_written_new", "plays_written_changed"), schema(fresh)["triggers"])
             assertEquals("a play from before is written before any write", 0L, from13.writes())
             assertEquals(emptyList<LoggedPlay>(), from13.written(0, 0))
 
@@ -274,15 +275,30 @@ class PlayLogTest {
             assertEquals(listOf(T0), fresh.written(2, 0)!!.map { it.startedAt })
             assertEquals("and from a start on", emptyList<LoggedPlay>(), fresh.written(2, T0 + 1))
             assertTrue(fresh.putAll(listOf(kettle, salt)))
-            assertEquals("a restore is one write", 4L, fresh.writes())
+            assertEquals("a restore numbers each play", 5L, fresh.writes())
             assertEquals(listOf(T0, T0 + 1), fresh.written(3, 0)!!.map { it.startedAt })
         } finally {
             listOf(fresh, from13).forEach(JdbcPlayLog::close)
         }
     }
 
+    @Test
+    fun `plays an older KJB writes to the file, naming no write, are numbered too, each change again`() = runBlocking {
+        JdbcPlayLog().use { log ->
+            log.update("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES (?, ?, ?, ?)", path, T0, 20_000, 0)
+            assertEquals(1L, log.writes())
+            log.update("UPDATE plays SET heard_ms = ?, counted = ? WHERE path = ? AND started_at = ?", 90_000, 1, path, T0)
+            assertEquals(2L, log.writes())
+            log.update("UPDATE plays SET heard_ms = ?, counted = ? WHERE path = ? AND started_at = ?", 120_000, 1, path, T0)
+            assertEquals(3L, log.writes())
+            assertEquals(listOf(120_000L), log.written(2, 0)!!.map { it.heardMs })
+        }
+    }
+
     private fun schema(db: JdbcPlayLog): Map<String, Set<String>> =
-        tables(db).associateWith(db::columns) + ("indexes" to db.query("SELECT name FROM sqlite_master WHERE type = 'index'") { names -> buildSet { while (names.next()) add(names.getString(1)) } })
+        tables(db).associateWith(db::columns) + listOf("index", "trigger").associate { type ->
+            "${type}s" to db.query("SELECT name FROM sqlite_master WHERE type = '$type'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
+        }
 
     private fun tables(db: JdbcPlayLog): Set<String> = db.query("SELECT name FROM sqlite_master WHERE type = 'table'") { names -> buildSet { while (names.next()) add(names.getString(1)) } }
 

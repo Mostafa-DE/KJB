@@ -200,7 +200,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `the time the play log was last read for cards not played yet is kept, so the next start reads only newer plays`() = runTest {
+    fun `the play log's write the cards not played yet were last read to is kept, so the next start reads only the plays written after it`() = runTest {
         val (juniper, storage) = phone("Juniper")
         assertNull(juniper.state.first().playsRead)
         assertTrue(juniper.playsRead(9_000))
