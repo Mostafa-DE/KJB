@@ -9,7 +9,7 @@ import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
-import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayLogStore
 import app.lyrify.player.coverSample
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -88,21 +88,33 @@ fun cardMatchers(
 ) { songs, links, saved -> Triple(songs, links, saved) }
     .mapLatest { (songs, links, saved) -> withContext(compute) { build(songs, links.first, links.second, saved) } }
 
+/** The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played ([cardPaths]). */
+fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> =
+    cards.filter { path in cardPaths(it, incoming, matcher) }.map { it.id }
+
 /**
- * The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played: their song file as
- * it is here (`kjbfile://<fileId>`, a Listen first copy) or where it was saved ([incoming]: kept, Always keep, or this
- * phone's own copy of its audio), any card with that audio (two friends sent one song), or one of their songs as this
- * library has it ([matcher], a sure match only).
+ * The ids of [cards] that the counted plays of the play [log] played after each card came: those Huddle missed while it did
+ * not listen. Only the plays since [readAt] (the last pass) or the oldest card, each song once at its latest end, each card
+ * looked up once; null when the log cannot be read.
  */
-fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> {
-    val audio = incoming.values.filter { path == "${SongFiles.SCHEME}://${it.fileId}" || it.saved == path }.mapTo(HashSet()) { it.file.hash }
-    return cards.filter { received ->
-        val file = received.card.file
-        (file != null && (path == "${SongFiles.SCHEME}://${file.fileId}" || file.hash in audio)) ||
-            received.card.songs.any { (matcher?.match(it) as? Match.Found)?.song?.path == path }
-    }.map { it.id }
+suspend fun playedCards(log: PlayLogStore, readAt: Long?, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String>? {
+    if (cards.isEmpty()) return emptyList()
+    val ends = (log.since(maxOf(readAt ?: 0, cards.minOf { it.at })) ?: return null).filter { it.counted }.groupingBy { it.song.path }.fold(Long.MIN_VALUE) { end, play -> maxOf(end, play.startedAt + play.heardMs) }
+    return cards.filter { card -> cardPaths(card, incoming, matcher).any { (ends[it] ?: Long.MIN_VALUE) >= card.at } }.map { it.id }
 }
 
-/** [playedCards] for the counted [plays] of the play log, each only for the cards that came before it ended: those Huddle missed. */
-fun playedCards(plays: List<LoggedPlay>, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> =
-    plays.filter { it.counted }.flatMap { play -> playedCards(play.song.path, cards.filter { it.at <= play.startedAt + play.heardMs }, incoming, matcher) }.distinct()
+/**
+ * Where a play of [card]'s song is: its song file as it is here (`kjbfile://<fileId>`, a Listen first copy), any copy of
+ * that audio here ([incoming]: kept, Always keep, this phone's own copy, or another friend's card of it), or one of its
+ * songs as this library has it ([matcher], a sure match only).
+ */
+private fun cardPaths(card: Received, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): Set<String> = buildSet {
+    card.card.file?.let { file ->
+        add("${SongFiles.SCHEME}://${file.fileId}")
+        incoming.values.filter { it.file.hash == file.hash }.forEach { row ->
+            add("${SongFiles.SCHEME}://${row.fileId}")
+            row.saved?.let(::add)
+        }
+    }
+    card.card.songs.forEach { song -> (matcher?.match(song) as? Match.Found)?.let { add(it.song.path) } }
+}

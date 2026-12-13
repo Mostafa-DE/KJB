@@ -193,15 +193,16 @@ object HuddleGraph {
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes. Plays
-            // counted before this listened (a widget's, a headset's) are read from the play log once the library is read.
+            // counted before this listened (a widget's, a headset's) are read from the play log once the library is read,
+            // only those since the last read.
             scope.launch {
                 StatsGraph.counter(app).closed.onSubscription {
                     scope.launch {
                         val cards = made.unplayed().ifEmpty { return@launch }
+                        val now = System.currentTimeMillis()
                         val found = matcher(app).filterNotNull().first()
-                        val plays = StatsGraph.log(app).since(cards.minOf { it.at }) ?: return@launch
-                        val ids = playedCards(plays, cards, songs.incoming.value, found)
-                        if (ids.isNotEmpty()) made.cardsPlayed(ids)
+                        val ids = playedCards(StatsGraph.log(app), made.state.first().playsReadAt, cards, songs.incoming.value, found) ?: return@launch
+                        if (ids.isEmpty() || made.cardsPlayed(ids)) made.playsRead(now)
                     }
                 }.collect { play ->
                     if (!play.counted) return@collect

@@ -248,6 +248,8 @@ data class HuddleState(
     @Transient val playingSince: Map<String, Long> = emptyMap(),
     /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
     val stopped: List<String> = emptyList(),
+    /** Plays this phone counted until then were read for the cards not played yet (Huddle.playsRead); never in a backup. */
+    val playsReadAt: Long? = null,
 ) {
     companion object {
         /** Listen privately until turned back on. */
@@ -359,7 +361,7 @@ object HuddleBackup {
         val key = state.backupKey
         val packed = Buffer()
         GzipSink(packed).buffer().use { out ->
-            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList()))).writeByte('\n'.code)
+            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList(), playsReadAt = null))).writeByte('\n'.code)
             // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
             photos.filterKeys { id -> id == OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
                 out.writeUtf8(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString()).writeByte('\n'.code)

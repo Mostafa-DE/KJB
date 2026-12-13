@@ -200,6 +200,14 @@ class HuddleTest {
     }
 
     @Test
+    fun `the time the play log was last read for cards not played yet is kept, so the next start reads only newer plays`() = runTest {
+        val (juniper, storage) = phone("Juniper")
+        assertNull(juniper.state.first().playsReadAt)
+        assertTrue(juniper.playsRead(9_000))
+        assertEquals(9_000L, phone(storage = storage).first.state.first().playsReadAt)
+    }
+
+    @Test
     fun `a copy the server sends again, or a card sent back to its sender, is dropped`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")

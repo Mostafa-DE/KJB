@@ -16,7 +16,9 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.PlayLogStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -195,18 +197,29 @@ class CardsTest {
     }
 
     @Test
-    fun `plays counted while Huddle was not listening mark the cards they played after the cards came`() {
+    fun `plays counted while Huddle was not listening mark the cards they played, each pass reading only the plays since the last`() = runTest {
         val salt = CardSong("Salt Road", "Auk", null, 187_500)
         val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
         val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
         val incoming = mapOf("salt-file" to file)
         fun play(startedAt: Long, counted: Boolean = true) = LoggedPlay(SongRef(file.saved!!), startedAt, heardMs = 60_000, counted = counted)
+        val store = FakePlayLog(listOf(play(1_000), play(9_000, counted = false)))
+        val froms = ArrayList<Long>()
+        val log = object : PlayLogStore by store {
+            override suspend fun since(from: Long): List<LoggedPlay>? = store.since(from).also { froms += from }
+        }
 
-        assertEquals(listOf("c-salt"), playedCards(listOf(play(10_000)), listOf(card), incoming, null))
-        // Before the card came, or not counted: still not played.
-        assertEquals(emptyList<String>(), playedCards(listOf(play(5_000 - 61_000), play(10_000, counted = false)), listOf(card), incoming, null))
-        // Counted as it came: played.
-        assertEquals(listOf("c-salt"), playedCards(listOf(play(5_000 - 30_000)), listOf(card), incoming, null))
+        // The first pass reads from the oldest card: a play before it came, or one not counted, plays nothing.
+        assertEquals(emptyList<String>(), playedCards(log, null, listOf(card), incoming, null))
+        assertEquals(listOf(5_000L), froms)
+        store.plays += listOf(play(20_000), play(30_000))
+        assertEquals(listOf("c-salt"), playedCards(log, 10_000, listOf(card), incoming, null))
+        assertEquals("then from the last pass", 10_000L, froms.last())
+        // No card not played yet: the log is not read.
+        assertEquals(emptyList<String>(), playedCards(log, 10_000, emptyList(), incoming, null))
+        assertEquals(2, froms.size)
+        store.failing = true
+        assertNull("a log that cannot be read is told apart", playedCards(log, 10_000, listOf(card), incoming, null))
     }
 
     @Test
