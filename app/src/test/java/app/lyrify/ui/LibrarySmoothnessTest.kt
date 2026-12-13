@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
@@ -32,10 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.filter
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -58,7 +63,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.Lyrify
@@ -71,6 +78,8 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.Messages
+import app.lyrify.library.CollectionKind
+import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -109,6 +118,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -120,6 +130,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.fakes.RoboCursor
 import java.time.ZoneId
 import java.util.Collections
@@ -349,6 +360,131 @@ class LibrarySmoothnessTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("made-up tune")
         compose.waitUntil(5_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.songs_no_match)).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(emptyList<String>(), rows())
+    }
+
+    @Test
+    fun favouritesSearchInThisListNarrowsTheHeadsLineCountAndWhatPlayPlaysToItsMatches() {
+        val activity = compose.activity
+        useLibrary(songs)
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val library = Library.of(songs, Settings())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(favouriteSongs = songs.map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().size == songs.size }
+        compose.onNodeWithContentDescription("5 songs").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("song 4")
+        compose.waitUntil(5_000) { rows() == listOf("Kit made-up song 4") }
+        compose.onNodeWithText("1 song · 3 min").assertExists()
+        compose.onNodeWithContentDescription("1 song").assertExists()
+        tapPlay()
+        compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.FAVOURITES }
+        assertEquals(listOf(songs[3].ref), core.book.value.current!!.items.map { it.song })
+    }
+
+    @Test
+    fun favouritesSearchMatchingSomeKeepsItsPlaceOverATurnOfThePhoneShowingOnlyItsMatches() {
+        // Grok review: the list stays unloaded until the kept search's matches are found again, so neither every favourite
+        // nor none is laid out first and the place comes back among the matches alone.
+        val many = (1..120).map { made("Kit made-up song %03d".format(it)) }
+        val library = Library.of(many, Settings())
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), PlaylistsState(favouriteSongs = many.map { it.ref }), ledgerState = mutableStateOf(LedgerState()))
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performTextInput("1")
+        compose.waitUntil(5_000) { rows().first() == "Kit made-up song 001" && rows().all { "1" in it } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
+        compose.waitForIdle()
+        val top = rows().first()
+        assertTrue(top, top > "Kit made-up song 019")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { rows().isNotEmpty() }
+        assertEquals(top, rows().first())
+        assertTrue("${rows()}", rows().all { "1" in it })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aSongRowsLengthEndsTheArtistsLineEvenAfterAShortArtistAndNoNote() {
+        val song = made("Kit made-up song 1").copy(artist = "Kit")
+        val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { Column(Modifier.width(300.dp)) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } } }
+        compose.waitForIdle()
+        // The artist's line in the 16 dp before the row's inner end: the length's last digit, not the blank after "Kit".
+        val row = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true).getBoundsInRoot()
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        val ys = (((row.top + row.bottom) / 2 + 2.dp).value * px).toInt() until ((row.bottom - 8.dp).value * px).toInt()
+        val xs = ((row.right - 24.dp).value * px).toInt() until ((row.right - 8.dp).value * px).toInt()
+        assertTrue("the length drawn at the line's end", ys.flatMap { y -> xs.map { x -> image.getPixel(x, y) } }.toSet().size > 1)
+    }
+
+    @Test
+    fun favouritesSongsUnderTheirTabHaveSearchInThisListWithItsNoMatches() {
+        val library = Library.of(songs, Settings())
+        val playlists = PlaylistsState(favouriteSongs = songs.map { it.ref }, favouriteCollections = listOf(FavouriteCollection(CollectionKind.ALBUM, library.albums.single().key)))
+        val ui = LibraryUi(LibraryState.Ready(library), Settings(), playlists, ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { FavouritesPage(ui, library, root = false) } }
+        compose.waitUntil(5_000) { rows().size == songs.size }
+        compose.onNode(hasSetTextAction()).performTextInput("song 4")
+        compose.waitUntil(5_000) { rows() == listOf("Kit made-up song 4") }
+        compose.onNode(hasSetTextAction()).performTextReplacement("made-up tune")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(compose.activity.getString(R.string.songs_no_match)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<String>(), rows())
+    }
+
+    @Test
+    fun aSongRowWithLyricsDrawsTheLyricsIconAndOneWithoutNone() {
+        // The row's own words are TalkBack's, so the icon is found by the composable that draws it.
+        val icon = "app.lyrify.ui.LyricsIcon"
+        val ledger = mutableStateOf(LedgerState().put(synced(songs[0])))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(), ledgerState = ledger)
+        var song by mutableStateOf(songs[1])
+        val none = composed(icon) {
+            compose.setContent { Shell(ledger) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+            compose.waitForIdle()
+        }
+        val lyrics = composed(icon) {
+            song = songs[0]
+            compose.waitForIdle()
+        }
+        assertEquals(mapOf(icon to 0), none)
+        assertTrue("$lyrics", lyrics.getValue(icon) > 0)
+    }
+
+    @Test
+    fun aSongsLengthIsSmallTabularPrintInTheSecondaryInkOnOneLineSaidInWords() {
+        var expected: TextStyle? = null
+        compose.setContent {
+            expected = MaterialTheme.typography.bodySmall.tabular().copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SongLength(307_000)
+        }
+        val laid = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithContentDescription("5 minutes 7 seconds").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(laid)
+        val input = laid.single().layoutInput
+        assertEquals("5:07", input.text.text)
+        assertEquals(expected!!.fontSize, input.style.fontSize)
+        assertEquals(expected!!.fontFeatureSettings, input.style.fontFeatureSettings)
+        assertEquals(expected!!.color, input.style.color)
+        assertEquals(1, input.maxLines)
+        assertFalse(input.softWrap)
+    }
+
+    @Test
+    fun aBooksCardSaysWhereItStandsAndShowsNoSongLength() {
+        // The card's words are TalkBack's, so its lines are found by the composables that draw them.
+        val book = made("Kit made-up book").let { it.copy(ref = SongRef(it.path.replace(".mp3", ".m4b")), durationMs = 7_800_000) }
+        val library = Library.of(listOf(book), Settings())
+        val drawn = composed("app.lyrify.ui.StatusLines", "app.lyrify.ui.SongLength") {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { BooksTab(library, PaddingValues(), reselect = 0, inLibrary = false, head = null) } }
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Kit made-up book, ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        assertTrue("$drawn", drawn.getValue("app.lyrify.ui.StatusLines") > 0)
+        assertEquals(0, drawn.getValue("app.lyrify.ui.SongLength"))
     }
 
     @Test
@@ -942,8 +1078,8 @@ class LibrarySmoothnessTest {
         val activity = compose.activity
         val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
         val now = System.currentTimeMillis()
-        // Three added yesterday, two 40 days ago.
-        useLibrary(songs.mapIndexed { at, song -> song.copy(addedAt = now - (if (at < 3) 1 else 40) * 86_400_000L) })
+        // Three of 25 minutes added yesterday, two 40 days ago.
+        useLibrary(songs.mapIndexed { at, song -> if (at < 3) song.copy(addedAt = now - 86_400_000L, durationMs = 1_500_000) else song.copy(addedAt = now - 40 * 86_400_000L) })
         // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
         shadowOf(activity.application).setComponentNameAndServiceForBindService(ComponentName(activity, PlaybackService::class.java), null)
         val core = PlayerGraph.core(activity)
@@ -951,17 +1087,23 @@ class LibrarySmoothnessTest {
         fun line(count: Int) = compose.onAllNodesWithText(activity.resources.getQuantityString(R.plurals.lib_songs, count, count) + " · ", substring = true).fetchSemanticsNodes().isNotEmpty()
         try {
             compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CollectionPage(Page.BuiltIn(BuiltInList.RECENTLY_ADDED)) } }
-            // Recently added opens on its 30 days.
+            // Recently added opens on its 30 days, its length in hours and minutes as Insights say it.
             compose.waitUntil(10_000) { line(3) }
-            compose.onNodeWithText(activity.resources.getQuantityString(R.plurals.lib_past_days, 60, 60)).performClick()
+            compose.onNodeWithText("3 songs · 1 h 15 min").assertExists()
+            // One chip of many picked at a time, as TalkBack hears it.
+            compose.onNodeWithText("Past 60 days").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performClick()
             compose.waitUntil(10_000) { line(5) }
             assertEquals(ListPeriod.DAYS_60, runBlocking { Lyrify.settings(activity).settings.first() }.library.periodOf(SongList.RECENTLY_ADDED))
+            compose.onNodeWithText("Search in this list").assertExists()
             compose.onNode(hasSetTextAction()).performTextInput("song 4")
             compose.waitUntil(10_000) { line(1) }
             assertEquals(listOf("Kit made-up song 4"), rows())
+            compose.onNodeWithContentDescription("1 song").assertExists()
             tapPlay()
             compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.RECENTLY_ADDED }
             assertEquals(listOf(songs[3].ref), core.book.value.current!!.items.map { it.song })
+            compose.onNode(hasSetTextAction()).performTextReplacement("made-up tune")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(activity.getString(R.string.songs_no_match)).fetchSemanticsNodes().isNotEmpty() }
         } finally {
             runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
         }
@@ -986,12 +1128,14 @@ class LibrarySmoothnessTest {
         assertTrue(top(added)!! < top(unplayed)!!)
         page = true
         compose.waitUntil(10_000) { rows().size == songs.size }
-        // Its own order, named on the head's chip.
-        val own = activity.getString(R.string.lib_sort_by, activity.getString(R.string.lib_sort_never_played_first))
+        // Its own order, named on the head's chip and offered in the sort sheet.
+        val own = activity.getString(R.string.lib_sort_by, "Never played first")
         assertTrue(compose.onAllNodesWithContentDescription(own).fetchSemanticsNodes().any { it.layoutInfo.isPlaced })
         tapPlay()
         compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.NOT_PLAYED }
         assertEquals(songs.size, core.book.value.current!!.items.size)
+        compose.onAllNodesWithContentDescription(own).filter(SemanticsMatcher("placed") { it.layoutInfo.isPlaced }).onFirst().performClick()
+        compose.onNodeWithText("Never played first").assertExists()
     }
 
     @Test
@@ -1029,10 +1173,10 @@ class LibrarySmoothnessTest {
             compose.onNode(hasSetTextAction()).performTextInput(activity.getString(R.string.lib_not_played))
             if (!shows(hasContentDescription(none))) wrong += "Search's row is not \"$none\""
             page = 2
-            val title = activity.getString(R.string.lib_not_played_empty_title)
+            val title = "You've played every song"
             if (!shows(hasText(title)) || !shows(hasText(activity.getString(R.string.lib_not_played_empty)))) wrong += "all time does not say \"$title\" over its own line"
             compose.onNodeWithText(activity.resources.getQuantityString(R.plurals.lib_past_days, 365, 365)).performClick()
-            if (!shows(hasText(activity.getString(R.string.lib_not_played_empty_period)))) wrong += "the past 365 days do not say the chip's line"
+            if (!shows(hasText("Songs you haven't played in this time show here."))) wrong += "the past 365 days do not say the chip's line"
         } finally {
             runBlocking { StatsGraph.log(activity).removeAll(plays) }
             graph.set(StatsGraph, kept)
