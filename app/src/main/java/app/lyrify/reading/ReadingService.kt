@@ -465,9 +465,9 @@ class ReadingService : Service() {
         }
 
         /**
-         * The layer check from the window's scan pages [scans] (index and file text) and, with OCR, whether OCR [agrees] on
-         * each: kept or not, and the record to store only when OCR decided; a file-side drop or a window with
-         * no scan page stores nothing.
+         * The layer check from the window's scan pages [scans] (index and file text) and, with OCR, whether OCR
+         * [agrees] on each: kept or not, and the record to store only when OCR decided; a file-side drop or a window
+         * with no scan page stores nothing.
          */
         internal fun decideLayer(scans: List<Pair<Int, String>>, agrees: ((Int) -> Boolean)?): Pair<Boolean, LayerCheck?> = when {
             !PdfText.layerOk(scans.map { it.second }) -> false to null

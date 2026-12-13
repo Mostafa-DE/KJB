@@ -50,16 +50,16 @@ internal object Ocr {
     const val LAYER: String = "ocr:pp5:pdfbox-2.0.27.0:r1:f1"
 
     /**
-     * Design F's one copy per book: an OCR page waits only while it is stored under the text layer and the current
-     * [models] are ready, never because another OCR layer read it; a [turned] page is read again where turns are taken.
-     */
-    /**
      * The layer a page is stored under (design F): with the [nuqta] set that reads it, its model and projector short
      * SHA-256s in `<models>`; [LAYER] otherwise (DEVICE, NO_SET). S5's model holder is the first to pass a set.
      */
-    fun layer(nuqta: List<ModelSpec>?): String =
-        nuqta?.let { (model, projector) -> "ocr:pp5+nq-${model.sha256.take(8)}-${projector.sha256.take(8)}:pdfbox-2.0.27.0:r2:f1" } ?: LAYER
+    fun layer(nuqta: OcrModels.NuqtaSet?): String =
+        nuqta?.let { "ocr:pp5+nq-${it.model.sha256.take(8)}-${it.projector.sha256.take(8)}:pdfbox-2.0.27.0:r2:f1" } ?: LAYER
 
+    /**
+     * Design F's one copy per book: an OCR page waits only while it is stored under the text layer and the current
+     * [models] are ready, never because another OCR layer read it; a [turned] page is read again where turns are taken.
+     */
     fun waits(page: PageText, models: Boolean, turned: Boolean = false): Boolean =
         models && page.source == PageSource.OCR && (page.layer == PdfText.LAYER || turned)
 
@@ -742,8 +742,14 @@ internal object OcrModels {
     /** The files in the release folder [base] (BuildConfig.OCR_MODELS_URL, app/build.gradle.kts). */
     fun specs(base: String): List<ModelSpec> = FILES.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }
 
+    /** Design C's Arabic set: Nuqta's [model] and its [projector] (mmproj), downloaded and removed as [specs]. */
+    data class NuqtaSet(val model: ModelSpec, val projector: ModelSpec) {
+        val specs: List<ModelSpec> get() = listOf(model, projector)
+    }
+
     /** The Arabic set's files in the same release folder, attached under their own names as the PP files are. */
-    fun arabicSpecs(base: String): List<ModelSpec> = ARABIC.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }
+    fun arabic(base: String): NuqtaSet =
+        ARABIC.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }.let { (model, projector) -> NuqtaSet(model, projector) }
 
     // D9's proposed floor, UNVERIFIED until the device run.
     const val RAM_FLOOR: Long = 5_500_000_000L
@@ -765,8 +771,9 @@ internal object OcrModels {
 
     /**
      * A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set;
-     * then [old] is removed. A new set that reuses an installed file's name is refused, as its download would overwrite
-     * a file the model may hold open before [stopAndFree].
+     * then [old] is removed, and old files that will not delete are logged. Done only once [new] is in place. A new set
+     * that reuses a name of the installed files, [old]'s or [kept]'s (PP's, in the same folder), is refused, as its
+     * download would overwrite a file a model may hold open before [stopAndFree].
      */
     suspend fun replace(
         folder: File,
@@ -777,9 +784,13 @@ internal object OcrModels {
         log: (String) -> Unit = { Log.w(LOG_TAG, "OCR models: $it") },
         download: suspend () -> Download = { download(folder, new) },
     ): Download {
-        val reused = new.map { it.name }.filter { name -> old.any { it.name == name } }
+        val reused = new.map { it.name }.filter { name -> (old + kept).any { it.name == name } }
         if (reused.isNotEmpty()) return Download.Failed("a new set reuses ${reused.joinToString()}, not replaced").also { log(it.reason) }
-        return download().also { end -> if (end == Download.Done && ready(folder, new)) remove(folder, old, stopAndFree) }
+        val end = download()
+        if (end != Download.Done) return end
+        if (!ready(folder, new)) return Download.Failed("the new set is not in place after its download, the old one kept").also { log(it.reason) }
+        if (!remove(folder, old, stopAndFree)) log("the old set's files did not all delete")
+        return end
     }
 
     fun folder(filesDir: File): File = File(filesDir, "shelf/ocr-models")
