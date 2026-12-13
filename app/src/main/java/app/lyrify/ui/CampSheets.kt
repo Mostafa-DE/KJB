@@ -1014,7 +1014,8 @@ private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
  * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
  * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]), and another's offers Add
- * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2). Names wrap, never cut; TalkBack reads each row
+ * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2); one on a KJB before 4.5 needs an update for
+ * hearts and phrases ([CampFace.oldSocial]). Names wrap, never cut; TalkBack reads each row
  * as one, its buttons apart.
  */
 @Composable
@@ -1044,6 +1045,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                                 },
                             ),
                             stringResource(R.string.camp_member_controls).takeIf { face.controls },
+                            stringResource(R.string.camp_member_old_social).takeIf { face.oldSocial },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

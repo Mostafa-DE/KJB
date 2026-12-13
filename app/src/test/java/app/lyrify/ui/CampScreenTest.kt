@@ -368,6 +368,25 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a reaction from a member who is not your friend shows their face, by the name the Camp gives them`() {
+        val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
+        val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+        val auk = campReactor(view, stranger, "s-auk")!!
+        assertEquals(campFaces(view, stranger)[1], auk)
+        assertEquals("Auk", auk.name)
+        assertEquals("keyed by who they are, with no photo of theirs", "s-auk", auk.key)
+        assertFalse(auk.you)
+    }
+
+    @Test
+    fun `on the host's phone a member on a KJB before 4_5 needs an update for hearts and phrases, and on a member's phone no one does`() {
+        val old = me.copy(friends = me.friends.map { if (it.name == "auk") it.copy(level = Messages.SOCIAL_LEVEL - 1) else if (it.name == "kit") it.copy(level = Messages.SOCIAL_LEVEL) else it })
+        val members = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")))
+        assertEquals("Kit on 4.5 has them, Auk one before does not", listOf(false, false, true), campFaces(host(members), old).map { it.oldSocial })
+        assertTrue(campFaces(member(state = members), old).none { it.oldSocial })
+    }
+
+    @Test
     fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
