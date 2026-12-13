@@ -15,6 +15,7 @@ import android.icu.util.ULocale
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.FileObserver
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -74,7 +75,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -287,9 +292,10 @@ object ReadAlong {
      * [book]'s job from part [playing] (its group's parts on this phone, in order, and its paired e-book's whole text, read
      * through the reader's own path with read-along's client), and the words of the pages the playing part's start is
      * estimated in; null, logged, when a part or the text is not here, the text is a scan, or the read was stopped. The
-     * job on file for the same parts and text goes on instead, with its located starts and checkpoints.
+     * job on file for the same parts and text goes on instead, with its located starts and checkpoints. While the text
+     * is read, [anchors] has `:readalong` decode the playing part's first [BookText.LOCATE_SEC] (B1, r3).
      */
-    internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
+    internal suspend fun make(context: Context, book: ShelfId, playing: Int, anchors: suspend (ReadAlongJob) -> Boolean): Pair<ReadAlongJob, IntRange?>? {
         val shelf = ShelfGraph.shelf.value ?: return null
         val identity = shelf.identity()
         val members = identity.groupOf(book)
@@ -302,12 +308,23 @@ object ReadAlong {
         val pdf = shelf.groupParts(identity.groupOf(ebook)).firstOrNull() ?: return null
         val pdfPath = here(pdf) ?: return null.also { log(context, "read-along: the e-book is not on this phone") }
         val hash = shelf.textHashes.firstOrNull { it.partKey == pdf.key && it.layer == PdfText.LAYER }?.hash ?: return null
-        withContext(Dispatchers.IO) { readJob(context) }?.takeIf { it.book == book.hex && it.textHash == hash && it.paths == audioPaths }?.let { return it.copy(playing = playing) to null }
+        val onFile = withContext(Dispatchers.IO) { readJob(context) }
+        onFile?.takeIf { it.book == book.hex && it.textHash == hash && it.paths == audioPaths && it.words.isNotEmpty() }?.let { return it.copy(playing = playing) to null }
+
+        // The decode wrote a job of its own: the one on file before it goes back.
+        suspend fun refused(why: String): Pair<ReadAlongJob, IntRange?>? {
+            withContext(Dispatchers.IO) { onFile?.let { writeJob(context, it) } ?: jobFile(context).delete() }
+            log(context, why)
+            return null
+        }
         val pages = pdf.holders.firstNotNullOfOrNull { shelf.parts[it to pdf.key]?.fields?.get("pages")?.jsonPrimitive?.intOrNull } ?: 0
         val first = BookText.firstPage(pages, lengths, playing)
         val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
-        val refused = readText(context, File(pdfPath), out, first)
-        if (refused != null) return null.also { log(context, "read-along: the text was not read ($refused); trying again later") }
+        val failed = coroutineScope {
+            val decode = launch { anchors(ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, emptyList(), emptyList(), step = JobStep(BookText.Step.Kind.LOCATE, playing))) }
+            readText(context, File(pdfPath), out, first, pages).also { if (it != null) decode.cancel() }
+        }
+        if (failed != null) return refused("read-along: the text was not read ($failed); trying again later")
         val text = withContext(Dispatchers.Default) {
             val read = ReadingService.cached(out).sortedBy { it.page }
             val flat = read.flatMap { page -> page.words.indices.map { page.page to it } }.withIndex().associate { (i, place) -> place to i }
@@ -318,53 +335,98 @@ object ReadAlong {
             }
         }
         val words = text.flatMap { it.second }
-        if (words.size < MIN_WORDS_PER_SEC * lengths.sum() / 1000) return null.also { log(context, "read-along: no text layer") }
+        if (words.size < MIN_WORDS_PER_SEC * lengths.sum() / 1000) return refused("read-along: no text layer")
         val before = text.takeWhile { it.first < first }.sumOf { it.second.size }
         val inWindow = text.dropWhile { it.first < first }.takeWhile { it.first < first + BookText.WINDOW_PAGES }.sumOf { it.second.size }
         schedule(context)
         return ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, words, text.map { it.second.size }) to (before until before + inWindow)
     }
 
-    /** [pdf]'s text into [out] by read-along's background client, the page [first] first: null once it is all read, else why not. */
-    private suspend fun readText(context: Context, pdf: File, out: File, first: Int): PdfText.Refusal? = withContext(Dispatchers.Main) {
-        val client = ReadingClient(context.applicationContext, background = true)
-        try {
-            suspendCancellableCoroutine<PdfText.Refusal?> { done ->
-                client.read(pdf, out, first, true, object : ReadingClient.Reader {
-                    override fun contents(entries: List<Contents>) = Unit
+    /**
+     * [pdf]'s text into [out] by read-along's background client, the page [first] first: null once it is all read, else
+     * why not. While a reader's client is open it sends no READ and waits ([waitForReader]) for that client to close,
+     * then reads on from the pages cached, or for the reader's own read to cache all [pages].
+     */
+    private suspend fun readText(context: Context, pdf: File, out: File, first: Int, pages: Int): PdfText.Refusal? {
+        while (true) {
+            val end = withContext(Dispatchers.Main) {
+                val client = ReadingClient(context.applicationContext, background = true)
+                try {
+                    suspendCancellableCoroutine<PdfText.Refusal?> { done ->
+                        client.read(pdf, out, first, true, object : ReadingClient.Reader {
+                            override fun contents(entries: List<Contents>) = Unit
 
-                    override fun page(text: PageText) = Unit
+                            override fun page(text: PageText) = Unit
 
-                    override fun ended(failed: PdfText.Refusal?) {
-                        if (done.isActive) done.resume(failed)
+                            override fun ended(failed: PdfText.Refusal?) {
+                                if (done.isActive) done.resume(failed)
+                            }
+                        })
                     }
-                })
+                } finally {
+                    client.close()
+                }
             }
-        } finally {
-            client.close()
+            if (end != PdfText.Refusal.RETRY || ReadingClient.readers.value == 0) return end
+            log(context, "read-along: the book is open in the reader, waiting")
+            if (waitForReader(out, pages)) return null
         }
     }
 
     /**
-     * One run: the model and the heap checked, then the job ([made], or the one on file) stepped through `:readalong`
-     * until [enough] holds or it ends; [stepped] hears each step handed over and each beat.
+     * Waits while a reader's client is open (B2): false once none is, true once the reader's read has swapped in a cache
+     * file [out] holding every page below [pages] (a [FileObserver] on its folder), or already holds them.
      */
-    internal suspend fun run(context: Context, made: Pair<ReadAlongJob, IntRange?>?, enough: (ReadAlongJob) -> Boolean, stepped: () -> Unit) {
+    internal suspend fun waitForReader(out: File, pages: Int): Boolean {
+        val folder = checkNotNull(out.parentFile).apply { mkdirs() }
+        val renamed = Channel<Unit>(Channel.CONFLATED).apply { trySend(Unit) }
+        // CREATE as well: a rename shows as one where the folder is watched through java.nio (the JVM tests).
+        val observer = object : FileObserver(folder, FileObserver.MOVED_TO or FileObserver.CREATE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == out.name) renamed.trySend(Unit)
+            }
+        }
+        observer.startWatching()
+        try {
+            return merge(
+                ReadingClient.readers.filter { it == 0 }.map { false },
+                renamed.receiveAsFlow().filter { pages > 0 && withContext(Dispatchers.IO) { ReadingService.cached(out).mapTo(HashSet()) { it.page }.containsAll((0 until pages).toList()) } }.map { true },
+            ).first()
+        } finally {
+            observer.stopWatching()
+        }
+    }
+
+    /**
+     * One run: the model and the heap checked, then the job (made for [start], the book and its playing part, or the one
+     * on file) stepped through `:readalong` until [enough] holds or it ends; [stepped] hears each step handed over and
+     * each beat.
+     */
+    internal suspend fun run(context: Context, start: Pair<ShelfId, Int>?, enough: (ReadAlongJob) -> Boolean, stepped: () -> Unit) {
         if (!modelFile(context).isFile) {
             download(context)
             return log(context, "read-along: waiting for the model")
         }
         if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
-        val job = made?.first ?: withContext(Dispatchers.IO) { readJob(context) } ?: return
-        val total = job.lengthsMs.sum()
         val manager = context.getSystemService(NotificationManager::class.java)
-        var shown = job
+        var shown: ReadAlongJob? = null
         val port = ReadAlongPort(context) { frame ->
             stepped()
-            manager.notify(NOTIFICATION_ID, notification(context, ReadAlongSteps.timedMs(shown) + Math.round(frame * Ctc.FRAME_SEC * 1000) to total))
+            manager.notify(NOTIFICATION_ID, notification(context, shown?.let { ReadAlongSteps.timedMs(it) + Math.round(frame * Ctc.FRAME_SEC * 1000) to it.lengthsMs.sum() }))
         }
         if (!port.bind()) return log(context, "read-along: its process did not start")
         try {
+            val made = if (start == null) {
+                withContext(Dispatchers.IO) { readJob(context) }?.takeIf { it.words.isNotEmpty() }?.let { it to null }
+            } else {
+                make(context, start.first, start.second) { job ->
+                    stepped()
+                    port.hand(job) {}
+                }
+            }
+            val (job, window) = made ?: return
+            shown = job
+            val total = job.lengthsMs.sum()
             val steps = ReadAlongSteps(
                 hand = { at, slice ->
                     stepped()
@@ -378,14 +440,12 @@ object ReadAlong {
                 log = { log(context, it) },
             )
             // The whole text is read before the first locate, so the wider read follows at once.
-            val end = steps.run(job, made?.second, enough).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null, enough).first else end }
-            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(shown) / 1000} s of ${total / 1000} s timed")
+            val end = steps.run(job, window, enough).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null, enough).first else end }
+            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(shown ?: job) / 1000} s of ${total / 1000} s timed")
         } finally {
             port.close()
         }
     }
-
-    internal suspend fun waitForReader(out: File, pages: Int): Boolean = false
 
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
@@ -774,8 +834,7 @@ class ReadAlongRun : Service() {
             run = scope.launch {
                 ReadAlong.wantsModels.value = true
                 try {
-                    val made = ReadAlong.make(this@ReadAlongRun, book, playing) ?: return@launch
-                    ReadAlong.run(this@ReadAlongRun, made, { ReadAlongSteps.timedMs(it) >= ReadAlongSteps.SLICE_MS }) { lock.acquire(ReadAlong.WAKE_MS) }
+                    ReadAlong.run(this@ReadAlongRun, book to playing, { ReadAlongSteps.timedMs(it) >= ReadAlongSteps.SLICE_MS }) { lock.acquire(ReadAlong.WAKE_MS) }
                 } finally {
                     ReadAlong.wantsModels.value = false
                     stopSelf()
@@ -806,7 +865,7 @@ class ReadAlongRun : Service() {
 class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext
-        if (ReadAlong.readJob(app) == null || !AiLyrics.pluggedIn(app).first() || AiLyrics.limitHolds(app, System.currentTimeMillis())) return Result.success()
+        if (ReadAlong.readJob(app)?.words.isNullOrEmpty() || !AiLyrics.pluggedIn(app).first() || AiLyrics.limitHolds(app, System.currentTimeMillis())) return Result.success()
         val allowed = inForeground({ setForeground(ForegroundInfo(ReadAlong.NOTIFICATION_ID, ReadAlong.notification(app, null), ReadAlong.foregroundType())) }) { e ->
             ReadAlong.log(app, "read-along: not allowed to start in the background (${e.javaClass.simpleName})")
         }
