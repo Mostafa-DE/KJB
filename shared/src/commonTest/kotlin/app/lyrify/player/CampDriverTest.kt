@@ -483,4 +483,17 @@ class CampDriverTest {
         assertEquals(listOf<HostMove?>(null), kit.ends)
         assertTrue(sim.drivers.isEmpty())
     }
+
+    @Test
+    fun `the Camp simulation's player stops at its song's end and tells it ended`() = runTest {
+        val net = Net(this, listOf("wren"))
+        val follow = FakeFollow({ currentTime }, net["wren"].camp, backgroundScope) { if (it == refs[0]) lantern.durationMs else 0 }
+        follow.apply(CampMoves(step = CampStep(play = refs[0], seekTo = lantern.durationMs - 1_000), source = copy.source), hosting = false)
+        assertTrue(follow.playing)
+        assertEquals(lantern.durationMs, follow.now().durationMs)
+        advanceTimeBy(2_000)
+        assertFalse(follow.playing)
+        assertEquals(lantern.durationMs, follow.positionMs)
+        assertTrue(follow.now().ended)
+    }
 }
