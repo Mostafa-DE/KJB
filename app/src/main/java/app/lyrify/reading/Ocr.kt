@@ -764,9 +764,9 @@ internal object OcrModels {
     }
 
     /**
-     * A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set; then
-     * [old] is removed. A new set that reuses an installed file's name is refused, as its download would overwrite a file
-     * the model may hold open before [stopAndFree].
+     * A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set;
+     * then [old] is removed. A new set that reuses an installed file's name is refused, as its download would overwrite
+     * a file the model may hold open before [stopAndFree].
      */
     suspend fun replace(
         folder: File,
