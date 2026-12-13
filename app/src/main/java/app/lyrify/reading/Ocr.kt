@@ -769,6 +769,7 @@ internal object OcrModels {
         old: List<ModelSpec>,
         new: List<ModelSpec>,
         stopAndFree: () -> Unit,
+        log: (String) -> Unit = { Log.w(LOG_TAG, "OCR models: $it") },
         download: suspend () -> Download = { download(folder, new) },
     ): Download = download().also { end ->
         if (end == Download.Done && ready(folder, new)) remove(folder, old.filter { spec -> new.none { it.name == spec.name } }, stopAndFree)

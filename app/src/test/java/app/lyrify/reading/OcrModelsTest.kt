@@ -137,6 +137,25 @@ class OcrModelsTest {
     }
 
     @Test
+    fun `a newly pinned set that reuses an installed file's name is refused, logged, and changes nothing`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val old = OcrModels.arabicSpecs(base)
+        val new = listOf(old[0].copy(sha256 = "0".repeat(64)), old[1].copy(name = "next-${old[1].name}", bytes = 4))
+        val oldFiles = old.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
+        val calls = mutableListOf<String>()
+        val logs = mutableListOf<String>()
+        val end = OcrModels.replace(folder, old, new, { calls += "stop" }, log = { logs += it }) {
+            calls += "download"
+            Download.Done
+        }
+        assertTrue(end.toString(), end is Download.Failed)
+        assertEquals(emptyList<String>(), calls)
+        assertTrue(logs.toString(), logs.size == 1 && old[0].name in logs.single())
+        assertEquals(listOf(4L, 4L), oldFiles.map { it.length() })
+        assertEquals(listOf(old[0].name, old[1].name), folder.list().orEmpty().sorted())
+    }
+
+    @Test
     fun `models come only from GitHub's releases, a test build's address too`() = runBlocking {
         val folder = tmp.newFolder("models")
         val elsewhere = OcrModels.specs("https://example.com/models")
