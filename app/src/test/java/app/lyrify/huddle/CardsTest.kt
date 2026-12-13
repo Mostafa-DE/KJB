@@ -12,9 +12,11 @@ import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import app.lyrify.stats.LoggedPlay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -119,8 +121,8 @@ class CardsTest {
     // A friend's song file, received and saved (spec 3.3, fx8)
 
     /** The friend's song file for [song], as Huddle keeps it: saved at [saved], or still at [stage]. */
-    private fun received(song: CardSong, saved: String?, stage: FileStage = FileStage.SAVED, fileId: String = "Zm9vYmFyYmF6cXV4MTIzNA") =
-        IncomingFile(fileId, "f-kit", song, SongFile("audio:mp3:" + "a1".repeat(32), "mp3", fileId, "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), stage, saved = saved)
+    private fun received(song: CardSong, saved: String?, stage: FileStage = FileStage.SAVED, fileId: String = "Zm9vYmFyYmF6cXV4MTIzNA", hash: String = "audio:mp3:" + "a1".repeat(32)) =
+        IncomingFile(fileId, "f-kit", song, SongFile(hash, "mp3", fileId, "kjb-huddle.up.railway.app", 1_000, 1, 9_000_000), stage, saved = saved)
 
     @Test
     fun `a song file a friend sent plays from their card once saved, whatever its tags say`() {
@@ -144,7 +146,7 @@ class CardsTest {
     @Test
     fun `a counted play marks played the cards whose song it was, their file here or saved, or their song in the library`() {
         val salt = CardSong("Salt Road", "Auk", null, 187_500)
-        val withFile = { id: String, fileId: String -> Received(id, "f-kit", 1_000, Card(CardKind.SONG, listOf(salt), file = received(salt, null, fileId = fileId).file)) }
+        val withFile = { id: String, fileId: String -> Received(id, "f-kit", 1_000, Card(CardKind.SONG, listOf(salt), file = received(salt, null, fileId = fileId, hash = "audio:$fileId").file)) }
         val have = Received("c-have", "f-kit", 1_000, Card(CardKind.SONG, listOf(bell)))
         val album = Received("c-album", "f-kit", 1_000, Card(CardKind.ALBUM, listOf(salt.copy(title = "Tin Roof"), rooms), name = "Harbour Glass"))
         val cards = listOf(withFile("c-listen", "listen-file"), withFile("c-kept", "kept-file"), withFile("c-had", "had-file"), have, album)
@@ -153,9 +155,9 @@ class CardsTest {
         val bellHere = song("Music/Kit Calloway - Brass Bell.mp3", title = "Brass Bell", album = "Harbour Glass", durationMs = 187_500)
         val roomsHere = song("Music/Glass Rooms - Paper Lantern.mp3", title = "Paper Lantern", artist = "Glass Rooms", album = "Harbour Glass", durationMs = 201_000)
         val incoming = mapOf(
-            "listen-file" to received(salt, "/data/listen/listen-file.mp3", fileId = "listen-file"),
-            "kept-file" to received(salt, keptFile.path, fileId = "kept-file"),
-            "had-file" to received(salt, own.path, fileId = "had-file").copy(had = true),
+            "listen-file" to received(salt, "/data/listen/listen-file.mp3", fileId = "listen-file", hash = "audio:listen-file"),
+            "kept-file" to received(salt, keptFile.path, fileId = "kept-file", hash = "audio:kept-file"),
+            "had-file" to received(salt, own.path, fileId = "had-file", hash = "audio:had-file").copy(had = true),
         )
         val matcher = cardMatcher(listOf(keptFile, own, bellHere, roomsHere))
         fun played(path: String) = playedCards(path, cards, incoming, matcher)
@@ -175,6 +177,36 @@ class CardsTest {
         // The library not read yet: only the files say so.
         assertEquals(listOf("c-kept"), playedCards(keptFile.path, cards, incoming, null))
         assertEquals(emptyList<String>(), playedCards(bellHere.path, cards, incoming, null))
+    }
+
+    @Test
+    fun `a counted play of a song two friends sent marks both cards played, whichever copy played`() {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val first = received(salt, "/data/listen/first.mp3", fileId = "first")
+        val second = received(salt, "/data/listen/second.mp3", fileId = "second")
+        val other = received(salt.copy(title = "Tin Roof"), "/data/listen/other.mp3", fileId = "other", hash = "audio:other")
+        val cards = listOf(first, second, other).map { Received("c-${it.fileId}", "f-kit", 1_000, Card(CardKind.SONG, listOf(it.song), file = it.file)) }
+        val incoming = listOf(first, second, other).associateBy { it.fileId }
+
+        assertEquals(listOf("c-first", "c-second"), playedCards("${SongFiles.SCHEME}://second", cards, incoming, null))
+        // One kept since: its path in the library.
+        val kept = incoming + ("first" to first.copy(saved = "/storage/Music/kjb/Auk - Salt Road.mp3", listen = false))
+        assertEquals(listOf("c-first", "c-second"), playedCards("/storage/Music/kjb/Auk - Salt Road.mp3", cards, kept, null))
+    }
+
+    @Test
+    fun `plays counted while Huddle was not listening mark the cards they played after the cards came`() {
+        val salt = CardSong("Salt Road", "Auk", null, 187_500)
+        val file = received(salt, "/storage/Music/kjb/Auk - Salt Road.mp3", fileId = "salt-file")
+        val card = Received("c-salt", "f-kit", 5_000, Card(CardKind.SONG, listOf(salt), file = file.file))
+        val incoming = mapOf("salt-file" to file)
+        fun play(startedAt: Long, counted: Boolean = true) = LoggedPlay(SongRef(file.saved!!), startedAt, heardMs = 60_000, counted = counted)
+
+        assertEquals(listOf("c-salt"), playedCards(listOf(play(10_000)), listOf(card), incoming, null))
+        // Before the card came, or not counted: still not played.
+        assertEquals(emptyList<String>(), playedCards(listOf(play(5_000 - 61_000), play(10_000, counted = false)), listOf(card), incoming, null))
+        // Counted as it came: played.
+        assertEquals(listOf("c-salt"), playedCards(listOf(play(5_000 - 30_000)), listOf(card), incoming, null))
     }
 
     @Test

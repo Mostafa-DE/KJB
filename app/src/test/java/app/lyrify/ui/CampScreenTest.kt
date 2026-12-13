@@ -720,6 +720,8 @@ class CampScreenTest {
         // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
         val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
         assertEquals(2, Regex("reason == R.string.camp_save_ask").findAll(row).count())
+        // Your own Listen first copy playing in a Camp: the heart and More open Keep this song? too.
+        assertEquals(2, Regex("reason == R.string.camp_save_ask \\|\\| reason == R.string.huddle_keep_ask").findAll(row).count())
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask }"))
         // A friend's Listen first copy is no song here till Keep, and asks Keep this song? in Save's place.

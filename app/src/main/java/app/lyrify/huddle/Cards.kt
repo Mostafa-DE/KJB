@@ -9,6 +9,7 @@ import app.lyrify.downloads.DownloadState
 import app.lyrify.downloads.DownloadsUi
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.stats.LoggedPlay
 import app.lyrify.player.coverSample
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -89,11 +90,19 @@ fun cardMatchers(
 
 /**
  * The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played: their song file as
- * it is here (`kjbfile://<fileId>`, a Listen first copy) or where it was saved ([incoming], by file id: kept, Always keep,
- * or this phone's own copy of its audio), or one of their songs as this library has it ([matcher], a sure match only).
+ * it is here (`kjbfile://<fileId>`, a Listen first copy) or where it was saved ([incoming]: kept, Always keep, or this
+ * phone's own copy of its audio), any card with that audio (two friends sent one song), or one of their songs as this
+ * library has it ([matcher], a sure match only).
  */
-fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> = cards.filter { received ->
-    val fileId = received.card.file?.fileId
-    (fileId != null && (path == "${SongFiles.SCHEME}://$fileId" || incoming[fileId]?.saved == path)) ||
-        received.card.songs.any { (matcher?.match(it) as? Match.Found)?.song?.path == path }
-}.map { it.id }
+fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> {
+    val audio = incoming.values.filter { path == "${SongFiles.SCHEME}://${it.fileId}" || it.saved == path }.mapTo(HashSet()) { it.file.hash }
+    return cards.filter { received ->
+        val file = received.card.file
+        (file != null && (path == "${SongFiles.SCHEME}://${file.fileId}" || file.hash in audio)) ||
+            received.card.songs.any { (matcher?.match(it) as? Match.Found)?.song?.path == path }
+    }.map { it.id }
+}
+
+/** [playedCards] for the counted [plays] of the play log, each only for the cards that came before it ended: those Huddle missed. */
+fun playedCards(plays: List<LoggedPlay>, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> =
+    plays.filter { it.counted }.flatMap { play -> playedCards(play.song.path, cards.filter { it.at <= play.startedAt + play.heardMs }, incoming, matcher) }.distinct()

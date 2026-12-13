@@ -362,7 +362,7 @@
     <string name="set_huddle_received">Songs friends send me</string>
     <string name="set_huddle_received_sheet">When a friend sends you a song</string>
     <string name="set_huddle_listen_first">Listen first</string>
-    <string name="set_huddle_listen_first_text">Play it from the card. Tap Keep to add it to your library.</string>
+    <string name="set_huddle_listen_first_text">Play it from the card, then tap Keep to add it to your library</string>
     <string name="set_huddle_always_keep">Always keep</string>
     <string name="set_huddle_always_keep_text">Songs friends send go straight to your library</string>
     <string name="set_huddle_ask_download">Ask before downloading</string>

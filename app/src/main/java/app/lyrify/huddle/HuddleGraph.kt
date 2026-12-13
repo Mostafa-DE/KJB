@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -190,9 +192,18 @@ object HuddleGraph {
             scope.launch { songs.start() }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
-            // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes.
+            // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes. Plays
+            // counted before this listened (a widget's, a headset's) are read from the play log once the library is read.
             scope.launch {
-                StatsGraph.counter(app).closed.collect { play ->
+                StatsGraph.counter(app).closed.onSubscription {
+                    scope.launch {
+                        val cards = made.unplayed().ifEmpty { return@launch }
+                        val found = matcher(app).filterNotNull().first()
+                        val plays = StatsGraph.log(app).since(cards.minOf { it.at }) ?: return@launch
+                        val ids = playedCards(plays, cards, songs.incoming.value, found)
+                        if (ids.isNotEmpty()) made.cardsPlayed(ids)
+                    }
+                }.collect { play ->
                     if (!play.counted) return@collect
                     val ids = playedCards(play.song.path, made.unplayed(), songs.incoming.value, matcher(app).value)
                     if (ids.isNotEmpty()) made.cardsPlayed(ids)

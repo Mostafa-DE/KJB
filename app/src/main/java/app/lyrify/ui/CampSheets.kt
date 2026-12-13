@@ -1455,7 +1455,7 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, asked: Boolean
                 }
                 KeepAnswer.SAVED, KeepAnswer.HAD -> {
                     onDismiss()
-                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) }
+                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) } else if (asked) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_saved), R.drawable.ic_check)) }
                     files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
                 }
             }

@@ -997,7 +997,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         ) {
             when {
                 own != null -> heart()
-                reason == R.string.camp_save_ask -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
+                reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
                 else -> waiting()
             }
         }
@@ -1015,7 +1015,7 @@ internal fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrar
         RoundButton(R.drawable.ic_more_horiz, if (own != null) stringResource(R.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
             when {
                 own != null -> onMore(own)
-                reason == R.string.camp_save_ask -> saving = onMore
+                reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask -> saving = onMore
                 else -> waiting()
             }
         }
