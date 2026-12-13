@@ -29,6 +29,9 @@ import app.lyrify.ui.MainActivity
 import app.lyrify.ui.readerDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.builtins.serializer
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -97,7 +100,7 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         private const val PAGES = "pages"
         private const val CHANNEL = "reading"
         private const val NOTIFICATION_ID = 11
-        private const val RETRY_MINUTES = 15L
+        internal const val RETRY_MINUTES = 15L
 
         /** Reads [file] (the part keyed [key], [pages] pages, of record [record] titled [title]) in the background, replacing the book read before. */
         fun start(context: Context, file: File, key: String, record: String, title: String, pages: Int) {
@@ -109,7 +112,14 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.REPLACE, request)
         }
 
-        internal fun request(book: BookState, delayMs: Long): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ReadingWorker>().build()
+        /** A run of [book] after [delayMs], under the constraints and backoff 623e65db's start used, tagged with its key. */
+        internal fun request(book: BookState, delayMs: Long): OneTimeWorkRequest = OneTimeWorkRequestBuilder<ReadingWorker>()
+            .setInputData(workDataOf(FILE to book.file, KEY to book.key, RECORD to book.record, TITLE to book.title, PAGES to book.pages))
+            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_MINUTES, TimeUnit.MINUTES)
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+            .addTag(ReadingWork.TAG + book.key)
+            .build()
 
         /** "Reading <title>: page 40 of 312" with Stop, opening the book; mediaProcessing on Android 15 and later, dataSync before (5.4). */
         private fun foregroundInfo(context: Context, work: UUID, title: String, record: String, done: Int, count: Int): ForegroundInfo {
@@ -188,6 +198,9 @@ internal object ReadingWork {
     /** The `reading` works the app cancelled or replaced itself, so their stop path writes no `.stopped`. */
     val appCancels: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    /** settle for [key] after [trigger], idempotent: the same state on disk asks for the same run. */
     suspend fun settle(
         context: Context,
         key: String,
@@ -195,9 +208,78 @@ internal object ReadingWork {
         works: Works = Works.of(context),
         now: Long = System.currentTimeMillis(),
         store: suspend (TextHash) -> Boolean = { shelve(context, it) },
-    ) = Unit
+    ) = lock(key).withLock { settled(context, key, trigger, works, now, store) }
 
-    suspend fun record(context: Context, facts: BookState) = Unit
+    /** The worker's start hands settle its input: `.book` from [facts], its refusal kept and this run counted as writing no page until its end says it did. */
+    suspend fun record(context: Context, facts: BookState) = lock(facts.key).withLock {
+        val file = StateFiles.book(ReadingService.textFile(context.filesDir, facts.key))
+        val old = StateFiles.read(file, BookState.serializer())
+        StateFiles.write(file, BookState.serializer(), facts.copy(refusal = old?.refusal, emptyRuns = (old?.emptyRuns ?: 0) + 1))
+    }
 
-    suspend fun shelve(context: Context, hash: TextHash): Boolean = false
+    /** Adds [hash] to the shelf unless it is there; false before the shelf has started, so the book keeps its `.book` for the next settle. */
+    suspend fun shelve(context: Context, hash: TextHash): Boolean =
+        ShelfGraph.shelf.value?.textHashes?.contains(hash) == true || ShelfGraph.change(context) { stored, _ -> stored.copy(textHashes = stored.textHashes + hash) }
+
+    private fun lock(key: String) = locks.getOrPut(key) { Mutex() }
+
+    /** settle's body, holding the book's lock. */
+    private suspend fun settled(context: Context, key: String, trigger: Trigger, works: Works, now: Long, store: suspend (TextHash) -> Boolean) {
+        val filesDir = context.filesDir
+        val out = ReadingService.textFile(filesDir, key)
+        val bookFile = StateFiles.book(out)
+        if (trigger is Trigger.Open) StateFiles.stopped(out).delete()
+        if (trigger is Trigger.Leave) StateFiles.write(StateFiles.readingBook(filesDir), String.serializer(), key)
+        val old = StateFiles.read(bookFile, BookState.serializer())
+        val book = when (trigger) {
+            is Trigger.Leave -> trigger.facts.copy(refusal = old?.refusal, emptyRuns = old?.emptyRuns ?: 0)
+            is Trigger.Open -> old?.copy(emptyRuns = 0)
+            is Trigger.RunEnd -> old?.copy(refusal = trigger.refusal, emptyRuns = if (trigger.wrote) 0 else old.emptyRuns)
+            else -> old
+        } ?: return
+        if (book != old) StateFiles.write(bookFile, BookState.serializer(), book)
+        val pdf = File(book.file)
+        if (!pdf.exists()) {
+            bookFile.delete()
+            return
+        }
+        if (book.refusal != null && pdf.length() == book.pdfBytes && pdf.lastModified() == book.pdfModified) return
+        val models = OcrModels.ready(OcrModels.folder(filesDir), OcrModels.release)
+        val pages = ReadingService.cached(out)
+        val nuqta = StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())
+        val owes = pages.size < book.pages || pages.any { Ocr.waits(it, models) } || StateFiles.nuqta(out).exists()
+        if (!owes) {
+            // Complete only with no page waiting either, models here or not.
+            if (pages.none { Ocr.waits(it, models = true) }) {
+                val hash = ReadingService.textHash(pages.associateBy { it.page }, book.pages)
+                if (hash == null || store(TextHash(key, hash.first, hash.second, hash.third))) bookFile.delete()
+            }
+            return
+        }
+        if (StateFiles.stopped(out).exists() || StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()) != key || shown.isNotEmpty()) return
+        val delay = when {
+            trigger is Trigger.Leave -> 0L
+            book.emptyRuns < CAP_RUNS -> minOf(ReadingWorker.RETRY_MINUTES shl book.emptyRuns, CAP_MINUTES) * MINUTE_MS
+            else -> nuqta?.firstStartTry?.let { it + DAY_MS - now }?.takeIf { it > 0 } ?: return
+        }
+        val floor = StateFiles.read(StateFiles.window(filesDir), ForegroundWindow.serializer())?.takeIf { it.spent && trigger !is Trigger.Leave }?.let { it.start + DAY_MS - now } ?: 0L
+        val found = works.found()
+        val own = found.firstOrNull { it.key == key }
+        val policy = when {
+            trigger is Trigger.Leave -> if (own != null) return else if (found.isEmpty()) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+            found.any { it.key != key } || own?.running == true -> return
+            own == null -> ExistingWorkPolicy.KEEP
+            // A work found ENQUEUED after a run was put back by a system stop (work-runtime 2.12.0's resetWorkerStatus).
+            own.attempts > 0 || trigger is Trigger.Window -> ExistingWorkPolicy.REPLACE
+            else -> return
+        }
+        if (policy == ExistingWorkPolicy.REPLACE) found.forEach { appCancels += it.id }
+        works.enqueue(ReadingWorker.request(book, maxOf(delay, floor)), policy)
+    }
+
+    /** Runs that wrote no page before the book owes nothing until its next open: 15 minutes doubled five times reaches the 5-hour cap. */
+    private const val CAP_RUNS = 6
+    private const val CAP_MINUTES = 300L
+    private const val MINUTE_MS = 60_000L
+    private const val DAY_MS = 24 * 60 * MINUTE_MS
 }
