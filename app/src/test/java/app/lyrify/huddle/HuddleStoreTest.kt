@@ -1,6 +1,8 @@
 package app.lyrify.huddle
 
 import app.lyrify.backup.ZipLimits
+import app.lyrify.stats.JdbcPlayLog
+import app.lyrify.stats.PlaysSchema
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -434,6 +436,27 @@ class HuddleStoreTest {
         assertEquals(plays, history.plays(null, 0, 10))
         assertEquals(listOf(plays[1], plays[0]), history.playsSince(4_800))
         assertEquals(plays.reversed(), history.playsSince(0))
+    }
+
+    @Test
+    fun `a card that comes now is not played till a play counts, one kept before reads played, and a card you sent is never marked`() = runBlocking {
+        val before = JdbcHuddleLog(JdbcPlayLog(version = 12)).also(histories::add)
+        before.db.update("INSERT INTO huddle_cards (id, friend, sent, at, card) VALUES ('m1', 'f1', 0, 10, ?)", Messages.cardJson(card).toString())
+        before.db.upgrade(12, PlaysSchema.VERSION)
+        assertEquals("no flood of marks after the update", Received("m1", "f1", 10, card), before.card("m1"))
+        assertEquals(emptyList<Received>(), before.unplayed())
+
+        val history = history(listOf(Received("m40", "f1", 4_000, card, played = false), Received("m41", "f2", 4_100, card, played = false), Received("m42", "f1", 4_200, card), Sent("m43", "f1", 4_300, card)))
+        assertEquals(listOf("m41", "m40"), history.unplayed()!!.map { it.id })
+        assertTrue(history.cardsPlayed(listOf("m40", "m43")))
+        assertEquals(listOf("m41"), history.unplayed()!!.map { it.id })
+        assertEquals(Received("m40", "f1", 4_000, card), history.card("m40"))
+        assertEquals(Sent("m43", "f1", 4_300, card), history.card("m43"))
+        // The same card read again (the server sends it twice) stays as first kept: played.
+        assertTrue(history.keep(listOf(Received("m40", "f1", 4_000, card, played = false)), playsFrom = 0))
+        assertEquals(listOf("m41"), history.unplayed()!!.map { it.id })
+        history.failing = true
+        assertNull("a history that cannot be read is told apart from none", history.unplayed())
     }
 
     @Test

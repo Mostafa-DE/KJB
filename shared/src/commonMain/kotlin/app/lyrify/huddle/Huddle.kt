@@ -352,7 +352,7 @@ class Huddle(
         val now = clock()
         photos.load()
         var friend = friendOf(join.name, join.outBox, join.inBox, join.outKey, join.inKey, join.joinId).copy(self = join.self, level = join.level)
-        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it) }
+        val card = join.card?.let { Received(newId(MESSAGE_ID_BYTES), friend.id, now, it, played = false) }
         var asked = false
         // The same join answered twice (a second tap, the sheet again after a turn of the phone): one friend.
         var already: Friend? = null
@@ -831,6 +831,17 @@ class Huddle(
     /** The card [id], either way: the card opened from a list; null for none. */
     suspend fun card(id: String): KeptCard? = moved().card(id)
 
+    /** The cards friends sent not played yet; empty when the history cannot be read. */
+    suspend fun unplayed(): List<Received> = moved().unplayed().orEmpty()
+
+    /** The play log was read for cards not played yet up to its [write] (its own count): the next pass reads only the plays written after it. */
+    suspend fun playsRead(write: Long): Boolean = withContext(NonCancellable) { storage.change { it.copy(playsRead = write) } }
+
+    /** The cards [ids] played ("Not played yet" goes): one write, so the cards are read again once. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean = withContext(NonCancellable) {
+        moved().cardsPlayed(ids).also { if (it) _cardsWritten.update { count -> count + 1 } }
+    }
+
     /** The friend [friendId]'s plays of the last year, the newest first: [limit] from the [from]th ("What <name> played"). */
     suspend fun friendPlays(friendId: String, from: Int, limit: Int): List<FriendPlay> = moved().plays(friendId, from, limit).orEmpty()
 
@@ -1275,7 +1286,7 @@ class Huddle(
                 if (kept > 0) log("huddle: inbox kept $kept that did not open, to read again (not_opened)")
                 if (dropped > 0) log("huddle: inbox dropped $dropped that did not open (not_opened)")
                 // The cards and plays go to the history first, each once: a huddle.json write that fails after it reads them again.
-                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card) } }
+                val cards = read.mapNotNull { (friendId, message) -> (message as? Message.Share)?.let { Received(it.id, friendId, minOf(it.at, now), it.card, played = false) } }
                 val plays = read.mapNotNull { (friendId, message) -> (message as? Message.Play)?.let { FriendPlay(friendId, minOf(it.at, now), it.song, it.favourite) } }
                 // The cards neither seen nor in the history before this read go to the parts, each once: one the server sends
                 // again long after the newest seen, or one read again after huddle.json could not be written, is there already

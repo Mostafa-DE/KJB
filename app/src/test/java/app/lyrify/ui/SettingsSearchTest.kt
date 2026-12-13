@@ -101,6 +101,16 @@ class SettingsSearchTest {
     }
 
     @Test
+    fun `Songs friends send me is a choice of three that search finds by its title and its sheet's line`() {
+        assertEquals(SettingsSection.HUDDLE, SettingItem.HUDDLE_RECEIVED.section)
+        assertEquals(R.string.set_huddle_received, SettingItem.HUDDLE_RECEIVED.title)
+        assertEquals(R.string.set_huddle_received_sheet, SettingItem.HUDDLE_RECEIVED.words)
+        val rows = listOf(text(SettingItem.HUDDLE_RECEIVED, "Songs friends send me", "When a friend sends you a song", section = "Huddle"), text(SettingItem.HUDDLE_WIFI, "Wi-Fi only", section = "Huddle"))
+        assertEquals(listOf(SettingItem.HUDDLE_RECEIVED), findSettings("friends send", rows))
+        assertEquals(listOf(SettingItem.HUDDLE_RECEIVED), findSettings("when a friend", rows))
+    }
+
+    @Test
     fun `the Weekly mix's rows are found by their titles and lines, its day by its title, and its day and note only while the mix is on`() {
         val weekly = listOf(SettingItem.WEEKLY_MIX, SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY)
         weekly.forEach { assertEquals(it.name, SettingsSection.SUGGESTIONS, it.section) }

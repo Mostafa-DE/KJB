@@ -323,6 +323,16 @@
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
     <string name="huddle_file_no_thanks">No thanks</string>
     <string name="huddle_file_expired">This song expired</string>
+    <!-- A friend's song on Listen first: plays from its card, gone in so many days unless kept. -->
+    <plurals name="huddle_listen_left">
+        <item quantity="one">Goes away in %d day</item>
+        <item quantity="other">Goes away in %d days</item>
+    </plurals>
+    <string name="huddle_listen_gone">Gone after 7 days</string>
+    <string name="huddle_keep_ask">Keep this song?</string>
+    <string name="huddle_keep_ask_text">It stays in your library.</string>
+    <!-- Read by TalkBack only, for the mark on a song a friend sent that you have not played yet. -->
+    <string name="huddle_not_played">Not played yet</string>
     <string name="huddle_file_ask_again">Ask %1$s to send it again</string>
     <string name="huddle_file_asked">Asked %1$s to send it again</string>
     <string name="huddle_file_failed">Couldn\'t receive this song</string>
@@ -348,9 +358,15 @@
     <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
     <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
     <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
-    <string name="set_huddle_download">Download songs friends send me</string>
-    <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
-    <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
+    <!-- Settings > Huddle: what happens to a song file a friend sends. -->
+    <string name="set_huddle_received">Songs friends send me</string>
+    <string name="set_huddle_received_sheet">When a friend sends you a song</string>
+    <string name="set_huddle_listen_first">Listen first</string>
+    <string name="set_huddle_listen_first_text">Play it from the card, then tap Keep to add it to your library</string>
+    <string name="set_huddle_always_keep">Always keep</string>
+    <string name="set_huddle_always_keep_text">Songs friends send go straight to your library</string>
+    <string name="set_huddle_ask_download">Ask before downloading</string>
+    <string name="set_huddle_ask_download_text">Songs friends send wait 3 days for you to download them</string>
     <!-- Camp (lane A4, KJB 4.2): the Campfire header and the Camp's row in the player, its sheets, the Library card, the Rejoin and Getting bars (handoff/camp/preview-camp-v1.html, header A, button B). -->
     <string name="camp_start">Start a Camp</string>
     <!-- A friend's "⋯" (fx16): the Camp's start sheet with that friend ticked. -->

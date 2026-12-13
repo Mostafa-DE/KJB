@@ -82,7 +82,7 @@ enum class SettingItem(val section: SettingsSection?, @DrawableRes val icon: Int
     DL_CLIPBOARD(SettingsSection.DOWNLOADS, R.drawable.ic_content_paste, R.string.set_dl_clipboard, R.string.set_dl_clipboard_detail),
     DL_UPDATE(SettingsSection.DOWNLOADS, R.drawable.ic_system_update, R.string.set_dl_update),
     HUDDLE_WIFI(SettingsSection.HUDDLE, R.drawable.ic_wifi, R.string.set_huddle_wifi),
-    HUDDLE_DOWNLOAD(SettingsSection.HUDDLE, R.drawable.ic_download, R.string.set_huddle_download),
+    HUDDLE_RECEIVED(SettingsSection.HUDDLE, R.drawable.ic_download, R.string.set_huddle_received, R.string.set_huddle_received_sheet),
     HUDDLE_OPEN_CAMPS(SettingsSection.HUDDLE, R.drawable.ic_local_fire_department, R.string.set_huddle_open_camps),
     HUDDLE_ASK(SettingsSection.HUDDLE, R.drawable.ic_send, R.string.set_huddle_ask, R.string.set_huddle_ask_sheet),
     BACKUP_NOW(SettingsSection.BACKUP, R.drawable.ic_backup, R.string.set_backup_now),
