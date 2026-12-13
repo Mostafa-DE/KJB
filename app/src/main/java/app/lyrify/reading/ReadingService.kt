@@ -461,6 +461,8 @@ class ReadingService : Service() {
             emptyList()
         }
 
+        internal fun decideLayer(scans: List<Pair<Int, String>>, agrees: ((Int) -> Boolean)?): Pair<Boolean, LayerCheck?> = false to null
+
         private const val WRITE_EVERY = 25
         private const val LAYER_PAGES = 30
         private const val STAGE_WALK = "walk"

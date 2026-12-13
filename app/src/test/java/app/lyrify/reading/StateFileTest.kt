@@ -12,10 +12,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.io.IOException
 
 /**
  * Design F's state files beside a book's text file: each written whole through `<file>.part` and a rename, so a death
@@ -74,6 +76,15 @@ class StateFileTest {
     }
 
     @Test
+    fun `a write that cannot be renamed into place deletes its part`() {
+        val file = StateFiles.nuqta(out)
+        // The file's name is taken by a folder that is not empty.
+        File(file, "x").apply { parentFile?.mkdirs(); writeText("") }
+        assertFalse(StateFiles.write(file, NuqtaState.serializer(), NuqtaState(readTries = 1)))
+        assertFalse(File(file.path + ".part").exists())
+    }
+
+    @Test
     fun `a state file is synced before it is renamed into place`() {
         // A death after the rename must find the new bytes on disk; the JVM cannot show the order, so the source pins it.
         val write = File("src/main/java/app/lyrify/reading/ReadingService.kt").readText().substringAfter("object StateFiles").substringBefore("fun <T> read(")
@@ -128,5 +139,21 @@ class StateFileTest {
         assertFalse(File(fresh.path + ".page").exists())
         assertFalse(File(fresh.path + ".layercheck.part").exists())
         assertEquals(state.copy(inFlight = null), StateFiles.read(StateFiles.nuqta(fresh), NuqtaState.serializer()))
+    }
+
+    @Test
+    fun `an entry on a page that still waits survives a start whose OCR did not load, with no count`() {
+        val filesDir = ApplicationProvider.getApplicationContext<Context>().filesDir
+        val fresh = File(filesDir, "shelf/text/5a02-${PdfText.LAYER}.json.gz").also { it.parentFile?.mkdirs() }
+        // Without the models, kinds.pdf's picture page is stored waiting for OCR.
+        readPdf("kinds", fresh, 0)
+        assertTrue(Ocr.waits(ReadingService.cached(fresh).single { it.page == 1 }, models = true))
+        val state = NuqtaState(NuqtaState.InFlight(1, 1L), readTries = 1, pages = mapOf(1 to NuqtaState.PageCounts(kills = 1)))
+        StateFiles.write(StateFiles.nuqta(fresh), NuqtaState.serializer(), state)
+        readPdf("kinds", fresh, 0)
+        assertEquals(state, StateFiles.read(StateFiles.nuqta(fresh), NuqtaState.serializer()))
+        val failing = Robolectric.buildService(ReadingService::class.java).create().get().apply { nets = { throw IOException("no nets") } }
+        readPdf("kinds", fresh, 0, service = failing, models = File(filesDir, "shelf/ocr-models"))
+        assertEquals(state, StateFiles.read(StateFiles.nuqta(fresh), NuqtaState.serializer()))
     }
 }

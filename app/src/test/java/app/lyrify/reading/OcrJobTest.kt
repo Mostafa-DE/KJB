@@ -52,6 +52,30 @@ class OcrJobTest {
     }
 
     @Test
+    fun `the layer check stores a record only for a decision OCR made`() {
+        val asked = mutableListOf<Int>()
+        val agrees = { i: Int -> asked += i; i != 4 }
+        // Private-use letters: the file's side drops the layer before OCR is asked.
+        assertEquals(false to null, ReadingService.decideLayer(listOf(0 to "\uE000\uE001\uE002"), agrees))
+        // No scan page in the window: kept, with nothing for OCR to decide.
+        assertEquals(true to null, ReadingService.decideLayer(emptyList(), agrees))
+        assertEquals(emptyList<Int>(), asked)
+        val scans = listOf(0 to "Kit", 2 to "read")
+        assertEquals(true to null, ReadingService.decideLayer(scans, null))
+        assertEquals(true to LayerCheck(true, Ocr.LAYER), ReadingService.decideLayer(scans, agrees))
+        assertEquals(false to LayerCheck(false, Ocr.LAYER), ReadingService.decideLayer(scans + (4 to "the"), agrees))
+    }
+
+    @Test
+    fun `a page read by OCR is read again when the person turned it`() {
+        val out = File(context.filesDir, "shelf/text/1a07-${PdfText.LAYER}.json.gz")
+        readPdf("kinds", out, 0, service = service(), models = models)
+        drawn.clear()
+        readPdf("kinds", out, 0, service = service(), models = models, turns = mapOf(1 to 1))
+        assertEquals(listOf(1), drawn)
+    }
+
+    @Test
     fun `a stored layer check decides with no check drawn, whatever layer it was decided under`() {
         val out = File(context.filesDir, "shelf/text/1a06-${PdfText.LAYER}.json.gz").also { it.parentFile?.mkdirs() }
         StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), LayerCheck(true, "ocr:pp4:pdfbox-2.0.27.0:r1:f1"))
@@ -67,6 +91,8 @@ class OcrJobTest {
         assertEquals(emptyList<Int>(), drawn)
         assertEquals(listOf(PageSource.SCAN_LAYER, PageSource.OCR, PageSource.TEXT), ReadingService.cached(out).sortedBy { it.page }.map { it.source })
         assertNull(before.last().data.getString(ReadingService.HASH))
+        // No OCR decided the layer check, so nothing is stored for a later read with OCR to take.
+        assertFalse(StateFiles.layerCheck(out).exists())
         val after = readPdf("kinds", out, 0, service = service(), models = models)
         assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.DONE to 0), after.map { it.what to it.arg1 })
         assertEquals(listOf(1), drawn)
