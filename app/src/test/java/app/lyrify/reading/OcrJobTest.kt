@@ -20,10 +20,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 5.4's OCR jobs in `:reading`: kinds.pdf's scan and picture pages are read by OCR in the reader's order once KJB gives
- * the models; without them an OCR page waits in the cache, and a page read by other models is read again (the cache
- * by sha and models); a page that ended `:reading` is not reached again; a book that overflowed the stack ends
- * `:reading`; the background reading waits while the sound analysis runs. The nets and the page drawing are fakes: no
- * box is found, so each OCR page is read with no lines.
+ * the models; without them an OCR page waits in the cache, and a page read by other models is kept (one copy per
+ * book); the layer check's decision is kept in `.layercheck`, and any record decides; a page that ended `:reading` is
+ * not reached again; a book that overflowed the stack ends `:reading`; the background reading waits while the sound
+ * analysis runs. The nets and the page drawing are fakes: no box is found, so each OCR page is read with no lines.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -48,6 +48,16 @@ class OcrJobTest {
         val pages = ReadingService.cached(out).associateBy { it.page }
         assertEquals(listOf(PageSource.OCR to Ocr.LAYER, PageSource.OCR to Ocr.LAYER, PageSource.TEXT to PdfText.LAYER), (0..2).map { pages.getValue(it).let { page -> page.source to page.layer } })
         assertFalse(File(out.path + ".page").exists())
+        assertEquals(LayerCheck(false, Ocr.LAYER), StateFiles.read(StateFiles.layerCheck(out), LayerCheck.serializer()))
+    }
+
+    @Test
+    fun `a stored layer check decides with no check drawn, whatever layer it was decided under`() {
+        val out = File(context.filesDir, "shelf/text/1a06-${PdfText.LAYER}.json.gz").also { it.parentFile?.mkdirs() }
+        StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), LayerCheck(true, "ocr:pp4:pdfbox-2.0.27.0:r1:f1"))
+        readPdf("kinds", out, 1, service = service(), models = models)
+        assertEquals(listOf(1), drawn)
+        assertEquals(PageSource.SCAN_LAYER, ReadingService.cached(out).single { it.page == 0 }.source)
     }
 
     @Test
@@ -64,15 +74,15 @@ class OcrJobTest {
     }
 
     @Test
-    fun `a page read by other models is read again, and one read by these is kept`() {
+    fun `a page read by other models is kept, as one read by these is`() {
         val out = File(context.filesDir, "shelf/text/1a03-${PdfText.LAYER}.json.gz")
         readPdf("kinds", out, 0, service = service(), models = models)
         val old = ReadingService.cached(out).map { if (it.page == 1) it.copy(layer = "ocr:pp4:pdfbox-2.0.27.0:r1:f1") else it }
         out.writeGzip(old)
         drawn.clear()
         val replies = readPdf("kinds", out, 0, service = service(), models = models)
-        assertEquals(listOf(ReadingService.PAGE to 1, ReadingService.DONE to 0), replies.map { it.what to it.arg1 })
-        assertEquals(listOf(1), drawn)
+        assertEquals(listOf(ReadingService.DONE to 0), replies.map { it.what to it.arg1 })
+        assertEquals(emptyList<Int>(), drawn)
     }
 
     @Test

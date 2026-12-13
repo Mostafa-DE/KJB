@@ -49,6 +49,8 @@ internal object Ocr {
     /** 3.2's layer of a book with any page from OCR: these models and rules, PdfText's extractor, 5.3's rule r1, fold f1. */
     const val LAYER: String = "ocr:pp5:pdfbox-2.0.27.0:r1:f1"
 
+    fun waits(page: PageText, models: Boolean, turned: Boolean = false): Boolean = false
+
     /** 5.4: a page that takes longer is left with no text. */
     const val PAGE_NANOS: Long = 20_000_000_000L
 

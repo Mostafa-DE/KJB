@@ -24,7 +24,7 @@ import java.security.MessageDigest
 /**
  * 3.2's text hash of a PDF, from `:reading`'s DONE: Wren's scan (kinds.pdf) and Auk's re-save of it get one hash once
  * OCR has read every page, and none before; the hash covers KJB's own reading only, never Rotate page or the source
- * override; and none comes while a page is unread. The OCR nets replay ocr.py's recorded page (ar2col-r0) for every
+ * override; and none comes while a page is unread or waits, or while two OCR layers read the book. The OCR nets replay ocr.py's recorded page (ar2col-r0) for every
  * page they read.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -89,6 +89,11 @@ class OcrTextHashTest {
         val read = ReadingService.textHash(mapOf(0 to text, 1 to waiting.copy(layer = Ocr.LAYER)), 2)
         assertEquals(Ocr.LAYER to 3L, read?.let { it.first to it.third })
         assertEquals(PdfText.LAYER, ReadingService.textHash(mapOf(0 to text), 1)?.first)
+        // A page another OCR layer read counts as read, and names the hash; two layers in one book give none.
+        val older = waiting.copy(layer = "ocr:pp4:pdfbox-2.0.27.0:r1:f1")
+        assertEquals(older.layer, ReadingService.textHash(mapOf(0 to text, 1 to older), 2)?.first)
+        assertEquals(older.layer, ReadingService.textHash(mapOf(0 to older, 1 to older.copy(page = 1)), 2)?.first)
+        assertNull(ReadingService.textHash(mapOf(0 to older.copy(page = 0), 1 to waiting.copy(layer = Ocr.LAYER)), 2))
         // The text's own hash: the folded words of every page in order, joined by spaces.
         assertEquals(sha(foldText("Kit").text.encodeToByteArray()).substringAfter(':'), ReadingService.textHash(mapOf(0 to text), 1)?.second)
     }
