@@ -111,9 +111,12 @@ androidComponents {
     }
 }
 
-// As :app: test classes spread over a quarter of the cores.
+// As :app: test classes spread over a quarter of the cores, and what they read as files declared.
+@Suppress("UNCHECKED_CAST")
+val testReads = (rootProject.extra["testReads"] as Map<String, Map<String, FileCollection>>)[path].orEmpty()
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    testReads.forEach { (read, files) -> inputs.files(files).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("reads.$read") }
 }
 
 dependencies {

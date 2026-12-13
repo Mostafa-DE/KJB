@@ -55,6 +55,24 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.ui.MotionDurationScale
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.text
+import kotlin.math.ceil
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.layout.width
+import android.text.TextDirectionHeuristics
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.Velocity
@@ -748,6 +766,9 @@ fun PlayerView(settings: Settings) {
         }
     }
     val queue = remember(scope) { QueueDrag(scope) }
+    // On top: no view over the player and its queue's panel down (council u2, round 3). Read in the slots that use it,
+    // so the queue starting and ending recomposes those alone.
+    val onTop by remember(nav, queue) { derivedStateOf { nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown } }
     val reduced = LocalReducedMotion.current
     // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
     // where the Camp says ([rememberCampSteer]).
@@ -862,6 +883,7 @@ fun PlayerView(settings: Settings) {
                                         bookNow,
                                         react = if (inCamp) ({ CampReactButton(campView, reacting) { reacting = it } }) else null,
                                         face = if (inCamp) ({ rememberHuddleState()?.let { CampAddedFace(campView, it, Modifier.align(Alignment.CenterStart)) } }) else null,
+                                        onTop = onTop,
                                         onTitleRow = { pickerTop = footIn(it) },
                                     ) { chapterSheet = true }
                                     if (inCamp) rememberHuddleState()?.let { CampDedicationChip(campView, it) }
@@ -870,12 +892,10 @@ fun PlayerView(settings: Settings) {
                                     PlayerChips(ui, extras, inCamp)
                                     Spacer(Modifier.height(LINKS_GAP))
                                 },
-                                // The part's handles go with the bar their stems reach into. The bar is not on top under another view,
-                                // nor under the queue's panel, which covers it whole (council u2, round 3); read here, the queue
-                                // starting and ending recomposes this slot alone.
+                                // The part's handles go with the bar their stems reach into.
                                 seek = {
                                     if (!inCamp) PartHandles(ui, extras)
-                                    ProgressBar(ui, onTop = nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
+                                    ProgressBar(ui, onTop = onTop, onSeek = { at -> if (steer != null) steer(CampAction.SEEK, at) else connection.seekTo(at) }, marks = { BarMarks(ui, inCamp); ChapterTicks(ui) })
                                 },
                             )
                             QueueSwipe(ui, settings.library, queue) {
@@ -1954,25 +1974,41 @@ private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlip
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
  * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
- * top and foot, so the row is no taller than the title and the cover keeps its size.
+ * top and foot, so the row is no taller than the title and the cover keeps its size. A title or line too long for its
+ * width is one line that scrolls the way its words read while the player is [onTop], each song from its start; with
+ * Reduce motion it ends in dots as above.
  */
 @Composable
-internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
+internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTop: Boolean = true, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
+    // A long title and artist line are one line that scrolls, as in other players (the owner, 2026-12-13); with Reduce
+    // motion they end in dots. Covered or closing, they hold still at their start, laid out the same.
+    val moves = !LocalReducedMotion.current
+    val scrolls = huddleMoves() && onTop
     Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
-        Text(
-            // A book: the chapter playing, else the book's title (BooksScreen.kt).
-            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-                ?: shownTitle(ui, settings),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
-            maxLines = if (react != null) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
-        )
+        // A book: the chapter playing, else the book's title (BooksScreen.kt).
+        val title = book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title } ?: shownTitle(ui, settings)
+        // A new marquee for each song, so it waits from its start again.
+        key(ui.item.uid, title) {
+            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(title, LocalLayoutDirection.current)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+                    maxLines = if (react != null || moves) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (react != null) TOUCH else 0.dp)
+                        // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
+                        // Not on top it waits for focus, which a title never takes, so it rests at its start.
+                        .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
+                )
+            }
+        }
         if (react != null) {
             Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
                 react()
@@ -1985,14 +2021,20 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
             // A file another app opened that the library lacks (player/OpenedFiles.kt): its own tags, which open no page.
             val meta = metaLine(opened.artist, opened.album)
-            Text(
-                "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}",
-                style = MetaStyle,
-                color = colors.outline,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val words = "${meta.artist.text ?: stringResource(R.string.player_no_artist)} · ${meta.album.text ?: stringResource(R.string.player_no_album)}"
+            key(ui.item.uid, words) {
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(words, LocalLayoutDirection.current)) {
+                    Text(
+                        words,
+                        style = MetaStyle,
+                        color = colors.outline,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
+                    )
+                }
+            }
             return@Row
         }
         if (song == null) {
@@ -2015,21 +2057,61 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
         val album = albumKey(song)?.takeIf { meta.album.tappable }
         ArtistLink(artists, { nav.open(Page.Artist(it)) }) { go ->
             val tapped = TextLinkStyles(SpanStyle(color = colors.onSurfaceVariant, fontWeight = FontWeight.Medium), pressedStyle = SpanStyle(background = colors.onSurface.copy(alpha = 0.12f)))
-            Text(
-                buildAnnotatedString {
-                    val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
-                    val onArtist = go?.takeIf { meta.artist.tappable }
-                    if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
-                    withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
-                    val name = meta.album.text ?: stringResource(R.string.player_no_album)
-                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
-                },
-                style = MetaStyle,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            val line = buildAnnotatedString {
+                val artist = meta.artist.text ?: stringResource(R.string.player_no_artist)
+                val onArtist = go?.takeIf { meta.artist.tappable }
+                if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
+                withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
+                val name = meta.album.text ?: stringResource(R.string.player_no_album)
+                if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
+            }
+            if (!moves) {
+                Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                return@ArtistLink
+            }
+            // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line moves its
+            // layout at the title's pace instead, and comes again a third of its room after its end to loop on.
+            key(ui.item.uid, line.text) {
+                val density = LocalDensity.current
+                var room by remember { mutableIntStateOf(0) }
+                var wide by remember { mutableIntStateOf(0) }
+                var at by remember { mutableFloatStateOf(0f) }
+                val gap = (room / 3f).roundToInt()
+                LaunchedEffect(room, wide, scrolls) {
+                    at = 0f
+                    if (wide <= room || !scrolls) return@LaunchedEffect
+                    val loop = wide + gap
+                    // As basicMarquee's: endless, at the same pace whatever Android's animation scale, the pause leading each
+                    // loop and fast-forwarded to 1.5 s on the first.
+                    withContext(object : MotionDurationScale { override val scaleFactor = 1f }) {
+                        animate(
+                            0f,
+                            loop.toFloat(),
+                            animationSpec = infiniteRepeatable(
+                                tween(ceil(loop / with(density) { MARQUEE_SPEED.toPx() } * 1_000).toInt(), MARQUEE_PAUSE_MS, LinearEasing),
+                                initialStartOffset = StartOffset(MARQUEE_PAUSE_MS - MARQUEE_START_MS, StartOffsetType.FastForward),
+                            ),
+                        ) { value, _ -> at = value }
+                    }
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text, LocalLayoutDirection.current)) {
+                    // TalkBack has the line here, in the room it shows in, each name opening its page; the moving words say nothing.
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.clipToBounds().clearAndSetSemantics {
+                            text = line
+                            customActions = line.getLinkAnnotations(0, line.length).map { link -> CustomAccessibilityAction(line.substring(link.start, link.end)) { (link.item as LinkAnnotation.Clickable).linkInteractionListener?.onClick(link.item); true } }
+                        },
+                    ) {
+                        Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(-at.roundToInt(), 0) }) {
+                            Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
+                            if (wide > room) {
+                                Spacer(Modifier.width(with(density) { gap.toDp() }))
+                                Text(line, style = MetaStyle, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2058,12 +2140,24 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
     }
 }
 
+/**
+ * The way [words] read, by their first strong letter, else the phone's ([layout]), as their text lays them out. A marquee
+ * scrolls the layout's way, so an Arabic title on an English phone is given its own to start at its first word.
+ */
+internal fun wordsDirection(words: String, layout: LayoutDirection): LayoutDirection =
+    if ((if (layout == LayoutDirection.Rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR).isRtl(words, 0, words.length)) LayoutDirection.Rtl else LayoutDirection.Ltr
+
 /** The chips row (speed, A-B) while one is active (P2); it keeps [CHIPS_GAP] above the progress bar's touch area. */
 @Composable
 private fun PlayerChips(ui: PlayerUi, extras: PlayerExtrasUi, camp: Boolean) = ExtrasChips(ui, extras, camp)
 
 private const val FADE_MS = 220
 private const val CAMERA = 16f
+
+/** A long title or artist line: still 1.5 s after the song starts, 2 s again at each loop's start, 30 dp a second. */
+private const val MARQUEE_START_MS = 1_500
+private const val MARQUEE_PAUSE_MS = 2_000
+private val MARQUEE_SPEED = 30.dp
 
 /** The source line (.src, 13/18) and the artist and album line (.pmeta, 15/22). */
 private val SourceStyle = body(13f, 18)
