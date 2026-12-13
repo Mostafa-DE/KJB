@@ -42,6 +42,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,8 +73,8 @@ import kotlin.random.Random
  * its own, the run stopping for its latest start only (r4); a book played twice while it waits is served from its latest
  * part (r4); one removed while it waits never runs (r4 T2); the book being served, played again from another part, is
  * served again from it (r5); a start of a removed book takes no CPU (r5); a run cut short takes out only its own plays,
- * never those a new run queued meanwhile (r5) nor one it replayed, and leaves a newer run's yield flag up (r6); a start
- * while a run goes keeps its progress up (r6); the user run takes the CPU at each step and lets go of it
+ * never those a new run queued meanwhile (r5) nor one it replayed (r6); a run's end leaves a newer run's yield flag
+ * up (r6); a start while a run goes keeps its progress up (r6); the user run takes the CPU at each step and lets go of it
  * at each of its six ends, stopping itself, and a failure in it is logged, never a crash (S5, S6).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -618,35 +619,36 @@ class ReadAlongEndToEndTest {
     }
 
     @Test
-    fun `a dying run's end leaves the AI night told to yield while a newer run goes`() {
-        val (a, pdf, filesA) = seed()
-        val (c, _, filesC) = seed()
-        listOf(a, c).forEach { runBlocking { ReadAlong.pair(app, it.hex, members(it), pdf, 0) } }
+    fun `a run's end leaves the AI night told to yield when a newer run goes`() {
+        val (a, pdf, files) = seed()
+        runBlocking { ReadAlong.pair(app, a.hex, members(a), pdf, 0) }
         assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
-        ReadAlong.writeJob(app, job(a, filesA, "h1", pdf))
-        ReadAlong.writeJob(app, job(c, filesC, "h1", pdf))
+        ReadAlong.writeJob(app, job(a, files, "h1", pdf))
         ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
         val steps = silent()
-        val first = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
-        val second = Robolectric.buildService(ReadAlongRun::class.java).create()
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        val newer = Any()
         try {
             val until = System.currentTimeMillis() + 20_000
             while (steps.get() == 0 && System.currentTimeMillis() < until) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(5)
             }
-            first.get().onDestroy()
-            second.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", c.hex).putExtra("playing", 0), 0, 1)
-            // The new run's step is out: the first run's end has run.
-            while (steps.get() < 2 && System.currentTimeMillis() < until) {
+            // A newer run's loop goes; this run then ends on its own (its read-along process dies, no book of its own is left).
+            synchronized(ReadAlong.gate) { ReadAlong.userRun = newer }
+            shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>().forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
+            while (!shadowOf(run.get()).isStoppedBySelf && System.currentTimeMillis() < until) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(5)
             }
 
-            assertEquals(log().toString(), 2, steps.get())
+            assertTrue(shadowOf(run.get()).isStoppedBySelf)
             assertTrue(ReadAlong.wantsModels.value)
+            assertSame(newer, ReadAlong.userRun)
         } finally {
-            second.destroy()
+            synchronized(ReadAlong.gate) { ReadAlong.userRun = null }
+            ReadAlong.wantsModels.value = false
+            run.destroy()
             ended()
         }
     }
