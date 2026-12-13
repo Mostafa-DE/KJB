@@ -62,6 +62,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.layout.width
 import android.text.TextDirectionHeuristics
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.StartOffsetType
 import androidx.compose.animation.core.infiniteRepeatable
@@ -1981,7 +1982,8 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (react != null) TOUCH else 0.dp)
-                    .then(if (moves) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
+                    // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
+                    .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
             )
         }
         if (react != null) {
@@ -2005,7 +2007,7 @@ internal fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNo
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = if (moves) Modifier.basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
+                    modifier = if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
                 )
             }
             return@Row

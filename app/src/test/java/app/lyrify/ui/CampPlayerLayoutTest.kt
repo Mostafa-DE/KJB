@@ -1169,8 +1169,9 @@ class CampPlayerLayoutTest {
             compose.mainClock.advanceTimeBy(6_000)
             assertTrue("camp $camp: the title holds still", still.sameAs(titleFrame()))
             assertEquals("camp $camp: the line holds still", words.left, line().left, 0.5f)
-            val title = layoutOf(marqueeSong.title)
-            assertEquals("camp $camp: the title is centred", title.size.width / 2f, (title.getLineLeft(0) + title.getLineRight(0)) / 2, 1f)
+            // Its ink, as drawn: the text layout TalkBack's action gives back is laid out unbounded under the marquee.
+            val ink = still.let { frame -> (0 until frame.width).filter { x -> (0 until frame.height).any { y -> frame.getPixel(x, y) != frame.getPixel(0, 0) } } }
+            assertEquals("camp $camp: the title is centred, its ink ${ink.first()}..${ink.last()} of ${still.width}", still.width / 2f, (ink.first() + ink.last()) / 2f, 3f)
             assertEquals("camp $camp: the line is centred", band().center.x, words.center.x, 1f)
         }
     }
@@ -1182,7 +1183,7 @@ class CampPlayerLayoutTest {
             marqueeCamp = camp
             // Not showing: a player on its way out, or under the queue; the phone's own off screen stops Compose's frames.
             reducedMotion = reduced
-            headed = !reduced
+            headed = reduced
             settle()
             val at = "camp $camp, Reduce motion $reduced, showing $headed"
             val still = titleFrame()
@@ -3476,9 +3477,11 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun inACampALongTitleIsOneLineCutAtItsEndTalkBackHearsItWholeAndTheCoverIsWhereAShortTitlesIs() {
+    fun aLongTitleIsOneLineThatScrollsInACampAndOutTalkBackHearsItWholeAndTheCoverIsWhereAShortTitlesIs() {
         // The lead's fx10 choice b (4.5): one line in a Camp, beside the react button, so the cover keeps the place it has for
-        // a short title, in a Camp and out of one (sameInACampAndOut); out of a Camp two lines, as before.
+        // a short title, in a Camp and out of one (sameInACampAndOut). Since the marquee (2026-12-13) a long title is one
+        // whole line out of a Camp too, scrolling; with Reduce motion two lines out of one and dots in one, as before
+        // (withReduceMotionOrThePlayerNotShowingNothingScrollsAndBothLinesEndInDotsAsBefore).
         val core = PlayerGraph.core(compose.activity)
         val long = SongRef("/storage/emulated/0/Music/Made up/$LONG")
         player(listOf(long))
@@ -3489,11 +3492,12 @@ class CampPlayerLayoutTest {
             return mutableListOf<TextLayoutResult>().also { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single() to node.boundsInRoot.height
         }
         fun cover(name: String) = compose.onNodeWithContentDescription(activity.getString(R.string.player_cover, name)).getBoundsInRoot()
-        assertEquals("out of a Camp", 2, title().first.lineCount)
+        assertEquals("out of a Camp", 1, title().first.lineCount)
+        assertFalse("out of a Camp, whole", title().first.isLineEllipsized(0))
         camp(hosting)
         val (layout, height) = title()
         assertEquals("in a Camp", 1, layout.lineCount)
-        assertTrue("cut at its end", layout.isLineEllipsized(0))
+        assertFalse("in a Camp, whole", layout.isLineEllipsized(0))
         assertEquals("one line high", layout.getLineBottom(0), height, 1f)
         val longCover = cover(LONG)
         compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
