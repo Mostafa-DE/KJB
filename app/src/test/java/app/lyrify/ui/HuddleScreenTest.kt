@@ -756,4 +756,29 @@ class HuddleScreenTest {
         assertTrue(page.contains("is Cancelled.Joined -> toasts.show(Toast(resources.getString(R.string.huddle_cancel_joined, cancelled.friend.shownName), R.drawable.ic_person))"))
         assertTrue(page.contains("Cancelled.NoAnswer -> toasts.show(Toast(resources.getString(R.string.huddle_no_answer), R.drawable.ic_error, Tone.ERROR))"))
     }
+
+    @Test
+    fun `a Listen first copy plays from the postcard at once, its own copy, with Send back, and its heart asks only while the copy is here`() {
+        val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
+        val sheet = sheets.substringAfter("private fun ReceivedSheet(").substringBefore("\n}\n")
+        // The postcard's Play (playNow): a Listen first copy here plays at once, as a song you have; one still coming opens the sheet.
+        assertTrue(sheet.contains("arriving?.takeIf { it.listen && it.stage == FileStage.SAVED }?.let { files.playable(it.file.hash, it.fileId) }"))
+        // Play, Send back, then Keep; each card plays its own copy.
+        val listen = sheet.substringAfter("arriving?.listen == true && arriving.stage == FileStage.SAVED ->").substringBefore("offer is PeekOffer.Play ->")
+        val order = listOf("R.string.huddle_play", "R.string.huddle_send_back", "R.string.camp_keep").map { listen.indexOf(it) }
+        assertTrue("$order", order.all { it >= 0 } && order == order.sorted())
+        assertTrue(listen.contains("files.playable(arriving.file.hash, arriving.fileId)"))
+        val button = sheets.substringAfter("internal fun FriendSongButton(").substringBefore("\n}\n")
+        assertTrue(button.contains("files.playable(file.file.hash, file.fileId)"))
+        // Gone after 7 days only for a copy that came: one the server let go before it came reads expired as any.
+        assertTrue(sheets.contains("FileStage.EXPIRED -> stringResource(if (copy.file.listen && copy.file.got >= FileSeal.records(copy.file.file.size)) R.string.huddle_listen_gone else R.string.huddle_file_expired)"))
+        // The player's heart: Keep this song? only for a Listen first copy here, else the heart as for any song not here.
+        val row = File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("PlayerButton.FAVOURITE ->").substringBefore("PlayerButton.LIBRARY ->")
+        assertTrue(row.contains("it.listen && it.stage == FileStage.SAVED"))
+        assertTrue(row.contains("File(path).isFile"))
+        // Keep from the sheet says it went; the setting's line reads as its siblings, no full stop.
+        assertTrue(File("src/main/java/app/lyrify/ui/CampSheets.kt").readText().contains("else if (asked) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_saved), R.drawable.ic_check)) }"))
+        val strings = File("src/main/res/values/strings_huddle.xml").readText()
+        assertEquals("Play it from the card, then tap Keep to add it to your library", strings.substringAfter("name=\"set_huddle_listen_first_text\">").substringBefore("</string>"))
+    }
 }

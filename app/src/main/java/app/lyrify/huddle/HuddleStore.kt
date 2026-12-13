@@ -223,6 +223,7 @@ internal fun keptCardArgs(card: KeptCard): Array<Any?> = arrayOf(
     if ((card as? Received)?.opened == true) 1L else 0L,
     if ((card as? Received)?.dismissed == true) 1L else 0L,
     if ((card as? Sent)?.delivered == false) 0L else 1L,
+    if ((card as? Received)?.played == false) 0L else 1L,
 )
 
 /** [play]'s values in [PlaysSchema.KEEP_FRIEND_PLAY]'s order. */
@@ -231,7 +232,7 @@ internal fun friendPlayArgs(play: FriendPlay): Array<Any?> =
 
 /**
  * A card as a row of [PlaysSchema.CARD] has it, read leniently: one without its id, friend or time, or whose card does not
- * read ([Messages.cardOf]), is dropped; a mark that is not a number reads as not opened, not put away, and delivered.
+ * read ([Messages.cardOf]), is dropped; a mark that is not a number reads as not opened, not put away, delivered and played.
  */
 internal fun keptCardOf(row: PlayRow): KeptCard? {
     val id = row.text("id")?.takeIf(String::isNotEmpty) ?: return null
@@ -241,7 +242,7 @@ internal fun keptCardOf(row: PlayRow): KeptCard? {
     return if ((row.number("sent") ?: 0) != 0L) {
         Sent(id, friend, at, card, delivered = row.number("delivered") != 0L)
     } else {
-        Received(id, friend, at, card, opened = (row.number("opened") ?: 0) != 0L, dismissed = (row.number("dismissed") ?: 0) != 0L)
+        Received(id, friend, at, card, opened = (row.number("opened") ?: 0) != 0L, dismissed = (row.number("dismissed") ?: 0) != 0L, played = row.number("played") != 0L)
     }
 }
 
@@ -325,6 +326,10 @@ class SqlHuddleLog(private val db: SQLiteOpenHelper, private val io: CoroutineDi
     override suspend fun opened(id: String, dismissed: Boolean): Boolean = write("opened") { execSQL(PlaysSchema.CARD_OPENED, arrayOf<Any?>(if (dismissed) 1L else 0L, id)) }
 
     override suspend fun opened(ids: List<String>): Boolean = write("opened") { ids.forEach { execSQL(PlaysSchema.CARD_OPENED, arrayOf<Any?>(0L, it)) } }
+
+    override suspend fun unplayed(): List<Received>? = read("cards", PlaysSchema.UNPLAYED) { keptCardOf(it) as? Received }
+
+    override suspend fun cardsPlayed(ids: List<String>): Boolean = write("played") { ids.forEach { execSQL(PlaysSchema.CARD_PLAYED, arrayOf<Any?>(it)) } }
 
     override suspend fun forget(friend: String): Boolean = write("forget") {
         execSQL(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))

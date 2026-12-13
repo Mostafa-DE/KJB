@@ -256,6 +256,10 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
 
     override suspend fun opened(ids: List<String>): Boolean = write { ids.forEach { db.update(PlaysSchema.CARD_OPENED, 0L, it) } }
 
+    override suspend fun unplayed(): List<Received>? = read(PlaysSchema.UNPLAYED) { keptCardOf(it) as? Received }
+
+    override suspend fun cardsPlayed(ids: List<String>): Boolean = write { ids.forEach { db.update(PlaysSchema.CARD_PLAYED, it) } }
+
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)
         db.update(PlaysSchema.FORGET_FRIEND_PLAYS, friend)

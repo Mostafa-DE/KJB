@@ -1802,7 +1802,7 @@ internal fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info, ask = { saving = true }.takeIf { reason == R.string.camp_save_ask })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == R.string.camp_wait_download) R.drawable.ic_download else R.drawable.ic_info, ask = { saving = true }.takeIf { reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {

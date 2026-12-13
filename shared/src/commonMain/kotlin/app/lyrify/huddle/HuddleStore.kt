@@ -147,10 +147,19 @@ sealed interface KeptCard {
 
 /**
  * A card [friend] (their id) sent, [at] when, under its message [id]; [opened] once you played it, looked at it or put it
- * away, [dismissed] once you put it away from the start screen.
+ * away, [dismissed] once you put it away from the start screen. [played] once a play of its song counted ("Not played yet"
+ * till then): false only for a card that comes now, so every card kept before, or in a backup from before, reads played.
  */
 @Serializable
-data class Received(override val id: String, override val friend: String, override val at: Long, override val card: Card, val opened: Boolean = false, val dismissed: Boolean = false) : KeptCard
+data class Received(
+    override val id: String,
+    override val friend: String,
+    override val at: Long,
+    override val card: Card,
+    val opened: Boolean = false,
+    val dismissed: Boolean = false,
+    val played: Boolean = true,
+) : KeptCard
 
 /**
  * A card you sent [friend] (their id), [at] when, under its message [id], kept once the server took it; [delivered] false
@@ -239,6 +248,8 @@ data class HuddleState(
     @Transient val playingSince: Map<String, Long> = emptyMap(),
     /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
     val stopped: List<String> = emptyList(),
+    /** The play log's write (its own count, not a time) up to which plays were read for the cards not played yet (Huddle.playsRead); never in a backup. */
+    val playsRead: Long? = null,
 ) {
     companion object {
         /** Listen privately until turned back on. */
@@ -350,7 +361,7 @@ object HuddleBackup {
         val key = state.backupKey
         val packed = Buffer()
         GzipSink(packed).buffer().use { out ->
-            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList()))).writeByte('\n'.code)
+            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList(), playsRead = null))).writeByte('\n'.code)
             // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
             photos.filterKeys { id -> id == OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
                 out.writeUtf8(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString()).writeByte('\n'.code)
@@ -609,6 +620,12 @@ interface HuddleLog {
     suspend fun opened(id: String, dismissed: Boolean): Boolean
 
     suspend fun opened(ids: List<String>): Boolean
+
+    /** The cards friends sent not played yet ([Received.played]), the newest first. */
+    suspend fun unplayed(): List<Received>?
+
+    /** The cards [ids] friends sent were played: a play of their song counted. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean
 
     /**
      * Every card and play of [friend] let go, and who they were in Camps: their time in each, their name on reactions, as

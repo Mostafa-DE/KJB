@@ -368,6 +368,25 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a reaction from a member who is not your friend shows their face, by the name the Camp gives them`() {
+        val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
+        val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+        val auk = campReactor(view, stranger, "s-auk")!!
+        assertEquals(campFaces(view, stranger)[1], auk)
+        assertEquals("Auk", auk.name)
+        assertEquals("keyed by who they are, with no photo of theirs", "s-auk", auk.key)
+        assertFalse(auk.you)
+    }
+
+    @Test
+    fun `on the host's phone a member on a KJB before 4_5 needs an update for hearts and phrases, and on a member's phone no one does`() {
+        val old = me.copy(friends = me.friends.map { if (it.name == "auk") it.copy(level = Messages.SOCIAL_LEVEL - 1) else if (it.name == "kit") it.copy(level = Messages.SOCIAL_LEVEL) else it })
+        val members = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")))
+        assertEquals("Kit on 4.5 has them, Auk one before does not", listOf(false, false, true), campFaces(host(members), old).map { it.oldSocial })
+        assertTrue(campFaces(member(state = members), old).none { it.oldSocial })
+    }
+
+    @Test
     fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
@@ -720,8 +739,14 @@ class CampScreenTest {
         // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
         val row = File("src/main/java/app/lyrify/ui/CampScreen.kt").readText().substringAfter("internal fun CampRow(").substringBefore("\n}\n")
         assertEquals(2, Regex("reason == R.string.camp_save_ask").findAll(row).count())
+        // Your own Listen first copy playing in a Camp: the heart and More open Keep this song? too.
+        assertEquals(2, Regex("reason == R.string.camp_save_ask \\|\\| reason == R.string.huddle_keep_ask").findAll(row).count())
         val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
-        assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == R.string.camp_save_ask }"))
+        assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == R.string.camp_save_ask || reason == R.string.huddle_keep_ask }"))
+        // A friend's Listen first copy is no song here till Keep, and asks Keep this song? in Save's place.
+        val listen = mapOf("file-1" to IncomingFile("file-1", "f-kit", lantern, file, FileStage.SAVED, saved = "/data/listen/file-1.mp3", listen = true))
+        assertNull(campOwnSong(playing, listen))
+        assertEquals(R.string.huddle_keep_ask, campWaitWords(playing, listen, emptyMap(), member()))
     }
 
     @Test

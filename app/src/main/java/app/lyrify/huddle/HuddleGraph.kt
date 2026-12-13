@@ -36,8 +36,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -190,6 +192,23 @@ object HuddleGraph {
             scope.launch { songs.start() }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
+            // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes. Plays
+            // counted before this listened (a widget's, a headset's) are read from the play log once the library is read,
+            // only those written since the last read.
+            scope.launch {
+                StatsGraph.counter(app).closed.onSubscription {
+                    scope.launch {
+                        val cards = made.unplayed().ifEmpty { return@launch }
+                        val found = matcher(app).filterNotNull().first()
+                        val (ids, read) = playedCards(StatsGraph.log(app), made.state.first().playsRead, cards, songs.incoming.value, found) ?: return@launch
+                        if (ids.isEmpty() || made.cardsPlayed(ids)) made.playsRead(read)
+                    }
+                }.collect { play ->
+                    if (!play.counted) return@collect
+                    val ids = playedCards(play.song.path, made.unplayed(), songs.incoming.value, matcher(app).value)
+                    if (ids.isNotEmpty()) made.cardsPlayed(ids)
+                }
+            }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.
