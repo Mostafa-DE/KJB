@@ -470,6 +470,14 @@ internal object StateFiles {
 
     fun layerCheck(out: File) = File(out.path + ".layercheck")
 
+    fun book(out: File) = File(out.path + ".book")
+
+    fun stopped(out: File) = File(out.path + ".stopped")
+
+    fun window(filesDir: File) = File(filesDir, "shelf/text/reading-window")
+
+    fun readingBook(filesDir: File) = File(filesDir, "shelf/text/reading-book")
+
     fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean {
         val part = File(file.path + PART)
         return try {
@@ -521,7 +529,23 @@ internal data class NuqtaState(
     /** A page's 10-minute (and hang) stops and counted kills, cleared when the page is written. */
     @Serializable
     data class PageCounts(val stops: Int = 0, val kills: Int = 0)
+
+    fun atStart(unread: (Int) -> Boolean): NuqtaState = this
 }
+
+/** A book's `.book`, settle's file (design F, "What it reads"): the worker's input, the PDF's size and time, the last refusal, the runs that wrote no page. */
+@Serializable
+internal data class BookState(
+    val file: String,
+    val key: String,
+    val title: String,
+    val record: String,
+    val pages: Int,
+    val pdfBytes: Long,
+    val pdfModified: Long,
+    val refusal: PdfText.Refusal? = null,
+    val emptyRuns: Int = 0,
+)
 
 /** A book's `.layercheck` (design E8): the check's result and the layer it was decided under. Any record decides. */
 @Serializable
