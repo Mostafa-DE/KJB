@@ -154,6 +154,10 @@ object ReadAlong {
         Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
+    fun start(context: Context, book: ShelfId, playing: Int) = Unit
+
+    internal fun book(intent: Intent?): Pair<ShelfId, Int>? = null
+
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
         val request = OneTimeWorkRequestBuilder<ReadAlongModelsWorker>()
@@ -452,4 +456,8 @@ internal class ReadAlongSteps(
         fun timedMs(job: ReadAlongJob): Long =
             job.timed.sumOf { job.lengthsMs[it] } + job.cursors.values.sumOf { Math.round(it.frame * Ctc.FRAME_SEC * 1000) }
     }
+}
+
+class ReadAlongRun : Service() {
+    override fun onBind(intent: Intent): IBinder? = null
 }
