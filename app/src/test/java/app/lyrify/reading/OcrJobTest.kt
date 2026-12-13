@@ -174,7 +174,7 @@ class OcrJobTest {
     @Test
     fun `the background reading waits while the sound analysis runs, before it binds anything`() {
         // As SongFilesTest checks its worker: the run's first step, read from the source.
-        val work = File("src/main/java/app/lyrify/reading/ReadingService.kt").readText().substringAfter("class ReadingWorker").substringAfter("override suspend fun doWork(): Result {")
+        val work = File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().substringAfter("class ReadingWorker").substringAfter("override suspend fun doWork(): Result {")
         assertEquals("if (SoundAnalysis.running.isLocked) return Result.retry()", work.trim().lineSequence().first())
     }
 
