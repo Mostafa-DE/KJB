@@ -130,8 +130,8 @@ android {
     buildTypes {
         debug {
             // Jacoco's agent instruments every class a unit test loads, and only the README's report reads it: on only when
-            // asked, -PtestCoverage (=false leaves it off).
-            enableUnitTestCoverage = providers.gradleProperty("testCoverage").map { it != "false" }.getOrElse(false)
+            // asked, -PtestCoverage (=false, =no or =0 leave it off).
+            enableUnitTestCoverage = providers.gradleProperty("testCoverage").map { it.lowercase() !in setOf("false", "no", "0") }.getOrElse(false)
             // Installs beside the release app, never over it: app.lyrify.debug, named "KJB dev", with its own data and
             // grants. It changes shared storage only in Music/KJB test/ (data/SharedWrites.kt), and StrictMode logs
             // disk work on the main thread (Lyrify.kt).
