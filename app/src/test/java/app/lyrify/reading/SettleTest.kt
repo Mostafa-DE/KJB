@@ -211,6 +211,22 @@ class SettleTest {
     }
 
     @Test
+    fun `a leave of a book whose read ended at once, complete or refused, asks again for the background book's run its open cancelled`() {
+        val hashed = mutableListOf<TextHash>()
+        book(stored = 1, key = OTHER)
+        book(stored = PAGES)
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), OTHER)
+        assertEquals(listOf(Asked(OTHER, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(leave(), store = { hashed += it; true }))
+        assertEquals(listOf(KEY), hashed.map { it.partKey }.distinct())
+        assertEquals(OTHER, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
+        book(stored = 1, key = OTHER)
+        book(stored = 1, refusal = PdfText.Refusal.TOO_BIG)
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), OTHER)
+        assertEquals(listOf(Asked(OTHER, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(leave()))
+        assertEquals(OTHER, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
+    }
+
+    @Test
     fun `a record with no known page count is never complete, with or without its text file`() {
         val hashed = mutableListOf<TextHash>()
         book(stored = 0)
@@ -410,7 +426,7 @@ class SettleTest {
         assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
         assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
         val leave = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
-        val left = listOf("ReadingWork.shown -= key", "if (activity?.isChangingConfigurations != true && reading)", "ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))").map { leave.indexOf(it) }
+        val left = listOf("ReadingWork.shown -= key", "if (activity?.isChangingConfigurations != true) {", "ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))").map { leave.indexOf(it) }
         assertTrue("$left", left.all { it >= 0 } && left == left.sorted())
         assertTrue(reader.substringAfter("override fun ended(failed: PdfText.Refusal?) {").contains("if (!reading) Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }"))
     }
