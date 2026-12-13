@@ -385,6 +385,8 @@ object ReadAlong {
         }
     }
 
+    internal suspend fun waitForReader(out: File, pages: Int): Boolean = false
+
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
         val request = OneTimeWorkRequestBuilder<ReadAlongModelsWorker>()
