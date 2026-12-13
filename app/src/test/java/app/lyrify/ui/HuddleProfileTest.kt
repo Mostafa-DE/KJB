@@ -98,6 +98,24 @@ class HuddleProfileTest {
     }
 
     @Test
+    fun aCampReactionFromSomeoneNotYourFriendShowsTheirLetterAsTheFloatDrawsIt() {
+        // Keyed by who they are (campReactor's face for a member who is no friend): no photo of theirs, so their letter.
+        val green = 0xFF22AA44.toInt()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalPhotos provides mapOf("f-kit" to photo(green))) {
+                    Row {
+                        FriendFace("Auk", friendColor("s-auk"), 22.dp, Modifier.testTag("float"), gap = Color.Transparent, id = "s-auk")
+                        FriendFace("Auk", friendColor("s-auk"), 22.dp, Modifier.testTag("letter"), gap = Color.Transparent)
+                    }
+                }
+            }
+        }
+        assertTrue(near(middle("letter"), middle("float")))
+        assertTrue(!near(green, middle("float")))
+    }
+
+    @Test
     fun theCirclesSquareIsThePicturesShorterSideAtFirstZoomedAndMovedWithinThePicture() {
         // Wide: the middle square, the full height.
         assertEquals(CropRect(100, 0, 200, 200), photoCrop(400, 200, 300f, 1f, Offset.Zero))

@@ -389,6 +389,35 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun theHostsListSaysAMemberOnAKjbBefore45NeedsAnUpdateForReactions() {
+        val people = listOf(
+            CampFace("Wren", "s-wren", you = true, host = true, away = false),
+            CampFace("Auk", "f-auk", you = false, host = false, away = false, oldReactions = true),
+            CampFace("Kit", "f-kit", you = false, host = false, away = false),
+        )
+        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onDismiss = {}) } }
+        val activity = compose.activity
+        val listening = activity.getString(R.string.camp_listening)
+        val update = activity.getString(R.string.camp_member_old_reactions)
+        compose.onNode(hasText("Auk") and hasText("$listening · $update")).assertExists()
+        compose.onNode(hasText("Kit") and hasText(listening)).assertExists()
+        assertEquals(1, compose.onAllNodesWithText(update, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aMembersPickerSaysItsHostOnAKjbBefore45NeedsAnUpdateForReactionsWhereTheHeartsAndPhrasesWouldBe() {
+        val line = compose.activity.getString(R.string.camp_host_old_reactions, "Kit")
+        var social by mutableStateOf(false)
+        inTheAppsCamp(listOf(friend.copy(id = "f-kit", name = "Kit", self = "s-kit", level = Messages.CAMP_LEVEL))) {
+            compose.setContent { Shell(1f) { Box(Modifier.size(312.dp, 640.dp)) { CampReactionPicker(member, social, open = true, more = true, {}, {}, Modifier) } } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(line).fetchSemanticsNodes().isNotEmpty() }
+            social = true
+            compose.waitForIdle()
+            compose.onNodeWithText(line).assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun whoIsInTheCampOpensOnTheHostsPhoneAndAMembersFromTheAppsCamp() {
         val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val activity = compose.activity

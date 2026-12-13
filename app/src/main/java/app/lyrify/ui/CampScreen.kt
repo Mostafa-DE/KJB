@@ -312,9 +312,10 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  * who they are), the [host], [away] (their own Pause or music, quiet for a while: greyed; a host only by its own, tl3), and
  * a member [getting] the song as the host lists them; and while only the host controls, one the host lets [controls] and
  * a friend the host [canControl] (on the host's phone; cm1). A member grabbing a [drink], or one the host [lost] (4.5).
- * What their row offers for a friend request, [meet] ([campMeet], F2).
+ * What their row offers for a friend request, [meet] ([campMeet], F2). On the host's phone, a member whose KJB is before
+ * 4.5 ([oldReactions]): it reads none of the hearts and phrases ([Messages.SOCIAL_LEVEL]).
  */
-data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null)
+data class CampFace(val name: String, val key: String, val you: Boolean, val host: Boolean, val away: Boolean, val getting: Boolean = false, val controls: Boolean = false, val canControl: Boolean = false, val drink: Boolean = false, val lost: Boolean = false, val meet: MeetState? = null, val oldReactions: Boolean = false)
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
@@ -333,7 +334,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
         val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
-        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member))
+        CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member), oldReactions = hosting && friend != null && friend.level < Messages.SOCIAL_LEVEL)
     }
 }
 
@@ -1473,8 +1474,8 @@ internal fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onO
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
  * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
  * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
- * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
- * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
+ * ([onClose]). A member whose host is before 4.5 reads in their place that the host needs a KJB update. The player hangs
+ * it from the title row ([CampPickerLayer]); rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
  * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
@@ -1616,6 +1617,14 @@ internal fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, 
                     ) { ReactionEmoji(emoji, 0, 26.dp) }
                 }
             }
+        } else if (view.phase != CampPhase.HOSTING) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Text(
+                stringResource(R.string.camp_host_old_reactions, view.hostName.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
         }
     }
 }
