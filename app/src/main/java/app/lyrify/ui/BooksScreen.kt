@@ -373,7 +373,8 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         ReadAlongSheet(
             view,
             members,
-            hold = produceState<ReadAlong.Hold?>(null) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
+            // Read again when KJB at the front clears a model that did not load (MainActivity.onStart).
+            hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
             keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
             onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book).partIndex) } },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },

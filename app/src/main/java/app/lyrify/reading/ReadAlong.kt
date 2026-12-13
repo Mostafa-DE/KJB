@@ -400,6 +400,7 @@ object ReadAlong {
             download(context)
             return false.also { log(context, "read-along: waiting for the model") }
         }
+        if (modelFailed.value) return false.also { log(context, "read-along: the model did not load on this phone, trying again when KJB opens") }
         val battery = ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
         if (battery?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true) return false.also { log(context, "read-along: the battery is low, waiting") }
         held.value = false
@@ -1250,7 +1251,8 @@ class ReadAlongRun : Service() {
         ServiceCompat.startForeground(
             this,
             ReadAlong.NOTIFICATION_ID,
-            ReadAlong.notification(this, null),
+            getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { run != null && it.id == ReadAlong.NOTIFICATION_ID }?.notification
+                ?: ReadAlong.notification(this, null),
             ReadAlong.foregroundType(),
         )
         latest = startId
@@ -1266,7 +1268,7 @@ class ReadAlongRun : Service() {
         // one a dying run holds is taken over as a new entry, which that run's end leaves (r6).
         synchronized(ReadAlong.gate) {
             val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
-            if (at < 0) ReadAlong.asked.addLast(start) else if (ReadAlong.asked[at] != start) ReadAlong.asked[at] = start else return@synchronized
+            if (at < 0) ReadAlong.asked.addLast(start) else if (ReadAlong.asked[at] != start || ReadAlong.askedBy[start.first] !== this) ReadAlong.asked[at] = start
             ReadAlong.askedBy[start.first] = this
         }
         if (run == null) {
@@ -1275,7 +1277,7 @@ class ReadAlongRun : Service() {
                 ReadAlong.wantsModels.value = true
                 try {
                     while (true) {
-                        val serving = synchronized(ReadAlong.gate) { ReadAlong.asked.firstOrNull() } ?: break
+                        val serving = synchronized(ReadAlong.gate) { ReadAlong.asked.firstOrNull { ReadAlong.askedBy[it.first] === this@ReadAlongRun } } ?: break
                         try {
                             ReadAlong.owning(user = true) { ReadAlong.run(this@ReadAlongRun, serving, ReadAlongSteps.USER_QUOTA) { lock.acquire(ReadAlong.WAKE_MS) } }
                         } catch (e: CancellationException) {
@@ -1297,7 +1299,7 @@ class ReadAlongRun : Service() {
                     synchronized(ReadAlong.gate) {
                         ReadAlong.asked.removeAll { ReadAlong.askedBy[it.first] === this@ReadAlongRun }
                         ReadAlong.askedBy.values.removeAll { it === this@ReadAlongRun }
-                        if (ReadAlong.userRun != null || ReadAlong.userRun == null) {
+                        if (ReadAlong.userRun === this@ReadAlongRun) {
                             ReadAlong.userRun = null
                             ReadAlong.wantsModels.value = false
                         }
@@ -1337,6 +1339,7 @@ class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWor
             return Result.success()
         }
         if (!AiLyrics.pluggedIn(app).first() || AiLyrics.limitHolds(app, System.currentTimeMillis())) return Result.success()
+        if (ReadAlong.modelFailed.value) return Result.success().also { ReadAlong.log(app, "read-along: the model did not load on this phone, trying again when KJB opens") }
         val ran = try {
             ReadAlong.owning(user = false) {
                 val allowed = inForeground({ setForeground(ForegroundInfo(ReadAlong.NOTIFICATION_ID, ReadAlong.notification(app, null), ReadAlong.foregroundType())) }) { e ->
