@@ -2,6 +2,7 @@ package app.lyrify.reading
 
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Read-along (1b): a PDF part's sentences, the bench's way (lyrify-bench R0's SentSplit.java and booktext.sentences_icu):
@@ -41,4 +42,10 @@ object ReadAlongText {
         "mr", "mrs", "ms", "dr", "st", "mt", "jr", "sr", "prof", "rev", "capt", "col", "gen", "lt", "sgt", "hon", "vs",
         "etc", "cf", "no", "vol", "ch", "fig", "messrs", "esq", "e.g", "i.e", "viz", "p", "pp", "ed",
     )
+}
+
+/** Read-along's state in the main process. */
+object ReadAlong {
+    /** Up while a user-started run waits for the models: a running AI night stops after its current step (AiRunEnd.READ_ALONG). */
+    val wantsModels = MutableStateFlow(false)
 }

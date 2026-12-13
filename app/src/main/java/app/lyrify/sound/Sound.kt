@@ -20,8 +20,15 @@ import app.lyrify.models.Download
 import app.lyrify.models.ModelDownloader
 import app.lyrify.models.ModelSpec
 import app.lyrify.models.ModelStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.file.StandardOpenOption
 import java.net.URI
 import java.nio.FloatBuffer
 
@@ -105,11 +112,51 @@ object Ort {
     }
 }
 
+/**
+ * One model session at a time across KJB's processes (read-along, the AI night, the sound analysis): an OS file lock on
+ * [file], which the OS lets go of when its holder's process dies. A Java [FileLock] cannot be taken twice in one
+ * process, so every holder in a process goes through its one [ModelLock] ([of]): its Mutex, then the lock on the one
+ * channel it keeps open, since closing any channel on the file would let go of the lock.
+ */
 class ModelLock(private val file: File) {
-    suspend inline fun <T> holding(wait: Boolean, block: () -> T): T? = block()
+    @PublishedApi internal val mutex = Mutex()
+    private var channel: FileChannel? = null
+
+    /** [block] holding the lock, waited for ([wait]) or tried once; null, and [block] not run, when another holder has it. */
+    suspend inline fun <T> holding(wait: Boolean, block: () -> T): T? {
+        val lock = acquire(wait) ?: return null
+        try {
+            return block()
+        } finally {
+            lock.release()
+            mutex.unlock()
+        }
+    }
+
+    @PublishedApi
+    internal suspend fun acquire(wait: Boolean): FileLock? {
+        if (wait) mutex.lock() else if (!mutex.tryLock()) return null
+        try {
+            // A wait cut short closes the channel (an interrupted lock()): the next holder opens it again.
+            val open = channel?.takeIf { it.isOpen } ?: withContext(Dispatchers.IO) {
+                FileChannel.open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            }.also { channel = it }
+            val lock = if (wait) runInterruptible(Dispatchers.IO) { open.lock() } else open.tryLock()
+            if (lock == null) mutex.unlock()
+            return lock
+        } catch (e: Throwable) {
+            mutex.unlock()
+            throw e
+        }
+    }
 
     companion object {
-        fun of(context: Context): ModelLock = ModelLock(File(context.filesDir, "models.lock"))
+        @Volatile private var process: ModelLock? = null
+
+        /** This process's one, on `filesDir/models.lock`. */
+        fun of(context: Context): ModelLock = process ?: synchronized(this) {
+            process ?: ModelLock(File(context.filesDir, "models.lock")).also { process = it }
+        }
     }
 }
 
