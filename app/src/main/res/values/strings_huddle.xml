@@ -417,9 +417,9 @@
     <!-- ss1: on a 4.4 phone, the button of a Camp whose host is on a KJB before 4.4: the host is the one who needs it. -->
     <string name="camp_host_old">Host needs KJB 4.4</string>
     <!-- 4.5: a KJB before reads none of a Camp's hearts and phrases. On the host's list of who is in it, after a member's state. -->
-    <string name="camp_member_old_reactions">Needs a KJB update for reactions</string>
+    <string name="camp_member_old_social">Needs a KJB update for hearts and phrases</string>
     <!-- 4.5: in a member's reaction picker, where the hearts and phrases would be, when the host's KJB is before 4.5. -->
-    <string name="camp_host_old_reactions">%1$s needs a KJB update for reactions</string>
+    <string name="camp_host_old_social">%1$s needs a KJB update for hearts and phrases</string>
     <string name="camp_invite_none">None of your friends can join a Camp yet: their KJB needs version 4.4.</string>
     <!-- cm1: who can join a Camp, chosen by its host. -->
     <string name="camp_join_who">Who can join</string>

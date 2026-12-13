@@ -107,12 +107,14 @@ class HuddleProfileTest {
                     Row {
                         FriendFace("Auk", friendColor("s-auk"), 22.dp, Modifier.testTag("float"), gap = Color.Transparent, id = "s-auk")
                         FriendFace("Auk", friendColor("s-auk"), 22.dp, Modifier.testTag("letter"), gap = Color.Transparent)
+                        FriendFace("Kit", friendColor("f-kit"), 22.dp, Modifier.testTag("friend"), gap = Color.Transparent, id = "f-kit")
                     }
                 }
             }
         }
         assertTrue(near(middle("letter"), middle("float")))
         assertTrue(!near(green, middle("float")))
+        assertTrue("a friend's photo still draws", near(green, middle("friend")))
     }
 
     @Test

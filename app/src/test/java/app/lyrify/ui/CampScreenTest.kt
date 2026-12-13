@@ -379,11 +379,11 @@ class CampScreenTest {
     }
 
     @Test
-    fun `on the host's phone a member on a KJB before 4_5 needs an update for reactions, and on a member's phone no one does`() {
-        val old = me.copy(friends = me.friends.map { if (it.name == "auk") it.copy(level = Messages.CAMP_LEVEL) else it })
+    fun `on the host's phone a member on a KJB before 4_5 needs an update for hearts and phrases, and on a member's phone no one does`() {
+        val old = me.copy(friends = me.friends.map { if (it.name == "auk") it.copy(level = Messages.SOCIAL_LEVEL - 1) else if (it.name == "kit") it.copy(level = Messages.SOCIAL_LEVEL) else it })
         val members = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk")))
-        assertEquals(listOf(false, false, true), campFaces(host(members), old).map { it.oldReactions })
-        assertTrue(campFaces(member(state = members), old).none { it.oldReactions })
+        assertEquals("Kit on 4.5 has them, Auk one before does not", listOf(false, false, true), campFaces(host(members), old).map { it.oldSocial })
+        assertTrue(campFaces(member(state = members), old).none { it.oldSocial })
     }
 
     @Test
