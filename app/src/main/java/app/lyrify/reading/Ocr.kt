@@ -773,6 +773,7 @@ internal object OcrModels {
         old: List<ModelSpec>,
         new: List<ModelSpec>,
         stopAndFree: () -> Unit,
+        kept: List<ModelSpec> = release,
         log: (String) -> Unit = { Log.w(LOG_TAG, "OCR models: $it") },
         download: suspend () -> Download = { download(folder, new) },
     ): Download {

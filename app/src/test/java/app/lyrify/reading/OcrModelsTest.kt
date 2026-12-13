@@ -121,8 +121,10 @@ class OcrModelsTest {
         val calls = mutableListOf<String>()
         val stop = { calls += "stop with old ${oldFiles.count { it.exists() }} new ${new.count { File(folder, it.name).length() == 4L }}" }
         assertTrue(OcrModels.replace(folder, old, new, stop) { Download.Failed("x") } is Download.Failed)
-        // Done, but not in place: not verified.
-        assertEquals(Download.Done, OcrModels.replace(folder, old, new, stop) { Download.Done })
+        // Done, but not in place: not verified, a failure for the caller, logged.
+        val logs = mutableListOf<String>()
+        assertTrue(OcrModels.replace(folder, old, new, stop, log = { logs += it }) { Download.Done } is Download.Failed)
+        assertEquals(1, logs.size)
         assertEquals(emptyList<String>(), calls)
         assertEquals(oldFiles, oldFiles.filter { it.exists() })
         val end = OcrModels.replace(folder, old, new, stop) {
@@ -153,6 +155,52 @@ class OcrModelsTest {
         assertTrue(logs.toString(), logs.size == 1 && old[0].name in logs.single())
         assertEquals(listOf(4L, 4L), oldFiles.map { it.length() })
         assertEquals(listOf(old[0].name, old[1].name), folder.list().orEmpty().sorted())
+    }
+
+    @Test
+    fun `a newly pinned set that reuses a name of PP's files beside it is refused, logged, and changes nothing`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val old = OcrModels.arabicSpecs(base)
+        val pp = OcrModels.release[1]
+        val new = listOf(old[0].copy(name = pp.name, sha256 = "0".repeat(64)), old[1].copy(name = "next-${old[1].name}", bytes = 4))
+        val ppFile = File(folder, pp.name).apply { writeBytes(ByteArray(3)) }
+        val calls = mutableListOf<String>()
+        val logs = mutableListOf<String>()
+        val end = OcrModels.replace(folder, old, new, { calls += "stop" }, log = { logs += it }) {
+            calls += "download"
+            Download.Done
+        }
+        assertTrue(end.toString(), end is Download.Failed)
+        assertEquals(emptyList<String>(), calls)
+        assertTrue(logs.toString(), logs.size == 1 && pp.name in logs.single())
+        assertEquals(3L, ppFile.length())
+    }
+
+    @Test
+    fun `old files that will not delete after a replacement are logged`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val old = OcrModels.arabicSpecs(base)
+        val new = old.map { it.copy(name = "next-${it.name}", sha256 = "0".repeat(64), bytes = 4) }
+        // A folder that is not empty under the old model's name cannot be deleted.
+        File(folder, old[0].name).mkdirs()
+        File(folder, old[0].name + "/x").writeBytes(ByteArray(1))
+        val logs = mutableListOf<String>()
+        val end = OcrModels.replace(folder, old, new, {}, log = { logs += it }) {
+            new.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
+            Download.Done
+        }
+        assertEquals(Download.Done, end)
+        assertEquals(1, logs.size)
+    }
+
+    @Test
+    fun `an Arabic file the server sends at the right size but not the pinned one is deleted with its part`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val specs = OcrModels.arabicSpecs(base)
+        val end = OcrModels.download(folder, specs, open = { uri -> SoundTest.Zeros(uri, specs.first { uri.path.endsWith(it.name) }.bytes) })
+        assertTrue(end.toString(), end is Download.Failed)
+        assertFalse(OcrModels.ready(folder, specs))
+        assertEquals(emptyList<String>(), folder.list().orEmpty().toList())
     }
 
     @Test
