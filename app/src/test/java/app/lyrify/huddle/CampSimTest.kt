@@ -482,7 +482,7 @@ class CampSimTest {
                 // On the main thread as CampFront runs it (council round 3, fx2 7c): a ramp's first step as the turn asks for it,
                 // a turn woken by the player's event run inside it.
                 scope.backgroundScope.launch(MainFront(StandardTestDispatcher(scope.testScheduler))) {
-                    camp.view.map { it.phase in LIVE }.distinctUntilChanged().collectLatest { on ->
+                    camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collectLatest { on ->
                         // PlaybackService's: a live Camp's change by hand to another song fades over the short fade.
                         engine.handFadeMs = if (on) SHORT_FADE_MS else 0
                         if (!on) {
@@ -518,7 +518,6 @@ class CampSimTest {
                                 withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
                             }
                         } finally {
-                            engine.campMoves = null
                             hands.end(turns.letGo())
                             this@Phone.turns = null
                         }
@@ -2933,7 +2932,6 @@ class CampSimTest {
         val LINES = mapOf("wren" to Line(30, 30, jitterMs = 10), "kit" to Line(50, 70, jitterMs = 20), "auk" to Line(90, 60, jitterMs = 20))
 
         val OWN = QueueSource(SourceKind.SONGS, "songs", "")
-        val LIVE = setOf(CampPhase.JOINING, CampPhase.LISTENING, CampPhase.STEPPED_OUT, CampPhase.HOSTING)
         const val SERVER: Long = 1_764_000_000_000
         const val HOST = "kjb-huddle.up.railway.app"
     }
