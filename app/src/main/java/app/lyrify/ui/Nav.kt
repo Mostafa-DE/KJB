@@ -301,9 +301,9 @@ sealed interface FullScreen {
 data class StackEntry(val page: Page, val origin: Origin? = null)
 
 /**
- * Where a page opened from the player (or another full-screen view), from a song's sheet or from a header's Huddle came
- * from: the [tab], the tab [history] and the [views] shown then, and the [sheet] to show again. Back from the page goes
- * back there.
+ * Where a page opened from the player (or another full-screen view), from a song's sheet or from a header's Huddle or
+ * Insights came from: the [tab], the tab [history] and the [views] shown then, and the [sheet] to show again. Back from
+ * the page goes back there.
  */
 @Serializable
 data class Origin(
@@ -385,10 +385,10 @@ data class NavState(
 
     /**
      * Opens [page] on its tab ([homeOf], by the bar's items now, [docked]), closing the views; the page on top already is
-     * not opened twice. Opened from a view (the player), from a song's [sheet] or with [keepOrigin] (the headers' Huddle), it
-     * keeps where it came from ([Origin]), and Back from it goes there; the page already on top takes that new origin, so
-     * Back still goes back to the player, the sheet or the page. An editor and the views over it end there, never kept
-     * under the page, unless the editor's own History [parksEditor] (nothing typed, nothing saving).
+     * not opened twice. Opened from a view (the player), from a song's [sheet] or with [keepOrigin] (the headers' Huddle
+     * and Insights), it keeps where it came from ([Origin]), and Back from it goes there; the page already on top takes
+     * that new origin, so Back still goes back to the player, the sheet or the page. An editor and the views over it end
+     * there, never kept under the page, unless the editor's own History [parksEditor] (nothing typed, nothing saving).
      */
     fun open(page: Page, sheet: SheetReturn? = null, docked: List<DockTab> = DOCK_TABS, keepOrigin: Boolean = false, parksEditor: Boolean = false): NavState {
         val home = homeOf(page, tab, views.isNotEmpty(), docked)
