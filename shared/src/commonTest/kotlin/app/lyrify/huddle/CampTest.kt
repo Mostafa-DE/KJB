@@ -7355,6 +7355,65 @@ class CampTest {
     }
 
     @Test
+    fun `a host whose gate holds after a freeze acks no member's ask to invite and lists none T-A11-24`() = runTest {
+        val net = bringing(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        net["kit"].camp.bring(listOf("f-auk"))
+        runCurrent()
+        wait(50_000)
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(2_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" && (it.message as? Message.CampSignal)?.type == CampSignalType.HEARD }, "no ack while its gate held")
+        assertEquals(emptyList(), host.view.brings)
+    }
+
+    @Test
+    fun `a host whose gate holds after a freeze passes on no friend request and acks none T-A11-24`() = runTest {
+        val net = meeting(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        assertTrue(net["kit"].camp.addFriend("s-auk"))
+        runCurrent()
+        wait(50_000)
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(2_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" && (it.message as? Message.CampSignal)?.type in setOf(CampSignalType.MEET, CampSignalType.HEARD) }, "nothing passed on or acked while its gate held")
+    }
+
+    @Test
+    fun `a member back from a freeze runs the gap check before its ask to invite which still goes T-A11-24`() = runTest {
+        val net = bringing(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(50_000)
+        net.thaw("kit")
+        kit.camp.bring(listOf("f-auk"))
+        assertEquals(listOf("drop"), kit.link.thawCalls.take(1), "the gap check before the ask")
+        runCurrent()
+        assertEquals("kit", net.signals(CampSignalType.BRING).single().from)
+    }
+
+    @Test
+    fun `a member back from a freeze runs the gap check before its friend request which still goes T-A11-24`() = runTest {
+        val net = meeting(iphones = setOf("kit"))
+        val kit = net["kit"]
+        net.freeze("kit")
+        wait(50_000)
+        net.thaw("kit")
+        assertTrue(kit.camp.addFriend("s-auk"))
+        assertEquals(listOf("drop"), kit.link.thawCalls.take(1), "the gap check before the request")
+        runCurrent()
+        assertEquals("kit", net.signals(CampSignalType.MEET_ASK).single().from)
+    }
+
+    @Test
     fun `once the clock holds steady its rounds of samples come twice as far apart each time up to every 2 minutes`() = runTest {
         // ck1: 3 samples every 30 s as long as the Camp lived, the clock steady or not.
         val kit = joined()["kit"]
@@ -9456,9 +9515,9 @@ class CampTest {
 
     // A member asks the host to invite a friend (F1, level 6)
 
-    /** Wren hosts an Invite only Camp with [settings] for Kit; Auk and Rook, everyone's friends, are not in it; each at its [levels] (F1). */
-    private suspend fun TestScope.bringing(settings: CampSettings = CampSettings(), levels: Map<String, Int> = emptyMap()): Net {
-        val net = Net(this, listOf("wren", "kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"), levels = levels)
+    /** Wren hosts an Invite only Camp with [settings] for Kit; Auk and Rook, everyone's friends, are not in it; each at its [levels] (F1); [iphones] pass RESUME_GAP_MS. */
+    private suspend fun TestScope.bringing(settings: CampSettings = CampSettings(), levels: Map<String, Int> = emptyMap(), iphones: Set<String> = emptySet()): Net {
+        val net = Net(this, listOf("wren", "kit", "auk", "rook"), v43 = setOf("wren", "kit", "auk", "rook"), levels = levels, iphones = iphones)
         net["wren"].player.now = playing
         assertTrue(net["wren"].camp.start(listOf("f-kit"), settings))
         runCurrent()
@@ -9836,8 +9895,8 @@ class CampTest {
     }
 
     /** Wren hosts [members] (Kit and Auk unless said), none of them a friend of another (F2), the clock samples taken. */
-    private suspend fun TestScope.meeting(members: List<String> = listOf("kit", "auk")): Net {
-        val net = camped(members)
+    private suspend fun TestScope.meeting(members: List<String> = listOf("kit", "auk"), iphones: Set<String> = emptySet()): Net {
+        val net = camped(members, iphones = iphones)
         members.forEach { name -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name in members }) } }
         return net
     }
