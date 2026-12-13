@@ -221,13 +221,41 @@ internal object ReadingWork {
     suspend fun shelve(context: Context, hash: TextHash): Boolean =
         ShelfGraph.shelf.value?.textHashes?.contains(hash) == true || ShelfGraph.change(context) { stored, _ -> stored.copy(textHashes = stored.textHashes + hash) }
 
-    suspend fun cancel(works: Works) = Unit
+    /** The app's own cancel of `reading` (the open's): every unfinished work is noted first, so its stop writes no `.stopped`. */
+    suspend fun cancel(works: Works) {
+        works.found().forEach { appCancels += it.id }
+        works.cancel()
+    }
 
-    fun stopped(filesDir: File, id: UUID, key: String, reason: Int, now: Long) = Unit
+    /**
+     * The stop path of the run [id] reading [key], from WorkManager's stop [reason] (design F, "Stop and cancel"):
+     * Android's foreground timeout marks the window spent; a cancel the app noted is taken back; any other cancel is
+     * the notification's Stop, which stops the book until its next open; any other stop leaves nothing.
+     */
+    fun stopped(filesDir: File, id: UUID, key: String, reason: Int, now: Long) {
+        when {
+            reason == WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> synchronized(this) {
+                val window = StateFiles.window(filesDir)
+                StateFiles.write(window, ForegroundWindow.serializer(), (StateFiles.read(window, ForegroundWindow.serializer()) ?: ForegroundWindow(now)).copy(spent = true))
+            }
+            reason != WorkInfo.STOP_REASON_CANCELLED_BY_APP || appCancels.remove(id) -> Unit
+            else -> StateFiles.write(StateFiles.stopped(ReadingService.textFile(filesDir, key)), Long.serializer(), now)
+        }
+    }
 
-    fun foregroundStarted(filesDir: File, now: Long) = Unit
+    /** The worker's foreground start: a window opens at the first one after 24 hours or more (design F, "Android's foreground time"). */
+    fun foregroundStarted(filesDir: File, now: Long) = synchronized(this) {
+        val window = StateFiles.window(filesDir)
+        val old = StateFiles.read(window, ForegroundWindow.serializer())
+        if (old == null || now - old.start >= DAY_MS) StateFiles.write(window, ForegroundWindow.serializer(), ForegroundWindow(now))
+    }
 
-    suspend fun activityStarted(context: Context, works: Works = Works.of(context), now: Long = System.currentTimeMillis()) = Unit
+    /** `MainActivity`'s start: KJB at the front gets Android's 6 hours back, so a spent window is cleared and the background book's held run asked for at once. */
+    suspend fun activityStarted(context: Context, works: Works = Works.of(context), now: Long = System.currentTimeMillis()) {
+        val window = StateFiles.window(context.filesDir)
+        if (!synchronized(this) { StateFiles.read(window, ForegroundWindow.serializer())?.spent == true && window.delete() }) return
+        StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.let { settle(context, it, Trigger.Window, works, now) }
+    }
 
     private fun lock(key: String) = locks.getOrPut(key) { Mutex() }
 
