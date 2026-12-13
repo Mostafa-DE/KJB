@@ -72,9 +72,11 @@ import app.lyrify.similar.Neighbour
 import app.lyrify.similar.SimilarGraph
 import app.lyrify.stats.CampCard
 import app.lyrify.stats.FriendName
+import app.lyrify.stats.InteractionKind
 import app.lyrify.stats.ListeningPeriod
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayStart
+import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.SpokenCard
 import app.lyrify.stats.StartedBy
 import app.lyrify.stats.StatsGraph
@@ -527,6 +529,7 @@ class CampRecapTest {
                 repeat(500) {
                     if (compose.onAllNodes(hasText(TIME, substring = true)).fetchSemanticsNodes().isEmpty()) {
                         compose.mainClock.advanceTimeByFrame()
+                        // The page's plays are read from plays.db off the main thread, in real time.
                         Thread.sleep(10)
                     }
                 }
@@ -619,6 +622,10 @@ class CampRecapTest {
                 runBlocking {
                     storage.change { friends }
                     cache.update { similar }
+                    (HuddleGraph.campLog(activity) as HuddleLog).forget(kit.id)
+                    // The log has no way to take an interaction out: its row goes from plays.db by its key.
+                    val noted = StatsGraph.interactions(activity).interactions(now).filter { it.kind == InteractionKind.LYRICS && it.target?.key == opened.path }
+                    noted.forEach { StatsGraph.db(activity).writableDatabase.execSQL("DELETE FROM interactions WHERE at = ? AND kind = ?", PlaysSchema.noteArgs(it).take(2).toTypedArray()) }
                 }
             }
         }

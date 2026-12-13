@@ -426,6 +426,18 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun talkBackHearsASongRowsLengthInWordsAfterItsArtist() {
+        val song = made("Kit made-up song 1").copy(artist = "Kit")
+        val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+        compose.waitForIdle()
+        assertEquals(
+            listOf("Kit made-up song 1, Kit, 3 minutes 20 seconds"),
+            compose.onAllNodesWithContentDescription("Kit made-up song 1, ", substring = true).fetchSemanticsNodes().flatMap { it.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } },
+        )
+    }
+
+    @Test
     fun favouritesSongsUnderTheirTabHaveSearchInThisListWithItsNoMatches() {
         val library = Library.of(songs, Settings())
         val playlists = PlaylistsState(favouriteSongs = songs.map { it.ref }, favouriteCollections = listOf(FavouriteCollection(CollectionKind.ALBUM, library.albums.single().key)))
@@ -1067,6 +1079,7 @@ class LibrarySmoothnessTest {
                 compose.mainClock.advanceTimeByFrame()
                 listOf(added, unplayed).forEach { list -> assertEquals(list, 0, compose.onAllNodesWithContentDescription("$list, $nought").fetchSemanticsNodes().size) }
                 if (listOf(added, unplayed).all { compose.onAllNodesWithContentDescription("$it, $five").fetchSemanticsNodes().isNotEmpty() }) return
+                // The counts are read off the main thread, in real time: each frame checks them before they land.
                 Thread.sleep(10)
             }
             fail("the counts were never read")
@@ -1111,6 +1124,7 @@ class LibrarySmoothnessTest {
             // in the writer's context), and a blocked main thread would hold this write behind it for ever.
             val restored = scope.async { Lyrify.settings(activity).update { it.copy(library = before) } }
             compose.waitUntil(10_000) { restored.isCompleted }
+            assertTrue("the settings put back", runBlocking { restored.await() })
         }
     }
 
@@ -1190,6 +1204,7 @@ class LibrarySmoothnessTest {
             // As the period list's test: the 365 days chip's write may still be pending on the main thread.
             val restored = scope.async { Lyrify.settings(activity).update { it.copy(library = before) } }
             compose.waitUntil(10_000) { restored.isCompleted }
+            assertTrue("the settings put back", runBlocking { restored.await() })
         }
         assertEquals(emptyList<String>(), wrong)
     }

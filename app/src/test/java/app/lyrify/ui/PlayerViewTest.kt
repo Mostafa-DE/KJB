@@ -67,6 +67,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
 import coil3.annotation.ExperimentalCoilApi
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.asImage
@@ -79,8 +80,10 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.Options
+import coil3.request.SuccessResult
 import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +103,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -194,17 +198,22 @@ class PlayerViewTest {
     fun theNowBarAloneReadsOnlyItsOwnSmallCoverNeverThePlayersOne() {
         // The shell reads the player's cover ahead (PW3): one read in the Now bar too was the same cover read twice.
         val before = compose.activity.imageLoader
-        val loader = pixelCovers()
+        val started = ConcurrentHashMap.newKeySet<ImageRequest>()
+        val ended = ConcurrentHashMap.newKeySet<ImageRequest>()
+        val loader = pixelCovers(object : EventListener() {
+            override fun onStart(request: ImageRequest) { started += request }
+            override fun onSuccess(request: ImageRequest, result: SuccessResult) { ended += request }
+            override fun onError(request: ImageRequest, result: ErrorResult) { ended += request }
+            override fun onCancel(request: ImageRequest) { ended += request }
+        })
         SingletonImageLoader.setUnsafe(loader)
         val art = SongArt(songs[0].path)
         try {
             compose.setContent { Shell { NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", art, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {}) } }
             compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![barCoverKey(art)] != null }
-            repeat(10) {
-                shadowOf(Looper.getMainLooper()).idle()
-                compose.waitForIdle()
-                Thread.sleep(20)
-            }
+            compose.waitForIdle()
+            // Every read the bar started has ended, so a read of the player's cover would be in memory by now.
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); ended.containsAll(started) }
             assertEquals(setOf(barCoverKey(art)), loader.memoryCache!!.keys.filter { it.key == coverKey(art) }.toSet())
         } finally {
             SingletonImageLoader.setUnsafe(before)
@@ -706,14 +715,14 @@ class PlayerViewTest {
     }
 
     /** The app's image loader, but each cover read hands a pixel (these songs have no file), which goes into memory as a cover would. */
-    private fun pixelCovers(): ImageLoader = songImageLoader(compose.activity).newBuilder().components {
+    private fun pixelCovers(listener: EventListener = EventListener.NONE): ImageLoader = songImageLoader(compose.activity).newBuilder().components {
         add(SongArtKeyer())
         add(object : Fetcher.Factory<SongArt> {
             override fun create(data: SongArt, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
                 override suspend fun fetch(): FetchResult = ImageFetchResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), isSampled = false, dataSource = DataSource.DISK)
             }
         })
-    }.build()
+    }.eventListener(listener).build()
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
     private fun load() {
