@@ -1988,7 +1988,7 @@ class CrossfadeEngineTest {
     // Council c9 round 1: the sound path
 
     @Test
-    fun `headphones out during a call with Crossfade on keep the music paused after it, never on the speaker (Opus P2-1)`() = runTest {
+    fun `headphones out during a call with Crossfade on keep the music paused after it, never on the speaker`() = runTest {
         // The players held paused for the call heard the unplug with no change of play, and the call's end played them on
         // the speaker. In a fade the song going out hears it first; each player hears it on its own.
         for (inFade in listOf(false, true)) {
@@ -2011,7 +2011,7 @@ class CrossfadeEngineTest {
     }
 
     @Test
-    fun `a call or another app's music during a hand fade with Crossfade off stops the song going out with the one coming in (Grok P2)`() = runTest {
+    fun `a call or another app's music during a hand fade with Crossfade off stops the song going out with the one coming in`() = runTest {
         // Only the song coming in holds focus in a hand fade with Crossfade off (a live Camp's, seconds long with its
         // crossfade), so the phone held or paused it alone and the song going out played on through.
         for (call in listOf(true, false)) {
@@ -2036,7 +2036,7 @@ class CrossfadeEngineTest {
     }
 
     @Test
-    fun `another queue's song a live Camp takes while one plays lets the song going out fade away as the start holds, never frozen at its gain (Opus P3-1)`() = runTest {
+    fun `another queue's song a live Camp takes while one plays lets the song going out fade away as the start holds, never frozen at its gain`() = runTest {
         // The held start stood the fade still: the song going out played on at its gain until the hold ended.
         val rig = FadeRig(this, crossfadeSeconds = 0)
         rig.engine.handFadeMs = SHORT_FADE_MS

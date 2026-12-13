@@ -150,7 +150,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a move made as Media3 tells of an error is heard after the rest of that error's news, naming the song it went to then, on a real ExoPlayer (finding fx2-F1)`() {
+    fun `a move made as Media3 tells of an error is heard after the rest of that error's news, naming the song it went to then, on a real ExoPlayer`() {
         // CrossfadeEngine moves a player as its listeners hear of its error (PlaybackService skips the song) or of its end,
         // and in the same callback changes the songs that player holds. On Media3's ListenerSet the news of a change made
         // inside a callback waits till the change heard of is told in full (here the error's own idle state), and a song
@@ -259,7 +259,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's move made and still loading at its time to play stays held, looked at a frame on, and once loaded goes to the live place (council round 6, Opus F2, Fable F1)`() {
+    fun `the host's move made and still loading at its time to play stays held, looked at a frame on, and once loaded goes to the live place`() {
         // Council round 6: a load slower than the host's learnt time to be ready was let go at its time to play while it still
         // loaded, and sounded late from its held place; the host's next state pulled every member back to it.
         val made = HostMove(1, uid = 7, positionMs = 30_000, made = true)
@@ -319,7 +319,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the queue's end parked inside one of Media3's own callbacks still reads as the player's own pause, never the user's (fx3 item 1)`() {
+    fun `the queue's end parked inside one of Media3's own callbacks still reads as the player's own pause, never the user's`() {
         // Council round 3 (Opus P2-1): the service parks the queue's end as ExoPlayer tells of it, inside its listener's
         // callback. Media3 holds the Pause it makes there till that callback returns, then tells it as the user's, so a
         // host whose queue ran out was stepped out of its Camp on a real phone. Here on a real ExoPlayer.
@@ -449,7 +449,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a held start's lead is its time from its release to its first sound, though a real ExoPlayer reads as playing inside the release (fx6 item 1)`() {
+    fun `a held start's lead is its time from its release to its first sound, though a real ExoPlayer reads as playing inside the release`() {
         // Council round 4 (Opus + Fable): START was the time from the release to onPlayingChanged(true), which Media3 tells
         // inside the Play on a ready player: 0, the lead shrinking toward 0 while the phone's audio starts later. Now it is
         // the time to the first move of the player's place, which follows the audio played out (the audio sink's place).
@@ -508,7 +508,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is (fx6 item 4, P3-8)`() {
+    fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is`() {
         // Council round 4 (Fable P3-8): the run-on into the Camp's next song lets the pause at the end go. ExoPlayer reads a
         // song's last samples ahead of playing them; with the pause on it marks the song's stream final then
         // (ExoPlayerImplInternal.maybeUpdateReadingPeriod), and a stream final cannot be followed by the next song's: the
@@ -561,7 +561,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a player is at its song's end from its own pause there till it moves, though its place reads short of the length (cs1 item 17)`() = runTest {
+    fun `a player is at its song's end from its own pause there till it moves, though its place reads short of the length`() = runTest {
         // Council round 2: the end was read from the place alone, and ExoPlayer's place at its pause at a song's end can
         // read a moment short of the decoded length.
         val end = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
@@ -936,7 +936,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `paused at 30 s and played with the Camp at 45 s, the member is never heard at 30 s, silent till placed (cs1 item 14)`() = runTest {
+    fun `paused at 30 s and played with the Camp at 45 s, the member is never heard at 30 s, silent till placed`() = runTest {
         // Council round 2: its Play played the old place for about 1.6 s before a dip took it to the live one.
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
@@ -961,7 +961,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `stepped out paused, a Rejoin puts the member on at the live place, heard only there (cs1 item 14)`() = runTest {
+    fun `stepped out paused, a Rejoin puts the member on at the live place, heard only there`() = runTest {
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
         loop.follow(loop.view(state), 20_000)
@@ -974,7 +974,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `another app's sound holds a member silent in the Camp, and its Play is heard only at the live place (cs1 item 14)`() = runTest {
+    fun `another app's sound holds a member silent in the Camp, and its Play is heard only at the live place`() = runTest {
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
         val view = loop.view(state)
@@ -1042,7 +1042,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a call holds a member silent, and after it the music comes back only at the live place (cs1 item 14)`() = runTest {
+    fun `a call holds a member silent, and after it the music comes back only at the live place`() = runTest {
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
         val view = loop.view(state)
@@ -1059,7 +1059,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a catch-up dip on its way when the host seeks elsewhere never seeks the old place, and the member is at the new one at once (cs1 item 18)`() = runTest {
+    fun `a catch-up dip on its way when the host seeks elsewhere never seeks the old place, and the member is at the new one at once`() = runTest {
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
         val view = loop.view(state)
@@ -1080,7 +1080,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host on its own queue held by a call or paused by another app is away, and back at the Camp's place once it plays (cs1 item 15)`() = runTest {
+    fun `a host on its own queue held by a call or paused by another app is away, and back at the Camp's place once it plays`() = runTest {
         // Council round 2 (Fable P1): neither was the host's Pause, so its Play, or the call's end, played on from where it
         // stopped, and the Camp's state went back there for everyone.
         val loop = Loop(this)
@@ -1123,7 +1123,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member in step runs on into the Camp's next song gapless at its end, no pause there, no Play, no load, no seek and no fade (cs1 item 16, fx2 item 4)`() = runTest {
+    fun `a member in step runs on into the Camp's next song gapless at its end, no pause there, no Play, no load, no seek and no fade`() = runTest {
         for (lateMs in listOf(0L, 250L)) {
             val loop = Loop(this)
             val state = loop.state(positionMs = 10_000, atMs = loop.clock())
@@ -1147,7 +1147,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member running on into its next song pauses at its end again once a start ahead fades it out (fx6 item 4, P3-1)`() = runTest {
+    fun `a member running on into its next song pauses at its end again once a start ahead fades it out`() = runTest {
         // Council round 4 (Fable P3-1): the run-on kept through a fade for the host's Next, so the player went on by itself
         // into the song after it mid-fade, unheld, instead of waiting for the start.
         val loop = Loop(this)
@@ -1160,7 +1160,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the user's Pause while a start holds the player at its song's end is the user's own, never the Camp's (fx6 item 4, P3-3)`() = runTest {
+    fun `the user's Pause while a start holds the player at its song's end is the user's own, never the Camp's`() = runTest {
         // Council round 4 (Fable P3-3): held from a song's end, the player is already paused there by itself, so the user's
         // Pause makes no change of its own. Already so: the hold's own pause is told again as a request (Media3 tells a
         // change of the reason alone, ExoPlayerImpl.updatePlaybackInfo), so the end's reason is gone before the Pause.
@@ -1178,7 +1178,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `headphones out or another app's music while a start holds the player end the hold as a pause, never playing at the start (fx6 item 4, Opus P3)`() = runTest {
+    fun `headphones out or another app's music while a start holds the player end the hold as a pause, never playing at the start`() = runTest {
         // Council round 4 (Opus P3): the player held paused hears its pause for the phone with no change of play, so the hold
         // stood and played at the start, out of the speaker or over the other app.
         for (unplug in listOf(true, false)) {
@@ -1201,7 +1201,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a hold made inside one of the player's callbacks stands, though the player's last pause, long played on since, was for headphones out (fx6, Grok review)`() = runTest {
+    fun `a hold made inside one of the player's callbacks stands, though the player's last pause, long played on since, was for headphones out`() = runTest {
         // Grok review (fx6 item 4, Opus P3): the player keeps the reason of its last pause through a Play, and a hold made in
         // one of its callbacks is told after that callback's own change, which read that old reason as a new pause.
         val loop = Loop(this)
@@ -1226,7 +1226,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a start let go before its player is ready and sought meanwhile is timed from its readiness to its first sound, never to the seek (fx6, Grok review)`() = runTest {
+    fun `a start let go before its player is ready and sought meanwhile is timed from its readiness to its first sound, never to the seek`() = runTest {
         // Grok review (fx6 item 1): the first sound was the place moving from where it was at the release, so a seek while
         // the player got ready read as its sound at once.
         val loop = Loop(this)
@@ -1248,7 +1248,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the phone stays awake while a member waits at its song's end for the timeline (fx6 item 4, P3-7)`() = runTest {
+    fun `the phone stays awake while a member waits at its song's end for the timeline`() = runTest {
         // Council round 4 (Fable P3-7): paused at its end, the player lets its wake lock go, and a phone asleep then starts
         // the next song late.
         val loop = Loop(this, decoded = mapOf(0 to 57_000))
@@ -1262,7 +1262,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a Play while the member waits at a song's end for the timeline never starts the next song before it (cs1 item 19)`() = runTest {
+    fun `a Play while the member waits at a song's end for the timeline never starts the next song before it`() = runTest {
         // Council round 2: the player paused at its song's end shows as paused, and a Play there went on to the next song
         // from its start at once, seconds before the Camp.
         val loop = Loop(this, decoded = mapOf(0 to 57_000))
@@ -1285,7 +1285,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a song of the member's own picked while it waits at a song's end plays at once, its Play not held for the Camp (cs1 item 19)`() = runTest {
+    fun `a song of the member's own picked while it waits at a song's end plays at once, its Play not held for the Camp`() = runTest {
         val loop = Loop(this, decoded = mapOf(0 to 57_000))
         val state = loop.state(positionMs = 10_000)
         loop.follow(loop.view(state), 47_500)
@@ -1299,7 +1299,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a Pause while the member waits at a song's end is the user's own, and the next song never plays for them (cs1 item 19)`() = runTest {
+    fun `a Pause while the member waits at a song's end is the user's own, and the next song never plays for them`() = runTest {
         val loop = Loop(this, decoded = mapOf(0 to 57_000))
         val state = loop.state(positionMs = 10_000)
         loop.follow(loop.view(state), 47_500)
@@ -1345,7 +1345,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member's start plays its first notes at full gain, as the host's do, no ramp up from the hold (council round 3, fx2 item 1)`() = runTest {
+    fun `a member's start plays its first notes at full gain, as the host's do, no ramp up from the hold`() = runTest {
         // Grok P1, Opus P3-3: the turn that let the hold go ramped the gain up from 0 over 250 ms, while the host started at 1.
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
@@ -1360,7 +1360,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a member's seek in its song held for a start never moves its time to be ready, a song put on for one does (council round 5, Opus F2)`() = runTest {
+    fun `a member's seek in its song held for a start never moves its time to be ready, a song put on for one does`() = runTest {
         // Council round 5 (Opus F2): a seek in the song playing is ready at once; timed as a load, it pulled the lead down
         // 30 % each time, so the next song change on a slow phone sounded late.
         val loop = Loop(this)
@@ -1377,7 +1377,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's Resume for everyone, a seek in its own song held for its start, is made a seek's lead before it and never moves its time to be ready (council round 5, Opus F2)`() = runTest {
+    fun `the host's Resume for everyone, a seek in its own song held for its start, is made a seek's lead before it and never moves its time to be ready`() = runTest {
         val loop = Loop(this)
         loop.hosting()
         loop.follower.prepared(400)
@@ -1399,7 +1399,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a Pause for everyone while a start's fade is down pauses the player first, then sets the gain back, never a moment at full gain (fx2 item 6)`() = runTest {
+    fun `a Pause for everyone while a start's fade is down pauses the player first, then sets the gain back, never a moment at full gain`() = runTest {
         // Council round 3 (Grok P3): the turn set the gain back to 1 before the pause, a blip of the music at full gain.
         val loop = Loop(this)
         val state = loop.state(positionMs = 10_000)
@@ -1452,7 +1452,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a second Next while the host's own move waits goes on from the song to come, and the session shows that song (fx3 item 2)`() = runTest {
+    fun `a second Next while the host's own move waits goes on from the song to come, and the session shows that song`() = runTest {
         // Council round 3 (Fable P2-1, Opus P2-2): the session counted Next from the song still playing, so a double Next
         // moved one song, and the notification showed the old song through the wait.
         val loop = Loop(this)
@@ -1816,7 +1816,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a song of another queue tapped on the host waits for its start like a move, held silent, and is first heard at the start (fx3 item 4)`() = runTest {
+    fun `a song of another queue tapped on the host waits for its start like a move, held silent, and is first heard at the start`() = runTest {
         // Council round 3 (GPT P2): a queue loaded went at once, unscheduled, so the host heard it first and the members
         // joined it part way through.
         val loop = Loop(this)
@@ -1839,7 +1839,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a song of another queue tapped on the host plays at full volume from its start, as on its members, no fade in left from the tap (fx6 item 3)`() = runTest {
+    fun `a song of another queue tapped on the host plays at full volume from its start, as on its members, no fade in left from the tap`() = runTest {
         // Council round 4 (GPT P2, Fable): the tap's change by hand fades the song tapped in on its own player; held, that
         // fade stood still, so it ran at the start and the host came in over 300 ms while its members started at full gain.
         val loop = Loop(this)
@@ -1856,7 +1856,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host whose loop wakes past its own move's start is put at the live place first, never behind its members (fx3 item 5)`() = runTest {
+    fun `a host whose loop wakes past its own move's start is put at the live place first, never behind its members`() = runTest {
         // Council round 3 (GPT P2): let go late (a long task on the main thread over the start), the host played the move
         // from its place then, behind the members, and its next state pulled them back.
         val loop = Loop(this)
@@ -1876,7 +1876,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's move into a song already buffered is no load and never moves its time to be ready, a cold one does (council round 6, Grok P2)`() = runTest {
+    fun `the host's move into a song already buffered is no load and never moves its time to be ready, a cold one does`() = runTest {
         // Grok round 6 (P2): a warm Next, ready in tens of ms, was taken at once as the host's time to be ready.
         val loop = Loop(this)
         val host = loop.hosting()
@@ -1905,7 +1905,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host let go late at the live place times its start from its sound, never the seek made with it (council round 5, Grok P3)`() = runTest {
+    fun `a host let go late at the live place times its start from its sound, never the seek made with it`() = runTest {
         // Grok round 5 (P3): the turn that lets a late hold go seeks to the live place too; the start's time to its sound
         // was looked for from there, the seek's own move of the place taken as its first sound.
         val loop = Loop(this)
@@ -1922,7 +1922,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host whose loop wakes past its own move's start before the move was made is never heard on the old song, and plays at the live place (fx3 item 5, Grok review)`() = runTest {
+    fun `a host whose loop wakes past its own move's start before the move was made is never heard on the old song, and plays at the live place`() = runTest {
         val loop = Loop(this)
         // As PlaybackService sets it in a live Camp: a move by hand while the music plays fades.
         loop.engine.handFadeMs = 300
@@ -1941,7 +1941,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `only Resume for everyone, its start stamped, holds the host's paused player for it, never the Camp's first Play (fx3 item 3, Grok review)`() = runTest {
+    fun `only Resume for everyone, its start stamped, holds the host's paused player for it, never the Camp's first Play`() = runTest {
         val loop = Loop(this)
         loop.hosting()
         loop.engine.setPlayWhenReady(false)
@@ -1958,12 +1958,12 @@ class CampPartTest {
     }
 
     @Test
-    fun `a song added once the host's queue ran out waits silent at its start for the Camp's start, then plays from there (fx4, fx2-F2)`() = runTest {
+    fun `a song added once the host's queue ran out waits silent at its start for the Camp's start, then plays from there`() = runTest {
         addedOnceRanOut(resumeFirst = false)
     }
 
     @Test
-    fun `a song added once the host's queue ran out is held for the Camp's start though the hold came before the player moved to it (fx4, Grok review)`() = runTest {
+    fun `a song added once the host's queue ran out is held for the Camp's start though the hold came before the player moved to it`() = runTest {
         // In the service the queue's change reaches the engine after CampPart.playNext's campResume (Grok review): the hold
         // is first taken on the parked song, then the gate takes the move to the added song.
         addedOnceRanOut(resumeFirst = true)
@@ -2006,7 +2006,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the phone stays awake while a start holds its player, and may sleep once it plays (fx3 item 7)`() = runTest {
+    fun `the phone stays awake while a start holds its player, and may sleep once it plays`() = runTest {
         // Council round 3 (Opus P3-4): held, the player is paused and lets its wake lock go, so with the screen off the
         // phone could sleep through the start.
         val loop = Loop(this)
@@ -2101,7 +2101,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the host's song ending while its own move waits is no stop of its Camp (fx3 item 8, Fable P3-4)`() = runTest {
+    fun `the host's song ending while its own move waits is no stop of its Camp`() = runTest {
         // Council round 3: the song's end during the wait was told as the queue's end, and the empty Camp's 15 minutes
         // counted the host as stopped from then on.
         val loop = Loop(this)
@@ -2115,7 +2115,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the song playing taken out of the host's queue moves its player on at once, no move of the host's to wait for (fx3 item 8, Fable P3-3)`() = runTest {
+    fun `the song playing taken out of the host's queue moves its player on at once, no move of the host's to wait for`() = runTest {
         // Council round 3: the bridge's move off the song leaving was taken as the host's own move, so the next song
         // played at once and started again at the move's start.
         val loop = Loop(this)
@@ -2133,7 +2133,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's own move whose song leaves its queue during the wait goes to the song now in its place at the same start, never back to the old song (fx3 item 8, Opus P3-5)`() = runTest {
+    fun `a host's own move whose song leaves its queue during the wait goes to the song now in its place at the same start, never back to the old song`() = runTest {
         // Council round 3: the move was made nowhere, held the old song silent, and let it play again at the start.
         val loop = Loop(this)
         val host = loop.hosting()
@@ -2155,7 +2155,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a read of the host's player right after its waiting move's song left the queue names the song after it with the move's number, before any turn (fx5's finding, fx6)`() = runTest {
+    fun `a read of the host's player right after its waiting move's song left the queue names the song after it with the move's number, before any turn`() = runTest {
         // fx5's finding: till the next turn put the song after it in its place, a read named the song playing with no start,
         // and the members went back to it.
         val loop = Loop(this)
@@ -2172,7 +2172,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's own move whose song leaves its queue goes to the song after that one, never the one after the song playing (council round 4, Grok)`() = runTest {
+    fun `a host's own move whose song leaves its queue goes to the song after that one, never the one after the song playing`() = runTest {
         // Grok round 4: the move went to the engine's song after the one playing, so a tap two songs on whose song was taken
         // out moved the Camp back to the song right after the old one.
         val loop = Loop(this)
@@ -2195,7 +2195,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's own move whose song leaves its queue before its player hears of it goes to the song after it there (council round 4, Grok item 7)`() {
+    fun `a host's own move whose song leaves its queue before its player hears of it goes to the song after it there`() {
         // Grok round 4: the turn ran before the queue's change reached the player: the engine's song after the one playing
         // was still the removed one, so the move was let go and the old song came back.
         val songs = tones(3)
@@ -2231,7 +2231,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's own move whose song, the queue's last, leaves its queue is let go, and the song playing comes back up from its fade (council round 4, Grok)`() = runTest {
+    fun `a host's own move whose song, the queue's last, leaves its queue is let go, and the song playing comes back up from its fade`() = runTest {
         val loop = Loop(this)
         val host = loop.hosting()
         val start = loop.clock() + 1_500
@@ -2253,7 +2253,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's own move waiting as its queue goes is let go, never held for good (council round 4, Grok review)`() = runTest {
+    fun `a host's own move waiting as its queue goes is let go, never held for good`() = runTest {
         val loop = Loop(this)
         val host = loop.hosting()
         val start = loop.clock() + 1_500
@@ -2269,7 +2269,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a Play while the host's own move waits never takes its place, and none while the player plays (council round 4)`() = runTest {
+    fun `a Play while the host's own move waits never takes its place, and none while the player plays`() = runTest {
         // Council round 4 (P3): a member's Play (Resume for everyone on a Camp not paused) or the notification's, while a Next
         // waited, took the song playing at its place as a new move: the Next was gone.
         val loop = Loop(this)
@@ -2293,7 +2293,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `the Camp's music is a song of the library, never a podcast, an audiobook or a song not in it (council round 4, P1)`() {
+    fun `the Camp's music is a song of the library, never a podcast, an audiobook or a song not in it`() {
         val lanternSong = song("Paper Lantern")
         val podcast = song("Harbour Talk 7", podcast = true)
         val book = song("Lantern Keeper 01", book = true)
@@ -2309,7 +2309,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a Camp starts at the music playing, else at the next music after a podcast or a book, and at none with no music (tl2b council 1 Grok P2 D)`() {
+    fun `a Camp starts at the music playing, else at the next music after a podcast or a book, and at none with no music`() {
         val lanternSong = song("Paper Lantern")
         val podcast = song("Harbour Talk 7", podcast = true)
         val book = song("Lantern Keeper 01", book = true)
@@ -2322,7 +2322,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host's End plays on with its Camp's songs after the one its player is on, never again the song it just finished (tl2b council 2 Opus P3-4)`() {
+    fun `a host's End plays on with its Camp's songs after the one its player is on, never again the song it just finished`() {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val (lantern, bell, ferry) = listOf(song("Paper Lantern"), song("Brass Bell"), song("Night Ferry")).map { it.ref }
         // Its player ran on into the bell at the lantern's end, a moment before its Camp's line did.
@@ -2348,7 +2348,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host back from its own Pause goes only onto the Camp's song, never by its queue's offset alone (council round 5, Fable P1)`() {
+    fun `a host back from its own Pause goes only onto the Camp's song, never by its queue's offset alone`() {
         val songs = listOf(song("Night Ferry"), song("Brass Bell"), song("Tin Roof"))
         val hashes = mapOf("Night Ferry" to "h-ferry", "Brass Bell" to "h-bell", "Tin Roof" to "h-tin")
         val hashOf = { item: QueueItem -> songs.first { it.ref == item.song }.let { hashes[it.title] } }
@@ -2360,7 +2360,7 @@ class CampPartTest {
     }
 
     @Test
-    fun `a host back from its own Pause finds the Camp's song by its hash, after a queue edit or a song change of its own player (council round 6, Opus F1)`() {
+    fun `a host back from its own Pause finds the Camp's song by its hash, after a queue edit or a song change of its own player`() {
         val songs = listOf(song("Night Ferry"), song("Tin Roof"), song("Brass Bell"), song("Paper Lantern"))
         val hashes = mapOf("Night Ferry" to "h-ferry", "Brass Bell" to "h-bell", "Tin Roof" to "h-tin", "Paper Lantern" to "h-lantern")
         val hashOf = { item: QueueItem -> songs.first { it.ref == item.song }.let { hashes[it.title] } }
