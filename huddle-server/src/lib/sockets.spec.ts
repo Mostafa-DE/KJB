@@ -332,6 +332,38 @@ describe("news on a socket", () => {
     expect(read.body.mailboxes[0].messages).toEqual([])
   })
 
+  it("hands a play again after a reconnect when the socket it was pushed into no longer reached the phone", async () => {
+    // D12: a dead network, the server pushing into the old socket until its ping fails.
+    const mailbox = randomId()
+    const left = phone()
+    await hello(left, [mailbox])
+    left.socket.pause()
+    const play = await send(mailbox, "play")
+    await sleep(300)
+
+    const moved = phone()
+    const { replay } = await hello(moved, [mailbox])
+    left.socket.terminate()
+    moved.socket.close()
+
+    expect(replay.flatMap((frame) => frame.messages ?? []).map((message) => message.id)).toEqual([play.id])
+  }, 10_000)
+
+  it("hands a play again to the next read after the phone's cursor when the phone closed its socket as it was pushed", async () => {
+    // D12: the phone lets a lingering socket go and sends its close; what crossed the close never reached it.
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const play = await send(mailbox, "play")
+    await to.next()
+    to.socket.close(1000)
+    await to.closed
+
+    const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
+
+    expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([play.id])
+  }, 10_000)
+
   it("resumes after a reconnect from the phone's cursors, missing nothing and repeating nothing", async () => {
     const mailbox = randomId()
     const first = phone()

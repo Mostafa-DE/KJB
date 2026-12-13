@@ -92,8 +92,12 @@ class HuddleSocketTest {
             })
         }, clock = clock, ticks = { ticks.addAndGet(1_000_000) }, log = { logged += it }, jitter = { 1.0 }, times = times)
 
-    /** huddle-server's side of one socket: the frames the phone sent, in order, and what it says back; with [drops], a close from the phone gets no answer but a dropped connection; [greeting] is said as it opens. */
-    private class Peer(private val drops: Boolean = false, private val greeting: String? = null) : WebSocketListener() {
+    /**
+     * huddle-server's side of one socket: the frames the phone sent, in order, and what it says back; with [drops], a close
+     * from the phone gets no answer but a dropped connection; [greeting] is said as it opens; [lastWords] it pushes when the
+     * phone's close comes, before it answers it, as a server whose push crossed the close.
+     */
+    private class Peer(private val drops: Boolean = false, private val greeting: String? = null, private val lastWords: String? = null) : WebSocketListener() {
         val frames = LinkedBlockingQueue<JsonObject>()
         val closes = LinkedBlockingQueue<Int>()
         val failures = LinkedBlockingQueue<Throwable>()
@@ -114,6 +118,7 @@ class HuddleSocketTest {
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             closes += code
+            lastWords?.let { webSocket.send(it) }
             if (drops) webSocket.cancel() else webSocket.close(code, null)
         }
 
@@ -161,7 +166,8 @@ class HuddleSocketTest {
     }
 
     /** The next socket the server takes. */
-    private fun peer(drops: Boolean = false, greeting: String? = null): Peer = Peer(drops, greeting).also { server.enqueue(MockResponse.Builder().webSocketUpgrade(it).build()) }
+    private fun peer(drops: Boolean = false, greeting: String? = null, lastWords: String? = null): Peer =
+        Peer(drops, greeting, lastWords).also { server.enqueue(MockResponse.Builder().webSocketUpgrade(it).build()) }
 
     private fun refuse(code: Int) = server.enqueue(MockResponse.Builder().code(code).build())
 
@@ -858,6 +864,29 @@ class HuddleSocketTest {
         }
         val (restarted, _) = huddle(http, "Wren", null, wrenState, history)
         assertEquals(listOf(lantern), restarted.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+    }
+
+    @Test(timeout = 60_000)
+    fun `a play the server pushed as the lingering socket closed is kept, though the phone had let the socket go`() = runBlocking {
+        // D12: the server let it go as it pushed it, and no later read brings it.
+        val http = FakeServer()
+        val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
+        val history = histories.last()
+        val (juniper, _) = huddle(http, "Juniper", null)
+        val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
+        assertTrue(wren.sync())
+        val juniperOnWren = wrenState.now.friends.single()
+        val peer = peer(lastWords = sealed(juniperOnWren.inBox, 6, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
+        val front = wren.syncWhileInFront()
+        peer.next()
+        peer.say(ready)
+        peer.say("""{"t":"synced"}""")
+        front.cancel()
+        assertEquals("closed a while after KJB left", 1000, peer.closes.poll(5, TimeUnit.SECONDS))
+        withTimeoutOrNull(3_000) {
+            while (history.plays(juniperOnWren.id, 0, 10).isNullOrEmpty()) delay(20)
+        }
+        assertEquals(listOf(lantern), history.plays(juniperOnWren.id, 0, 10)?.map { it.song })
     }
 
     @Test
