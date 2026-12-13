@@ -1204,20 +1204,20 @@ class CampPlayerLayoutTest {
             assertEquals("the $which moves 30 dp/s, 0.6 s of it", -30 * 0.6f * compose.density.density, drift(before[i], after[i]).toFloat(), 3f)
             // Back at its start at the loop's end (sampled each 250 ms), then 2 s before it moves again (each 50 ms).
             fun frame() = if (i == 0) titleFrame() else lineFrame()
-            // Out of a wait it may be in (the title's search ran the line's clock too) first.
+            // Out of a wait it may be in (the title's search ran the line's clock too) first. The clock moves in whole
+            // frames, so the times are its own.
             while (starts[i].sameAs(frame())) compose.mainClock.advanceTimeBy(250)
-            var at = 0L
+            val from = compose.mainClock.currentTime
+            var seen = from
             while (!starts[i].sameAs(frame())) {
-                assertTrue("the $which loops within 60 s", at < 60_000)
+                assertTrue("the $which loops within 60 s", compose.mainClock.currentTime - from < 60_000)
+                seen = compose.mainClock.currentTime
                 compose.mainClock.advanceTimeBy(250)
-                at += 250
             }
-            val back = at
-            while (starts[i].sameAs(frame())) {
-                compose.mainClock.advanceTimeBy(50)
-                at += 50
-            }
-            assertTrue("the $which waits 2 s at its loop's end: still from ${back - 250}..$back to $at", at - back in 1_750..2_050)
+            val back = compose.mainClock.currentTime
+            while (starts[i].sameAs(frame())) compose.mainClock.advanceTimeBy(50)
+            val moved = compose.mainClock.currentTime
+            assertTrue("the $which waits 2 s at its loop's end: back between $seen and $back, moving by $moved", moved - back <= 2_070 && moved - seen >= 2_000)
         }
     }
 
@@ -1376,9 +1376,10 @@ class CampPlayerLayoutTest {
                     reducedMotion = false
                     settle()
                     val at = "camp $camp, an ${if (rtlPhone) "Arabic" else "English"} phone, ${if (arabic) "Arabic" else "English"} words"
-                    // Still, the line shows its start where the dotted one does: an Arabic one's right end, an English one's left.
-                    val still = lineFrame()
-                    assertTrue("$at: the line starts where its dotted self does, ${drift(cut, still)} px off", abs(drift(cut, still)) <= 6)
+                    // Still, the line shows its start as the dotted one does: an Arabic one's right end, an English one's left;
+                    // the dotted one, centred, sits up to half a letter and its dots in from that end.
+                    val off = drift(cut, lineFrame())
+                    assertTrue("$at: the line starts as its dotted self does, $off px off", if (arabic) off in 0..24 else off in -24..0)
                     compose.mainClock.advanceTimeBy(2_000)
                     val title = titleFrame()
                     val line = lineFrame()
