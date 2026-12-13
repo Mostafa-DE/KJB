@@ -1,6 +1,9 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -59,6 +62,10 @@ class ReadAlongSheetTest {
 
     private val members get() = view().identity.groupOf(BOOK)
 
+    /** The activity's toasts, which a sheet's window needs. */
+    @Composable
+    private fun Toasts(content: @Composable () -> Unit) = CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+
     @Test
     fun `the PDFs to pair are the book's own group's first, then the rest by title, never a removed one`() {
         assertEquals(listOf(OWN, APPLE, MANGO), ReadAlong.pdfs(view(), members))
@@ -69,7 +76,7 @@ class ReadAlongSheetTest {
         val picked = mutableListOf<ShelfId?>()
         var dismissed = false
         compose.setContent {
-            LyrifyTheme { ReadAlongSheet(view(), members, hold = null, keepRunning = true, onPair = { picked += it }, onOpenAppInfo = {}) { dismissed = true } }
+            Toasts { ReadAlongSheet(view(), members, hold = null, keepRunning = true, onPair = { picked += it }, onOpenAppInfo = {}) { dismissed = true } }
         }
         compose.onNodeWithText("Mango Grove").performClick()
         assertEquals(listOf<ShelfId?>(MANGO), picked)
@@ -83,7 +90,7 @@ class ReadAlongSheetTest {
     @Test
     fun `a pick with battery use Unrestricted pairs it and closes`() {
         var dismissed = false
-        compose.setContent { LyrifyTheme { ReadAlongSheet(view(), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) { dismissed = true } } }
+        compose.setContent { Toasts { ReadAlongSheet(view(), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) { dismissed = true } } }
         compose.onNodeWithText("apple orchard").performClick()
         compose.waitForIdle()
         assertEquals(true, dismissed)
@@ -96,7 +103,7 @@ class ReadAlongSheetTest {
         val picked = mutableListOf<ShelfId?>()
         var opened = 0
         compose.setContent {
-            LyrifyTheme { ReadAlongSheet(view(paired), members, hold = ReadAlong.Hold.BATTERY, keepRunning = false, onPair = { picked += it }, onOpenAppInfo = { opened++ }) {} }
+            Toasts { ReadAlongSheet(view(paired), members, hold = ReadAlong.Hold.BATTERY, keepRunning = false, onPair = { picked += it }, onOpenAppInfo = { opened++ }) {} }
         }
         compose.onNodeWithText("Waiting for battery settings").assertIsDisplayed()
         compose.onNodeWithText("Your phone didn't let read-along run in the background. Set battery use to Unrestricted.").assertIsDisplayed()
@@ -109,7 +116,7 @@ class ReadAlongSheetTest {
     @Test
     fun `Change PDF lists the PDFs again`() {
         val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
-        compose.setContent { LyrifyTheme { ReadAlongSheet(view(paired), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
         compose.onNodeWithText("Change PDF").performClick()
         compose.onNodeWithText("Mango Grove").assertIsDisplayed()
     }

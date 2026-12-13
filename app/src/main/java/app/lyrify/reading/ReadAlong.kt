@@ -87,6 +87,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -272,7 +274,7 @@ object ReadAlong {
     suspend fun played(context: Context, book: String, part: Int) {
         val record = ShelfGraph.view.value?.pageOf(book) ?: return
         val shelf = ShelfGraph.shelf.value ?: return
-        if (shelf.groupField(shelf.identity().groupOf(record), EBOOK) == null) return
+        if (paired(shelf, shelf.identity().groupOf(record)) == null) return
         val job = withContext(Dispatchers.IO) { readJob(context) }
         if (job?.book == record.hex && part in job.timed) return
         start(context, record, part)
@@ -299,13 +301,15 @@ object ReadAlong {
         val shelf = ShelfGraph.shelf.value ?: return null
         val identity = shelf.identity()
         val members = identity.groupOf(book)
-        val ebook = shelf.groupField(members, EBOOK)?.jsonPrimitive?.contentOrNull?.let(::ShelfId) ?: return null
+        val ebook = paired(shelf, members) ?: return null
         val paths = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths() } ?: return null
         fun here(part: GroupPart): String? = part.holders.firstNotNullOfOrNull { holder -> paths[holder to part.key]?.firstOrNull { File(it).isFile } }
-        val audio = shelf.groupParts(members).sortedBy { it.index ?: Long.MAX_VALUE }
+        // A PDF paired from the audiobook's own group shares its parts.
+        fun inPdf(part: GroupPart): Boolean = part.holders.any { shelf.records[it]?.kind == PDF }
+        val audio = shelf.groupParts(members).filterNot(::inPdf).sortedBy { it.index ?: Long.MAX_VALUE }
         val audioPaths = audio.map { here(it) ?: return null.also { log(context, "read-along: a part is not on this phone") } }
         val lengths = audio.map { it.length }
-        val pdf = shelf.groupParts(identity.groupOf(ebook)).firstOrNull() ?: return null
+        val pdf = shelf.groupParts(identity.groupOf(ebook)).firstOrNull(::inPdf) ?: return null
         val pdfPath = here(pdf) ?: return null.also { log(context, "read-along: the e-book is not on this phone") }
         val hash = shelf.textHashes.firstOrNull { it.partKey == pdf.key && it.layer == PdfText.LAYER }?.hash ?: return null
         val onFile = withContext(Dispatchers.IO) { readJob(context) }
@@ -440,18 +444,49 @@ object ReadAlong {
                 log = { log(context, it) },
             )
             // The whole text is read before the first locate, so the wider read follows at once.
-            val end = steps.run(job, window, enough).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null, enough).first else end }
-            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(shown ?: job) / 1000} s of ${total / 1000} s timed")
+            val (end, at) = steps.run(job, window, enough).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null, enough) else end to at }
+            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(at) / 1000} s of ${total / 1000} s timed")
         } finally {
             port.close()
         }
     }
 
+    /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, battery settings, the day's cap. */
     enum class Hold { MODEL, BATTERY, LIMIT }
 
-    internal fun pdfs(view: ShelfView, members: Collection<ShelfId>): List<ShelfId> = emptyList()
+    /** The first reason of [Hold] that holds now; null while none does. It reads files: off the main thread. */
+    fun hold(context: Context): Hold? = when {
+        !modelFile(context).isFile -> Hold.MODEL
+        held.value -> Hold.BATTERY
+        AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
+        else -> null
+    }
 
-    fun paired(shelf: Shelf, members: Collection<ShelfId>): ShelfId? = null
+    /** The PDF [members]'s audiobook is paired with (Q5); null when none is or read-along was stopped. */
+    fun paired(shelf: Shelf, members: Collection<ShelfId>): ShelfId? = (shelf.groupField(members, EBOOK) as? JsonPrimitive)?.contentOrNull?.let(::ShelfId)
+
+    /** The shelf's PDFs [members]'s audiobook can be paired with: those in its own group first, then one a group, by title; never a removed one. */
+    internal fun pdfs(view: ShelfView, members: Collection<ShelfId>): List<ShelfId> = view.shelf.records.values
+        .filter { it.kind == PDF && !view.shelf.shownRemoved(it.id) }
+        .distinctBy { if (it.id in members) it.id else view.identity.groupOf(it.id).first() }
+        .sortedWith(compareBy({ it.id !in members }, { it.title?.lowercase() }))
+        .map { it.id }
+
+    /**
+     * Pairs [members]'s audiobook, library book [book], with [pdf] on every member (Q5), or stops read-along with null.
+     * Either way the run going and the job on file for it stop. A pairing then starts the run from part [playing], which
+     * fetches the model first.
+     */
+    suspend fun pair(context: Context, book: String, members: List<ShelfId>, pdf: ShelfId?, playing: Int) {
+        if (!ShelfGraph.change(context) { shelf, clock -> shelf.edited(members, EBOOK, pdf?.let { JsonPrimitive(it.hex) } ?: JsonNull, clock) }) return
+        if (withContext(Dispatchers.IO) { readJob(context) }?.book in members.map(ShelfId::hex)) {
+            context.stopService(Intent(context, ReadAlongRun::class.java))
+            WorkManager.getInstance(context).cancelUniqueWork(WINDOWS)
+            withContext(Dispatchers.IO) { jobFile(context).delete() }
+        }
+        if (pdf == null) return log(context, "read-along: stopped")
+        start(context, ShelfGraph.view.value?.pageOf(book) ?: members.first(), playing)
+    }
 
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
