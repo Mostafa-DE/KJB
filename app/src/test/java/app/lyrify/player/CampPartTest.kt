@@ -394,11 +394,22 @@ class CampPartTest {
         val exos get() = slots.map { slot -> GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer }
         private val loopers get() = exos.map { shadowOf(it.playbackLooper) }
 
-        /** [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. */
-        fun step(ms: Long) = repeat((ms / 10).toInt()) {
-            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
-            loopers.forEach { it.idle() }
-            shadowOf(Looper.getMainLooper()).idle()
+        /**
+         * [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. A turn spent buffering does not
+         * count and gives the loader 10 ms of real time, since it reads in real time: on a busy machine the virtual time
+         * ran out while the next song was still being read, and it never started.
+         */
+        fun step(ms: Long) {
+            var left = ms / 10
+            var waits = 0
+            while (left > 0) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+                loopers.forEach { it.idle() }
+                shadowOf(Looper.getMainLooper()).idle()
+                if (engine.playbackState != Player.STATE_BUFFERING) left--
+                else if (++waits < 3_000) Thread.sleep(10)
+                else error("never read the next song: ${exos.first().totalBufferedDuration} ms read ahead")
+            }
         }
 
         /**
