@@ -82,6 +82,23 @@ class ReadAlongEngineTest {
     }
 
     @Test
+    fun `a locate between two of a part's slices runs on the job's one model, one part's audio open at a time`() {
+        var most = 0
+        val engine = ReadAlongEngine({ x ->
+            most = maxOf(most, opened.count { !it.closed })
+            model(x)
+        }, { Part(320, exact = true).also(opened::add) }) {}
+        var next: BookTiming.Cursor? = null
+        engine.time("this", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) { next = it.next }
+        engine.locate("next")
+        engine.time("this", words, checkNotNull(next), firstOnly = false, quiet) {}
+
+        assertEquals(1, most)
+        assertEquals(3, opened.size)
+        assertTrue(opened.all { it.closed })
+    }
+
+    @Test
     fun `a resume sought exactly gives the times one read from the start gives`() {
         var from: BookTiming.Cursor? = null
         engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) { from = it.next }

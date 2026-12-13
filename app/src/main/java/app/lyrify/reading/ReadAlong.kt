@@ -86,6 +86,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.LinkedBlockingQueue
@@ -394,12 +396,16 @@ object ReadAlong {
 
 /** Read-along's model download ([ReadAlong.download]), as the sound analysis's ([SoundModels.download]). */
 class ReadAlongModelsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result =
-        when (val end = SoundModels.download(ReadAlong.modelsFolder(applicationContext), ReadAlong.specs, log = { Log.i(LOG_TAG, "read-along model: $it") })) {
-            Download.Done -> Result.success()
-            is Download.Interrupted -> Result.retry()
-            is Download.Failed -> Result.failure().also { Log.w(LOG_TAG, "read-along model: ${end.reason}") }
-        }
+    override suspend fun doWork(): Result = fetch(applicationContext)
+
+    internal companion object {
+        suspend fun fetch(context: Context, open: (URI) -> HttpURLConnection = { it.toURL().openConnection() as HttpURLConnection }): Result =
+            when (val end = SoundModels.download(ReadAlong.modelsFolder(context), ReadAlong.specs, open, log = { Log.i(LOG_TAG, "read-along model: $it") })) {
+                Download.Done -> Result.success()
+                is Download.Interrupted -> Result.retry()
+                is Download.Failed -> Result.failure().also { Log.w(LOG_TAG, "read-along model: ${end.reason}") }
+            }
+    }
 }
 
 /**
@@ -687,7 +693,7 @@ internal class ReadAlongSteps(
  * [hand] writes the job with its step, sends [ReadAlongService.STEP] and takes the replies until the step ends; with no
  * reply for [ReadAlong.SILENT_MS] while a step is out, or the process gone, the step fails and the run stops.
  */
-private class ReadAlongPort(private val context: Context, private val beat: (Int) -> Unit) : ServiceConnection {
+internal class ReadAlongPort(private val context: Context, private val silentMs: Long = ReadAlong.SILENT_MS, private val beat: (Int) -> Unit) : ServiceConnection {
     private val replies = Channel<Message>(Channel.UNLIMITED)
     private val service = CompletableDeferred<Messenger>()
     private val replyTo = Messenger(Handler(Looper.getMainLooper()) { message ->

@@ -82,6 +82,15 @@ class BookTextTest {
     }
 
     @Test
+    fun `a LibriVox preamble naming the book keeps the start off its title page, where the first unique anchor went`() {
+        // The Q2 dev check's T2 misses: the title, once in the text on its title page, read out before the chapter.
+        val title = "THE LOST MANS LANE A SECOND EPISODE".split(' ')
+        val text = title + book
+        val preamble = "CHAPTER THIRTY FIVE OF".split(' ') + title + "THIS IS A LIBRIVOX RECORDING READ BY".split(' ')
+        assertEquals(title.size + 150, BookText.locate(preamble + book.subList(150, 170), text, 0, text.size))
+    }
+
+    @Test
     fun `an anchor found twice in the words searched is not one, and a repeat outside them is ignored`() {
         val twice = book + book.subList(120, 132)
         assertNull(BookText.locate(book.subList(120, 132), twice, 0, twice.size))
