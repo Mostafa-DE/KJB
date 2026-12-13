@@ -153,7 +153,7 @@ class ReadAlongRunsTest {
         File(app.filesDir, "readalong/jobs").deleteRecursively()
         ReadAlong.held.value = false
         ReadAlong.wantsModels.value = false
-        ReadAlong.modelFailed = false
+        ReadAlong.modelFailed.value = false
     }
 
     @Test
@@ -477,7 +477,7 @@ class ReadAlongRunsTest {
         model()
         val job = job()
         ReadAlong.writeJob(app, job)
-        ReadAlong.modelFailed = true
+        ReadAlong.modelFailed.value = true
         readalong(ReadAlongService.BUSY)
         drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
 
@@ -486,7 +486,31 @@ class ReadAlongRunsTest {
         assertTrue(log().toString(), log().last().endsWith("read-along: the model did not load on this phone, trying again when KJB opens"))
         // MainActivity.onStart, as KJB comes to the front.
         val front = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("override fun onStart() {", "").substringBefore("\n    }\n")
-        assertTrue(front, front.contains("ReadAlong.modelFailed = false"))
+        assertTrue(front, front.contains("ReadAlong.modelFailed.value = false"))
+        // An open read-along sheet reads its hold again as that clears it.
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun BookActionsSheet(", "").substringBefore("\n}\n")
+        assertTrue(sheet.contains("hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value)"))
+    }
+
+    @Test
+    fun `a model that did not load on this phone starts no run on a play, nor a charging window's foreground`() {
+        plugged()
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        ReadAlong.modelFailed.value = true
+        inFront(true)
+        assertFalse(ReadAlong.start(app, ShelfId(job.book), 0))
+        assertNull(shadowOf(app).nextStartedService)
+        assertFalse(ReadAlong.wantsModels.value)
+        var foreground = 0
+        val worker = TestListenableWorkerBuilder.from(app, ReadAlongWorker::class.java)
+            .setForegroundUpdater(ForegroundUpdater { _, _, _ -> foreground++; Futures.immediateFuture(null) })
+            .build()
+
+        assertEquals(ListenableWorker.Result.success(), runBlocking { worker.doWork() })
+        assertEquals(0, foreground)
+        assertTrue(log().toString(), log().last().endsWith("read-along: the model did not load on this phone, trying again when KJB opens"))
     }
 
     @Test

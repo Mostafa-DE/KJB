@@ -284,7 +284,7 @@ object ReadAlong {
      * The model, its size and SHA-256 right, failed to load in `:readalong` for every book alike: the sheet says read-along
      * can't start on this phone now, and no run loads it again until KJB comes to the front (MainActivity.onStart, r5).
      */
-    @Volatile internal var modelFailed = false
+    val modelFailed = MutableStateFlow(false)
 
     /** The book whose run waits for the model's download, started when it lands (the download-ended trigger). */
     @Volatile private var waiting: Pair<ShelfId, Int>? = null
@@ -297,6 +297,12 @@ object ReadAlong {
 
     /** The books the user run ([ReadAlongRun]) is asked for, the first being served; Stop and Remove take a book out (r4 T2). Under [gate]. */
     internal val asked = ArrayDeque<Pair<ShelfId, Int>>()
+
+    /** The user run each queued book is served by: a play on a new run takes it over, and a run serves and ends only its own (r6). Under [gate]. */
+    internal val askedBy = HashMap<ShelfId, Any>()
+
+    /** The user run whose loop goes now: only its end lowers [wantsModels] (r6). Under [gate]. */
+    internal var userRun: Any? = null
     private var current: Job? = null
     private var currentBook: String? = null
     private var claims = 0
@@ -342,6 +348,7 @@ object ReadAlong {
         val going = synchronized(gate) {
             claims++
             asked.removeAll { it.first in members }
+            askedBy.keys.removeAll(members.toSet())
             if (waiting?.first in members) waiting = null
             current.takeIf { currentBook in members.map { it.hex } }
         }
@@ -569,7 +576,7 @@ object ReadAlong {
             download(context)
             return log(context, "read-along: waiting for the model")
         }
-        if (modelFailed) return log(context, "read-along: the model did not load on this phone, trying again when KJB opens")
+        if (modelFailed.value) return log(context, "read-along: the model did not load on this phone, trying again when KJB opens")
         if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
         if (start != null) serving(start.first.hex)
         val made = if (start == null) withContext(Dispatchers.IO) { next(context, serve = true) }?.let { it to null } else make(context, start.first, start.second)
@@ -614,8 +621,8 @@ object ReadAlong {
             // downloaded again, a sound one that still fails says this phone can't run it now (r4).
             if (end == ReadAlongSteps.End.MODEL) {
                 val spec = specs.single()
-                modelFailed = withContext(Dispatchers.IO) { modelFile(context).let { it.length() == spec.bytes && PayloadHash.fileSha256(it.toPath()) == spec.sha256 } }
-                if (modelFailed) {
+                modelFailed.value = withContext(Dispatchers.IO) { modelFile(context).let { it.length() == spec.bytes && PayloadHash.fileSha256(it.toPath()) == spec.sha256 } }
+                if (modelFailed.value) {
                     log(context, "read-along: the model did not load on this phone")
                 } else {
                     withContext(Dispatchers.IO) { SoundModels.delete(modelsFolder(context), specs) }
@@ -635,7 +642,7 @@ object ReadAlong {
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
         !modelFile(context).isFile -> Hold.MODEL
-        modelFailed -> Hold.UNABLE
+        modelFailed.value -> Hold.UNABLE
         members.any { readJob(context, it.hex)?.stuck != null } -> Hold.STUCK
         held.value -> Hold.BATTERY
         AiLyrics.limitHolds(context, System.currentTimeMillis()) -> Hold.LIMIT
@@ -1234,14 +1241,18 @@ class ReadAlongRun : Service() {
     /** The latest start's id: the run's end stops the service for it, so a start that came meanwhile is not lost (r4). */
     private var latest = 0
 
-    /** The plays this service queued: its run's end takes out only these, never one a new service queued meanwhile (r5). */
-    private val queued = mutableListOf<Pair<ShelfId, Int>>()
 
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // First, always: a service started for the foreground that stops before this crashes the app.
-        ServiceCompat.startForeground(this, ReadAlong.NOTIFICATION_ID, ReadAlong.notification(this, null), ReadAlong.foregroundType())
+        // A start while this run goes keeps its progress up, never "Getting ready" over it (r6).
+        ServiceCompat.startForeground(
+            this,
+            ReadAlong.NOTIFICATION_ID,
+            ReadAlong.notification(this, null),
+            ReadAlong.foregroundType(),
+        )
         latest = startId
         // No book, or a removed one: no CPU taken, and with no run going the service ends for this start (r5).
         val start = ReadAlong.book(intent)?.takeUnless { ShelfGraph.shelf.value?.shownRemoved(it.first) == true }
@@ -1251,18 +1262,16 @@ class ReadAlongRun : Service() {
             wake = it
         }
         lock.acquire(ReadAlong.WAKE_MS)
-        // A book is queued once with its latest play's part: one being served is served again from a new part (r5).
+        // A book is queued once with its latest play's part: one being served is served again from a new part (r5), and
+        // one a dying run holds is taken over as a new entry, which that run's end leaves (r6).
         synchronized(ReadAlong.gate) {
             val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
-            when {
-                at < 0 -> ReadAlong.asked.addLast(start)
-                ReadAlong.asked[at] != start -> ReadAlong.asked[at] = start
-                else -> return@synchronized
-            }
-            queued += start
+            if (at < 0) ReadAlong.asked.addLast(start) else if (ReadAlong.asked[at] != start) ReadAlong.asked[at] = start else return@synchronized
+            ReadAlong.askedBy[start.first] = this
         }
         if (run == null) {
             run = scope.launch {
+                synchronized(ReadAlong.gate) { ReadAlong.userRun = this@ReadAlongRun }
                 ReadAlong.wantsModels.value = true
                 try {
                     while (true) {
@@ -1281,13 +1290,17 @@ class ReadAlongRun : Service() {
                         }
                     }
                 } finally {
-                    ReadAlong.wantsModels.value = false
                     lock.release()
                     run = null
-                    // A run cut short (the system's limit, the service's end) leaves none of its books for the next.
+                    // A run cut short (the system's limit, the service's end) leaves none of its books for the next, and a
+                    // newer run's flag and books as they are.
                     synchronized(ReadAlong.gate) {
-                        ReadAlong.asked.removeAll { asked -> queued.any { it === asked } }
-                        queued.clear()
+                        ReadAlong.asked.removeAll { ReadAlong.askedBy[it.first] === this@ReadAlongRun }
+                        ReadAlong.askedBy.values.removeAll { it === this@ReadAlongRun }
+                        if (ReadAlong.userRun != null || ReadAlong.userRun == null) {
+                            ReadAlong.userRun = null
+                            ReadAlong.wantsModels.value = false
+                        }
                     }
                     stopSelf(latest)
                 }
