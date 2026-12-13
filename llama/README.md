@@ -19,6 +19,15 @@ Nuqta-Arabic-OCR runs on llama.cpp here, in `libnuqta.so`, for the reading proce
   (Steve Reid, public domain), SHA-256 (Igor Pavlov, public domain) and rotate-bits (William Casarin, MIT, `vendor/hash/rotate-bits/LICENSE.md`).
   `vendor/nlohmann/` (MIT, `licenses/LICENSE-jsonhpp`) and `vendor/sheredom/` (public domain) are kept because the
   CMake files name them, and nothing compiled includes them.
+- Parts of llama.cpp with notices of their own, compiled in: YaRN (`ggml-cpu/ops.cpp`), Arm Optimized Routines
+  (`ggml-cpu/vec.h`), Pillow's resampling (`tools/mtmd/mtmd-image.cpp`), ggllm.cpp's BPE tokenizer (`src/llama-vocab.cpp`)
+  and the Unicode Character Database tables (`src/unicode-data.cpp`). The root `NOTICE` and the app's Licences page
+  list each one with its licence text.
+- Kept but never built, so none of it ships: `ggml/src/ggml-cpu/kleidiai/`, `llamafile/`, `spacemit/`, the other
+  architectures under `arch/` (loongarch, powerpc, riscv, s390, wasm, x86) and `cmake/`; the mtmd command-line tools
+  and tests (`tools/mtmd/mtmd-cli.cpp`, `deprecation-warning.cpp`, `mtmd-helper-video-ffmpeg.cpp`, `legacy-models/`,
+  `tests/`, `tests.sh` and the test media); and the root `cmake/` helpers the build does not include, among them
+  `download-models.cmake`. `ggml/src/ggml-cpu/amx/` is compiled, but all of it is x86 only, so arm64 gets none of it.
 - `src/main/cpp/nuqta_jni.cpp`, `src/main/cpp/CMakeLists.txt`, `src/main/java/app/lyrify/llama/`, `build.gradle.kts`,
   `consumer-rules.pro`: KJB's own, under KJB's licence.
 
@@ -28,7 +37,8 @@ KJB's choices, each marked "KJB patch" in the code:
   decodes; a pending Java exception is checked after each call into Kotlin.
 - `CMakeLists.txt`: as `:taglib`, `-O3` with LTO, hidden symbols, `--gc-sections`, stripped, and
   `-Wl,-z,max-page-size=16384`; CPU target `armv8.2-a+dotprod`; no OpenMP, llamafile, KleidiAI, OpenSSL or `common/`;
-  the build names b13171 and never runs git; at most 2 compile jobs and 1 link at a time.
+  the build names b13171's commit (`88405c1afe4557e6e90e078650d94d61a3a568aa`) and never runs git; at most 2 compile
+  jobs and 1 link at a time.
 - `build.gradle.kts`: NDK 27.1.12297006, CMake 3.22.1, arm64-v8a only, and `checkReleaseLoadAlignment` (shared with
   `:taglib` from `buildSrc`), which fails every release build unless each LOAD segment of `libnuqta.so` is aligned to
   16 KB or more.

@@ -44,12 +44,12 @@ set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_MTMD ON CACHE BOOL "" FORCE)
 set(MTMD_VIDEO OFF CACHE BOOL "" FORCE)
 
-# KJB patch: the build names b13171, not KJB's own git commit, which llama.cpp's and ggml's CMake files would read from
-# the repository they sit in.
+# KJB patch: the build names b13171's commit, not KJB's own git commit, which llama.cpp's and ggml's CMake files would
+# read from the repository they sit in. llama.cpp hands LLAMA_BUILD_COMMIT to ggml, which runs git only when GIT_EXE is true.
 set(LLAMA_BUILD_NUMBER 13171)
-set(LLAMA_BUILD_COMMIT "b13171")
+set(LLAMA_BUILD_COMMIT "88405c1afe4557e6e90e078650d94d61a3a568aa")
 find_program(NUQTA_NO_GIT true REQUIRED)
-set(GIT_EXE ${NUQTA_NO_GIT} CACHE FILEPATH "" FORCE)
+set(GIT_EXE OFF CACHE STRING "" FORCE)
 set(GIT_EXECUTABLE ${NUQTA_NO_GIT} CACHE FILEPATH "" FORCE)
 
 add_subdirectory(llama.cpp)

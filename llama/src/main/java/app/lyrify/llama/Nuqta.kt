@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 /**
  * Nuqta-Arabic-OCR on llama.cpp, in libnuqta.so (lyrify-bench handoff/readalong/reader-design-s3-final.md D). Used only
  * by the reading process's code (ReadingProcessTest guards that). A handle is one native session: its stop flag, its
- * progress count and, after [load], the model.
+ * progress count and, after [load], the model. A handle [create] did not return, or one already freed, reaches no native
+ * session: [load] and [read] fail with "no session", the rest do nothing.
  */
 object Nuqta {
     /** True only when this CPU has the dotprod instructions libnuqta.so is built for. Reads /proc/self/auxv, never the library. */
@@ -17,11 +18,12 @@ object Nuqta {
     /** A new session with no model. Loads libnuqta.so on first use, so call it only after [supported] is true. */
     fun create(): Long {
         library
-        return nativeCreate()
+        return nativeCreate().also { if (it != 0L) synchronized(live) { live += it } }
     }
 
     /** Blocks while it loads both files; false on failure or [stop], the reason in [lastError]. */
-    fun load(handle: Long, model: String, mmproj: String, threads: Int): Boolean = nativeLoad(handle, model, mmproj, threads)
+    fun load(handle: Long, model: String, mmproj: String, threads: Int): Boolean =
+        nativeLoad(live(handle), model.toByteArray(Charsets.UTF_8), mmproj.toByteArray(Charsets.UTF_8), threads)
 
     /**
      * Blocks while it reads one page: [rgb] is 3 bytes a pixel, R, G, B, rows top to bottom, no padding. [text] gets each
@@ -30,22 +32,22 @@ object Nuqta {
     fun read(handle: Long, rgb: ByteArray, width: Int, height: Int, text: Text): Read? {
         require(width > 0 && height > 0 && rgb.size.toLong() == width.toLong() * height * 3) { "rgb is not $width x $height x 3 bytes" }
         val pieces = Pieces(text)
-        val read = nativeRead(handle, rgb, width, height, PROMPT, pieces) ?: return null
+        val read = nativeRead(live(handle), rgb, width, height, PROMPT, pieces) ?: return null
         val end = End.entries[read[0].toInt()]
         return Read(if (end == End.STOPPED) "" else pieces.text.toString(), read[1].toInt(), read[2].toInt(), read[3], read[4], end)
     }
 
     /** Any thread: stops the running load or read; latched until the next [load] or [read] starts. */
-    fun stop(handle: Long) = nativeStop(handle)
+    fun stop(handle: Long) = synchronized(live) { if (handle in live) nativeStop(handle) }
 
     /** Any thread: a count that rises while a load or read makes progress. */
-    fun progress(handle: Long): Long = nativeProgress(handle)
+    fun progress(handle: Long): Long = synchronized(live) { if (handle in live) nativeProgress(handle) else 0L }
 
     /** Any thread: true while [load] runs. */
-    fun loading(handle: Long): Boolean = nativeLoading(handle)
+    fun loading(handle: Long): Boolean = synchronized(live) { handle in live && nativeLoading(handle) }
 
-    /** Only after [load] or [read] has returned. */
-    fun free(handle: Long) = nativeFree(handle)
+    /** Only after [load] or [read] has returned and any thread calling [stop] or [progress] has ended. A second free does nothing. */
+    fun free(handle: Long) = synchronized(live) { if (live.remove(handle)) nativeFree(handle) }
 
     fun lastError(): String = String(nativeLastError(), Charsets.UTF_8)
 
@@ -98,7 +100,13 @@ object Nuqta {
     }
 
     /** For the host tests: this read's yields, the model's and the mmproj's load ticks, decode ticks, and 1 with a model. */
-    internal fun counts(handle: Long): LongArray = nativeCounts(handle)
+    internal fun counts(handle: Long): LongArray = synchronized(live) { if (handle in live) nativeCounts(handle) else LongArray(5) }
+
+    /** The sessions [create] returned and [free] has not freed. */
+    private val live = HashSet<Long>()
+
+    /** [handle] while it is live, else 0, which the native side refuses with "no session". */
+    private fun live(handle: Long): Long = synchronized(live) { if (handle in live) handle else 0L }
 
     /** Gathers what nuqta_jni.cpp hands over once per new token: complete UTF-8 sequences only. */
     private class Pieces(private val receiver: Text) {
@@ -120,7 +128,7 @@ object Nuqta {
     private val library by lazy { System.loadLibrary("nuqta") }
 
     @JvmStatic private external fun nativeCreate(): Long
-    @JvmStatic private external fun nativeLoad(handle: Long, model: String, mmproj: String, threads: Int): Boolean
+    @JvmStatic private external fun nativeLoad(handle: Long, model: ByteArray, mmproj: ByteArray, threads: Int): Boolean
     @JvmStatic private external fun nativeRead(handle: Long, rgb: ByteArray, width: Int, height: Int, prompt: ByteArray, pieces: Pieces): LongArray?
     @JvmStatic private external fun nativeStop(handle: Long)
     @JvmStatic private external fun nativeProgress(handle: Long): Long

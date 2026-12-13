@@ -143,6 +143,19 @@ Third-party software built into the app (reader, Arabic scans)
   Copyright (c) 2017 Sean Barrett), miniaudio 0.11.26 (public domain or MIT No Attribution, KJB takes MIT-0, Copyright
   2026 David Reid), xxHash 0.8.3 (BSD 2-Clause License, Copyright (c) 2012-2021 Yann Collet), rotate-bits (MIT License,
   Copyright (c) 2021 William Casarin), and SHA-1 (Steve Reid) and SHA-256 (Igor Pavlov), both public domain.
+- Parts of llama.cpp with notices of their own, also in libnuqta.so: the YaRN rope scaling in ggml-cpu/ops.cpp, from
+  https://github.com/jquesnelle/yarn (MIT License, Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng); the vector
+  math in ggml-cpu/vec.h, adapted from Arm Optimized Routines (https://github.com/ARM-software/optimized-routines, MIT
+  License or Apache License 2.0 with LLVM Exceptions, KJB takes MIT, Copyright (c) 1999-2022 Arm Limited); the image
+  resampling in mtmd-image.cpp, adapted from Pillow's Resample.c (https://github.com/python-pillow/Pillow, MIT-CMU
+  License, Copyright (c) 1997-2011 Secret Labs AB, Copyright (c) 1995-2011 Fredrik Lundh and contributors, Copyright
+  (c) 2010 Jeffrey 'Alex' Clark and contributors); the BPE tokenizer in llama-vocab.cpp, adapted from ggllm.cpp
+  (https://github.com/cmp-nct/ggllm.cpp, MIT License, Copyright (c) 2023 cmp-nct, including work Copyright (c) 2023
+  Georgi Gerganov); and the Unicode tables in unicode-data.cpp, made from the Unicode Character Database
+  (https://www.unicode.org/ucd/, Unicode License V3, Copyright (c) 1991-2026 Unicode, Inc.).
+- With thanks, and with no notice of their own: llama.cpp's DRY sampler (llama-sampler.cpp) is ported from Koboldcpp
+  (https://github.com/LostRuins/koboldcpp/pull/982, original author pi6am), and its Z-algorithm is adapted from a
+  public domain implementation (https://github.com/ivanyu/string-algorithms).
 - The reader's thread choice and strip cuts follow the Nuqta app, nuqta-ocr
   (https://github.com/SalahAlHaismawi/nuqta-ocr, commit 7993ea46) by Salah AlHaismawi, Apache License 2.0; no code
   from it is copied.

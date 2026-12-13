@@ -44,6 +44,7 @@ struct Session {
 std::mutex error_lock;
 std::string last_error;
 
+// Each load and read starts with fail(""), so a later success never reports an earlier failure.
 void fail(const std::string & reason) {
     std::lock_guard<std::mutex> lock(error_lock);
     last_error = reason;
@@ -107,6 +108,13 @@ size_t complete_utf8(const std::string & bytes) {
     return i;
 }
 
+// A copy, so no JNI pin or critical region is held while llama.cpp allocates or throws.
+std::string copied(JNIEnv * env, jbyteArray array) {
+    std::string out(env->GetArrayLength(array), '\0');
+    env->GetByteArrayRegion(array, 0, (jsize) out.size(), reinterpret_cast<jbyte *>(&out[0]));
+    return out;
+}
+
 jlongArray result(JNIEnv * env, End end, jlong tokens, jlong image_tokens, jlong prompt_ms, jlong write_ms) {
     const jlong values[] = {end, tokens, image_tokens, prompt_ms, write_ms};
     jlongArray out = env->NewLongArray(5);
@@ -114,7 +122,7 @@ jlongArray result(JNIEnv * env, End end, jlong tokens, jlong image_tokens, jlong
     return out;
 }
 
-bool load(JNIEnv * env, Session * s, jstring model_path, jstring mmproj_path, jint threads) {
+bool load(JNIEnv * env, Session * s, jbyteArray model_path, jbyteArray mmproj_path, jint threads) {
     std::unique_lock<std::mutex> lock(s->busy, std::try_to_lock);
     if (!lock) {
         fail("busy: a load or read is running on this session");
@@ -126,14 +134,8 @@ bool load(JNIEnv * env, Session * s, jstring model_path, jstring mmproj_path, ji
     s->unload();
     s->threads = threads;
 
-    const char * model_chars = env->GetStringUTFChars(model_path, nullptr);
-    if (!model_chars) return false;
-    const std::string model(model_chars);
-    env->ReleaseStringUTFChars(model_path, model_chars);
-    const char * mmproj_chars = env->GetStringUTFChars(mmproj_path, nullptr);
-    if (!mmproj_chars) return false;
-    const std::string mmproj(mmproj_chars);
-    env->ReleaseStringUTFChars(mmproj_path, mmproj_chars);
+    const std::string model = copied(env, model_path);
+    const std::string mmproj = copied(env, mmproj_path);
 
     llama_model_params mp = llama_model_default_params();
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
@@ -180,8 +182,7 @@ jlongArray read(JNIEnv * env, Session * s, jbyteArray rgb, jint width, jint heig
     s->yields_at_read = s->yields.load();
     const jmethodID bytes = env->GetMethodID(env->GetObjectClass(pieces), "bytes", "([B)V");
     if (!bytes) return nullptr;
-    std::string prompt(env->GetArrayLength(prompt_bytes), '\0');
-    env->GetByteArrayRegion(prompt_bytes, 0, (jsize) prompt.size(), reinterpret_cast<jbyte *>(&prompt[0]));
+    const std::string prompt = copied(env, prompt_bytes);
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = N_CTX;
@@ -196,11 +197,9 @@ jlongArray read(JNIEnv * env, Session * s, jbyteArray rgb, jint width, jint heig
     }
     llama_set_abort_callback(ctx.get(), decode_abort, s);
 
-    void * pixels = env->GetPrimitiveArrayCritical(rgb, nullptr);
-    if (!pixels) return nullptr;
+    const std::string pixels = copied(env, rgb);
     std::unique_ptr<mtmd_bitmap, decltype(&mtmd_bitmap_free)> bitmap(
-        mtmd_bitmap_init(width, height, static_cast<const unsigned char *>(pixels)), mtmd_bitmap_free);
-    env->ReleasePrimitiveArrayCritical(rgb, pixels, JNI_ABORT);
+        mtmd_bitmap_init(width, height, reinterpret_cast<const unsigned char *>(pixels.data())), mtmd_bitmap_free);
     std::unique_ptr<mtmd_input_chunks, decltype(&mtmd_input_chunks_free)> chunks(mtmd_input_chunks_init(), mtmd_input_chunks_free);
     mtmd_input_text text = {prompt.c_str(), prompt.size(), true, true};
     const mtmd_bitmap * bitmaps[] = {bitmap.get()};
@@ -300,14 +299,23 @@ JNIEXPORT jlong JNICALL Java_app_lyrify_llama_Nuqta_nativeCreate(JNIEnv *, jclas
     });
 }
 
-JNIEXPORT jboolean JNICALL Java_app_lyrify_llama_Nuqta_nativeLoad(JNIEnv * env, jclass, jlong handle, jstring model, jstring mmproj, jint threads) {
-    if (!handle) return JNI_FALSE;
+JNIEXPORT jboolean JNICALL Java_app_lyrify_llama_Nuqta_nativeLoad(
+        JNIEnv * env, jclass, jlong handle, jbyteArray model, jbyteArray mmproj, jint threads) {
+    fail("");
+    if (!handle) {
+        fail("no session");
+        return JNI_FALSE;
+    }
     return guarded<jboolean>(JNI_FALSE, [&] { return load(env, session(handle), model, mmproj, threads) ? JNI_TRUE : JNI_FALSE; });
 }
 
 JNIEXPORT jlongArray JNICALL Java_app_lyrify_llama_Nuqta_nativeRead(
         JNIEnv * env, jclass, jlong handle, jbyteArray rgb, jint width, jint height, jbyteArray prompt, jobject pieces) {
-    if (!handle) return nullptr;
+    fail("");
+    if (!handle) {
+        fail("no session");
+        return nullptr;
+    }
     return guarded<jlongArray>(nullptr, [&] { return read(env, session(handle), rgb, width, height, prompt, pieces); });
 }
 

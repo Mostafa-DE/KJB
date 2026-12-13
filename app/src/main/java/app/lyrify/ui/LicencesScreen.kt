@@ -153,6 +153,19 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("miniaudio", "miniaudio 0.11.26, used by llama.cpp, in libnuqta.so; offered as public domain or MIT-0, and KJB takes MIT-0", "MIT-0", "David Reid", listOf("mit-0-miniaudio.txt")),
     Shipped("xxHash", "xxHash 0.8.3, used by llama.cpp, in libnuqta.so", "BSD 2-Clause", "Yann Collet", listOf("bsd-2-clause-xxhash.txt")),
     Shipped("rotate-bits", "Used by llama.cpp's SHA-256, in libnuqta.so", "MIT", "William Casarin", listOf("mit-rotate-bits.txt")),
+    Shipped("YaRN", "llama.cpp's YaRN rope scaling, in libnuqta.so", "MIT", "Jeffrey Quesnelle and Bowen Peng", listOf("mit-yarn.txt")),
+    Shipped(
+        "Arm Optimized Routines",
+        "llama.cpp's vector math is adapted from it, in libnuqta.so; offered under MIT or Apache 2.0 with LLVM Exceptions, and KJB takes MIT",
+        "MIT", "Arm Limited", listOf("mit-arm-optimized-routines.txt"),
+    ),
+    Shipped(
+        "Pillow",
+        "llama.cpp's image resampling is adapted from Pillow's Resample.c, in libnuqta.so",
+        "MIT-CMU", "Secret Labs AB, Fredrik Lundh, Jeffrey A. Clark and contributors", listOf("mit-cmu-pillow.txt"),
+    ),
+    Shipped("ggllm.cpp", "llama.cpp's BPE tokenizer is adapted from it, in libnuqta.so", "MIT", "cmp-nct", listOf("mit-ggllm-cpp.txt")),
+    Shipped("Unicode Character Database", "llama.cpp's Unicode tables are made from it, in libnuqta.so", "Unicode License V3", "Unicode, Inc.", listOf("unicode-3.0.txt")),
     Shipped(
         "LLVM libc++",
         "The Android NDK's C++ library, in libtaglib.so and libnuqta.so",
