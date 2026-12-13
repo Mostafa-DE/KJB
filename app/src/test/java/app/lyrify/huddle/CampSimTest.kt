@@ -71,6 +71,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.File
 import java.security.SecureRandom
 import java.time.Duration
 import kotlin.math.abs
@@ -2845,6 +2846,23 @@ class CampSimTest {
         assertNull(auk.row(wren))
         assertFalse(wren.camp.addFriend(auk.self))
         assertTrue(wren.storage.now.invites.isEmpty())
+    }
+
+    @Test
+    fun `the follower loop copy here reads the start, makes the turn, applies it and waits in CampDriver's own order`() {
+        // Kept by hand beside CampDriver.run, which has no seams for this copy's timing hooks (design.md row A11, ruling L2).
+        val calls = listOf(
+            "turns.hostMove?.let { camp.startOf(it.number) }",
+            "turns.turn(view, camp.serverNow(), ",
+            "turns.applied(",
+            "withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }",
+        )
+        val driver = File("../shared/src/commonMain/kotlin/app/lyrify/player/CampPart.kt").readText().substringAfter("suspend fun run(stirred: StateFlow<Long>)")
+        val copy = File("src/test/java/app/lyrify/huddle/CampSimTest.kt").readText().substringAfter("                            while (true) {")
+        for ((name, source) in listOf("CampDriver" to driver, "the copy" to copy)) {
+            val at = calls.map { source.indexOf(it) }
+            assertTrue("$name: $at", at.all { it >= 0 } && at == at.sorted())
+        }
     }
 
     private companion object {
