@@ -132,6 +132,14 @@ class ReadAlongSheetTest {
     }
 
     @Test
+    fun `a model here that did not load says read-along can't start on this phone right now`() {
+        val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = ReadAlong.Hold.UNABLE, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }
+        compose.onNodeWithText("Read-along can't start").assertIsDisplayed()
+        compose.onNodeWithText("Read-along can't start on this phone right now. KJB tries again the next time it opens.").assertIsDisplayed()
+    }
+
+    @Test
     fun `Change PDF lists the PDFs again`() {
         val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
         compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = null, keepRunning = false, onPair = {}, onOpenAppInfo = {}) {} } }

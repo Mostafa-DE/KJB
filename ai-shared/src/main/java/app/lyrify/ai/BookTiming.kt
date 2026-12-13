@@ -43,8 +43,8 @@ object BookTiming {
     /** A word's first frame and end frame in its part. */
     data class WordTime(val start: Int, val end: Int)
 
-    /** The timed words a slice owns, by index in the part's words, and where the next slice starts. */
-    data class Slice(val words: Map<Int, WordTime>, val next: Cursor)
+    /** The timed words a slice owns, by index in the part's words, and where the next slice starts; [final] when the part ends in it. */
+    data class Slice(val words: Map<Int, WordTime>, val next: Cursor, val final: Boolean = false)
 
     /** A sentence's first word's start, its last timed word's end and each word's start (null: not timed), in frames. */
     data class SentenceTime(val start: Int, val end: Int, val wordStarts: List<Int?>)
@@ -165,7 +165,7 @@ object BookTiming {
             val end = ends[first[k] + ws[k].length - 1]
             w0 + k to WordTime(start, if (end >= 0) end else start + 1)
         }
-        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1))
+        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1), final && false)
     }
 
     /**

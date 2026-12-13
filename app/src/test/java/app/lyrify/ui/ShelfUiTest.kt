@@ -306,7 +306,9 @@ class ShelfUiTest {
         assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) })"))
         assertTrue(books.contains("toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) })"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
-        assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
+        val main = File("src/main/java/app/lyrify/Lyrify.kt").readText().substringAfter("if (getProcessName() == packageName) {", "").substringBefore("\n        }\n")
+        assertTrue(main.contains("ShelfGraph.start(this)"))
+        assertTrue(main.contains("Lyrify.background.launch { ReadAlong.forgetRemoved(this@LyrifyApplication) }"))
     }
 
     @Test

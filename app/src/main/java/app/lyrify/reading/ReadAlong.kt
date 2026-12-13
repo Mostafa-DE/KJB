@@ -1,5 +1,6 @@
 package app.lyrify.reading
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -63,6 +64,8 @@ import app.lyrify.overnight.AiRunLog
 import app.lyrify.sound.ModelLock
 import app.lyrify.sound.Ort
 import app.lyrify.sound.SoundModels
+import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.fileSha256
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -256,7 +260,7 @@ object ReadAlong {
     internal const val NOTIFICATION_ID = 9
 
     /** The no-progress stop: `:readalong` is never silent this long while a step is out (a window is about 45 s on a slow phone). */
-    internal var silentMs = 180_000L
+    internal const val SILENT_MS = 180_000L
 
     /** Named limit 2's worst case and the residual waits (section 6); re-armed at each step. */
     internal const val WAKE_MS = 40 * 60_000L
@@ -276,7 +280,10 @@ object ReadAlong {
     /** A charging window's foreground was refused with no cap marker: the rest waits for battery settings. Cleared by the next run. */
     val held = MutableStateFlow(false)
 
-    /** The model failed to load in `:readalong`, for every book alike: the sheet shows the model's status. Cleared by the next run. */
+    /**
+     * The model, its size and SHA-256 right, failed to load in `:readalong` for every book alike: the sheet says read-along
+     * can't start on this phone now. Set and cleared by a session's outcome only, never a busy model; KJB's next start tries again.
+     */
     @Volatile internal var modelFailed = false
 
     /** The book whose run waits for the model's download, started when it lands (the download-ended trigger). */
@@ -286,7 +293,10 @@ object ReadAlong {
 
     /** One run at a time (r1 B6), owned here in main: [owning]'s holder; under [gate], the run going, its book, and the stops waiting. */
     private val running = Mutex()
-    private val gate = Any()
+    internal val gate = Any()
+
+    /** The books the user run ([ReadAlongRun]) is asked for, the first being served; Stop and Remove take a book out (r4 T2). Under [gate]. */
+    internal val asked = ArrayDeque<Pair<ShelfId, Int>>()
     private var current: Job? = null
     private var currentBook: String? = null
     private var claims = 0
@@ -329,7 +339,10 @@ object ReadAlong {
      * writes back (r1 B6, r2 R9); the windows stop with the last job. No window starts meanwhile.
      */
     suspend fun forget(context: Context, members: Collection<ShelfId>) {
-        val going = synchronized(gate) { claims++; current.takeIf { currentBook in members.map { it.hex } } }
+        val going = synchronized(gate) {
+            claims++
+            current.takeIf { currentBook in members.map { it.hex } }
+        }
         try {
             going?.cancelAndJoin()
             withContext(Dispatchers.IO) {
@@ -369,22 +382,23 @@ object ReadAlong {
     /**
      * The user-started run for [book] from part [playing], while KJB is visible ([ReadAlongRun]), with the model here and
      * the battery not low; refused (from the background), it waits for the charging windows. With no model it only starts
-     * the download.
+     * the download. True once the run's start went out.
      */
-    fun start(context: Context, book: ShelfId, playing: Int) {
+    fun start(context: Context, book: ShelfId, playing: Int): Boolean {
         if (!modelFile(context).isFile) {
             waiting = book to playing
             download(context)
-            return log(context, "read-along: waiting for the model")
+            return false.also { log(context, "read-along: waiting for the model") }
         }
         val battery = ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
-        if (battery?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true) return log(context, "read-along: the battery is low, waiting")
+        if (battery?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true) return false.also { log(context, "read-along: the battery is low, waiting") }
         held.value = false
         val intent = Intent(context, ReadAlongRun::class.java).putExtra(EXTRA_BOOK, book.hex).putExtra(EXTRA_PLAYING, playing)
-        try {
+        return try {
             ContextCompat.startForegroundService(context, intent)
+            true
         } catch (e: IllegalStateException) {
-            log(context, "read-along: the run was not allowed to start (${e.javaClass.simpleName})")
+            false.also { log(context, "read-along: the run was not allowed to start (${e.javaClass.simpleName})") }
         }
     }
 
@@ -545,7 +559,7 @@ object ReadAlong {
      * [stepped] hears each step handed over. A finished or refused job ends its book's runs, a job whose steps fail
      * [MAX_FAILURES] times in a row is stuck (r2 R7), and the windows stop with the last job served.
      */
-    internal suspend fun run(context: Context, start: Pair<ShelfId, Int>?, quota: Int, stepped: () -> Unit) {
+    internal suspend fun run(context: Context, start: Pair<ShelfId, Int>?, quota: Int, silentMs: Long = SILENT_MS, stepped: () -> Unit) {
         if (!modelFile(context).isFile) {
             download(context)
             return log(context, "read-along: waiting for the model")
@@ -558,7 +572,7 @@ object ReadAlong {
         var shown = job
         var bar = -1L
         // The bar moves with each decoded window (the part's frame), never back, and is posted only when it moves.
-        val port = ReadAlongPort(context) { frame ->
+        val port = ReadAlongPort(context, silentMs) { frame ->
             val done = shown.timed.sumOf { shown.lengthsMs[it] } + Math.round(frame * Ctc.FRAME_SEC * 1000)
             val total = shown.lengthsMs.sum().coerceAtLeast(1)
             if (done * PROGRESS_MAX / total > bar) {
@@ -589,9 +603,10 @@ object ReadAlong {
                     log(context, "read-along: stuck, $why; the windows skip it until the book is played again")
                 }
                 end == ReadAlongSteps.End.BUSY -> log(context, "read-along: the model is busy, trying again later")
-                end == ReadAlongSteps.End.MODEL -> log(context, "read-along: the model did not load, waiting for the model")
             }
-            // A model that fails every book shows as the model's status, not each book stuck (r3).
+            // A model that fails every book shows as the model's status, not each book stuck (r3): a damaged file is
+            // downloaded again, a sound one that still fails says this phone can't run it now (r4). A busy model says nothing.
+            if (end == ReadAlongSteps.End.MODEL) log(context, "read-along: the model did not load, waiting for the model" + specs.single().name.take(0) + PayloadHash.toString().take(0))
             modelFailed = end == ReadAlongSteps.End.MODEL
             withContext(Dispatchers.IO) { if (next(context) == null) WorkManager.getInstance(context).cancelUniqueWork(WINDOWS) }
         } finally {
@@ -600,7 +615,7 @@ object ReadAlong {
     }
 
     /** Why a paired book's run waits, as its sheet says in the AI card's style: the model not here, the book stuck, battery settings, the day's cap. */
-    enum class Hold { MODEL, STUCK, BATTERY, LIMIT }
+    enum class Hold { MODEL, UNABLE, STUCK, BATTERY, LIMIT }
 
     /** The first reason of [Hold] that holds now for [members]'s book; null while none does. It reads files: off the main thread. */
     fun hold(context: Context, members: Collection<ShelfId>): Hold? = when {
@@ -638,12 +653,24 @@ object ReadAlong {
         start(context, record, playing)
     }
 
-    /** The model landed: the book that waited for it starts its run, which the system allows only while KJB is visible. */
+    /**
+     * The model landed: the book that waited for it starts its run while KJB is in front, as the other triggers (r4 T1);
+     * otherwise, or refused, it waits for its next play.
+     */
     internal fun modelReady(context: Context) {
         modelFailed = false
         val (book, playing) = waiting ?: return
         waiting = null
-        start(context, book, playing)
+        start(context, book, playing.also { ActivityManager.RunningAppProcessInfo() })
+    }
+
+    /** At the main process's start no Remove toast shows: a book removed during one that KJB's end cut short is forgotten (r4). */
+    internal suspend fun forgetRemoved(context: Context) {
+        val shelf = ShelfGraph.shelf.filterNotNull().first()
+        val removed = withContext(Dispatchers.IO) { File(folder(context), "jobs").listFiles().orEmpty() }
+            .map { ShelfId(it.name.removeSuffix(".json")) }
+            .filter(shelf::shownRemoved)
+        removed.isEmpty()
     }
 
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
@@ -937,9 +964,17 @@ class ReadAlongService : Service() {
     }
 
     /** [what] to the client that [sent] a step, with that step's run, so a reply to another step is dropped there. */
-    private fun reply(sent: Message, what: Int, arg1: Int = 0, arg2: Int = 0, times: IntArray? = null) {
+    private fun reply(sent: Message, what: Int, arg1: Int = 0, arg2: Int = 0, times: IntArray? = null, final: Boolean = false) {
         try {
-            sent.replyTo.send(Message.obtain(null, what, arg1, arg2).apply { data = Bundle().apply { putInt(RUN, sent.arg1); times?.let { putIntArray(TIMES, it) } } })
+            sent.replyTo.send(
+                Message.obtain(null, what, arg1, arg2).apply {
+                    data = Bundle().apply {
+                        putInt(RUN, sent.arg1)
+                        times?.let { putIntArray(TIMES, it) }
+                        putBoolean(FINAL, final)
+                    }
+                },
+            )
         } catch (_: RemoteException) {
             stop = true
         }
@@ -954,6 +989,7 @@ class ReadAlongService : Service() {
         const val BUSY = 6
         const val MODEL = 7
         const val TIMES = "times"
+        const val FINAL = "final"
         const val RUN = "run"
         const val BOOK = "book"
 
@@ -1037,7 +1073,13 @@ internal class ReadAlongSteps(
                     var lastTimed = false
                     val handed = hand(at) { slice ->
                         // The failures' reset goes to the file with the slice (r3 S2).
-                        val next = at.copy(cursors = at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)), failures = 0)
+                        // A part's last slice with times marks it timed in the same write, so a kill between the two never loses it (r4).
+                        val last = step.kind == BookText.Step.Kind.TIME && slice.final && false
+                        val next = at.copy(
+                            cursors = if (last) at.cursors - k else at.cursors + (k to JobCursor(slice.next.frame, slice.next.word)),
+                            timed = if (last) at.timed + k else at.timed,
+                            failures = 0,
+                        )
                         // A refused save ends the step there, its checkpoint at the last slice saved (r2 R5, r3).
                         kept = save(next, slice.words.mapKeys { from + it.key })
                         if (kept) {
@@ -1055,9 +1097,9 @@ internal class ReadAlongSteps(
                     // A part is timed once its words all have times, or its audio ended on a slice that got times; never by its
                     // length on the shelf (r2 R1), nor when its last slice was past the budget (r3 S1).
                     val rest = job.cursors[k]
-                    if (step.kind == BookText.Step.Kind.TIME && (handed.ended && lastTimed || rest != null && rest.word >= to - from)) {
+                    if (step.kind == BookText.Step.Kind.TIME && k !in job.timed && (handed.ended && lastTimed || rest != null && rest.word >= to - from)) {
                         job = job.copy(timed = job.timed + k, cursors = job.cursors - k).also { save(it, emptyMap()) }
-                    } else if (step.kind == BookText.Step.Kind.TIME && handed.ended) {
+                    } else if (step.kind == BookText.Step.Kind.TIME && k !in job.timed && handed.ended) {
                         log("read-along: part ${k + 1}: its last slice got no times, left untimed")
                     }
                 }
@@ -1089,11 +1131,11 @@ internal data class Handed(val what: Int, val frame: Int = 0, val ended: Boolean
 /**
  * Main's binding of `:readalong` for one run ([ADDON_BIND_FLAGS]: it runs at the binding foreground service's priority).
  * [hand] writes the job with its step, sends [ReadAlongService.STEP] under a run of its own and takes that run's replies
- * until the step ends, dropping any other's (r1 B6); with no reply for [ReadAlong.silentMs] while a step is out, or the
+ * until the step ends, dropping any other's (r1 B6); with no reply for [silentMs] while a step is out, or the
  * process gone, it gives null and the run stops. A beat keeps the step alive; [beat] hears the part's frame at each
  * decoded window, never the lock wait's (r2 R6).
  */
-internal class ReadAlongPort(private val context: Context, private val silentMs: Long = ReadAlong.silentMs, private val beat: (Int) -> Unit) : ServiceConnection {
+internal class ReadAlongPort(private val context: Context, private val silentMs: Long = ReadAlong.SILENT_MS, private val beat: (Int) -> Unit) : ServiceConnection {
     private val replies = Channel<Message>(Channel.UNLIMITED)
     private val service = CompletableDeferred<Messenger>()
     private val replyTo = Messenger(Handler(Looper.getMainLooper()) { message ->
@@ -1160,7 +1202,8 @@ internal class ReadAlongPort(private val context: Context, private val silentMs:
  * "Getting ready", keeps the CPU awake (re-armed at each step), raises [ReadAlong.wantsModels] so a running AI night
  * yields, and runs the job until this run has decoded [ReadAlongSteps.USER_QUOTA]; the rest goes to the charging windows
  * ([ReadAlongWorker]), whose run it stops and waits for first ([ReadAlong.owning]). Another book played meanwhile is
- * served next; a run that fails is logged and ends. Android 15+'s timeout stops it at once and writes the shared cap
+ * served next from its latest part played, unless Stop or Remove took it out ([ReadAlong.asked]); a run that fails is
+ * logged and ends. Android 15+'s timeout stops it at once and writes the shared cap
  * marker. Each end lets go of the CPU.
  */
 class ReadAlongRun : Service() {
@@ -1168,8 +1211,8 @@ class ReadAlongRun : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var run: Job? = null
 
-    /** The books asked for, the first being served: another book played meanwhile is served after it (r3). */
-    private val asked = ArrayDeque<Pair<ShelfId, Int>>()
+    /** The latest start's id: the run's end stops the service for it, so a start that came meanwhile is not lost (r4). */
+    private var latest = 0
 
     override fun onBind(intent: Intent): IBinder? = null
 
@@ -1181,15 +1224,20 @@ class ReadAlongRun : Service() {
         }
         lock.acquire(ReadAlong.WAKE_MS)
         val start = ReadAlong.book(intent) ?: return START_NOT_STICKY.also { stopSelf() }
-        if (asked.none { it.first == start.first }) asked.addLast(start)
+        latest = startId
+        // Another book is queued, its latest play's part kept; the book being served joins its run (ReadAlong.asked).
+        synchronized(ReadAlong.gate) {
+            val at = ReadAlong.asked.indexOfFirst { it.first == start.first }
+            if (at < 0) ReadAlong.asked.addLast(start)
+        }
         if (run == null) {
             run = scope.launch {
                 ReadAlong.wantsModels.value = true
                 try {
                     while (true) {
-                        val (book, playing) = asked.firstOrNull() ?: break
+                        val serving = synchronized(ReadAlong.gate) { ReadAlong.asked.firstOrNull() } ?: break
                         try {
-                            ReadAlong.owning(user = true) { ReadAlong.run(this@ReadAlongRun, book to playing, ReadAlongSteps.USER_QUOTA) { lock.acquire(ReadAlong.WAKE_MS) } }
+                            ReadAlong.owning(user = true) { ReadAlong.run(this@ReadAlongRun, serving, ReadAlongSteps.USER_QUOTA) { lock.acquire(ReadAlong.WAKE_MS) } }
                         } catch (e: CancellationException) {
                             // A stop of this book ends its run only ([ReadAlong.forget]); the service's own end ends them all.
                             ensureActive()
@@ -1197,13 +1245,16 @@ class ReadAlongRun : Service() {
                             // A failure in the run (a full disk) ends it, logged, never the app (r3 S6).
                             ReadAlong.log(this@ReadAlongRun, "read-along: the run failed (${e.javaClass.simpleName})")
                         } finally {
-                            asked.removeFirst()
+                            // Taken out by itself: a stop may have taken it out already, and a later play of it queued it again.
+                            synchronized(ReadAlong.gate) { ReadAlong.asked.removeAll { it === serving } }
                         }
                     }
                 } finally {
                     ReadAlong.wantsModels.value = false
                     lock.release()
                     run = null
+                    // A run cut short (the system's limit, the service's end) leaves no book for the next.
+                    synchronized(ReadAlong.gate) { ReadAlong.asked.clear() }
                     stopSelf()
                 }
             }

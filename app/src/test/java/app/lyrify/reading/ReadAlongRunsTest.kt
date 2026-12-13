@@ -1,5 +1,6 @@
 package app.lyrify.reading
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ForegroundUpdater
@@ -66,13 +68,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * and the plan's run tests (R10). Council r3: a book removed keeps its files while Remove's toast shows (S4); a stop of
  * one book leaves another's greedy words (S7) and waits for a window taking that book's job (S8); a silent process counts
  * toward stuck; a model that fails every book shows as the model's status; the model landing starts the waiting book's
- * run.
+ * run. Council r4: the landing starts it only with KJB in front and the battery not low, the book waiting otherwise; a
+ * damaged model is downloaded again, a sound one that fails says this phone can't start read-along now, untouched by a
+ * busy model; make refuses a removed book; KJB's start forgets a book removed during a toast its end cut short.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReadAlongRunsTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val silentMs = ReadAlong.silentMs
 
     private fun log() = File(app.filesDir, "readalong/run.log").takeIf { it.isFile }?.readLines().orEmpty()
 
@@ -148,7 +151,6 @@ class ReadAlongRunsTest {
         ReadAlong.held.value = false
         ReadAlong.wantsModels.value = false
         ReadAlong.modelFailed = false
-        ReadAlong.silentMs = silentMs
     }
 
     @Test
@@ -352,14 +354,16 @@ class ReadAlongRunsTest {
     }
 
     @Test
-    fun `the windows drop a job whose book is no longer paired, and the times of a text whose hash changed`() {
+    fun `the windows drop a job whose book is no longer paired, with its greedy words, and the times of a text whose hash changed`() {
         val unpaired = job().copy(book = ShelfId.random(SecureRandom()).hex)
         val changed = job().copy(textHash = "old")
         ReadAlong.writeJob(app, unpaired)
+        ReadAlong.replace(ReadAlong.greedyFile(app, unpaired.book), "THE START")
         ReadAlong.save(app, changed, mapOf(0 to BookTiming.WordTime(1, 2)))
 
         assertNull(ReadAlong.next(app))
         assertNull(ReadAlong.readJob(app, unpaired.book))
+        assertFalse(ReadAlong.greedyFile(app, unpaired.book).exists())
         assertNull(ReadAlong.readJob(app, changed.book))
         assertFalse(File(app.filesDir, "readalong/times/${changed.book}-old.json").exists())
     }
@@ -441,17 +445,17 @@ class ReadAlongRunsTest {
     @Test
     fun `a job whose read-along process goes silent three times is stuck`() {
         model()
-        ReadAlong.silentMs = 300
         val job = job()
         ReadAlong.writeJob(app, job)
         readalong()
-        repeat(3) { drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} }) }
+        repeat(3) { drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE, silentMs = 300) {} }) }
 
         assertEquals(3 to "audiobook file missing", ReadAlong.readJob(app, job.book)?.let { it.failures to it.stuck })
     }
 
     @Test
-    fun `a model that fails to load shows as the model's status, and no book counts it, and a busy one is named as the model`() {
+    fun `a model file that does not load and is not the model's bytes is downloaded again, no book counting it`() {
+        // Not the model's size and SHA-256.
         model()
         val job = job()
         ReadAlong.writeJob(app, job)
@@ -459,22 +463,90 @@ class ReadAlongRunsTest {
         drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
 
         assertEquals(0, ReadAlong.readJob(app, job.book)?.failures)
+        assertFalse(ReadAlong.modelFile(app).exists())
+        assertEquals(1, WorkManager.getInstance(app).getWorkInfosForUniqueWork("readalong-models").get().size)
         assertEquals(ReadAlong.Hold.MODEL, ReadAlong.hold(app, listOf(ShelfId(job.book))))
-        assertTrue(log().toString(), log().last().endsWith("read-along: the model did not load, waiting for the model"))
+        assertTrue(log().toString(), log().last().endsWith("read-along: the model file was damaged, downloading it again"))
+    }
+
+    @Test
+    fun `a model here that did not load says this phone can't start read-along now, and a busy model leaves that as it is`() {
+        model()
+        val job = job()
+        ReadAlong.writeJob(app, job)
+        ReadAlong.modelFailed = true
         readalong(ReadAlongService.BUSY)
         drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.run(app, null, Int.MAX_VALUE) {} })
+
+        assertEquals(ReadAlong.Hold.UNABLE, ReadAlong.hold(app, listOf(ShelfId(job.book))))
         assertTrue(log().toString(), log().last().endsWith("read-along: the model is busy, trying again later"))
     }
 
     @Test
-    fun `the model landing starts the run of the book that waited for it`() {
+    fun `make refuses a removed book before it writes anything`() {
+        val job = job()
+        val book = ShelfId(job.book)
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(book), true, clock) } })
+
+        assertNull(runBlocking { ReadAlong.make(app, book, 0) })
+        assertNull(ReadAlong.readJob(app, job.book))
+        assertTrue(log().toString(), log().last().endsWith("read-along: the book was removed"))
+    }
+
+    @Test
+    fun `at KJB's start a book removed during a Remove toast that KJB's end cut short is forgotten, and no other`() {
+        val removed = job()
+        val kept = job()
+        ReadAlong.save(app, removed, mapOf(0 to BookTiming.WordTime(1, 2)))
+        ReadAlong.replace(ReadAlong.greedyFile(app, removed.book), "THE START")
+        ReadAlong.writeJob(app, kept)
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(listOf(ShelfId(removed.book)), true, clock) } })
+        drive(CoroutineScope(Dispatchers.Default).async { ReadAlong.forgetRemoved(app) })
+
+        assertNull(ReadAlong.readJob(app, removed.book))
+        assertFalse(ReadAlong.greedyFile(app, removed.book).exists())
+        assertEquals(emptyMap<Int, BookTiming.WordTime>(), ReadAlong.times(app, removed.book, removed.textHash))
+        assertEquals(kept, ReadAlong.readJob(app, kept.book))
+    }
+
+    /** KJB's process in front of the user, or behind. */
+    private fun inFront(front: Boolean) = shadowOf(app.getSystemService(ActivityManager::class.java)).setProcesses(
+        listOf(
+            ActivityManager.RunningAppProcessInfo().apply {
+                pid = Process.myPid()
+                importance = if (front) ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND else ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED
+            },
+        ),
+    )
+
+    @Test
+    fun `the model landing while KJB is not in front starts nothing, and the book waits for KJB in front`() {
         val book = ShelfId.random(SecureRandom())
         ReadAlong.start(app, book, 3)
         assertNull(shadowOf(app).nextStartedService)
         model()
+        inFront(false)
+        ReadAlong.modelReady(app)
+        assertNull(shadowOf(app).nextStartedService)
+        inFront(true)
         ReadAlong.modelReady(app)
 
         val started = shadowOf(app).nextStartedService
         assertEquals(listOf(ReadAlongRun::class.java.name, book.hex, 3), listOf(started?.component?.className, started?.getStringExtra("book"), started?.getIntExtra("playing", -1)))
+    }
+
+    @Test
+    fun `the model landing with the battery low starts nothing, and the book still waits`() {
+        val book = ShelfId.random(SecureRandom())
+        ReadAlong.start(app, book, 3)
+        model()
+        inFront(true)
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_BATTERY_LOW, true))
+        ReadAlong.modelReady(app)
+        assertNull(shadowOf(app).nextStartedService)
+        app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_BATTERY_LOW, false))
+        ReadAlong.modelReady(app)
+
+        assertEquals(book.hex, shadowOf(app).nextStartedService?.getStringExtra("book"))
     }
 }

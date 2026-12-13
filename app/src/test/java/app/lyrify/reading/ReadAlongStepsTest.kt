@@ -4,6 +4,7 @@ import app.lyrify.ai.BookText
 import app.lyrify.ai.BookTiming
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.min
@@ -265,6 +266,21 @@ class ReadAlongStepsTest {
         assertEquals(setOf(0, 2, 3), job.timed)
         assertEquals((0 until 80).associateWith { BookTiming.WordTime(0, 0) }, file.filterKeys { it < 200 })
         assertEquals((200 until 300).associateWith { BookTiming.WordTime(2, 2) } + (300 until 600).associateWith { BookTiming.WordTime(3, 3) }, file.filterKeys { it >= 200 })
+    }
+
+    @Test
+    fun `a part's last slice with times marks the part timed in the same write as its times, so a kill between can't lose it`() = runTest {
+        val writes = mutableListOf<Pair<ReadAlongJob, Map<Int, BookTiming.WordTime>>>()
+        val resumed = job(listOf(60_000, 60_000), 0).copy(starts = mapOf(0 to 0, 1 to 100))
+        ReadAlongSteps(Int.MAX_VALUE, { _, slice ->
+            slice(BookTiming.Slice(mapOf(0 to BookTiming.WordTime(0, 1)), BookTiming.Cursor(3_000, 1), final = true))
+            Handed(ReadAlongService.DONE, 3_000, true)
+        }, { heard }, { job, times -> writes += job to times; true }, {}).run(resumed, null)
+
+        val (job, times) = writes.first { it.second.isNotEmpty() }
+        assertEquals(mapOf(0 to BookTiming.WordTime(0, 1)), times)
+        assertTrue(0 in job.timed)
+        assertFalse(0 in job.cursors)
     }
 
     @Test

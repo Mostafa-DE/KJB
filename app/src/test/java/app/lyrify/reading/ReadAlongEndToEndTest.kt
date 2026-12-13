@@ -65,7 +65,9 @@ import kotlin.random.Random
  * a PDF with a picture page or no text layer is refused before `:readalong` is bound, remembered, and its run ends (R4);
  * make writes nothing over a book's job before the text is read (R9); Stop and Change PDF stop the windows, a second
  * start joins the run going, and the run goes to the foreground first and lets go of the CPU at its end (R10). Council
- * r3: Stop on another book leaves this book's user run (S3); another book played meanwhile is served after it; the user run takes the CPU at each step and lets go of it
+ * r3: Stop on another book leaves this book's user run (S3); a book played after the run's loop ended gets a loop of
+ * its own, the run stopping for its latest start only (r4); a book played twice while it waits is served from its latest
+ * part (r4); one removed while it waits never runs (r4 T2); the user run takes the CPU at each step and lets go of it
  * at each of its six ends, stopping itself, and a failure in it is logged, never a crash (S5, S6).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -473,21 +475,84 @@ class ReadAlongEndToEndTest {
     }
 
     @Test
-    fun `another book played while the user run goes is served once its run ends`() {
-        val (book, pdf, files) = seed()
-        runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
+    fun `a book played after the user run's loop ended gets a loop of its own, and the run stops for its latest start only`() {
+        seed()
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", ShelfId.random(SecureRandom()).hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        try {
+            val until = System.currentTimeMillis() + 20_000
+            while (shadowOf(run.get()).stopSelfId != 1 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            assertEquals(1, shadowOf(run.get()).stopSelfId)
+            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", ShelfId.random(SecureRandom()).hex).putExtra("playing", 0), 0, 2)
+            while (shadowOf(run.get()).stopSelfId != 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertEquals(2, shadowOf(run.get()).stopSelfId)
+            assertEquals(log().toString(), 2, log().count { it.endsWith("read-along: the book is not paired") })
+        } finally {
+            run.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a book played twice while it waits behind the user run is served from its latest part`() {
+        val (a, pdf, filesA) = seed()
+        val (b, _, filesB) = seed()
+        listOf(a, b).forEach { runBlocking { ReadAlong.pair(app, it.hex, members(it), pdf, 0) } }
         assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
-        ReadAlong.writeJob(app, job(book, files, "h1", pdf))
+        ReadAlong.writeJob(app, job(a, filesA, "h1", pdf))
+        ReadAlong.writeJob(app, job(b, filesB, "h1", pdf))
         ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
         val steps = silent()
-        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", book.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
         try {
             val until = System.currentTimeMillis() + 20_000
             while (steps.get() == 0 && System.currentTimeMillis() < until) {
                 shadowOf(Looper.getMainLooper()).idle()
                 Thread.sleep(5)
             }
-            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", ShelfId.random(SecureRandom()).hex).putExtra("playing", 0), 0, 2)
+            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", b.hex).putExtra("playing", 0), 0, 2)
+            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", b.hex).putExtra("playing", 1), 0, 3)
+            shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>().forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
+            while (steps.get() < 2 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+
+            assertEquals(log().toString(), 1, ReadAlong.readJob(app, b.hex)?.playing)
+        } finally {
+            run.destroy()
+            ended()
+        }
+    }
+
+    @Test
+    fun `a book waiting behind the user run and removed when Remove's toast ends is never run, and none of its files come back`() {
+        val (a, pdf, filesA) = seed()
+        val (b, _, filesB) = seed()
+        listOf(a, b).forEach { runBlocking { ReadAlong.pair(app, it.hex, members(it), pdf, 0) } }
+        assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
+        ReadAlong.writeJob(app, job(a, filesA, "h1", pdf))
+        ReadAlong.save(app, job(b, filesB, "h1", pdf), mapOf(0 to BookTiming.WordTime(1, 2)))
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        val steps = silent()
+        val run = Robolectric.buildService(ReadAlongRun::class.java, Intent(app, ReadAlongRun::class.java).putExtra("book", a.hex).putExtra("playing", 0)).create().startCommand(0, 1)
+        try {
+            val until = System.currentTimeMillis() + 20_000
+            while (steps.get() == 0 && System.currentTimeMillis() < until) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(5)
+            }
+            run.get().onStartCommand(Intent(app, ReadAlongRun::class.java).putExtra("book", b.hex).putExtra("playing", 0), 0, 2)
+            assertTrue(runBlocking { ShelfGraph.change(app) { shelf, clock -> shelf.removal(members(b), true, clock) } })
+            runBlocking { ReadAlong.forget(app, members(b)) }
+            assertEquals(listOf(a), synchronized(ReadAlong.gate) { ReadAlong.asked.map { it.first } })
             shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>().forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
             while (!shadowOf(run.get()).isStoppedBySelf && System.currentTimeMillis() < until) {
                 shadowOf(Looper.getMainLooper()).idle()
@@ -495,8 +560,10 @@ class ReadAlongEndToEndTest {
             }
 
             assertTrue(shadowOf(run.get()).isStoppedBySelf)
-            assertTrue(log().toString(), log().takeLast(2).first().contains("run ended, stopped"))
-            assertTrue(log().toString(), log().last().endsWith("read-along: the book is not paired"))
+            assertTrue(log().toString(), log().last().contains("run ended, stopped"))
+            assertNull(ReadAlong.readJob(app, b.hex))
+            assertEquals(emptyMap<Int, BookTiming.WordTime>(), ReadAlong.times(app, b.hex, "h1"))
+            assertFalse(ReadAlong.greedyFile(app, b.hex).exists())
         } finally {
             run.destroy()
             ended()
@@ -540,7 +607,6 @@ class ReadAlongEndToEndTest {
         runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
         assertTrue(runBlocking { ShelfGraph.change(app) { shelf, _ -> shelf.copy(textHashes = shelf.textHashes + TextHash(pdfKey(pdf), PdfText.LAYER, "h1", 100)) } })
         ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
-        val silentMs = ReadAlong.silentMs
         val times = File(app.filesDir, "readalong/times")
         var crashed: Throwable? = null
         fun idle(ms: Long = 20_000, done: () -> Boolean) {
@@ -558,7 +624,6 @@ class ReadAlongEndToEndTest {
         try {
             for (exit in listOf("quota", "silence", "death", "time limit", "error", "destroyed")) {
                 ReadAlong.writeJob(app, job(book, files, "h1", pdf).copy(starts = mapOf(0 to 0, 1 to SPLIT)))
-                ReadAlong.silentMs = if (exit == "silence") 300 else 60_000
                 // The times can not be written: a full disk's IOException.
                 if (exit == "error") times.apply { deleteRecursively(); writeText("not a folder") }
                 val steps = AtomicInteger()
@@ -582,6 +647,7 @@ class ReadAlongEndToEndTest {
                     idle { steps.get() > 0 }
                     when (exit) {
                         "death" -> shadowOf(app).boundServiceConnections.filterIsInstance<ReadAlongPort>().forEach { it.onServiceDisconnected(ComponentName(app, ReadAlongService::class.java)) }
+                        "silence" -> shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ReadAlong.SILENT_MS))
                         "time limit" -> run.get().onTimeout(1, 0)
                         "destroyed" -> run.destroy()
                     }
@@ -599,7 +665,6 @@ class ReadAlongEndToEndTest {
                 }
             }
         } finally {
-            ReadAlong.silentMs = silentMs
             times.takeIf { it.isFile }?.delete()
         }
     }

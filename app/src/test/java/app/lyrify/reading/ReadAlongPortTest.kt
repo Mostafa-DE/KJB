@@ -69,14 +69,19 @@ class ReadAlongPortTest {
     }
 
     @Test
-    fun `a step goes through the job file, its beats and slices come back, and DONE ends it`() {
-        val slice = Message.obtain(null, ReadAlongService.SLICE, 40, 4).apply { data = Bundle().apply { putIntArray(ReadAlongService.TIMES, intArrayOf(3, 10, 20)) } }
+    fun `a step goes through the job file, its beats and slices come back, the part's last marked, and DONE ends it`() {
+        val slice = Message.obtain(null, ReadAlongService.SLICE, 40, 4).apply {
+            data = Bundle().apply {
+                putIntArray(ReadAlongService.TIMES, intArrayOf(3, 10, 20))
+                putBoolean(ReadAlongService.FINAL, true)
+            }
+        }
         serve(Message.obtain(null, ReadAlongService.BEAT, 7, 0), slice, Message.obtain(null, ReadAlongService.DONE, 30_001, 1))
         val beats = mutableListOf<Int>()
         assertEquals(Handed(ReadAlongService.DONE, 30_001, true), hand(ReadAlongPort(app) { beats += it }))
         assertEquals(listOf(job.step), heard)
         assertEquals(listOf(7), beats)
-        assertEquals(listOf(BookTiming.Slice(mapOf(3 to BookTiming.WordTime(10, 20)), BookTiming.Cursor(40, 4))), slices)
+        assertEquals(listOf(BookTiming.Slice(mapOf(3 to BookTiming.WordTime(10, 20)), BookTiming.Cursor(40, 4), final = true)), slices)
     }
 
     @Test

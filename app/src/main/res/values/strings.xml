@@ -363,6 +363,8 @@
     <string name="read_along_ask_battery">Your phone may stop read-along at night. Set battery use to Unrestricted so it can finish.</string>
     <string name="read_along_held_model">Waiting for the download</string>
     <string name="read_along_held_model_detail">Read-along needs a one-time download over Wi-Fi. It starts by itself.</string>
+    <string name="read_along_held_unable">Read-along can\'t start</string>
+    <string name="read_along_held_unable_detail">Read-along can\'t start on this phone right now. KJB tries again the next time it opens.</string>
     <string name="read_along_held_stuck">Read-along stopped</string>
     <string name="read_along_held_stuck_detail">Read-along couldn\'t read this book\'s audio. Play the book to try again.</string>
     <string name="read_along_held_battery">Waiting for battery settings</string>

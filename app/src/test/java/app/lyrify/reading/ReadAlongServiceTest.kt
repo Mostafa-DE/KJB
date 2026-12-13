@@ -259,7 +259,7 @@ class ReadAlongServiceTest {
     }
 
     @Test
-    fun `DONE carries the frame the decode reached, and 1 only where the part's audio ended`() {
+    fun `DONE carries the frame the decode reached, and 1 only where the part's audio ended, whose last slice says so`() {
         ReadAlongService.model = { ::emissions to AutoCloseable {} }
         ReadAlongService.audio = { path -> Part(if (path == "short") 40 else 600) }
         fun timing(book: String, path: String, until: Int) =
@@ -282,6 +282,9 @@ class ReadAlongServiceTest {
             assertTrue("short part reached ${done[0].first}", done[0].first in 1_900..2_000)
             assertEquals(0, done[1].second)
             assertTrue("long part reached ${done[1].first}", done[1].first in 5_000..5_001)
+            val finals = synchronized(got) { got.filter { it.what == ReadAlongService.SLICE }.groupBy({ it.data.getInt(ReadAlongService.RUN) }, { it.data.getBoolean(ReadAlongService.FINAL) }) }
+            assertEquals(true, finals.getValue(1).last())
+            assertEquals(listOf(false), finals.getValue(2).distinct())
         } finally {
             service.onUnbind(Intent())
         }

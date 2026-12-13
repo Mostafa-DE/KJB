@@ -125,7 +125,7 @@ class BookTimingTest {
     }
 
     @Test
-    fun `a part checkpoints after each slice, and a resume from a checkpoint gives the same slices`() {
+    fun `a part checkpoints after each slice, the last saying it is the part's last, and a resume from a checkpoint gives the same slices`() {
         // One frame past the golden: its first slice is not the part's last, as in the chapter.
         val em = Emissions.concat(listOf(goldenEmissions, goldenEmissions.slice(0, 1)))
         val frames = BookTiming.Frames { from, to -> em.slice(from, to) }
@@ -133,6 +133,7 @@ class BookTimingTest {
         val all = BookTiming.part(goldenWords, frames, checkpoint = { heard += it })
 
         assertEquals(2, heard.size)
+        assertEquals(listOf(false, true), heard.map { it.final })
         assertEquals(BookTiming.slice(goldenEmissions, goldenWords, BookTiming.Cursor(0, 0), final = false), heard[0])
         // The last slice owns every word left.
         assertEquals(goldenWords.size, heard[1].next.word)
