@@ -380,6 +380,23 @@ class CampRecapTest {
         assertEquals(emptyList<String>(), cut)
     }
 
+    /** Sense audit M-10c: the ring button beside the menu plays the story, so the menu does not offer it again. */
+    @Test
+    fun insightsBarPlaysYourStoryFromItsRingButtonAndItsMenuDoesNotOfferItAgain() {
+        val nav = Navigator(NavState.start(DockTab.INSIGHTS))
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }, LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
+                LyrifyTheme { ListeningPage(Page.Listening, root = true) }
+            }
+        }
+        val story = compose.activity.getString(R.string.insights_story_play_yours)
+        compose.onNodeWithContentDescription(story).performClick()
+        compose.runOnIdle { assertTrue("${nav.state.views}", nav.state.views.singleOrNull() is FullScreen.Story) }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.menu_more)).performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.insights_leave_out)).assertExists()
+        compose.onAllNodesWithText(story).assertCountEquals(0)
+    }
+
     /** [view] as the shell draws it, over [nav]. */
     @Composable
     private fun Route(nav: Navigator, view: FullScreen.CampRecap) {
