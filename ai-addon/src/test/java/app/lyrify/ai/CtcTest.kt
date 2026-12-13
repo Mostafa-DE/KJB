@@ -358,15 +358,19 @@ class CtcTest {
 
     @Test
     fun `a song's trellis within the CPU cap stays under 72 MB, far below the byte budget`() {
-        // The most states within MAX_CELLS (as few frames as the target needs), and the decoder's 20 minutes.
+        // The most states within MAX_CELLS: the largest odd base whose minimum frames ((base - 1) / 2, one a token)
+        // still fit, and the largest odd base over the decoder's 20 minutes.
+        val corner = (1..Int.MAX_VALUE).first { (it + 1).toLong() * (2 * it + 3) > Ctc.MAX_CELLS }
         val decoderFrames = (PcmToMix.MAX_AUDIO_SEC / Ctc.FRAME_SEC).toInt()
-        for ((frames, states) in listOf(22_360 to 44_721, decoderFrames to 16_665)) {
+        val decoderStates = (Ctc.MAX_CELLS / decoderFrames).toInt().let { if (it % 2 == 0) it - 1 else it }
+        for ((frames, states) in listOf(corner to 2 * corner + 1, decoderFrames to decoderStates)) {
             assertTrue(frames.toLong() * states <= Ctc.MAX_CELLS)
             val bytes = Ctc.trellisBytes(frames, states, 0, Ctc.MAX_TABLE_CELLS)
             assertTrue("$frames x $states: $bytes", bytes < 72_000_000)
             assertTrue(bytes < Ctc.MAX_TRELLIS_BYTES)
         }
         assertEquals(60_000, decoderFrames)
+        assertEquals(22_360 to 16_665, corner to decoderStates)
     }
 
     private fun random(rnd: java.util.Random, frames: Int): Emissions = Emissions.of(

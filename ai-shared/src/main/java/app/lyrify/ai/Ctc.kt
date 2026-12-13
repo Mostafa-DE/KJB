@@ -372,7 +372,8 @@ object Ctc {
      * [forcedAlign]), headers of the one-off arrays aside: a block's back-pointers (1 a token state, 4 a skip state), the
      * scores before each block and three rows (8 a state), a slot per block, a token state's label, link and flag (9) and
      * its share of the words' costs and separators (8, as a word takes 4 token states), a skip state's label, flag and
-     * links (45, the free end's included), the path and states (8 a frame).
+     * links (45, the free end's included), the path and states (8 a frame). It assumes no empty word, which holds as
+     * [encode] drops them, so every word takes at least 4 token states.
      */
     fun trellisBytes(frames: Int, base: Int, gs: Int, tableCells: Long): Long {
         val states = base + gs
