@@ -1,29 +1,47 @@
 package app.lyrify.reading
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.ServiceConnection
+import android.content.pm.ServiceInfo
 import android.icu.text.BreakIterator
 import android.icu.util.ULocale
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.lyrify.BuildConfig
 import app.lyrify.LOG_TAG
+import app.lyrify.R
+import app.lyrify.addon.ADDON_BIND_FLAGS
 import app.lyrify.ai.BookText
 import app.lyrify.ai.BookTiming
 import app.lyrify.ai.Ctc
@@ -38,22 +56,42 @@ import app.lyrify.ai.ResampleFrac
 import app.lyrify.ai.channelMean
 import app.lyrify.models.Download
 import app.lyrify.models.ModelSpec
+import app.lyrify.models.inForeground
+import app.lyrify.overnight.AiLyrics
+import app.lyrify.overnight.AiRunLog
 import app.lyrify.sound.ModelLock
 import app.lyrify.sound.Ort
 import app.lyrify.sound.SoundModels
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
 import kotlin.math.min
 
 /**
@@ -154,9 +192,195 @@ object ReadAlong {
         Files.move(aside.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
-    fun start(context: Context, book: ShelfId, playing: Int) = Unit
+    /** The audiobook record's stamped field naming its paired e-book (Q5), on every member of its group. */
+    const val EBOOK = "ebook"
 
-    internal fun book(intent: Intent?): Pair<ShelfId, Int>? = null
+    internal const val NOTIFICATION_ID = 9
+
+    /** The no-progress stop: `:readalong` is never silent this long while a step is out (a window is about 45 s on a slow phone). */
+    internal const val SILENT_MS = 180_000L
+
+    /** Named limit 2's worst case and the residual waits (section 6); re-armed at each step. */
+    internal const val WAKE_MS = 40 * 60_000L
+
+    private const val CHANNEL = "read_along"
+    private const val WINDOWS = "readalong-windows"
+    private const val PROGRESS_MAX = 1_000
+    private const val EXTRA_BOOK = "book"
+    private const val EXTRA_PLAYING = "playing"
+
+    /** Words a second of paired audio below which the text is a scan with no text layer: a ninth of FROZEN's 4.5. */
+    private const val MIN_WORDS_PER_SEC = 0.5
+
+    /** A charging window's foreground was refused with no cap marker: the rest waits for battery settings. Cleared by the next run. */
+    val held = MutableStateFlow(false)
+
+    @Volatile private var runLog: AiRunLog? = null
+
+    /** Read-along's own run log (AiRunLog), beside its files: counts, parts and steps, never titles or paths. */
+    internal fun log(context: Context, event: String) {
+        val log = runLog ?: synchronized(this) { runLog ?: AiRunLog(File(folder(context), "run.log"), System::currentTimeMillis).also { runLog = it } }
+        log.append(event)
+    }
+
+    internal fun foregroundType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+
+    /** The run's one notification: "Getting ready", then the job's audio timed over all of it ([progress], ms). */
+    internal fun notification(context: Context, progress: Pair<Long, Long>?): Notification {
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.read_along_channel), NotificationManager.IMPORTANCE_LOW))
+        return Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_kjb)
+            .setContentTitle(context.getString(R.string.read_along_notification_title))
+            .setContentText(context.getString(if (progress == null) R.string.read_along_notification_starting else R.string.read_along_notification_timing))
+            .apply { progress?.let { (done, total) -> setProgress(PROGRESS_MAX, (done * PROGRESS_MAX / total.coerceAtLeast(1)).toInt().coerceIn(0, PROGRESS_MAX), false) } }
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    /**
+     * The user-started run for [book] from part [playing], while KJB is visible ([ReadAlongRun]), with the model here and
+     * the battery not low; refused (from the background), it waits for the charging windows. With no model it only starts
+     * the download.
+     */
+    fun start(context: Context, book: ShelfId, playing: Int) {
+        if (!modelFile(context).isFile) {
+            download(context)
+            return log(context, "read-along: waiting for the model")
+        }
+        val battery = ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        if (battery?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true) return log(context, "read-along: the battery is low, waiting")
+        held.value = false
+        val intent = Intent(context, ReadAlongRun::class.java).putExtra(EXTRA_BOOK, book.hex).putExtra(EXTRA_PLAYING, playing)
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (e: IllegalStateException) {
+            log(context, "read-along: the run was not allowed to start (${e.javaClass.simpleName})")
+        }
+    }
+
+    /** Part [part] of library book [book] playing while KJB is visible (B3): a paired book's run starts unless that part is timed. */
+    suspend fun played(context: Context, book: String, part: Int) {
+        val record = ShelfGraph.view.value?.pageOf(book) ?: return
+        val shelf = ShelfGraph.shelf.value ?: return
+        if (shelf.groupField(shelf.identity().groupOf(record), EBOOK) == null) return
+        val job = withContext(Dispatchers.IO) { readJob(context) }
+        if (job?.book == record.hex && part in job.timed) return
+        start(context, record, part)
+    }
+
+    internal fun book(intent: Intent?): Pair<ShelfId, Int>? = intent?.getStringExtra(EXTRA_BOOK)?.let { ShelfId(it) to intent.getIntExtra(EXTRA_PLAYING, 0) }
+
+    /** The hourly charging windows ([ReadAlongWorker]), with the battery and storage not low; KEEP leaves a schedule as it is. */
+    private fun schedule(context: Context) {
+        val request = PeriodicWorkRequestBuilder<ReadAlongWorker>(1, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WINDOWS, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /**
+     * [book]'s job from part [playing] (its group's parts on this phone, in order, and its paired e-book's whole text, read
+     * through the reader's own path with read-along's client), and the words of the pages the playing part's start is
+     * estimated in; null, logged, when a part or the text is not here, the text is a scan, or the read was stopped. The
+     * job on file for the same parts and text goes on instead, with its located starts and checkpoints.
+     */
+    internal suspend fun make(context: Context, book: ShelfId, playing: Int): Pair<ReadAlongJob, IntRange?>? {
+        val shelf = ShelfGraph.shelf.value ?: return null
+        val identity = shelf.identity()
+        val members = identity.groupOf(book)
+        val ebook = shelf.groupField(members, EBOOK)?.jsonPrimitive?.contentOrNull?.let(::ShelfId) ?: return null
+        val paths = withContext(Dispatchers.IO) { ShelfGraph.store(context).paths() } ?: return null
+        fun here(part: GroupPart): String? = part.holders.firstNotNullOfOrNull { holder -> paths[holder to part.key]?.firstOrNull { File(it).isFile } }
+        val audio = shelf.groupParts(members).sortedBy { it.index ?: Long.MAX_VALUE }
+        val audioPaths = audio.map { here(it) ?: return null.also { log(context, "read-along: a part is not on this phone") } }
+        val lengths = audio.map { it.length }
+        val pdf = shelf.groupParts(identity.groupOf(ebook)).firstOrNull() ?: return null
+        val pdfPath = here(pdf) ?: return null.also { log(context, "read-along: the e-book is not on this phone") }
+        val hash = shelf.textHashes.firstOrNull { it.partKey == pdf.key && it.layer == PdfText.LAYER }?.hash ?: return null
+        withContext(Dispatchers.IO) { readJob(context) }?.takeIf { it.book == book.hex && it.textHash == hash && it.paths == audioPaths }?.let { return it.copy(playing = playing) to null }
+        val pages = pdf.holders.firstNotNullOfOrNull { shelf.parts[it to pdf.key]?.fields?.get("pages")?.jsonPrimitive?.intOrNull } ?: 0
+        val first = BookText.firstPage(pages, lengths, playing)
+        val out = File(context.filesDir, "shelf/text/${pdf.key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
+        val refused = readText(context, File(pdfPath), out, first)
+        if (refused != null) return null.also { log(context, "read-along: the text was not read ($refused); trying again later") }
+        val text = withContext(Dispatchers.Default) {
+            val read = ReadingService.cached(out).sortedBy { it.page }
+            val flat = read.flatMap { page -> page.words.indices.map { page.page to it } }.withIndex().associate { (i, place) -> place to i }
+            val texts = read.flatMap { page -> page.words.map { it.text } }
+            ReadAlongText.sentences(read).map { s ->
+                val tokens = BookText.tokens(texts.subList(flat.getValue(s.startPage to s.startWord), flat.getValue(s.endPage to s.endWord) + 1).joinToString(" "))
+                s.startPage to tokens
+            }
+        }
+        val words = text.flatMap { it.second }
+        if (words.size < MIN_WORDS_PER_SEC * lengths.sum() / 1000) return null.also { log(context, "read-along: no text layer") }
+        val before = text.takeWhile { it.first < first }.sumOf { it.second.size }
+        val inWindow = text.dropWhile { it.first < first }.takeWhile { it.first < first + BookText.WINDOW_PAGES }.sumOf { it.second.size }
+        schedule(context)
+        return ReadAlongJob(book.hex, hash, audioPaths, lengths, playing, words, text.map { it.second.size }) to (before until before + inWindow)
+    }
+
+    /** [pdf]'s text into [out] by read-along's background client, the page [first] first: null once it is all read, else why not. */
+    private suspend fun readText(context: Context, pdf: File, out: File, first: Int): PdfText.Refusal? = withContext(Dispatchers.Main) {
+        val client = ReadingClient(context.applicationContext, background = true)
+        try {
+            suspendCancellableCoroutine<PdfText.Refusal?> { done ->
+                client.read(pdf, out, first, true, object : ReadingClient.Reader {
+                    override fun contents(entries: List<Contents>) = Unit
+
+                    override fun page(text: PageText) = Unit
+
+                    override fun ended(failed: PdfText.Refusal?) {
+                        if (done.isActive) done.resume(failed)
+                    }
+                })
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    /**
+     * One run: the model and the heap checked, then the job ([made], or the one on file) stepped through `:readalong`
+     * until [enough] holds or it ends; [stepped] hears each step handed over and each beat.
+     */
+    internal suspend fun run(context: Context, made: Pair<ReadAlongJob, IntRange?>?, enough: (ReadAlongJob) -> Boolean, stepped: () -> Unit) {
+        if (!modelFile(context).isFile) {
+            download(context)
+            return log(context, "read-along: waiting for the model")
+        }
+        if (!BookText.heapFits(Runtime.getRuntime().maxMemory())) return log(context, "read-along: the heap is too small for a part")
+        val job = made?.first ?: withContext(Dispatchers.IO) { readJob(context) } ?: return
+        val total = job.lengthsMs.sum()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        var shown = job
+        val port = ReadAlongPort(context) { frame ->
+            stepped()
+            manager.notify(NOTIFICATION_ID, notification(context, ReadAlongSteps.timedMs(shown) + Math.round(frame * Ctc.FRAME_SEC * 1000) to total))
+        }
+        if (!port.bind()) return log(context, "read-along: its process did not start")
+        try {
+            val steps = ReadAlongSteps(
+                hand = { at, slice ->
+                    stepped()
+                    port.hand(at, slice)
+                },
+                greedy = { greedyFile(context).readText().split(' ').filter(String::isNotEmpty) },
+                save = { at, times ->
+                    shown = at
+                    save(context, at, times)
+                },
+                log = { log(context, it) },
+            )
+            // The whole text is read before the first locate, so the wider read follows at once.
+            val end = steps.run(job, made?.second, enough).let { (end, at) -> if (end == ReadAlongSteps.End.WIDER) steps.run(at, null, enough).first else end }
+            log(context, "read-along: run ended, ${end.name.lowercase()}, ${ReadAlongSteps.timedMs(shown) / 1000} s of ${total / 1000} s timed")
+        } finally {
+            port.close()
+        }
+    }
 
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
@@ -458,6 +682,144 @@ internal class ReadAlongSteps(
     }
 }
 
+/**
+ * Main's binding of `:readalong` for one run ([ADDON_BIND_FLAGS]: it runs at the binding foreground service's priority).
+ * [hand] writes the job with its step, sends [ReadAlongService.STEP] and takes the replies until the step ends; with no
+ * reply for [ReadAlong.SILENT_MS] while a step is out, or the process gone, the step fails and the run stops.
+ */
+private class ReadAlongPort(private val context: Context, private val beat: (Int) -> Unit) : ServiceConnection {
+    private val replies = Channel<Message>(Channel.UNLIMITED)
+    private val service = CompletableDeferred<Messenger>()
+    private val replyTo = Messenger(Handler(Looper.getMainLooper()) { message ->
+        replies.trySend(Message.obtain(message))
+        true
+    })
+    private var bound = false
+
+    fun bind(): Boolean = context.bindService(Intent(context, ReadAlongService::class.java), this, ADDON_BIND_FLAGS).also { bound = it }
+
+    override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+        service.complete(Messenger(binder))
+    }
+
+    override fun onServiceDisconnected(name: ComponentName) {
+        replies.close()
+    }
+
+    override fun onBindingDied(name: ComponentName) = onServiceDisconnected(name)
+
+    override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
+
+    suspend fun hand(job: ReadAlongJob, slice: (BookTiming.Slice) -> Unit): Boolean {
+        withContext(Dispatchers.IO) { ReadAlong.writeJob(context, job) }
+        val to = withTimeoutOrNull(ReadAlong.SILENT_MS) { service.await() } ?: return false
+        try {
+            to.send(Message.obtain(null, ReadAlongService.STEP).apply { replyTo = this@ReadAlongPort.replyTo })
+        } catch (_: RemoteException) {
+            return false
+        }
+        while (true) {
+            val reply = withTimeoutOrNull(ReadAlong.SILENT_MS) { replies.receiveCatching().getOrNull() } ?: return false
+            when (reply.what) {
+                ReadAlongService.BEAT -> beat(reply.arg1)
+                ReadAlongService.SLICE -> {
+                    val times = reply.data.getIntArray(ReadAlongService.TIMES) ?: IntArray(0)
+                    val words = (times.indices step 3).associate { times[it] to BookTiming.WordTime(times[it + 1], times[it + 2]) }
+                    withContext(Dispatchers.IO) { slice(BookTiming.Slice(words, BookTiming.Cursor(reply.arg1, reply.arg2))) }
+                }
+                ReadAlongService.DONE -> return true
+                else -> return false
+            }
+        }
+    }
+
+    fun close() {
+        if (bound) runCatching { context.unbindService(this) }
+        bound = false
+    }
+}
+
+/**
+ * Read-along's user-started run (B2, section 1): started while KJB is visible, it goes to the foreground at once with
+ * "Getting ready", keeps the CPU awake (re-armed at each step), raises [ReadAlong.wantsModels] so a running AI night
+ * yields, and runs the job until its first [ReadAlongSteps.SLICE_MS] of audio are timed; the rest goes to the charging
+ * windows ([ReadAlongWorker]). Android 15+'s timeout stops it at once and writes the shared cap marker.
+ */
 class ReadAlongRun : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var wake: PowerManager.WakeLock? = null
+    private var run: Job? = null
+
     override fun onBind(intent: Intent): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ServiceCompat.startForeground(this, ReadAlong.NOTIFICATION_ID, ReadAlong.notification(this, null), ReadAlong.foregroundType())
+        val lock = wake ?: (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KJB:read-along").also {
+            it.setReferenceCounted(false)
+            wake = it
+        }
+        lock.acquire(ReadAlong.WAKE_MS)
+        val (book, playing) = ReadAlong.book(intent) ?: return START_NOT_STICKY.also { stopSelf() }
+        if (run == null) {
+            run = scope.launch {
+                ReadAlong.wantsModels.value = true
+                try {
+                    val made = ReadAlong.make(this@ReadAlongRun, book, playing) ?: return@launch
+                    ReadAlong.run(this@ReadAlongRun, made, { ReadAlongSteps.timedMs(it) >= ReadAlongSteps.SLICE_MS }) { lock.acquire(ReadAlong.WAKE_MS) }
+                } finally {
+                    ReadAlong.wantsModels.value = false
+                    stopSelf()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        ReadAlong.log(this, "read-along: stopped at the system's time limit")
+        AiLyrics.limitReached(this, System.currentTimeMillis())
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        ReadAlong.wantsModels.value = false
+        wake?.takeIf { it.isHeld }?.release()
+        super.onDestroy()
+    }
+}
+
+/**
+ * Read-along's charging windows: hourly, with the battery and storage not low, only while plugged in and with no cap
+ * marker; in the foreground (refused: read-along's hold) for the job's next steps until it ends or the cable comes off.
+ */
+class ReadAlongWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext
+        if (ReadAlong.readJob(app) == null || !AiLyrics.pluggedIn(app).first() || AiLyrics.limitHolds(app, System.currentTimeMillis())) return Result.success()
+        val allowed = inForeground({ setForeground(ForegroundInfo(ReadAlong.NOTIFICATION_ID, ReadAlong.notification(app, null), ReadAlong.foregroundType())) }) { e ->
+            ReadAlong.log(app, "read-along: not allowed to start in the background (${e.javaClass.simpleName})")
+        }
+        ReadAlong.held.value = !allowed
+        if (!allowed) return Result.success()
+        try {
+            coroutineScope {
+                val work = async { ReadAlong.run(app, null, { false }) {} }
+                val unplugged = launch {
+                    AiLyrics.pluggedIn(app).first { !it }
+                    ReadAlong.log(app, "read-along: unplugged, stopping")
+                    work.cancel()
+                }
+                work.join()
+                unplugged.cancel()
+            }
+        } catch (e: CancellationException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                ReadAlong.log(app, "read-along: stopped by the system (WorkManager stop reason $stopReason)")
+                if (stopReason == WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT) AiLyrics.limitReached(app, System.currentTimeMillis())
+            }
+            throw e
+        }
+        return Result.success()
+    }
 }

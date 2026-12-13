@@ -348,4 +348,9 @@
     <string name="ai_notification_hot" tools:ignore="PluralsCandidate">Paused while your phone cools down (%1$d of %2$d done)</string>
     <string name="ai_notification_starting">Getting ready</string>
     <string name="ai_models_channel">AI download</string>
+    <!-- Read-along (reading/ReadAlong.kt): its run's notification. -->
+    <string name="read_along_channel">Read-along</string>
+    <string name="read_along_notification_title">Read-along</string>
+    <string name="read_along_notification_starting">Getting ready</string>
+    <string name="read_along_notification_timing">Matching the book to its audio</string>
 </resources>

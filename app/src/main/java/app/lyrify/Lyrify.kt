@@ -84,8 +84,9 @@ class LyrifyApplication : Application(), Configuration.Provider {
         super.onCreate()
         // Crashes are kept on the phone from here on (Settings > About > Crash reports), never sent.
         CrashLog.install(this)
-        // The reader's PDF process (reading/ReadingService.kt) reads only the file it is given: none of what follows.
-        if (getProcessName().endsWith(":reading")) return
+        // The reader's PDF process (reading/ReadingService.kt) reads only the file it is given, and read-along's
+        // (reading/ReadAlong.kt) only its job: none of what follows.
+        if (getProcessName().endsWith(":reading") || getProcessName().endsWith(":readalong")) return
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
         }
