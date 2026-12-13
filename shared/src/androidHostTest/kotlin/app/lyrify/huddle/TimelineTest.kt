@@ -1510,7 +1510,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a move still held is never shown, so the log keeps it past LOG_MS and another phone's same move stays its duplicate (council r3 Grok, the pruned mutant)`() {
+    fun `a move still held is never shown, so the log keeps it past LOG_MS and another phone's same move stays its duplicate`() {
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).sent()
         val pruned = held.does(Command.Unshuffle, 70_000)
         assertEquals(listOf(Tapped(KIT, 1), Tapped(KIT, 2)), pruned.taps.map { it.by })
