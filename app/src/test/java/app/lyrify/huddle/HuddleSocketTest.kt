@@ -156,6 +156,7 @@ class HuddleSocketTest {
         assertEquals(1, hello.int("v"))
         assertEquals("KJB/test", hello.text("app"))
         assertEquals(JsonArray(listOf(mailbox(box, "7"), mailbox(other))), hello["boxes"])
+        assertEquals("it acknowledges plays, so the server keeps each until then (D12)", JsonArray(listOf(JsonPrimitive("plays"))), hello["acks"])
         peer.say(ready)
         peer.say(msgs(box, 8))
         peer.say("""{"t":"synced"}""")
@@ -929,6 +930,54 @@ class HuddleSocketTest {
         server.enqueue(MockResponse.Builder().code(429).addHeader("Retry-After", "30").build())
         assertEquals("failed 503 null", events.next(OkHttpSockets(0).open(url, emptyMap(), "kjb.huddle.v1", events)))
         assertEquals("failed 429 30", events.next(OkHttpSockets(0).open(url, emptyMap(), "kjb.huddle.v1", events)))
+    }
+
+    @Test(timeout = 30_000)
+    fun `the socket port answers a ping only once the text before it was handled, and no ping after its own close`() {
+        // D12: huddle-server lets a play pushed to a KJB 4.6.0 phone go at its pong to a ping sent after the push.
+        ServerSocket(0).use { raw ->
+            val accepted = LinkedBlockingQueue<Socket>()
+            thread(isDaemon = true) { accepted += upgraded(raw.accept()) }
+            val order = CopyOnWriteArrayList<String>()
+            val events = object : SocketEvents {
+                override fun opened(link: SocketLink) {}
+
+                override fun text(link: SocketLink, text: String) {
+                    Thread.sleep(500)
+                    order += "handled $text"
+                }
+
+                override fun closing(link: SocketLink, code: Int, reason: String) {}
+
+                override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {}
+            }
+            val link = OkHttpSockets(0).open("ws://127.0.0.1:${raw.localPort}/ws", emptyMap(), "kjb.huddle.v1", events)
+            val peer = checkNotNull(accepted.poll(5, TimeUnit.SECONDS))
+            val input = peer.getInputStream()
+            val ping = byteArrayOf(0x89.toByte(), 1, 'p'.code.toByte())
+            // A frame from the phone, masked as a client's are: its opcode, -1 at the stream's end.
+            fun opcode(): Int {
+                val head = input.read().takeIf { it >= 0 } ?: return -1
+                repeat(4 + (input.read() and 0x7F)) { input.read() }
+                return head and 0x0F
+            }
+            peer.getOutputStream().apply {
+                write(byteArrayOf(0x81.toByte(), 4) + "play".toByteArray() + ping)
+                flush()
+            }
+            assertEquals("a pong", 0xA, opcode())
+            order += "pong"
+            assertEquals(listOf("handled play", "pong"), order)
+            link.close(1000)
+            assertEquals("its close", 0x8, opcode())
+            peer.soTimeout = 1_000
+            peer.getOutputStream().apply {
+                write(ping)
+                flush()
+            }
+            assertEquals("no pong once it closed", null, runCatching { opcode() }.getOrNull())
+            peer.close()
+        }
     }
 
     @Test
