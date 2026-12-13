@@ -1,7 +1,9 @@
 package app.lyrify.ui
 
 import android.content.ComponentName
+import android.net.Uri
 import android.os.Looper
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,6 +20,7 @@ import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
@@ -90,6 +93,7 @@ import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
+import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayStats
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
@@ -116,6 +120,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboCursor
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -987,6 +992,100 @@ class LibrarySmoothnessTest {
         tapPlay()
         compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current?.source?.kind == SourceKind.NOT_PLAYED }
         assertEquals(songs.size, core.book.value.current!!.items.size)
+    }
+
+    @Test
+    fun withEverySongPlayedNotPlayedSaysSoUnderEachChipAndLibraryAndSearchCountItOverItsOwnChip() {
+        val activity = compose.activity
+        val before = runBlocking { Lyrify.settings(activity).settings.first() }.library
+        val now = System.currentTimeMillis()
+        val heard = listOf(made("Kit made-up heard song 1"), made("Kit made-up heard song 2"))
+        // One played yesterday, one 40 days ago: both played over all time and the past 365 days, only the first in 30.
+        val plays = heard.mapIndexed { at, song -> LoggedPlay(song.ref, now - (if (at == 0) 1 else 40) * 86_400_000L, 200_000, counted = true) }
+        useLibrary(heard)
+        // The play stats join the plays with the library they were first made with: made again here, put back after.
+        val graph = StatsGraph::class.java.getDeclaredField("stats").apply { isAccessible = true }
+        val kept = graph.get(StatsGraph)
+        graph.set(StatsGraph, null)
+        runBlocking { assertTrue(StatsGraph.log(activity).putAll(plays)) }
+        runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(listPeriods = it.library.listPeriods + (SongList.NOT_PLAYED to ListPeriod.ALL_TIME))) }) }
+        var page by mutableStateOf(0)
+        val none = activity.getString(R.string.lib_not_played) + ", " + activity.resources.getQuantityString(R.plurals.lib_songs, 0, 0)
+        val wrong = mutableListOf<String>()
+        fun shows(what: SemanticsMatcher) = runCatching { compose.waitUntil(10_000) { compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty() } }.isSuccess
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    when (page) {
+                        0 -> PlaylistsPage()
+                        1 -> SearchPage()
+                        else -> CollectionPage(Page.BuiltIn(BuiltInList.NOT_PLAYED))
+                    }
+                }
+            }
+            if (!shows(hasContentDescription(none))) wrong += "Library's row is not \"$none\""
+            page = 1
+            compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasSetTextAction()).performTextInput(activity.getString(R.string.lib_not_played))
+            if (!shows(hasContentDescription(none))) wrong += "Search's row is not \"$none\""
+            page = 2
+            val title = activity.getString(R.string.lib_not_played_empty_title)
+            if (!shows(hasText(title)) || !shows(hasText(activity.getString(R.string.lib_not_played_empty)))) wrong += "all time does not say \"$title\" over its own line"
+            compose.onNodeWithText(activity.resources.getQuantityString(R.plurals.lib_past_days, 365, 365)).performClick()
+            if (!shows(hasText(activity.getString(R.string.lib_not_played_empty_period)))) wrong += "the past 365 days do not say the chip's line"
+        } finally {
+            runBlocking { StatsGraph.log(activity).removeAll(plays) }
+            graph.set(StatsGraph, kept)
+            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
+    @Test
+    fun notPlayedOverALibraryOfPodcastsAloneSaysNoSongsYetNotThatEverySongWasPlayed() {
+        val activity = compose.activity
+        useLibrary(listOf(made("Kit made-up episode").copy(isPodcast = true)))
+        compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CollectionPage(Page.BuiltIn(BuiltInList.NOT_PLAYED)) } }
+        val songsYet = activity.getString(R.string.songs_empty_title)
+        val everySong = activity.getString(R.string.lib_not_played_empty_title)
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(songsYet) or hasText(everySong)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(songsYet).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.lib_added_empty)).assertExists()
+    }
+
+    @Test
+    fun aPlaylistImportedUnderTheNameOfALibraryListTakesANameOfItsOwn() {
+        val activity = compose.activity
+        useLibrary(songs)
+        // A file picked as a documents app hands it over: its name, then its lines.
+        val picked = Uri.parse("content://made.up.documents/not-played")
+        val resolver = shadowOf(activity.applicationContext.contentResolver)
+        resolver.setCursor(picked, RoboCursor().apply {
+            setColumnNames(listOf(OpenableColumns.DISPLAY_NAME))
+            setResults(arrayOf(arrayOf<Any>("${activity.getString(R.string.lib_not_played)}.m3u")))
+        })
+        resolver.registerInputStream(picked, "#EXTM3U\n${songs[0].path}\n".byteInputStream())
+        val store = LibraryGraph.playlists(activity)
+        val had = runBlocking { store.state.first() }.playlists.map { it.id }.toSet()
+        fun added() = runBlocking { store.state.first() }.playlists.filter { it.id !in had }
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    rememberImportFromApp()
+                    LaunchedEffect(Unit) { ImportHandoff.shared.hand(listOf(picked.toString())) }
+                }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(activity.getString(R.string.import_now)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.import_now)).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(activity.getString(R.string.import_close)).fetchSemanticsNodes().isNotEmpty() }
+            val names = added().map { it.name }
+            // Close lets the summary go, which the process keeps for a turn of the phone.
+            compose.onNodeWithText(activity.getString(R.string.import_close)).performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(activity.getString(R.string.import_close)).fetchSemanticsNodes().isEmpty() }
+            assertEquals(listOf("${activity.getString(R.string.lib_not_played)} (2)"), names)
+        } finally {
+            runBlocking { added().forEach { store.delete(it.id) } }
+        }
     }
 
     @Test
