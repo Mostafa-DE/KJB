@@ -763,7 +763,11 @@ internal object OcrModels {
         return ModelStore(folder, specs, folder).delete()
     }
 
-    /** A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set; then [old] is removed. */
+    /**
+     * A newly pinned set [new] in place of [old]: downloaded and verified first, so one that fails leaves the old set; then
+     * [old] is removed. A new set that reuses an installed file's name is refused, as its download would overwrite a file
+     * the model may hold open before [stopAndFree].
+     */
     suspend fun replace(
         folder: File,
         old: List<ModelSpec>,
@@ -771,8 +775,10 @@ internal object OcrModels {
         stopAndFree: () -> Unit,
         log: (String) -> Unit = { Log.w(LOG_TAG, "OCR models: $it") },
         download: suspend () -> Download = { download(folder, new) },
-    ): Download = download().also { end ->
-        if (end == Download.Done && ready(folder, new)) remove(folder, old.filter { spec -> new.none { it.name == spec.name } }, stopAndFree)
+    ): Download {
+        val reused = new.map { it.name }.filter { name -> old.any { it.name == name } }
+        if (reused.isNotEmpty()) return Download.Failed("a new set reuses ${reused.joinToString()}, not replaced").also { log(it.reason) }
+        return download().also { end -> if (end == Download.Done && ready(folder, new)) remove(folder, old, stopAndFree) }
     }
 
     fun folder(filesDir: File): File = File(filesDir, "shelf/ocr-models")
