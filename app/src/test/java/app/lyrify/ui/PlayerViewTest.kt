@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.State
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -175,15 +177,7 @@ class PlayerViewTest {
     fun theShellReadsTheNextSongsCoversIntoMemoryAheadOfASkipWithNeitherThePlayerNorTheNowBarDrawn() {
         load()
         val before = compose.activity.imageLoader
-        // These songs have no file: each cover read hands a pixel, which goes into memory as a cover would.
-        val loader = songImageLoader(compose.activity).newBuilder().components {
-            add(SongArtKeyer())
-            add(object : Fetcher.Factory<SongArt> {
-                override fun create(data: SongArt, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
-                    override suspend fun fetch(): FetchResult = ImageFetchResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), isSampled = false, dataSource = DataSource.DISK)
-                }
-            })
-        }.build()
+        val loader = pixelCovers()
         SingletonImageLoader.setUnsafe(loader)
         // The shell asks the session's controller: here the service binds to nothing (ReorderHandleTest).
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
@@ -191,6 +185,27 @@ class PlayerViewTest {
             compose.setContent { Shell { rememberOwnNow() } }
             compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[0].path))] != null }
             compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[1].path))] != null }
+        } finally {
+            SingletonImageLoader.setUnsafe(before)
+        }
+    }
+
+    @Test
+    fun theNowBarAloneReadsOnlyItsOwnSmallCoverNeverThePlayersOne() {
+        // The shell reads the player's cover ahead (PW3): one read in the Now bar too was the same cover read twice.
+        val before = compose.activity.imageLoader
+        val loader = pixelCovers()
+        SingletonImageLoader.setUnsafe(loader)
+        val art = SongArt(songs[0].path)
+        try {
+            compose.setContent { Shell { NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", art, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {}) } }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![barCoverKey(art)] != null }
+            repeat(10) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.waitForIdle()
+                Thread.sleep(20)
+            }
+            assertEquals(setOf(barCoverKey(art)), loader.memoryCache!!.keys.filter { it.key == coverKey(art) }.toSet())
         } finally {
             SingletonImageLoader.setUnsafe(before)
         }
@@ -210,6 +225,7 @@ class PlayerViewTest {
                         LyrifyButton("Made-up action", onClick = {})
                         MainRow(ui, Settings(), connection)
                         NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {})
+                        LyrifyChip(selected = false, onClick = {}, role = Role.Button) { Text("Made-up chip") }
                     }
                 }
             }
@@ -218,9 +234,15 @@ class PlayerViewTest {
         assertTrue(contrast(DarkColors.onBackground, chrome!!.action) < 1.1f)
         val inset = with(compose.density) { 6.dp.roundToPx() }
         fun fill(node: SemanticsNodeInteraction): Color = node.captureToImage().asAndroidBitmap().let { Color(it.getPixel(inset, it.height / 2)) }
-        fun toInk(color: Color): Float = chrome!!.onAction.let { abs(color.red - it.red) + abs(color.green - it.green) + abs(color.blue - it.blue) }
+        fun toInk(color: Color, ink: Color): Float = abs(color.red - ink.red) + abs(color.green - ink.green) + abs(color.blue - ink.blue)
         val faint = mutableListOf<String>()
-        for (control in listOf(compose.onNodeWithText("Made-up action"), compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)), compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_pause)))) {
+        // A chip has no ink of its own: its press is in the page's.
+        for ((control, ink) in listOf(
+            compose.onNodeWithText("Made-up action") to chrome!!.onAction,
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)) to chrome!!.onAction,
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_pause)) to chrome!!.onAction,
+            compose.onNodeWithText("Made-up chip") to DarkColors.onBackground,
+        )) {
             val rest = fill(control)
             // The play circles make their press feedback at the first touch, drawn here from the second: two presses each.
             var pressed = rest
@@ -231,7 +253,7 @@ class PlayerViewTest {
                 control.performTouchInput { cancel() }
                 compose.mainClock.advanceTimeBy(1_000)
             }
-            if (toInk(pressed) > toInk(rest) - 0.1f) faint += "${control.fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.ContentDescription) ?: getOrNull(SemanticsProperties.Text) }}: $rest pressed is $pressed"
+            if (toInk(pressed, ink) > toInk(rest, ink) - 0.1f) faint += "${control.fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.ContentDescription) ?: getOrNull(SemanticsProperties.Text) }}: $rest pressed is $pressed"
         }
         assertEquals(emptyList<String>(), faint)
     }
@@ -682,6 +704,16 @@ class PlayerViewTest {
         lyrics = true
         return listOf(player, count())
     }
+
+    /** The app's image loader, but each cover read hands a pixel (these songs have no file), which goes into memory as a cover would. */
+    private fun pixelCovers(): ImageLoader = songImageLoader(compose.activity).newBuilder().components {
+        add(SongArtKeyer())
+        add(object : Fetcher.Factory<SongArt> {
+            override fun create(data: SongArt, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
+                override suspend fun fetch(): FetchResult = ImageFetchResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), isSampled = false, dataSource = DataSource.DISK)
+            }
+        })
+    }.build()
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
     private fun load() {
