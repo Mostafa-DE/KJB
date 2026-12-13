@@ -33,6 +33,8 @@ import java.time.ZonedDateTime
  *
  * `KJB_MOOD_REPLAY_DB=/path/to/plays-copy.db ./gradlew --no-daemon :app:testDebugUnitTest --tests 'app.lyrify.suggestions.MoodReplayTest'`
  *
+ * Add --rerun after refreshing the copy in place: only its path is a test input, so the old result is reused otherwise.
+ *
  * writes app/build/reports/mood-replay.txt (numbers only: no titles, artists or paths). Its songs are rebuilt from each
  * play's song key (title, artist, album, length), so genres and years are unknown there and score as unknown.
  */
