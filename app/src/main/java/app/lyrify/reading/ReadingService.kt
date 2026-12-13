@@ -60,6 +60,8 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.UUID
@@ -253,19 +255,17 @@ class ReadingService : Service() {
                     }
                     StateFiles.sweep(out)
                     StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.let { state ->
-                        state.atStart(::unread).takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
+                        // From the disk alone: a page stored waiting is unread whether or not this run's OCR loaded.
+                        val unreadOnDisk = { index: Int -> synchronized(pages) { pages[index] }?.let { Ocr.waits(it, models = true) } ?: true }
+                        state.atStart(unreadOnDisk).takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
                     }
                     synchronized(queue) { queue += order(document.numberOfPages, first).filter { it < document.numberOfPages && unread(it) } }
                     // A page left to OCR unwalked keeps its own box, which a looping page tree still has (S2a item k).
                     fun unwalked(index: Int) = runCatching { document.getPage(index).mediaBox }.getOrNull()
                         .let { box -> PageText(index, box?.width ?: 0f, box?.height ?: 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList()) }
                     var fresh = 0
-                    // Any stored decision stands, whatever layer made it; one made with OCR is stored.
-                    val layerOk by lazy {
-                        StateFiles.read(StateFiles.layerCheck(out), LayerCheck.serializer())?.kept ?: checkLayer(document, ocr?.let { ::ocred }).also { kept ->
-                            if (ocr != null) StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), LayerCheck(kept, Ocr.LAYER))
-                        }
-                    }
+                    // Any stored decision stands, whatever layer made it.
+                    val layerOk by lazy { StateFiles.read(StateFiles.layerCheck(out), LayerCheck.serializer())?.kept ?: checkLayer(document, ocr?.let { ::ocred }) }
                     while (!stop) {
                         val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
                         var page = synchronized(pages) { pages[index] }
@@ -323,20 +323,23 @@ class ReadingService : Service() {
         /**
          * 5.3's layer check on the book's first three scan pages within its first [LAYER_PAGES] (Opus P3-1's bound): the
          * file's side (PdfText.layerOk), and with the models KJB's OCR of the same pages, which must agree within CER 15%
-         * with no line reversed.
+         * with no line reversed. A decision OCR made is stored in `.layercheck`.
          */
         private fun checkLayer(document: PDDocument, ocred: ((Int, PageText, Int?) -> PageText)?): Boolean {
             val scans = (0 until minOf(document.numberOfPages, LAYER_PAGES)).asSequence().mapNotNull { i -> PdfText.scanText(document, i)?.let { i to it } }.take(3).toList()
-            if (!PdfText.layerOk(scans.map { it.second })) return false
-            return ocred == null || scans.all { (i, _) ->
-                val layer = PdfText.read(document, i, { true }, PdfText.Override.FILE)
-                // A page read by OCR before (or one whose OCR ended `:reading`) is not drawn again.
-                val read = synchronized(pages) { pages[i] }?.takeIf { it.source == PageSource.OCR && !Ocr.waits(it, models = true) } ?: run {
-                    note(i, STAGE_OCR)
-                    ocred(i, layer, null).also { checked[i] = it }
+            val (kept, record) = decideLayer(scans, ocred?.let { ocr ->
+                { i: Int ->
+                    val layer = PdfText.read(document, i, { true }, PdfText.Override.FILE)
+                    // A page read by OCR before (or one whose OCR ended `:reading`) is not drawn again.
+                    val read = synchronized(pages) { pages[i] }?.takeIf { it.source == PageSource.OCR && !Ocr.waits(it, models = true) } ?: run {
+                        note(i, STAGE_OCR)
+                        ocr(i, layer, null).also { checked[i] = it }
+                    }
+                    Ocr.agrees(layer, read)
                 }
-                Ocr.agrees(layer, read)
-            }
+            })
+            record?.let { StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), it) }
+            return kept
         }
 
         private fun note(index: Int, stage: String) {
@@ -461,7 +464,16 @@ class ReadingService : Service() {
             emptyList()
         }
 
-        internal fun decideLayer(scans: List<Pair<Int, String>>, agrees: ((Int) -> Boolean)?): Pair<Boolean, LayerCheck?> = false to null
+        /**
+         * The layer check from the window's scan pages [scans] (index and file text) and, with OCR, whether OCR [agrees] on
+         * each: kept or not, and the record to store only when OCR decided; a file-side drop or a window with
+         * no scan page stores nothing.
+         */
+        internal fun decideLayer(scans: List<Pair<Int, String>>, agrees: ((Int) -> Boolean)?): Pair<Boolean, LayerCheck?> = when {
+            !PdfText.layerOk(scans.map { it.second }) -> false to null
+            agrees == null || scans.isEmpty() -> true to null
+            else -> scans.all { (i, _) -> agrees(i) }.let { kept -> kept to LayerCheck(kept, Ocr.LAYER) }
+        }
 
         private const val WRITE_EVERY = 25
         private const val LAYER_PAGES = 30
@@ -500,10 +512,11 @@ internal object StateFiles {
                 stream.write(ReadingService.JSON.encodeToString(serializer, value).encodeToByteArray())
                 stream.fd.sync()
             }
-            if (!part.renameTo(file)) throw IOException("rename")
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             true
         } catch (e: IOException) {
             Log.w(LOG_TAG, "reading: ${file.name} not written (${e.javaClass.simpleName})")
+            part.delete()
             false
         }
     }

@@ -88,7 +88,7 @@ class StateFileTest {
     fun `a state file is synced before it is renamed into place`() {
         // A death after the rename must find the new bytes on disk; the JVM cannot show the order, so the source pins it.
         val write = File("src/main/java/app/lyrify/reading/ReadingService.kt").readText().substringAfter("object StateFiles").substringBefore("fun <T> read(")
-        assertTrue(write.indexOf("fd.sync()") in 0 until write.indexOf("renameTo(file)"))
+        assertTrue(write.indexOf("fd.sync()") in 0 until write.indexOf("Files.move("))
     }
 
     @Test
