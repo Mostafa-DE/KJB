@@ -186,8 +186,8 @@ class CampDriverTest {
     private val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(lantern to refs[0], bell to refs[1]))
 
     /** Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all. */
-    private suspend fun TestScope.camped(members: List<String> = listOf("kit")): CampSim {
-        val sim = CampSim(this, listOf("wren") + members, lengths = mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs))
+    private suspend fun TestScope.camped(members: List<String> = listOf("kit"), lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap()): CampSim {
+        val sim = CampSim(this, listOf("wren") + members, lengths = mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs), lengthsOn = lengthsOn)
         (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
         sim["wren"].player.now = playing
         assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
@@ -320,6 +320,60 @@ class CampDriverTest {
     }
 
     @Test
+    fun `a member holds at its song's end while the timeline runs on to the next song and not once that song plays`() = runTest {
+        val sim = camped(lengthsOn = mapOf("kit" to mapOf(refs[0] to lantern.durationMs - 2_000)))
+        val kit = sim.drivers.getValue("kit")
+        val player = sim.follows.getValue("kit")
+        wait(lantern.durationMs - 3_000 - sim.follows.getValue("wren").positionMs)
+        assertTrue(player.playing)
+        assertFalse(kit.holds, "it plays")
+        wait(2_000)
+        assertTrue(player.atEnd)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertTrue(kit.holds, "its own file played out, the timeline not at its next song yet")
+        wait(3_000)
+        assertEquals(refs[1], player.queue?.items?.first()?.song)
+        assertTrue(player.playing)
+        assertFalse(kit.holds, "the next song plays")
+    }
+
+    @Test
+    fun `the read after a turn's moves leaves a Pause noted at a song's end for the next turn to tell`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        net["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1])
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val follow = FakeFollow({ currentTime }, net["wren"].camp, backgroundScope)
+        var noteNext = false
+        var notedAt = 0
+        val port = object : FollowPort by follow {
+            override fun apply(moves: CampMoves, hosting: Boolean) = follow.apply(moves, hosting).also {
+                if (noteNext) {
+                    follow.waitPause = true
+                    notedAt = follow.applied.size
+                }
+                noteNext = false
+            }
+        }
+        val turns = CampTurns(CampFollower { currentTime * 1_000_000 }, net["wren"].files, { _, _, _, _ -> null }, follow.playWhenReady)
+        val stirred = MutableStateFlow(0L)
+        backgroundScope.launch { CampDriver(net["wren"].camp, turns, port, { 0 }, { currentTime }).run(stirred) }
+        wait(2_000)
+        follow.pause()
+        stirred.value++
+        runCurrent()
+        assertTrue(follow.applied.any { CampCall.PAUSED in it.calls }, "its own Pause")
+        noteNext = true
+        stirred.value++
+        runCurrent()
+        stirred.value++
+        runCurrent()
+        assertTrue(notedAt > 0)
+        assertTrue(follow.applied.drop(notedAt).any { CampCall.PAUSED in it.calls }, "noted in a turn's moves, told by the next turn")
+    }
+
+    @Test
     fun `a member holds with its Camp while it joins and not once it plays`() = runTest {
         val sim = CampSim(this, listOf("wren", "kit"))
         listOf("wren", "kit").forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
@@ -422,7 +476,9 @@ class CampDriverTest {
         sim["kit"].player.songs = sim["kit"].player.songs + (refs[2].path to CampSong(CardSong("Copper Kettle", "Kit Calloway", "Harbour Glass", 199_000), "h-kettle"))
         sim["kit"].player.mine = sim["kit"].player.mine + ("h-kettle" to refs[2])
         assertTrue(sim["kit"].camp.add(listOf(refs[2])))
-        wait(2_000)
+        runCurrent()
+        // Paused in the very turn after the one that put it on: the latch is let go by the moves that played it.
+        repeat(300) { if (!player.playing) wait(10) }
         assertTrue(player.playing)
         assertFalse(kit.holds, "it plays the song it added")
         player.pause()

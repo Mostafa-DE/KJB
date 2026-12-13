@@ -30,7 +30,9 @@ import kotlinx.coroutines.test.runCurrent
  * ([CampMoves.source]), sought, played or paused ([campPlay]) and held for a start, its place running on the test's [clock]
  * while it plays and stopping at its song's length ([lengthOf], 0 unknown), ended there as at its queue's end; what a turn
  * tells [camp] as CampHands tells it. Each turn's moves are kept, and what each end of the loop let go; [held] for a start;
- * [answers], when set, is the playWhenReady it tells after the moves.
+ * [answers], when set, is the playWhenReady it tells after the moves; [waitPause], a Pause noted at a song's end, told once
+ * by [now]. It stops at every song's end and ignores [CampMoves.pauseAtEnd] and [CampMoves.waits], where Android's player
+ * pauses itself at the item's end or runs on into the next song.
  */
 internal class FakeFollow(
     private val clock: () -> Long,
@@ -44,11 +46,10 @@ internal class FakeFollow(
     var answers: Boolean? = null
     var playWhenReady = false
         private set
-    var pausedFor = PausedBy.USER
-        private set
     var queue: Queue? = null
         private set
     var held = false
+    var waitPause = false
     private var placeMs = 0L
     private var since = 0L
     private var uids = 0L
@@ -61,14 +62,13 @@ internal class FakeFollow(
     override val playing: Boolean get() = sounds && !atEnd
     val positionMs: Long get() = if (lengthMs > 0) minOf(runMs, lengthMs) else runMs
 
-    /** The user's own Pause, or the player's own at a song's end ([PausedBy.CAMP]). */
-    fun pause(by: PausedBy = PausedBy.USER) {
+    /** The user's own Pause. */
+    fun pause() {
         place()
         playWhenReady = false
-        pausedFor = by
     }
 
-    fun play() {
+    private fun play() {
         place()
         playWhenReady = true
     }
@@ -80,8 +80,10 @@ internal class FakeFollow(
 
     override fun now(): CampPlayerNow {
         val on = queue?.let { it.items.getOrNull(it.index) }
-        val ended = campEnded(if (atEnd) PlayerState.ENDED else PlayerState.READY, false, playWhenReady, pausedFor, positionMs, lengthMs)
-        return CampPlayerNow(playWhenReady, pausedFor, false, false, playing, false, positionMs, 1f, lengthMs, ended, queue, on?.uid, queue?.items?.getOrNull(1)?.uid, 1f, false, held)
+        val ended = campEnded(if (atEnd) PlayerState.ENDED else PlayerState.READY, false, playWhenReady, PausedBy.USER, positionMs, lengthMs)
+        val noted = waitPause
+        waitPause = false
+        return CampPlayerNow(playWhenReady, PausedBy.USER, noted, false, playing, false, positionMs, 1f, lengthMs, ended, queue, on?.uid, queue?.items?.getOrNull(1)?.uid, 1f, false, held)
     }
 
     override fun apply(moves: CampMoves, hosting: Boolean): Boolean {
@@ -139,12 +141,20 @@ internal class FakeFollow(
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
  * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on
  * the JVM and on the iOS simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself;
- * [lengths], each song's.
+ * [lengths], each song's, unless a phone's own file is as long as [lengthsOn] says.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class CampSim(private val scope: TestScope, names: List<String>, iphones: Set<String> = emptySet(), lengths: Map<SongRef, Long> = emptyMap()) {
+internal class CampSim(
+    private val scope: TestScope,
+    names: List<String>,
+    iphones: Set<String> = emptySet(),
+    lengths: Map<SongRef, Long> = emptyMap(),
+    lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap(),
+) {
     val net = Net(scope, names, iphones = iphones)
-    val follows = names.associateWith { FakeFollow({ scope.currentTime }, net[it].camp, scope.backgroundScope) { song -> lengths[song] ?: 0 } }
+    val follows = names.associateWith { name ->
+        FakeFollow({ scope.currentTime }, net[name].camp, scope.backgroundScope) { song -> lengthsOn[name]?.get(song) ?: lengths[song] ?: 0 }
+    }
     val drivers = HashMap<String, CampDriver>()
     val stirred = names.associateWith { MutableStateFlow(0L) }
 

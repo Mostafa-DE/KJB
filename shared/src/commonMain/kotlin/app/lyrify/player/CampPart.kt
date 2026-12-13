@@ -582,7 +582,11 @@ class CampTurns(
 interface FollowPort {
     fun now(): CampPlayerNow
 
-    /** Whether the player sounds now, read again after [apply]; unlike [now], it leaves the wait pause to be taken. */
+    /**
+     * Whether the player sounds now, read again after [apply]; unlike [now], it leaves the wait pause to be taken. A seek or
+     * a song put on in [apply] reads as not playing while it buffers (AVPlayer's waiting to play too), so the phone [holds]
+     * till the turn after it sounds.
+     */
     val playing: Boolean
 
     fun apply(moves: CampMoves, hosting: Boolean): Boolean
