@@ -7,9 +7,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.data.LedgerState
 import app.lyrify.reading.ReadAlong
+import app.lyrify.settings.DockTab
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfId
@@ -31,7 +34,7 @@ import org.robolectric.annotation.Config
 /**
  * Read-along's pairing on an audiobook's sheet (Q5): the shelf's PDFs, the book's own group's first and then by title;
  * a pick pairs it and, while battery use is not Unrestricted, shows Keep running with read-along's line; a paired book
- * shows why its run waits, Change PDF and Stop read-along.
+ * shows why its run waits, Change PDF and Stop read-along. Tools' AI page shows read-along's run log.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -69,6 +72,12 @@ class ReadAlongSheetTest {
     @Test
     fun `the PDFs to pair are the book's own group's first, then the rest by title, never a removed one`() {
         assertEquals(listOf(OWN, APPLE, MANGO), ReadAlong.pdfs(view(), members))
+    }
+
+    @Test
+    fun `another group's PDFs show once, as their first by title`() {
+        val grouped = shelf.copy(records = shelf.records + record(KIWI, "PDF", "Kiwi Field")).answered(MANGO, APPLE, true, clock)
+        assertEquals(listOf(OWN, APPLE, KIWI), ReadAlong.pdfs(view(grouped), view(grouped).identity.groupOf(BOOK)))
     }
 
     @Test
@@ -122,6 +131,47 @@ class ReadAlongSheetTest {
     }
 
     @Test
+    fun `Change PDF pairs the new pick and closes, Keep running is asked once, after the first pairing`() {
+        val paired = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock)
+        val picked = mutableListOf<ShelfId?>()
+        var dismissed = false
+        compose.setContent { Toasts { ReadAlongSheet(view(paired), members, hold = null, keepRunning = true, onPair = { picked += it }, onOpenAppInfo = {}) { dismissed = true } } }
+        compose.onNodeWithText("Change PDF").performClick()
+        compose.onNodeWithText("Mango Grove").performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf<ShelfId?>(MANGO), picked)
+        assertEquals(true, dismissed)
+        assertEquals(0, compose.onAllNodesWithText("Keep running").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `Tools' AI page has Read-along log, which shows read-along's run log`() {
+        val ledger = LedgerState()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) },
+                LocalLyrics provides LyricsUi(ledger, PlainTiming.NO_AI, RemovalState({ emptySet() }, {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {}),
+            ) {
+                Toasts {
+                    AiPage(
+                        AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        emptyMap(),
+                        waiting = null,
+                        doneToday = 0,
+                        AiActions({}, {}, {}, {}, { "" }, readAlongLog = { "read-along: stopped" }),
+                        onOpenStatus = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Read-along log").performClick()
+        compose.onNodeWithText("read-along: stopped").assertIsDisplayed()
+    }
+
+    @Test
     fun `stopping read-along leaves the field empty on every member`() {
         val stopped = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock).edited(members, ReadAlong.EBOOK, JsonNull, clock)
         assertEquals(JsonNull, stopped.groupField(members, ReadAlong.EBOOK))
@@ -137,5 +187,6 @@ class ReadAlongSheetTest {
         val MANGO = ShelfId("30".repeat(16))
         val APPLE = ShelfId("40".repeat(16))
         val GONE = ShelfId("50".repeat(16))
+        val KIWI = ShelfId("60".repeat(16))
     }
 }

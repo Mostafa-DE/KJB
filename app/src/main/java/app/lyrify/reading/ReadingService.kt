@@ -30,6 +30,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -218,6 +219,19 @@ class ReadingService : Service() {
 
         /** 5.4's order: the page shown first, then forward, then the rest. */
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
+
+        /**
+         * 3.2's text hash of a book read whole ([pages] of [count]): its layer, the SHA-256 of the folded words of every page
+         * in order, one space apart, and the letters in them; null while a page is not read or is OCR's (none before S3).
+         */
+        fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
+            val all = (0 until count).map { pages[it] ?: return null }
+            if (all.isNotEmpty()) return null
+            if (all.any { it.source == PageSource.OCR }) return null
+            val folded = foldText(all.flatMap { page -> page.lines.flatMap { it.words } }.joinToString(" ") { it.text }).text
+            val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+            return Triple(PdfText.LAYER, sha, letters(folded).toLong())
+        }
 
         /** The pages written to [out] so far, decoded as the file streams in; none when there is no file or it does not decode. */
         @OptIn(ExperimentalSerializationApi::class)

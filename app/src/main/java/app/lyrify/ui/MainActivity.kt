@@ -63,6 +63,7 @@ import app.lyrify.logFailures
 import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
 import app.lyrify.reading.PDF_TYPE
+import app.lyrify.reading.ReadAlong
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
 import app.lyrify.addon.AddonDownloads
@@ -464,6 +465,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                         onDelete = { Lyrify.deleteModels(context) },
                         onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
                         readLog = { withContext(Dispatchers.IO) { AiLyrics.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
+                        readAlongLog = { withContext(Dispatchers.IO) { ReadAlong.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
                         onOpenNotificationSettings = { context.startFirst(notificationSettingsIntents(context), toasts) },
                         onGetAddon = { AddonInstalls.installer(context).start() },
                         onCancelInstall = { AddonInstalls.installer(context).cancel() },

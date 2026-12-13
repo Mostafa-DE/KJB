@@ -26,7 +26,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Main's binding of `:readalong` against a fake service: the job file holds the step before the service hears it, each
- * beat and slice comes back, and a step ends with DONE; a service silent for the no-progress bound, or gone, fails it.
+ * beat and slice comes back, and a step ends with DONE; a reply for another step's run is dropped, never saved; a service
+ * silent for the no-progress bound, or gone, fails it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -37,12 +38,12 @@ class ReadAlongPortTest {
     private val heard = mutableListOf<JobStep?>()
     private val slices = mutableListOf<BookTiming.Slice>()
 
-    /** A `:readalong` that answers each STEP with [replies], after reading the step from the job file. */
-    private fun serve(vararg replies: Message) {
+    /** A `:readalong` that answers each STEP with [replies] for its run, or [other] runs, after reading the step from the book's job file. */
+    private fun serve(vararg replies: Message, other: Int = 0) {
         val service = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (message.what == ReadAlongService.STEP) {
-                heard += ReadAlong.readJob(app)?.step
-                replies.forEach { message.replyTo.send(Message.obtain(it)) }
+                heard += message.data.getString(ReadAlongService.BOOK)?.let { ReadAlong.readJob(app, it) }?.step
+                replies.forEach { message.replyTo.send(Message.obtain(it).apply { data = Bundle(it.data).apply { putInt(ReadAlongService.RUN, message.arg1 + other) } }) }
             }
             true
         })
@@ -74,6 +75,14 @@ class ReadAlongPortTest {
         assertEquals(listOf(job.step), heard)
         assertEquals(listOf(7), beats)
         assertEquals(listOf(BookTiming.Slice(mapOf(3 to BookTiming.WordTime(10, 20)), BookTiming.Cursor(40, 4))), slices)
+    }
+
+    @Test
+    fun `replies for another step's run are dropped, never saved`() {
+        val slice = Message.obtain(null, ReadAlongService.SLICE, 40, 4).apply { data = Bundle().apply { putIntArray(ReadAlongService.TIMES, intArrayOf(3, 10, 20)) } }
+        serve(slice, Message.obtain(null, ReadAlongService.DONE), other = 1)
+        assertFalse(hand(ReadAlongPort(app, silentMs = 300) {}))
+        assertEquals(emptyList<BookTiming.Slice>(), slices)
     }
 
     @Test

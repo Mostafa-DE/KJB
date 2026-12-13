@@ -16,7 +16,8 @@ import java.util.zip.GZIPInputStream
  * Read-along's sentence splitter against lyrify-bench R0's (SentSplit.java on ICU4J 74.2, en@ss=standard, and the
  * abbreviation guard of booktext.sentences_icu): book_sentences.json.gz, made by the bench's
  * `scripts/export_readalong_text.py`, holds the T2 dev books' paragraphs that hold dev chapter sentences, with the
- * bench's sentence ends. Robolectric's android-all carries `android.icu`.
+ * bench's sentence ends. Robolectric's android-all carries `android.icu`. Also the text hash read-along's times are
+ * found by (reader design 3.2).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -53,5 +54,19 @@ class ReadAlongSentencesTest {
     fun `a sentence across a page break spans both pages, and an abbreviation does not end one`() {
         val pages = listOf(page(4, "It was Mr. Smith's dog that".split(' ')), page(5, "barked. Then it slept.".split(' ')))
         assertEquals(listOf(PageWords(4, 0, 5, 0), PageWords(5, 1, 5, 3)), ReadAlongText.sentences(pages))
+    }
+
+    @Test
+    fun `the text hash is of every page's folded words joined by one space, and there is none while a page is missing or read by OCR`() {
+        val split = mapOf(0 to page(0, "It was Mr. Smith's dog that".split(' ')), 1 to page(1, "barked. Then it slept.".split(' ')))
+        val whole = mapOf(0 to page(0, "It was Mr. Smith's dog that barked. Then it slept.".split(' ')))
+        val hash = ReadingService.textHash(split, 2)
+
+        assertEquals(ReadingService.textHash(whole, 1), hash)
+        assertEquals(PdfText.LAYER, hash?.first)
+        assertEquals(64, hash?.second?.length)
+        assertEquals(37L, hash?.third)
+        assertEquals(null, ReadingService.textHash(split, 3))
+        assertEquals(null, ReadingService.textHash(split + (1 to split.getValue(1).copy(source = PageSource.OCR)), 2))
     }
 }

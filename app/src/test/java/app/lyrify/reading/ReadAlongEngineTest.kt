@@ -70,8 +70,8 @@ class ReadAlongEngineTest {
         val located = engine(320)
         located.locate("part")
         val slices = mutableListOf<BookTiming.Slice>()
-        val after = located.time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) { slices += it }
-        val plain = engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) {}
+        val after = located.time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, Int.MAX_VALUE, quiet) { slices += it }
+        val plain = engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, Int.MAX_VALUE, quiet) {}
 
         assertEquals(plain, after)
         assertTrue(after.isNotEmpty())
@@ -89,9 +89,9 @@ class ReadAlongEngineTest {
             model(x)
         }, { Part(320, exact = true).also(opened::add) }) {}
         var next: BookTiming.Cursor? = null
-        engine.time("this", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) { next = it.next }
+        engine.time("this", words, BookTiming.Cursor(0, 0), firstOnly = true, Int.MAX_VALUE, quiet) { next = it.next }
         engine.locate("next")
-        engine.time("this", words, checkNotNull(next), firstOnly = false, quiet) {}
+        engine.time("this", words, checkNotNull(next), firstOnly = false, Int.MAX_VALUE, quiet) {}
 
         assertEquals(1, most)
         assertEquals(3, opened.size)
@@ -99,12 +99,29 @@ class ReadAlongEngineTest {
     }
 
     @Test
+    fun `the stream beats with the part's frame at each window decoded, never going back`() {
+        val beats = mutableListOf<Int>()
+        ReadAlongEngine(::model, { Part(320, exact = true) }) { beats += it }.time("part", words, BookTiming.Cursor(0, 0), firstOnly = false, Int.MAX_VALUE, quiet) {}
+
+        assertTrue(beats.toString(), beats.size >= 10 && beats.first() > 0 && beats.last() >= 15_000)
+        assertEquals(beats.sorted(), beats)
+    }
+
+    @Test
+    fun `a first slice stops at the step's quota, not at 300 s`() {
+        val slices = mutableListOf<BookTiming.Slice>()
+        engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, 12_000, quiet) { slices += it }
+
+        assertTrue(slices.toString(), slices.single().next.frame <= 12_000)
+    }
+
+    @Test
     fun `a resume sought exactly gives the times one read from the start gives`() {
         var from: BookTiming.Cursor? = null
-        engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, quiet) { from = it.next }
+        engine(320).time("part", words, BookTiming.Cursor(0, 0), firstOnly = true, Int.MAX_VALUE, quiet) { from = it.next }
         val at = checkNotNull(from)
-        val sought = engine(320).time("part", words, at, firstOnly = false, quiet) {}
-        val read = engine(320, exact = false).time("part", words, at, firstOnly = false, quiet) {}
+        val sought = engine(320).time("part", words, at, firstOnly = false, Int.MAX_VALUE, quiet) {}
+        val read = engine(320, exact = false).time("part", words, at, firstOnly = false, Int.MAX_VALUE, quiet) {}
 
         assertEquals(read, sought)
         assertTrue(sought.isNotEmpty())

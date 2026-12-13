@@ -169,7 +169,8 @@ object BookTiming {
 
     /**
      * Every slice of one part from [from]: [words] as [slice] takes them, [frames] the part's emissions. [checkpoint]
-     * hears each slice as it ends; [progress] hears the aligner and may throw to stop it. The words timed from [from].
+     * hears each slice as it ends; [progress] hears the aligner and may throw to stop it. No slice goes past [until] (a
+     * run's quota): the one that reaches it is the run's last, cut there, not the part's. The words timed from [from].
      */
     fun part(
         words: List<String>,
@@ -178,18 +179,20 @@ object BookTiming {
         params: BookParams = FROZEN,
         budget: Ctc.Budget = Ctc.Budget(),
         progress: Progress = Progress { _, _ -> },
+        until: Int = Int.MAX_VALUE,
         checkpoint: (Slice) -> Unit = {},
     ): Map<Int, WordTime> {
         requireWords(words, 0, words.size)
         val sliceFrames = (params.sliceSec / Ctc.FRAME_SEC).toInt()
         val times = HashMap<Int, WordTime>()
         var at = from
-        while (at.word < words.size) {
+        while (at.word < words.size && at.frame < until) {
+            val n = sliceFrames
             // One frame more than a slice: the slice is the part's last when it is not there.
-            val got = frames.get(at.frame, at.frame + sliceFrames + 1)
+            val got = frames.get(at.frame, at.frame + n + 1)
             if (got.frames == 0) break
-            val final = got.frames <= sliceFrames
-            val slice = slice(if (final) got else got.slice(0, sliceFrames), words, at, final, params, budget, progress)
+            val final = got.frames <= n
+            val slice = slice(if (final) got else got.slice(0, n), words, at, final, params, budget, progress)
             times += slice.words
             checkpoint(slice)
             if (final) break

@@ -429,8 +429,9 @@ private enum class ReadAlongStep { MENU, PICK, KEEP_RUNNING }
 
 /**
  * An audiobook's read-along ([members]): the PDFs to pair it with ([ReadAlong.pdfs]), a pick through [onPair], then the
- * AI's Keep running sheet with read-along's line while [keepRunning] (B1). Paired, it says why its run waits ([hold]),
- * with Change PDF and Stop read-along (null to [onPair]).
+ * AI's Keep running sheet with read-along's line while [keepRunning] (B1), once: as the AI asks when it is switched on,
+ * it follows the first pairing, not a change. Paired, it says why its run waits ([hold]), with Change PDF and Stop
+ * read-along (null to [onPair]).
  */
 @Composable
 internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadAlong.Hold?, keepRunning: Boolean, onPair: (ShelfId?) -> Unit, onOpenAppInfo: () -> Unit, onDismiss: () -> Unit) {

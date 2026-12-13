@@ -144,6 +144,17 @@ class BookTimingTest {
     }
 
     @Test
+    fun `a run's quota that does not land on a slice ends the slice there, not as the part's last, and stops`() {
+        val em = Emissions.concat(listOf(goldenEmissions, goldenEmissions.slice(0, 1)))
+        val asked = mutableListOf<Pair<Int, Int>>()
+        val heard = mutableListOf<BookTiming.Slice>()
+        BookTiming.part(goldenWords, BookTiming.Frames { from, to -> asked += from to to; em.slice(from, to) }, until = 12_000, checkpoint = { heard += it })
+
+        assertEquals(listOf(0 to 12_001), asked)
+        assertEquals(listOf(BookTiming.slice(goldenEmissions.slice(0, 12_000), goldenWords, BookTiming.Cursor(0, 0), final = false)), heard)
+    }
+
+    @Test
     fun `streamed emissions are the whole song's, window by window, for short and long parts`() {
         for (seconds in listOf(0.01, 10.0, 30.0, 30.0 + 1.0 / 16_000, 55.0, 61.3, 330.7)) {
             val stem = stem(seconds)

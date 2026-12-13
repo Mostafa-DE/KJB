@@ -508,6 +508,8 @@ dependencies {
     testImplementation(libs.mockwebserver3)
     // The sound analysis's stand-in models on the laptop (sound/SoundTest.kt).
     testImplementation(libs.onnxruntime.jvm)
+    // Read-along's charging windows run on the laptop (reading/ReadAlongRunsTest.kt).
+    testImplementation(libs.androidx.work.testing)
     // Screens drawn and touched on the laptop (ui/IndexStripLayoutTest.kt).
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))
