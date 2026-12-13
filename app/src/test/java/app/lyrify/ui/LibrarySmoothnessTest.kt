@@ -48,6 +48,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -110,6 +111,7 @@ import app.lyrify.stats.recapMonthOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -1105,7 +1107,10 @@ class LibrarySmoothnessTest {
             compose.onNode(hasSetTextAction()).performTextReplacement("made-up tune")
             compose.waitUntil(10_000) { compose.onAllNodesWithText(activity.getString(R.string.songs_no_match)).fetchSemanticsNodes().isNotEmpty() }
         } finally {
-            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+            // Off the main thread, which it pumps: a chip's write still pending runs its change there (DataStore runs it
+            // in the writer's context), and a blocked main thread would hold this write behind it for ever.
+            val restored = scope.async { Lyrify.settings(activity).update { it.copy(library = before) } }
+            compose.waitUntil(10_000) { restored.isCompleted }
         }
     }
 
@@ -1176,11 +1181,15 @@ class LibrarySmoothnessTest {
             val title = "You've played every song"
             if (!shows(hasText(title)) || !shows(hasText(activity.getString(R.string.lib_not_played_empty)))) wrong += "all time does not say \"$title\" over its own line"
             compose.onNodeWithText(activity.resources.getQuantityString(R.plurals.lib_past_days, 365, 365)).performClick()
+            // The chip's write landed, so the page read next is the 365 days', not the one before it.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(activity.resources.getQuantityString(R.plurals.lib_past_days, 365, 365)) and isSelected()).fetchSemanticsNodes().isNotEmpty() }
             if (!shows(hasText("Songs you haven't played in this time show here."))) wrong += "the past 365 days do not say the chip's line"
         } finally {
             runBlocking { StatsGraph.log(activity).removeAll(plays) }
             graph.set(StatsGraph, kept)
-            runBlocking { Lyrify.settings(activity).update { it.copy(library = before) } }
+            // As the period list's test: the 365 days chip's write may still be pending on the main thread.
+            val restored = scope.async { Lyrify.settings(activity).update { it.copy(library = before) } }
+            compose.waitUntil(10_000) { restored.isCompleted }
         }
         assertEquals(emptyList<String>(), wrong)
     }
