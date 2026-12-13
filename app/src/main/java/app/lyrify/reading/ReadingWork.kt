@@ -221,6 +221,14 @@ internal object ReadingWork {
     suspend fun shelve(context: Context, hash: TextHash): Boolean =
         ShelfGraph.shelf.value?.textHashes?.contains(hash) == true || ShelfGraph.change(context) { stored, _ -> stored.copy(textHashes = stored.textHashes + hash) }
 
+    suspend fun cancel(works: Works) = Unit
+
+    fun stopped(filesDir: File, id: UUID, key: String, reason: Int, now: Long) = Unit
+
+    fun foregroundStarted(filesDir: File, now: Long) = Unit
+
+    suspend fun activityStarted(context: Context, works: Works = Works.of(context), now: Long = System.currentTimeMillis()) = Unit
+
     private fun lock(key: String) = locks.getOrPut(key) { Mutex() }
 
     /** settle's body, holding the book's lock. */

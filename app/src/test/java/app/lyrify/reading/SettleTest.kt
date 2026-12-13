@@ -204,6 +204,32 @@ class SettleTest {
         assertEquals(UPDATES, stored().emptyRuns)
     }
 
+    @Test
+    fun `the worker's first foreground start after 24 hours or more opens a window, and one inside it keeps it`() {
+        val window = StateFiles.window(context.filesDir)
+        ReadingWork.foregroundStarted(context.filesDir, NOW)
+        assertEquals(ForegroundWindow(NOW), StateFiles.read(window, ForegroundWindow.serializer()))
+        ReadingWork.foregroundStarted(context.filesDir, NOW + 23 * HOUR)
+        assertEquals(ForegroundWindow(NOW), StateFiles.read(window, ForegroundWindow.serializer()))
+        ReadingWork.foregroundStarted(context.filesDir, NOW + 24 * HOUR)
+        assertEquals(ForegroundWindow(NOW + 24 * HOUR), StateFiles.read(window, ForegroundWindow.serializer()))
+    }
+
+    @Test
+    fun `KJB's start clears a spent window and asks again at once for the run held to its end, and leaves an open one`() {
+        book(stored = 1)
+        val window = StateFiles.window(context.filesDir)
+        val fake = Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))
+        StateFiles.write(window, ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR))
+        runBlocking { ReadingWork.activityStarted(context, fake.works, NOW) }
+        assertTrue(window.exists())
+        assertEquals(emptyList<Asked>(), fake.asked)
+        StateFiles.write(window, ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR, spent = true))
+        runBlocking { ReadingWork.activityStarted(context, fake.works, NOW) }
+        assertFalse(window.exists())
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), fake.asked)
+    }
+
     /** What settle asked of WorkManager: a run of the book its tag names, after [delayMs], under [policy]. */
     private data class Asked(val key: String?, val delayMs: Long, val policy: ExistingWorkPolicy)
 
