@@ -135,17 +135,17 @@ class BackupRestoreTest {
     }
 
     @Test
-    fun `a restore keeps the phone's own tour, What's new and notifications state, so a new phone sees the tour once`() {
-        val seen = BackupFixtures.settings.copy(nav = NavSettings(setupDone = true, tourSeen = true, notificationsDenied = true, notificationDenials = 2))
+    fun `a restore keeps the phone's own tour, What's new, notifications and Arabic set answers, so a new phone sees the tour once`() {
+        val seen = BackupFixtures.settings.copy(nav = NavSettings(setupDone = true, tourSeen = true, notificationsDenied = true, notificationDenials = 2, arabicOcrDeclined = true))
         val backup = BackupFixtures.contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(settings = seen)))
         val fresh = MemoryStores(settings = Settings())
-        val toured = MemoryStores(settings = Settings(nav = NavSettings(tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1)))
+        val toured = MemoryStores(settings = Settings(nav = NavSettings(tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1, arabicOcrDeclined = true)))
 
         runBlocking { plan(contents = backup).apply(setOf(Section.SETTINGS), fresh, newId) }
         restore(toured, chosen = setOf(Section.SETTINGS))
 
         assertEquals(NavSettings(), fresh.settings.nav)
-        assertEquals(NavSettings(setupDone = false, tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1), toured.settings.nav)
+        assertEquals(NavSettings(setupDone = false, tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1, arabicOcrDeclined = true), toured.settings.nav)
     }
 
     @Test

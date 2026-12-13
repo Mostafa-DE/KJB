@@ -9,12 +9,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.security.MessageDigest
 
-/** 6.1's files: the converted models and dictionaries, pinned, from KJB's GitHub release only, as the sound analysis's. */
+/**
+ * 6.1's files: the converted models and dictionaries, pinned, from KJB's GitHub release only, as the sound analysis's;
+ * and design C's Arabic set: asked for only where Nuqta can run, removed and replaced only after any read has stopped.
+ */
 class OcrModelsTest {
     @get:Rule
     val tmp = TemporaryFolder()
+
+    private val base = "https://github.com/someone/kjb/releases/download/v4.7.0"
 
     @Test
     fun `the five files are the converted ones, pinned by size and SHA-256, under the release's address`() {
@@ -53,6 +59,81 @@ class OcrModelsTest {
         assertTrue(end.toString(), end is Download.Failed)
         assertFalse(OcrModels.ready(folder, specs))
         assertEquals(emptyList<String>(), folder.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `the Arabic set is Nuqta's model and projector, pinned by size and SHA-256, under the release's address`() {
+        val specs = OcrModels.arabicSpecs(base)
+        assertEquals(
+            listOf(
+                Triple("nuqta-ocr-0.8b-Q4_K_M.gguf", 559_595_520L, "e68f6da1531330fa499e30f4b8d240936299ee6e1e2865dd01aa8ec482960f07"),
+                Triple("nuqta-ocr-0.8b-mmproj-f16.gguf", 204_986_688L, "ca24aaf3a572147676411ba661f754eeadb66aa1daf8d133dc001e556370ed41"),
+            ),
+            specs.map { Triple(it.name, it.bytes, it.sha256) },
+        )
+        specs.forEach { assertEquals("$base/${it.name}", it.url) }
+        assertEquals(764_582_208L, OcrModels.ARABIC_BYTES)
+    }
+
+    @Test
+    fun `the Arabic set is asked for only where Nuqta can run, from the floor up, and not after a no, which the settings pass by`() {
+        assertEquals(5_500_000_000L, OcrModels.RAM_FLOOR)
+        assertTrue(OcrModels.asks(supported = true, totalMem = OcrModels.RAM_FLOOR, declined = false))
+        assertFalse(OcrModels.asks(supported = true, totalMem = OcrModels.RAM_FLOOR - 1, declined = false))
+        assertFalse(OcrModels.asks(supported = false, totalMem = Long.MAX_VALUE, declined = false))
+        assertFalse(OcrModels.asks(supported = true, totalMem = Long.MAX_VALUE, declined = true))
+        // The Books settings offer the download on what the phone can run alone.
+        assertTrue(OcrModels.canRun(supported = true, totalMem = OcrModels.RAM_FLOOR))
+        assertFalse(OcrModels.canRun(supported = false, totalMem = Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `an Arabic file the server sends at the wrong size is deleted with its part`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val specs = OcrModels.arabicSpecs(base)
+        File(folder, specs[0].name + ".part").writeBytes(ByteArray(5))
+        val end = OcrModels.download(folder, specs, open = { uri -> SoundTest.Zeros(uri, 10) })
+        assertTrue(end.toString(), end is Download.Failed)
+        assertFalse(OcrModels.ready(folder, specs))
+        assertEquals(emptyList<String>(), folder.list().orEmpty().toList())
+    }
+
+    @Test
+    fun `removing the Arabic set stops any read and frees the model before a file goes, and leaves PP's files`() {
+        val folder = tmp.newFolder("models")
+        val specs = OcrModels.arabicSpecs(base)
+        val files = specs.map { File(folder, it.name) } + File(folder, specs[0].name + ".part")
+        files.forEach { it.writeBytes(ByteArray(4)) }
+        val pp = File(folder, OcrModels.specs(base)[0].name).apply { writeBytes(ByteArray(3)) }
+        val stops = mutableListOf<List<File>>()
+        assertTrue(OcrModels.remove(folder, specs) { stops += files.filterNot { it.exists() } })
+        assertEquals("files gone before the stop returned", listOf(emptyList<File>()), stops)
+        assertEquals(emptyList<File>(), files.filter { it.exists() })
+        assertTrue(pp.exists())
+    }
+
+    @Test
+    fun `a newly pinned set deletes nothing until it is verified in place, then stops, frees and deletes the old files`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val old = OcrModels.arabicSpecs(base)
+        val new = old.map { it.copy(name = "next-${it.name}", sha256 = "0".repeat(64), bytes = 4) }
+        val oldFiles = old.map { File(folder, it.name).apply { writeBytes(ByteArray(4)) } }
+        val calls = mutableListOf<String>()
+        val stop = { calls += "stop with old ${oldFiles.count { it.exists() }} new ${new.count { File(folder, it.name).length() == 4L }}" }
+        assertTrue(OcrModels.replace(folder, old, new, stop) { Download.Failed("x") } is Download.Failed)
+        // Done, but not in place: not verified.
+        assertEquals(Download.Done, OcrModels.replace(folder, old, new, stop) { Download.Done })
+        assertEquals(emptyList<String>(), calls)
+        assertEquals(oldFiles, oldFiles.filter { it.exists() })
+        val end = OcrModels.replace(folder, old, new, stop) {
+            calls += "download with old ${oldFiles.count { it.exists() }}"
+            new.forEach { File(folder, it.name).writeBytes(ByteArray(4)) }
+            Download.Done
+        }
+        assertEquals(Download.Done, end)
+        assertEquals(listOf("download with old 2", "stop with old 2 new 2"), calls)
+        assertEquals(emptyList<File>(), oldFiles.filter { it.exists() })
+        assertTrue(OcrModels.ready(folder, new))
     }
 
     @Test

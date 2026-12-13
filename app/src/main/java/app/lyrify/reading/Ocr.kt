@@ -53,6 +53,8 @@ internal object Ocr {
      * Design F's one copy per book: an OCR page waits only while it is stored under the text layer and the current
      * [models] are ready, never because another OCR layer read it; a [turned] page is read again where turns are taken.
      */
+    fun layer(nuqta: List<ModelSpec>?): String = LAYER
+
     fun waits(page: PageText, models: Boolean, turned: Boolean = false): Boolean =
         models && page.source == PageSource.OCR && (page.layer == PdfText.LAYER || turned)
 
@@ -723,8 +725,31 @@ internal object OcrModels {
     /** Their total, for "Download 21 MB to read scanned pages?". */
     val BYTES: Long = FILES.sumOf { it.second }
 
+    /** Nuqta's Arabic set (design C, MEASURED in models-eval/SHA256SUMS): the model and its vision projector, about 765 MB. */
+    private val ARABIC: List<Triple<String, Long, String>> = listOf(
+        Triple("nuqta-ocr-0.8b-Q4_K_M.gguf", 559_595_520, "e68f6da1531330fa499e30f4b8d240936299ee6e1e2865dd01aa8ec482960f07"),
+        Triple("nuqta-ocr-0.8b-mmproj-f16.gguf", 204_986_688, "ca24aaf3a572147676411ba661f754eeadb66aa1daf8d133dc001e556370ed41"),
+    )
+
+    /** Its total, for "Download 765 MB to read Arabic scans?". */
+    val ARABIC_BYTES: Long = ARABIC.sumOf { it.second }
+
     /** The files in the release folder [base] (BuildConfig.OCR_MODELS_URL, app/build.gradle.kts). */
     fun specs(base: String): List<ModelSpec> = FILES.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }
+
+    /** The Arabic set's files in the same release folder, attached under their own names as the PP files are. */
+    fun arabicSpecs(base: String): List<ModelSpec> = ARABIC.map { (name, bytes, sha256) -> ModelSpec(name, "${base.trimEnd('/')}/$name", sha256, bytes) }
+
+    const val RAM_FLOOR: Long = 5_500_000_000L
+
+    fun canRun(supported: Boolean, totalMem: Long): Boolean = false
+
+    fun asks(supported: Boolean, totalMem: Long, declined: Boolean): Boolean = false
+
+    fun remove(folder: File, specs: List<ModelSpec>, stopAndFree: () -> Unit): Boolean = true
+
+    suspend fun replace(folder: File, old: List<ModelSpec>, new: List<ModelSpec>, stopAndFree: () -> Unit, download: suspend () -> Download = { download(folder, new) }): Download =
+        Download.Done
 
     fun folder(filesDir: File): File = File(filesDir, "shelf/ocr-models")
 

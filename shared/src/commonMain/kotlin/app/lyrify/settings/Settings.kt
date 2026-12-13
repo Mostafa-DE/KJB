@@ -326,6 +326,11 @@ data class NavSettings(
      * friend joins, or at the first start of 4.2 with friends. Missing in older files, so it reads false.
      */
     val huddleNotificationsAsked: Boolean = false,
+    /**
+     * The first Arabic scan's question for Nuqta's Arabic set (reading/Ocr.kt, OcrModels.asks) was answered no: it is not
+     * asked again, and the Books settings can still start the download. Missing in older files, so it reads false.
+     */
+    val arabicOcrDeclined: Boolean = false,
     /** Settings' sections the user opened (true) or closed (false) by tapping their titles; the others are as at first. */
     val settingsSections: Map<SettingsSection, Boolean> = emptyMap(),
     /** The month whose recap card the user opened or closed (Insights, KJB 3.2): the start screen shows it no more. */
