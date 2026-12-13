@@ -250,8 +250,8 @@ internal object ReadingWork {
     /**
      * The stop path of the run [id] reading [key], from WorkManager's stop [reason] (design F, "Stop and cancel"):
      * Android's foreground timeout marks the window spent (one stored 6 hours back if none was, Android's 6 hours in 24
-     * ending now); a cancel the app noted is taken back; any other cancel is
-     * the notification's Stop, which stops the book until its next open; any other stop leaves nothing.
+     * ending now); a cancel the app noted is taken back; any other cancel is the notification's Stop, which stops the
+     * book until its next open; any other stop leaves nothing.
      */
     fun stopped(filesDir: File, id: UUID, key: String, reason: Int, now: Long) {
         when {
@@ -296,11 +296,14 @@ internal object ReadingWork {
         if (trigger is Trigger.Open) StateFiles.stopped(out).delete()
         val old = StateFiles.read(bookFile, BookState.serializer())
         val book = when (trigger) {
-            // A PDF that did not open has no page count: the leave records nothing.
-            is Trigger.Leave -> trigger.facts.takeIf { it.pages > 0 }?.copy(
-                refusal = old?.refusal?.takeIf { old.pdfBytes == trigger.facts.pdfBytes && old.pdfModified == trigger.facts.pdfModified },
-                emptyRuns = old?.emptyRuns ?: 0,
-            )
+            // A PDF that did not open has no page count: the leave records nothing, and the background book gets back the
+            // run its open cancelled.
+            is Trigger.Leave -> if (trigger.facts.pages == 0) {
+                StateFiles.read(StateFiles.readingBook(filesDir), String.serializer())?.let { settled(context, it, Trigger.Start, works, now, store) }
+                return
+            } else {
+                trigger.facts.copy(refusal = old?.refusal?.takeIf { old.pdfBytes == trigger.facts.pdfBytes && old.pdfModified == trigger.facts.pdfModified }, emptyRuns = old?.emptyRuns ?: 0)
+            }
             is Trigger.Open -> old?.copy(emptyRuns = 0)
             is Trigger.RunEnd -> old?.copy(refusal = trigger.refusal, emptyRuns = if (trigger.wrote) 0 else old.emptyRuns)
             else -> old
