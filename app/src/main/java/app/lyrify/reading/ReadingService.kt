@@ -250,6 +250,10 @@ class ReadingService : Service() {
                         val page = synchronized(pages) { pages[index] } ?: return true
                         return ocr != null && page.source == PageSource.OCR && (page.layer != Ocr.LAYER || index in turns)
                     }
+                    StateFiles.sweep(out)
+                    StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.let { state ->
+                        state.atStart(::unread).takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
+                    }
                     synchronized(queue) { queue += order(document.numberOfPages, first).filter { it < document.numberOfPages && unread(it) } }
                     // A page left to OCR unwalked keeps its own box, which a looping page tree still has (S2a item k).
                     fun unwalked(index: Int) = runCatching { document.getPage(index).mediaBox }.getOrNull()
@@ -503,11 +507,9 @@ internal object StateFiles {
         null.also { Log.w(LOG_TAG, "reading: ${file.name} not read (${e.javaClass.simpleName})") }
     }
 
-    /** Deletes the parts a death left beside [out], and nothing else. */
-    fun sweep(out: File) {
-        out.parentFile?.listFiles { file -> file.name.startsWith(out.name + ".") && file.name.endsWith(PART) }?.forEach { part ->
-            if (!part.delete()) Log.w(LOG_TAG, "reading: ${part.name} not deleted")
-        }
+    /** Deletes the parts a death left of the files `:reading` writes for [out]; the main process's own are not touched. */
+    fun sweep(out: File) = listOf(nuqta(out), layerCheck(out)).map { File(it.path + PART) }.filter { it.exists() }.forEach { part ->
+        if (!part.delete()) Log.w(LOG_TAG, "reading: ${part.name} not deleted")
     }
 
     private const val PART = ".part"
@@ -530,7 +532,8 @@ internal data class NuqtaState(
     @Serializable
     data class PageCounts(val stops: Int = 0, val kills: Int = 0)
 
-    fun atStart(unread: (Int) -> Boolean): NuqtaState = this
+    /** S3's start rule, from the disk alone: an entry whose page is no longer unread is cleared, counting nothing. */
+    fun atStart(unread: (Int) -> Boolean): NuqtaState = if (inFlight != null && !unread(inFlight.page)) copy(inFlight = null) else this
 }
 
 /** A book's `.book`, settle's file (design F, "What it reads"): the worker's input, the PDF's size and time, the last refusal, the runs that wrote no page. */
