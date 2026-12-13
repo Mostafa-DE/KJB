@@ -3228,13 +3228,17 @@ class Camp(
 
     /** A member's reactions to this phone's Camp: they float here, named by who sent them, and go on with the next states. */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
+        val host = link.huddle().self
         val (floats, cues) = lock.withLock {
             val v = _view.value
             val member = joined.firstOrNull { it.friendId == friend.id }
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || member == null) return
-            // Named as the members' list names them, so every phone finds their face (campReactor). One listed before this
-            // phone knew who they are is listed by it from now on, in the state that carries these.
-            val self = member.self ?: friend.self?.also { known -> joined = joined.map { if (it.friendId == friend.id) it.copy(self = known) else it } }
+            // Named as the list names them, so every phone finds their face (campReactor); never as someone already in it.
+            val self = member.self ?: friend.self?.takeIf { known -> known != host && joined.none { it.self == known } }?.also { known ->
+                joined = joined.map { if (it.friendId == friend.id) it.copy(self = known) else it }
+                _view.update { it.copy(state = it.state?.let { state -> state.copy(members = listed(state.hash, nowMs())) }) }
+                change(player = false)
+            }
             val floats = arrived(react.reactions.map { it.copy(self = self) }, own = null)
             val cues = arrivedCues(react.cues.map { it.copy(self = self) }, own = null)
             ride(floats, cues)
@@ -3553,6 +3557,7 @@ class Camp(
             if (friend.level >= Messages.LYRICS_LEVEL) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.NOT_IN) }
             return
         }
+        val host = link.huddle().self
         val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
@@ -3574,7 +3579,7 @@ class Camp(
                     }
                     if (joined.none { it.friendId == friend.id }) {
                         if (joined.size >= Messages.CAMP_MEMBERS_MAX) return
-                        joined = joined + Joined(friend.id, friend.shownName, friend.self, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
+                        joined = joined + Joined(friend.id, friend.shownName, friend.self?.takeIf { self -> self != host && joined.none { it.self == self } }, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
                     null
@@ -3700,7 +3705,6 @@ class Camp(
                 // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's, a
                 // dedication only as one may be made (design 2.3).
                 val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite, dedication = signal.dedication)) }
-                val host = link.huddle().self
                 val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(friend.self, it.to, host) } == true }
                 added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
             }
