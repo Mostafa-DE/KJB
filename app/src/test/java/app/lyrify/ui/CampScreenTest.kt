@@ -492,7 +492,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends (fx16)`() {
+    fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends`() {
         val (able, _) = campFriends(me)
         assertEquals(setOf("f-auk"), campInvited(able, "f-auk"))
         // Rook's KJB cannot join, and a friend gone meanwhile is not listed: the sheet ticks all who can.
@@ -511,7 +511,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart (F1, council r1)`() {
+    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart`() {
         val juniper = friend("juniper")
         val huddle = me.copy(friends = me.friends + juniper + friend("moss") + friend("linnet").copy(self = null))
         // Kit hosts, Moss is in it, Rook's KJB cannot join, Linnet has no self to name, Auk was asked for.
@@ -1009,7 +1009,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests (F2)`() {
+    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests`() {
         val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true)
         val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit")))
         val members = listOf(auk, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true))

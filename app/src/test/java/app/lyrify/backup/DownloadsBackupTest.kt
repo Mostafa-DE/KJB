@@ -116,7 +116,7 @@ class DownloadsBackupTest {
     }
 
     @Test
-    fun `answers to Is this the song go into the backup and come back on each copy's file there (item 142)`() {
+    fun `answers to Is this the song go into the backup and come back on each copy's file there`() {
         val yes = CardAnswer(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000), lantern.path, yes = true)
         val no = CardAnswer(CardSong("Brass Bell", "Kit Calloway", "Harbour Glass", 187_000), "Music/Gone/Brass Bell.mp3", yes = false)
         val bytes = zip(snapshot.copy(downloads = downloads.copy(answers = listOf(yes, no))))
@@ -134,7 +134,7 @@ class DownloadsBackupTest {
     }
 
     @Test
-    fun `an answer on any song of the library, saved from YouTube or not, comes back on its file, on this phone or a new one (Grok review)`() {
+    fun `an answer on any song of the library, saved from YouTube or not, comes back on its file, on this phone or a new one`() {
         val yes = CardAnswer(CardSong("Tide Bell", "Kit Calloway", "Harbour Glass", 185_000), bell.path, yes = true)
         // A backup of Downloads alone, so no other part names that song.
         val bytes = zip(BackupSnapshot(downloads = DownloadsMemory(answers = listOf(yes))))

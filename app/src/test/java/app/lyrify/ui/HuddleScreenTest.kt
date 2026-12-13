@@ -527,7 +527,7 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `a friend's ask on the Huddle page asks again whether the song is here once the library can be read (Grok, fx16)`() {
+    fun `a friend's ask on the Huddle page asks again whether the song is here once the library can be read`() {
         val page = File("src/main/java/app/lyrify/ui/HuddleScreen.kt").readText().substringAfter("fun HuddlePage(")
         // canSend is null while the library cannot be read; the kept page reads it again when the library changes.
         assertTrue(page.contains("val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()"))
@@ -715,7 +715,7 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `every answer to Is this the song is kept for good, Yes and No, on a friend's card, their now playing and their history (item 142)`() {
+    fun `every answer to Is this the song is kept for good, Yes and No, on a friend's card, their now playing and their history`() {
         val sheets = File("src/main/java/app/lyrify/ui/HuddleSheets.kt").readText()
         val history = File("src/main/java/app/lyrify/ui/HuddleHistory.kt").readText()
         // A card's song: its own Yes and No, and each song's of an album or a playlist, all through one answer.
