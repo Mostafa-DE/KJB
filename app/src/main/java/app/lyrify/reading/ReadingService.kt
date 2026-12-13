@@ -50,6 +50,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
@@ -456,6 +458,44 @@ class ReadingService : Service() {
         internal val CONTENTS_LIST = ListSerializer(Contents.serializer())
     }
 }
+
+/**
+ * `:reading`'s state files beside a book's text file (design F): `.nuqta`, the Nuqta read's tries and counts, and
+ * `.layercheck`, the layer check's result.
+ */
+internal object StateFiles {
+    fun nuqta(out: File) = File(out.path + ".nuqta")
+
+    fun layerCheck(out: File) = File(out.path + ".layercheck")
+
+    fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean = false
+
+    fun <T> read(file: File, serializer: KSerializer<T>): T? = null
+
+    fun sweep(out: File) = Unit
+}
+
+/** A book's `.nuqta` (design F, "The book's state file"): the plain Nuqta read in flight, the book's tries and each page's counts. */
+@Serializable
+internal data class NuqtaState(
+    val inFlight: InFlight? = null,
+    val readTries: Int = 0,
+    val startTries: Int = 0,
+    val firstStartTry: Long? = null,
+    val pages: Map<Int, PageCounts> = emptyMap(),
+) {
+    /** The page being read and its start by `System.currentTimeMillis`, the clock ApplicationExitInfo's timestamps use. */
+    @Serializable
+    data class InFlight(val page: Int, val startedAt: Long)
+
+    /** A page's 10-minute (and hang) stops and counted kills, cleared when the page is written. */
+    @Serializable
+    data class PageCounts(val stops: Int = 0, val kills: Int = 0)
+}
+
+/** A book's `.layercheck` (design E8): the check's result and the layer it was decided under. Any record decides. */
+@Serializable
+internal data class LayerCheck(val kept: Boolean, val layer: String)
 
 /**
  * KJB's side of [ReadingService] (5.4), one book at a time on the main looper: it binds the service, sends READ with the
