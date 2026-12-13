@@ -447,6 +447,12 @@ object ReadAlong {
         }
     }
 
+    enum class Hold { MODEL, BATTERY, LIMIT }
+
+    internal fun pdfs(view: ShelfView, members: Collection<ShelfId>): List<ShelfId> = emptyList()
+
+    fun paired(shelf: Shelf, members: Collection<ShelfId>): ShelfId? = null
+
     /** The model's download, started at the pairing tap: once, over an unmetered network (Wi-Fi), with storage not low. */
     fun download(context: Context) {
         val request = OneTimeWorkRequestBuilder<ReadAlongModelsWorker>()

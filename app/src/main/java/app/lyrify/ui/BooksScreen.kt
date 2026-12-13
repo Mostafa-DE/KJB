@@ -93,6 +93,7 @@ import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.PDF
+import app.lyrify.reading.ReadAlong
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfId
@@ -404,6 +405,9 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         }
     }
 }
+
+@Composable
+internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadAlong.Hold?, keepRunning: Boolean, onPair: (ShelfId?) -> Unit, onOpenAppInfo: () -> Unit, onDismiss: () -> Unit) = Unit
 
 /** A row of a book's sheets: its icon and words, 52 dp tall. */
 @Composable
