@@ -11,6 +11,8 @@ import android.view.Window
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -44,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.BuildConfig
+import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerRepository
@@ -58,6 +62,9 @@ import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
 import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
+import app.lyrify.reading.PDF_TYPE
+import app.lyrify.reading.ReadAlong
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
 import app.lyrify.addon.AddonDownloads
 import app.lyrify.addon.AddonExemptions
@@ -154,10 +161,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 3.2: KJB at the front looks for re-downloaded PDFs, at most once an hour.
+        ShelfGraph.front(this)
+        // Read-along's model that did not load on this phone is tried again from here (its "can't start" line).
+        ReadAlong.modelFailed.value = false
+    }
+
     override fun onStop() {
         super.onStop()
         // In the background Android may end the process: a queue change still waiting is written now.
         PlayerGraph.flush()
+    }
+
+    /** A PDF from another app: on the shelf, then its reader. On the intent until then, so a turn of the phone during the copy opens it again. */
+    private fun read(uri: String) {
+        intent.putExtra(EXTRA_READ, uri)
+        lifecycleScope.launch(logFailures) {
+            val id = ShelfGraph.openPdf(applicationContext, uri.toUri())
+            intent.removeExtra(EXTRA_READ)
+            id?.let { view.value = FullScreen.Reader(it.hex) } ?: Toast.makeText(this@MainActivity, R.string.reader_open_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -171,14 +196,43 @@ class MainActivity : ComponentActivity() {
      * turn of the phone does not open it again; a relaunch from Recents opens where the user left instead.
      */
     private fun open(intent: Intent, fresh: Boolean = true) {
+        // KJB's own pending opens: never taken from another app's intent, kept across a turn.
+        if (fresh) {
+            intent.removeExtra(EXTRA_UNTYPED)
+            intent.removeExtra(EXTRA_READ)
+        }
         // Audio files from another app, or a launcher shortcut (Launches.kt): read once too.
         when (val asked = takeLaunch(intent)?.takeIf { fresh }) {
             null -> Unit
             Launch.Search -> tab.value = DockTab.SEARCH
             Launch.Favourites -> destination.value = Page.BuiltIn(BuiltInList.FAVOURITES)
-            is Launch.Plays -> launch.value = asked
+            // A View of a PDF whose opening app did not name its type is a read too.
+            is Launch.Plays -> {
+                val single = (asked as? Launch.Open)?.uris?.singleOrNull()?.takeIf { intent.type == null }
+                if (single == null) launch.value = asked
+                // Its type is asked below, and it stays on the intent until known: a turn of the phone asks again.
+                else intent.putExtra(EXTRA_UNTYPED, single)
+            }
             is Launch.Invite -> invite.value = asked.link
+            is Launch.Read -> read(asked.uri)
         }
+        // The opener's provider is asked off the main thread: a slow one never holds the open, and one that can't say
+        // leaves it to the audio path, as before.
+        intent.getStringExtra(EXTRA_UNTYPED)?.takeIf(::openable)?.let { uri ->
+            lifecycleScope.launch(logFailures) {
+                val type = withContext(Dispatchers.IO) {
+                    try {
+                        contentResolver.getType(uri.toUri())
+                    } catch (e: RuntimeException) {
+                        Log.w(LOG_TAG, "open: no type (${e.javaClass.simpleName})")
+                        null
+                    }
+                }
+                intent.removeExtra(EXTRA_UNTYPED)
+                if (type == PDF_TYPE) read(uri) else launch.value = Launch.Open(listOf(uri))
+            }
+        }
+        if (!fresh) intent.getStringExtra(EXTRA_READ)?.takeIf(::openable)?.let(::read)
         // A Camp invite's Join (huddle/HuddlePush.kt): its notification goes, the Camp is joined and the player shows.
         intent.getStringExtra(HuddlePush.EXTRA_CAMP)?.let { campId ->
             intent.removeExtra(HuddlePush.EXTRA_CAMP)
@@ -413,6 +467,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                         onDelete = { Lyrify.deleteModels(context) },
                         onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
                         readLog = { withContext(Dispatchers.IO) { AiLyrics.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
+                        readAlongLog = { withContext(Dispatchers.IO) { ReadAlong.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
                         onOpenNotificationSettings = { context.startFirst(notificationSettingsIntents(context), toasts) },
                         onGetAddon = { AddonInstalls.installer(context).start() },
                         onCancelInstall = { AddonInstalls.installer(context).cancel() },
@@ -576,3 +631,8 @@ fun storedDisplay(theme: String?, pureBlack: Boolean): DisplaySettings =
 /** Lines of the AI's run log its dialog shows: a night or two. */
 private const val RUN_LOG_LINES = 300
 
+/** A View's file with no type from its opener, on the intent while KJB asks the opener for it. */
+private const val EXTRA_UNTYPED = "app.lyrify.untyped"
+
+/** A PDF from another app, on the intent while KJB copies it to the shelf. */
+private const val EXTRA_READ = "app.lyrify.read"

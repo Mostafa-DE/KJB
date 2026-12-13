@@ -139,7 +139,8 @@
     </queries>
 
     <!-- largeHeap: was for the AI lyrics engine, which now runs in the AI add-on (its own process, its own large heap).
-         Kept until a phone check shows KJB's own work (the library, covers) fits the ordinary heap. -->
+         Kept until a phone check shows KJB's own work (the library, covers) fits the ordinary heap. It also gives
+         read-along's `:readalong` its heap: the job's trellis cap with its emissions (BookText.heapFits). -->
     <application
         android:name=".LyrifyApplication"
         android:allowBackup="false"
@@ -179,6 +180,14 @@
                 <data android:mimeType="application/x-ogg" />
                 <data android:mimeType="application/flac" />
                 <data android:mimeType="application/x-flac" />
+            </intent-filter>
+            <!-- Open with KJB on a PDF (reader S2b, design 3.2): content: addresses only, as above; the book goes on the
+                 shelf and its reader opens. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -262,6 +271,25 @@
             android:name=".tags.CheckService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- The reader's PDF text, in its own process (reading/ReadingService.kt): KJB binds it, nothing else. -->
+        <service
+            android:name=".reading.ReadingService"
+            android:exported="false"
+            android:process=":reading" />
+
+        <!-- Read-along's timing work, in its own process (reading/ReadAlong.kt): bound by KJB's foreground service of the run,
+             never a foreground service itself. -->
+        <service
+            android:name=".reading.ReadAlongService"
+            android:exported="false"
+            android:process=":readalong" />
+
+        <!-- Read-along's user-started run: the foreground service that binds ReadAlongService for its first minutes. -->
+        <service
+            android:name=".reading.ReadAlongRun"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
 
         <!-- Bound by the system while notification access is granted (sample manifest in the
              NotificationListenerService reference uses exported="false"). -->

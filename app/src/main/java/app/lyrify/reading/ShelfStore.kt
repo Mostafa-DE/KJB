@@ -9,13 +9,17 @@ import androidx.core.database.sqlite.transaction
 import app.lyrify.SecureRandom
 import app.lyrify.data.StartedOver
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
@@ -83,12 +87,17 @@ object ShelfSchema {
 }
 
 /**
- * `shelf.db` ([name] null: in memory). A file SQLite can't read is moved aside ([keepShelfAside]) and a new one started,
- * never deleted; the new file gets a new device id (13.1). A newer KJB's file is never written: its open fails, so every
- * read and write of the store does, and its version stays.
+ * `shelf.db` ([name] null: in memory) and the [covers] beside it. A file SQLite can't read is moved aside ([keepShelfAside])
+ * and a new one started, never deleted; the new file gets a new device id (13.1). A newer KJB's file is never written: its
+ * open fails, so every read and write of the store does, and its version stays.
  */
-class ShelfDb(context: Context, name: String? = File(context.filesDir, "shelf/shelf.db").also { it.parentFile?.mkdirs() }.path, clock: () -> Long = System::currentTimeMillis, log: (String) -> Unit = {}) :
-    SQLiteOpenHelper(context, name, null, ShelfSchema.VERSION, KeepAside(clock, log, name?.let { StartedOver(context.filesDir, "shelf.db") })) {
+class ShelfDb(
+    context: Context,
+    name: String? = File(context.filesDir, "shelf/shelf.db").also { it.parentFile?.mkdirs() }.path,
+    clock: () -> Long = System::currentTimeMillis,
+    log: (String) -> Unit = {},
+    val covers: File = File(context.filesDir, "shelf/covers"),
+) : SQLiteOpenHelper(context, name, null, ShelfSchema.VERSION, KeepAside(clock, log, name?.let { StartedOver(context.filesDir, "shelf.db") })) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -221,7 +230,7 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
                 InkStroke(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), it.number("page")!!.toInt(), it.number("created_at")!!, it.getBlob(it.getColumnIndexOrThrow("stroke")), it.number("deleted") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
             }.associateBy { it.id },
             sessions = rows(database, "SELECT * FROM sessions") {
-                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it))
+                ReadSession(ShelfId(it.text("id")!!), ShelfId(it.text("record_id")!!), ShelfId(it.text("device")!!), it.number("start")!!, it.number("end")!!, it.number("active_ms")!!, it.number("from_ms"), it.number("to_ms"), stampOf(it.text("stamp")!!), it.int("format"), extraOf(it), it.text("pages")?.let(::pagesOf))
             }.associateBy { it.id },
             tombstones = rows(database, "SELECT * FROM tombstones") { RecordTombstone(it.text("key")!!, it.number("removed") != 0L, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.key },
             aliases = rows(database, "SELECT * FROM key_aliases") { KeyAlias(it.text("old_key")!!, it.text("new_key")!!, stampOf(it.text("stamp")!!), it.int("format"), extraOf(it)) }.associateBy { it.oldKey },
@@ -247,40 +256,140 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         null
     }
 
-    /** A cover written to [dir] (`files/shelf/covers`) under its bytes' sha, with its row; [coverSha] the sha a received cover travels with, else the same (2.5). */
-    fun storeCover(dir: File, bytes: ByteArray, coverSha: String?, now: Long): String? = try {
+    /**
+     * A cover written to `files/shelf/covers` under its bytes' sha, with its row; [coverSha] the sha a received cover travels
+     * with, else the same (2.5). The row goes first, so a clean-up never finds the file without it, and the file is written
+     * aside and moved in, as auto/CoverUris.kt does, so it is never seen half written.
+     */
+    fun storeCover(bytes: ByteArray, coverSha: String?, now: Long): String? = try {
         val fileSha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        dir.mkdirs()
-        File(dir, "$fileSha.jpg").writeBytes(bytes)
-        (coverSha ?: fileSha).takeIf { putCover(it, fileSha, now) }
+        val sha = (coverSha ?: fileSha).takeIf { putCover(it, fileSha, now) } ?: return null
+        db.covers.mkdirs()
+        val file = File(db.covers, "$fileSha.jpg")
+        val next = File(db.covers, "$fileSha.jpg.new")
+        next.writeBytes(bytes)
+        if (!next.renameTo(file)) throw IOException("rename")
+        sha
     } catch (e: IOException) {
         log("shelf: cover not stored (${e.javaClass.simpleName})")
         null
     }
 
-    /** The file in [dir] that [coverSha] shows, always through its `cover_files` row. */
-    fun coverOf(dir: File, coverSha: String): File? = coverFile(coverSha)?.let { File(dir, "${it.first}.jpg") }?.takeIf(File::isFile)
+    /** The cover file that [coverSha] shows, always through its `cover_files` row. */
+    fun coverOf(coverSha: String): File? = coverFile(coverSha)?.let { File(db.covers, "${it.first}.jpg") }?.takeIf(File::isFile)
 
     /**
      * Clean-up at a library read (2.5), none while a pull has pages left ([pulling]): drops a `cover_files` row no record's
-     * and no `opaque` row's `coverSha` names once it is more than a day old, then every cover file in [dir] no row points at.
-     * Null when skipped, false when it failed.
+     * and no `opaque` row's `coverSha` names once it is more than a day old in one transaction, so a cover stored meanwhile
+     * keeps its file; then, once that is committed, every cover file no row points at by its exact name (a `.new` a crash
+     * left too), so a rollback never leaves a row without its file. Null when skipped, false when it failed.
      */
-    fun cleanCovers(dir: File, now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
-        val database = db.writableDatabase
-        val named = rows(database, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
-            rows(database, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
-        database.transaction {
+    fun cleanCovers(now: Long, pulling: Boolean): Boolean? = if (pulling) null else try {
+        val dead = db.writableDatabase.transaction {
+            val named = rows(this, "SELECT cover_sha FROM records WHERE cover_sha IS NOT NULL") { it.text("cover_sha")!! } +
+                rows(this, "SELECT json FROM opaque") { (Json.parseToJsonElement(it.text("json")!!).jsonObject["coverSha"] as? JsonPrimitive)?.contentOrNull }.filterNotNull()
             rows(this, "SELECT cover_sha, at FROM cover_files") { it.text("cover_sha")!! to it.number("at")!! }
                 .filter { (sha, at) -> sha !in named && now - at > DAY_MS }
                 .forEach { (sha, _) -> execSQL("DELETE FROM cover_files WHERE cover_sha = ?", arrayOf<Any?>(sha)) }
+            val kept = rows(this, "SELECT file_sha FROM cover_files") { "${it.text("file_sha")!!}.jpg" }.toSet()
+            db.covers.listFiles().orEmpty().filter { it.isFile && it.name !in kept }
         }
-        val kept = rows(database, "SELECT file_sha FROM cover_files") { it.text("file_sha")!! }.toSet()
-        dir.listFiles().orEmpty().filter { it.isFile && it.name.removeSuffix(".jpg") !in kept }.forEach(File::delete)
+        dead.forEach(File::delete)
         true
     } catch (e: Exception) {
         log("shelf: covers not cleaned (${e.javaClass.simpleName})")
         false
+    }
+
+    /** Each live file's [paths] entry, by its part (record and key), first in that part's `paths`: the last 20 known, newest first (2.2). */
+    fun notePaths(paths: Map<String, Pair<ShelfId, String>>): Boolean = try {
+        db.writableDatabase.transaction {
+            paths.entries.groupBy({ it.value }, { it.key }).forEach { (part, live) ->
+                val args = arrayOf(part.first.hex, part.second)
+                val known = rawQuery("SELECT paths FROM parts WHERE record_id = ? AND key = ?", args).use { if (it.moveToFirst() && !it.isNull(0)) pathsOf(it.getString(0)) else emptyList() }
+                val next = (live.sorted() + known).distinct().take(MAX_PATHS)
+                if (next != known) execSQL("UPDATE parts SET paths = ? WHERE record_id = ? AND key = ?", arrayOf<Any?>(JsonArray(next.map(::JsonPrimitive)).toString(), *args))
+            }
+        }
+        true
+    } catch (e: Exception) {
+        log("shelf: paths not noted (${e.javaClass.simpleName})")
+        false
+    }
+
+    /** 3.3's re-anchor results on this device in [layer]'s text (`anchors_here`, never synced): each annotation's spot, null where it was not found. */
+    fun anchorsHere(found: Map<ShelfId, PageWords?>, layer: String): Boolean = try {
+        db.writableDatabase.transaction {
+            found.forEach { (id, spot) -> execSQL("INSERT OR REPLACE INTO anchors_here (annotation_id, layer, spot) VALUES (?, ?, ?)", arrayOf<Any?>(id.hex, layer, spot?.toJson()?.toString().orEmpty())) }
+        }
+        true
+    } catch (e: Exception) {
+        log("shelf: anchors not written (${e.javaClass.simpleName})")
+        false
+    }
+
+    /** The annotations 3.3 could not find in [layer]'s text on this device. Null when the file cannot be read. */
+    fun unplaced(layer: String): Set<ShelfId>? = try {
+        db.readableDatabase.rawQuery("SELECT annotation_id FROM anchors_here WHERE layer = ? AND spot = ''", arrayOf(layer)).use { rows -> buildSet { while (rows.moveToNext()) add(ShelfId(rows.getString(0))) } }
+    } catch (e: Exception) {
+        log("shelf: anchors not read (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** Each stored part's last known paths on this device, newest first. Null when the file cannot be read. */
+    fun paths(): Map<Pair<ShelfId, String>, List<String>>? = try {
+        rows(db.readableDatabase, "SELECT record_id, key, paths FROM parts WHERE key IS NOT NULL AND paths IS NOT NULL") { (ShelfId(it.text("record_id")!!) to it.text("key")!!) to pathsOf(it.text("paths")!!) }.toMap()
+    } catch (e: Exception) {
+        log("shelf: paths not read (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** This device's Conflict answers (3.1): by book path and a member's id, chosen or rejected. Null when not read. */
+    fun picks(): Map<Pair<String, ShelfId>, Boolean>? = try {
+        rows(db.readableDatabase, "SELECT * FROM picks") { (it.text("path")!! to ShelfId(it.text("record_id")!!)) to (it.number("chosen") != 0L) }.toMap()
+    } catch (e: Exception) {
+        log("shelf: picks not read (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** Wren's answer to a Conflict, in one transaction: the copy at each path is the book of that record's group, or not. */
+    fun pick(answers: Map<Pair<String, ShelfId>, Boolean>): Boolean = try {
+        db.writableDatabase.transaction {
+            answers.forEach { (at, chosen) -> execSQL("INSERT OR REPLACE INTO picks (path, record_id, chosen) VALUES (?, ?, ?)", arrayOf<Any?>(at.first, at.second.hex, if (chosen) 1 else 0)) }
+        }
+        true
+    } catch (e: Exception) {
+        log("shelf: pick not written (${e.javaClass.simpleName})")
+        false
+    }
+
+    /** The content keys known for [files] (path to size and change time) while each is as it was keyed (`prints`). Null when not read. */
+    fun keys(files: Map<String, Pair<Long, Long>>): Map<String, String>? = try {
+        rows(db.readableDatabase, "SELECT path, size, mtime, key FROM prints WHERE key IS NOT NULL") { it.text("path")!! to Triple(it.number("size")!!, it.number("mtime")!!, it.text("key")!!) }
+            .filter { (path, print) -> files[path] == print.first to print.second }
+            .associate { (path, print) -> path to print.third }
+    } catch (e: Exception) {
+        log("shelf: keys not read (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** A file's content [key], kept while it is [size] bytes changed at [mtime]. */
+    fun putKey(path: String, size: Long, mtime: Long, key: String, at: Long): Boolean = try {
+        db.writableDatabase.execSQL("INSERT OR REPLACE INTO prints (path, size, mtime, key, slice, at) VALUES (?, ?, ?, ?, NULL, ?)", arrayOf<Any?>(path, size, mtime, key, at))
+        true
+    } catch (e: Exception) {
+        log("shelf: key not written (${e.javaClass.simpleName})")
+        false
+    }
+
+    /** When the mirror first ran on this file (`meta`), [now] the first time; plays before it become a session a day. Null when not read. */
+    fun since(now: Long): Long? = try {
+        db.writableDatabase.transaction {
+            meta(this, SINCE)?.toLongOrNull() ?: now.also { execSQL("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", arrayOf<Any?>(SINCE, it.toString())) }
+        }
+    } catch (e: Exception) {
+        log("shelf: first run not read (${e.javaClass.simpleName})")
+        null
     }
 
     private fun write(database: SQLiteDatabase, shelf: Shelf, clock: ShelfClock) {
@@ -303,10 +412,10 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         }
         shelf.sessions.values.forEach {
             database.execSQL(
-                "INSERT INTO sessions (id, record_id, device, start, end, active_ms, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "INSERT INTO sessions (id, record_id, device, start, end, active_ms, pages, from_ms, to_ms, stamp, format, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
                     "ON CONFLICT (id) DO UPDATE SET record_id = excluded.record_id, device = excluded.device, start = excluded.start, end = excluded.end, " +
-                    "active_ms = excluded.active_ms, from_ms = excluded.from_ms, to_ms = excluded.to_ms, stamp = excluded.stamp, format = excluded.format, extra = excluded.extra",
-                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.device.hex, it.start, it.end, it.activeMs, it.fromMs, it.toMs, stampText(it.stamp), it.format, it.extra.toString()),
+                    "active_ms = excluded.active_ms, pages = COALESCE(excluded.pages, sessions.pages), from_ms = excluded.from_ms, to_ms = excluded.to_ms, stamp = excluded.stamp, format = excluded.format, extra = excluded.extra",
+                arrayOf<Any?>(it.id.hex, it.recordId.hex, it.device.hex, it.start, it.end, it.activeMs, it.pages?.let { pages -> JsonArray(pages.map { page -> JsonPrimitive(page) }).toString() }, it.fromMs, it.toMs, stampText(it.stamp), it.format, it.extra.toString()),
             )
         }
         shelf.tombstones.values.forEach {
@@ -379,6 +488,8 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
     private companion object {
         const val DEVICE_ID = "deviceId"
         const val HLC = "hlc"
+        const val SINCE = "mirrorSince"
+        const val MAX_PATHS = 20
 
         /** Fields kept as JSON text in their column; the rest are plain values. */
         val JSON_FIELDS = setOf("chapters", "anchor")
@@ -404,6 +515,10 @@ class ShelfStore(private val db: ShelfDb, private val log: (String) -> Unit = {}
         }
 
         fun extraOf(row: Cursor): JsonObject = Json.parseToJsonElement(row.text("extra")!!).jsonObject
+
+        fun pathsOf(text: String): List<String> = Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.content }
+
+        fun pagesOf(text: String): List<Int> = Json.parseToJsonElement(text).jsonArray.map { it.jsonPrimitive.int }
 
         fun Cursor.text(column: String): String? = getColumnIndexOrThrow(column).let { if (isNull(it)) null else getString(it) }
 

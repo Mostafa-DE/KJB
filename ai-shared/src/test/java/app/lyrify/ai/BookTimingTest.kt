@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.double
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -124,7 +125,7 @@ class BookTimingTest {
     }
 
     @Test
-    fun `a part checkpoints after each slice, and a resume from a checkpoint gives the same slices`() {
+    fun `a part checkpoints after each slice, the last saying it is the part's last, and a resume from a checkpoint gives the same slices`() {
         // One frame past the golden: its first slice is not the part's last, as in the chapter.
         val em = Emissions.concat(listOf(goldenEmissions, goldenEmissions.slice(0, 1)))
         val frames = BookTiming.Frames { from, to -> em.slice(from, to) }
@@ -132,6 +133,7 @@ class BookTimingTest {
         val all = BookTiming.part(goldenWords, frames, checkpoint = { heard += it })
 
         assertEquals(2, heard.size)
+        assertEquals(listOf(false, true), heard.map { it.final })
         assertEquals(BookTiming.slice(goldenEmissions, goldenWords, BookTiming.Cursor(0, 0), final = false), heard[0])
         // The last slice owns every word left.
         assertEquals(goldenWords.size, heard[1].next.word)
@@ -141,6 +143,30 @@ class BookTimingTest {
         val rest = BookTiming.part(goldenWords, BookTiming.Frames { from, to -> em.slice(from, to) }, heard[0].next, checkpoint = { resumed += it })
         assertEquals(listOf(heard[1]), resumed)
         assertEquals(heard[1].words, rest)
+    }
+
+    @Test
+    fun `a part's last slice that does not own the words left times only those its audio reaches`() {
+        // Text past the audio: the words of a part with no start, after the golden's own.
+        val words = goldenWords + List(2_000) { "THE" }
+        val heard = mutableListOf<BookTiming.Slice>()
+        val times = BookTiming.part(words, BookTiming.Frames { from, to -> goldenEmissions.slice(from, to) }, owns = false, checkpoint = { heard += it })
+
+        assertEquals(1, heard.size)
+        assertTrue(times.isNotEmpty())
+        assertTrue("${heard[0].next.word} of ${words.size}", heard[0].next.word < words.size)
+        assertEquals(emptyList<Int>(), times.keys.filter { it >= goldenWords.size })
+    }
+
+    @Test
+    fun `a run's quota that does not land on a slice ends the slice there, not as the part's last, and stops`() {
+        val em = Emissions.concat(listOf(goldenEmissions, goldenEmissions.slice(0, 1)))
+        val asked = mutableListOf<Pair<Int, Int>>()
+        val heard = mutableListOf<BookTiming.Slice>()
+        BookTiming.part(goldenWords, BookTiming.Frames { from, to -> asked += from to to; em.slice(from, to) }, until = 12_000, checkpoint = { heard += it })
+
+        assertEquals(listOf(0 to 12_001), asked)
+        assertEquals(listOf(BookTiming.slice(goldenEmissions.slice(0, 12_000), goldenWords, BookTiming.Cursor(0, 0), final = false)), heard)
     }
 
     @Test
@@ -162,10 +188,35 @@ class BookTimingTest {
         val stem = stem(200.0)
         val whole = Ctc.wholeSong(stem, emissions = ::model)
         val runs = mutableListOf<Int>()
-        val stream = BookTiming.Stream(reader(stem)) { x -> runs += x.size; model(x) }
+        val stream = BookTiming.Stream(reader(stem), { x -> runs += x.size; model(x) })
         assertEmissionsEqual("resume", whole.slice(7_000, 8_000), stream.get(7_000, 8_000))
         // Window 4's kept frames end at 6375 and window 5's at 7625: windows 5 and 6 run.
         assertEquals(listOf(480_000, 480_000), runs)
+    }
+
+    @Test
+    fun `a stream started at the window before the first kept one, on audio from that window, gives the same emissions`() {
+        val stem = stem(200.0)
+        val whole = Ctc.wholeSong(stem, emissions = ::model)
+        for (frame in listOf(1_400, 3_000, 7_000, 9_000)) {
+            val k = BookTiming.startWindow(frame)
+            val runs = mutableListOf<Int>()
+            val audio = stem.copyOfRange(Math.rint(k * Ctc.SONG_HOP_SEC * 16_000).toInt(), stem.size)
+            val stream = BookTiming.Stream(reader(audio), { x -> runs += x.size; model(x) }, startWindow = k)
+            assertEmissionsEqual("from window $k", whole.slice(frame, frame + 1_000), stream.get(frame, frame + 1_000))
+            if (frame == 7_000) assertEquals(listOf(480_000, 480_000), runs)
+        }
+    }
+
+    @Test
+    fun `a resume seeks to the hop one before the first window that keeps its frame`() {
+        // Window 1 keeps frames 1375 to 2624, window 2 from 2625.
+        assertEquals(0, BookTiming.startWindow(1_374))
+        assertEquals(0, BookTiming.startWindow(2_624))
+        assertEquals(1, BookTiming.startWindow(2_625))
+        assertEquals(4, BookTiming.startWindow(7_000))
+        assertEquals(4 * 25 * 44_100L, BookTiming.seekFrame(4))
+        assertEquals(0L, BookTiming.seekFrame(0))
     }
 
     @Test

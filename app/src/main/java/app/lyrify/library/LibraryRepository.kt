@@ -18,8 +18,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
@@ -117,6 +119,10 @@ object LibraryGraph {
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + logFailures)
     private var repository: LibraryRepository? = null
     private var playlists: PlaylistsRepository? = null
+    private val made = MutableStateFlow<LibraryRepository?>(null)
+
+    /** [repository] once something read the library, and each one put in its place: the shelf's mirror follows it without starting a read. */
+    val current: StateFlow<LibraryRepository?> = made.asStateFlow()
 
     /** The current library, read from MediaStore (a debug build: its test folder only). */
     @Synchronized
@@ -126,11 +132,17 @@ object LibraryGraph {
         scope = scope,
         marks = BooksGraph.store(context).marks,
         log = { Log.i(LOG_TAG, it) },
-    ).also { repository = it }
+    ).also {
+        repository = it
+        made.value = it
+    }
 
-    /** [made] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
+    /** [next] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */
     @Synchronized
-    internal fun putRepository(made: LibraryRepository?): LibraryRepository? = repository.also { repository = made }
+    internal fun putRepository(next: LibraryRepository?): LibraryRepository? = repository.also {
+        repository = next
+        made.value = next
+    }
 
     /** Playlists and Favourites in app-private `files/datastore/playlists.json`, copies of an unreadable one in `files`. */
     @Synchronized

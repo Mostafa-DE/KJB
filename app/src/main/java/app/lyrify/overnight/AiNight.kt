@@ -22,7 +22,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -155,6 +158,12 @@ enum class AiRunEnd {
 
     /** The phone froze the AI add-on during a song ([AddonFrozenException]); nothing recorded, the next period tries again. */
     FROZEN,
+
+    /**
+     * Read-along needed the models: its lock was held, or its flag went up and the current step finished; nothing
+     * recorded for that song, the next period tries again.
+     */
+    READ_ALONG,
 }
 
 /**
@@ -193,6 +202,10 @@ class AiRunner(
     /** `PowerManager.currentThermalStatus`. */
     private val thermalStatus: () -> Int,
     private val pluggedIn: Flow<Boolean>,
+    /** Read-along's flag (ReadAlong.wantsModels): up, the run stops as when the charger comes off. */
+    private val readAlong: Flow<Boolean> = flowOf(false),
+    /** The models' lock across KJB's processes (ModelLock), tried once for the whole run: null when another holds it. */
+    private val holdModels: suspend (suspend () -> AiRunEnd) -> AiRunEnd? = { it() },
     private val clock: () -> Long,
     /** The crash guard's records. */
     private val guard: CrashGuard,
@@ -219,11 +232,13 @@ class AiRunner(
 
     /** The run. One cancelled a moment ago may still be finishing its step: this one starts once that has let go of the models. */
     suspend fun run(): AiRunEnd = inUse.withLock {
-        try {
-            songs()
-        } finally {
-            closeEngine()
-        }
+        holdModels {
+            try {
+                songs()
+            } finally {
+                closeEngine()
+            }
+        } ?: AiRunEnd.READ_ALONG.also { runLog("AI: read-along holds the models; trying again later") }
     }
 
     /**
@@ -270,6 +285,7 @@ class AiRunner(
         runLog("AI: ${jobs.size} songs waiting")
         var done = 0
         for (job in jobs) {
+            if (readAlong.first()) return AiRunEnd.READ_ALONG.also { runLog("AI: read-along needs the models; trying again later") }
             if (!pluggedIn.first() || coolDown(AiProgress(done, jobs.size, current = null, hot = true), "before the next song") == null) {
                 return AiRunEnd.UNPLUGGED
             }
@@ -356,6 +372,7 @@ class AiRunner(
                     song.ended()
                 }
                 if (result == null) {
+                    if (readAlong.first()) return AiRunEnd.READ_ALONG.also { runLog("AI: $title: stopped for read-along") }
                     runLog("AI: $title: stopped, unplugged")
                     return AiRunEnd.UNPLUGGED
                 }
@@ -430,12 +447,12 @@ class AiRunner(
         return true
     }
 
-    /** [block] on [engineContext], cancelled when the charger comes off; null then, once it has stopped. */
+    /** [block] on [engineContext], cancelled when the charger comes off or read-along's flag goes up; null then, once it has stopped. */
     private suspend fun unlessUnplugged(block: suspend () -> AiResult): AiResult? = coroutineScope {
         val work = async(engineContext) { block() }
         val watch = launch {
-            pluggedIn.first { !it }
-            runLog("AI: unplugged, stopping after the current step")
+            val readAlongWants = merge(pluggedIn.filter { !it }, readAlong.filter { it }).first()
+            runLog(if (readAlongWants) "AI: read-along needs the models, stopping after the current step" else "AI: unplugged, stopping after the current step")
             work.cancel()
         }
         try {

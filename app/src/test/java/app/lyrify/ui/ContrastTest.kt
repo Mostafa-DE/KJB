@@ -304,7 +304,7 @@ class ContrastTest {
     private fun inkFindings(name: String, text: String): List<String> {
         val src = maskStrings(code(text))
         val found = mutableListOf<String>()
-        val ownPalette = mapOf("LockLyricsActivity.kt" to setOf("LockInk", "LockText"), "QueueScreens.kt" to setOf("QueueOverlay"))
+        val ownPalette = mapOf("LockLyricsActivity.kt" to setOf("LockInk", "LockText"), "QueueScreens.kt" to setOf("QueueOverlay"), "ReaderScreen.kt" to setOf("MarkYellow", "MarkGreen", "MarkBlue", "MarkPink"))
         src.lines().forEachIndexed { i, line ->
             if (Regex("Color\\(0x[0-9A-Fa-f]+\\)").containsMatchIn(line)) {
                 val named = Regex("^\\s*(?:private|internal) val (\\w+) = Color\\(0x").find(line)?.groupValues?.get(1)
@@ -369,6 +369,9 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
+        // A PDF page's paper under its picture: white, or black at Night, where the page's colours are turned over; and the
+        // words of a page that couldn't be drawn, on that paper.
+        "ReaderScreen.kt" to Regex("\\.background\\(if \\(look\\.night\\) Color\\.Black else Color\\.White\\)|color = if \\(look\\.night\\) Color\\.White else Color\\.Black\\)"),
     )
 
     private fun source(name: String): String = File("src/main/java/app/lyrify/ui/$name").readText()

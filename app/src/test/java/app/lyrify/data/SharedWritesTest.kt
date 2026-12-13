@@ -457,8 +457,17 @@ class SharedWritesTest {
             "player/OpenedFiles.kt",
             "player/QueueStore.kt",
             "player/SongStateStore.kt",
+            // The shelf's .m4a link to an .m4b while it is keyed, in the cache, and a copy of a PDF opened with KJB whose
+            // path is not readable, in the app's files.
+            "reading/AudiobookMirror.kt",
             // shelf.db, a copy of an unreadable one, and the covers in the app's files.
             "reading/ShelfStore.kt",
+            // A book's text, files/shelf/text/<fileSha>-<layer>.json.gz, written beside and swapped in (:reading).
+            "reading/ReadingService.kt",
+            // An unreadable reader.json kept aside as reader-corrupt.json, in the app's files.
+            "reading/ReaderSettings.kt",
+            // Read-along's job, its books' word times and its model download, in the app's files.
+            "reading/ReadAlong.kt",
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",
@@ -480,6 +489,8 @@ class SharedWritesTest {
             "tones/ToneList.kt",
             // Edit tags: a chosen cover's draft in the cache, so it outlives the process.
             "ui/EditTagsScreen.kt",
+            // The PDF reader's render marks and death counts (5.1), in the app's files.
+            "ui/ReaderScreen.kt",
             // KJB's own update: its APK downloaded into the cache, and the check's times in the app's preferences.
             "update/Updates.kt",
         )

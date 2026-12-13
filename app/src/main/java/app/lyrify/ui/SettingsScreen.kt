@@ -69,6 +69,7 @@ import app.lyrify.models.ModelState
 import app.lyrify.player.CampPart
 import app.lyrify.player.StartWhenConnected
 import app.lyrify.player.connectNames
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.settings.AdvancedSettings
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.LibraryTab
@@ -512,7 +513,7 @@ internal fun offloadOff(settings: Settings, eq: EqSound, camp: Boolean): Int? = 
 fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val tabs = settings.library.tabs
-    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library)
+    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, ShelfGraph.view.collectAsStateWithLifecycle().value)
     val opensOn = libraryOpensOn(shown, settings.library.opensOn)
     val chosen = settings.library.opensOn in shown
     fun move(from: Int, to: Int) = onChange { current ->

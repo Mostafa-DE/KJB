@@ -22,10 +22,10 @@ class BooksUiTest {
     fun `the Books tab shows only while the library holds a book, the other tabs always`() {
         val music = Library.of(listOf(song("Music/Harbour Glass/01 Paper Lantern.mp3")), Settings())
         val withBook = Library.of(listOf(song("Audiobooks/Lantern Keeper.m4b")), Settings())
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, music))
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, null))
-        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook))
-        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music)) }
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, music, null))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, null, null))
+        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook, null))
+        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music, null)) }
     }
 
     @Test
@@ -46,14 +46,21 @@ class BooksUiTest {
     /** Sense audit M-10: a book never played is NotStarted (bookStatus), already at its start. */
     @Test
     fun `a long press on Wren's book offers Start over only once it was played, as Mark finished only before it is finished`() {
-        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n")
         assertTrue(sheet.contains("if (bookStatus(book, state) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
     }
 
     @Test
     fun `labels are three words or fewer, the status lines are the spec's, and no text has an em-dash`() {
-        val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics")
-        val sentences = setOf("speed_book_sentence", "book_looks_like", "book_cover")
+        val lines = setOf(
+            "book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics",
+            "shelf_not_here", "shelf_audiobook", "shelf_listened", "shelf_finished_on", "shelf_part_at",
+            "reader_page_of", "reader_no_hits", "reader_page_spoken", "reader_page_in", "shelf_spot_not_found",
+        )
+        val sentences = setOf(
+            "speed_book_sentence", "book_looks_like", "book_cover", "shelf_mixed", "shelf_conflict",
+            "reader_not_here", "reader_crashed", "reader_text_failed", "reader_locked", "reader_open_failed", "reader_page_failed", "reader_too_big",
+        )
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
         assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))
         assertEquals("2 h 10 m left", strings.getValue("book_left").replace("%1\$s", strings.getValue("book_hours_minutes").replace("%1\$d", "2").replace("%2\$d", "10")))

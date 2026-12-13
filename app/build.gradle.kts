@@ -60,6 +60,13 @@ val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railwa
  * attaches them and sets the tag here. -PsoundModelsUrl points a test build at another release (GitHub only).
  */
 val soundModelsUrl = findProperty("soundModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.2.0"
+
+/**
+ * Where read-along's wav2vec2 is (reading/ReadAlong.kt): the folder of a GitHub release with Xenova's
+ * wav2vec2-base-960h q4 file attached unchanged as wav2vec2-base-960h_q4.onnx; its size and SHA-256 are ModelSpec.WAV2VEC2's.
+ * The release lane attaches it and sets the tag here. -PreadAlongModelsUrl points a test build at another release.
+ */
+val readAlongModelsUrl = findProperty("readAlongModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.7.0"
 val huddleDomain = "huddle.kjb.mostafade.com"
 
 /**
@@ -102,6 +109,7 @@ android {
         buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
         buildConfigField("String", "HUDDLE_DOMAIN", "\"$huddleDomain\"")
         buildConfigField("String", "SOUND_MODELS_URL", "\"$soundModelsUrl\"")
+        buildConfigField("String", "READ_ALONG_MODELS_URL", "\"$readAlongModelsUrl\"")
         manifestPlaceholders["huddleHost"] = huddleHost
 
         // Device tests (app/src/androidTest) run on the debug build, beside the release app.
@@ -113,6 +121,10 @@ android {
             // Compressed in the APK and extracted on install, as before the AI moved out: a smaller download. ONNX Runtime's
             // CPU library is here for the sound analysis (sound/); the AI's QNN libraries are in the AI add-on (ai-addon/).
             useLegacyPackaging = true
+        }
+        resources {
+            // Bouncy Castle's post-quantum parameter tables (4.1 MB), which PdfBox-Android's PDF decryption never loads.
+            excludes += "org/bouncycastle/pqc/**"
         }
     }
 
@@ -488,6 +500,8 @@ dependencies {
     // Huddle's wake-ups (huddle/HuddlePush.kt).
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    // The reader's PDF text, read in the :reading process (reading/PdfText.kt, reading/ReadingService.kt).
+    implementation(libs.pdfbox.android)
     // The rules that :baselineprofile records on the phone, saved in src/release/generated/baselineProfiles/.
     baselineProfile(project(":baselineprofile"))
 
@@ -499,6 +513,8 @@ dependencies {
     testImplementation(libs.mockwebserver3)
     // The sound analysis's stand-in models on the laptop (sound/SoundTest.kt).
     testImplementation(libs.onnxruntime.jvm)
+    // Read-along's charging windows run on the laptop (reading/ReadAlongRunsTest.kt).
+    testImplementation(libs.androidx.work.testing)
     // Screens drawn and touched on the laptop (ui/IndexStripLayoutTest.kt).
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))

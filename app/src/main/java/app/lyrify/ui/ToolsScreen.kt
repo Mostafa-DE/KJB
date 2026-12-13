@@ -272,15 +272,25 @@ fun AiPage(
                 navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.check_back), onBack) },
                 actions = {
                     ChromeIconButton(R.drawable.ic_info, stringResource(R.string.ai_info_cd), { info = true })
-                    if (state.supported) Box {
+                    Box {
                         ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.menu_more), { menu = true })
                         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
+                            if (state.supported) {
+                                MenuRow(
+                                    stringResource(R.string.menu_run_log),
+                                    R.drawable.ic_notes,
+                                    onClick = {
+                                        menu = false
+                                        scope.launch { runLog = actions.readLog() }
+                                    },
+                                )
+                            }
                             MenuRow(
-                                stringResource(R.string.menu_run_log),
+                                stringResource(R.string.menu_read_along_log),
                                 R.drawable.ic_notes,
                                 onClick = {
                                     menu = false
-                                    scope.launch { runLog = actions.readLog() }
+                                    scope.launch { runLog = actions.readAlongLog() }
                                 },
                             )
                         }

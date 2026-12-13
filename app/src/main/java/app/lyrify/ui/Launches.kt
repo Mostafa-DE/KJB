@@ -15,6 +15,7 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.reading.PDF_TYPE
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.player.OpenedFiles
@@ -56,6 +57,9 @@ sealed interface Launch {
 
     /** A Huddle invite [link] (`https://<host>/i#<code>`): KJB asks whether to add the friend (HuddleSheets.kt). */
     data class Invite(val link: String) : Launch
+
+    /** A PDF to read, a `content:` address the opening app grants: it goes on the shelf and its reader opens (reader S2b, design 3.2). */
+    data class Read(val uri: String) : Launch
 }
 
 /**
@@ -77,7 +81,7 @@ private val AUDIO_TYPES = setOf("application/ogg", "application/x-ogg", "applica
 
 /**
  * What [intent] asks: a View of a `content:` address (its type is the filter's to check: Android resolves it without
- * putting it in the intent), a View of a Huddle invite link on one of [inviteHosts] (the manifest's filter takes only
+ * putting it in the intent; a PDF's when the opening app names it, else MainActivity asks), a View of a Huddle invite link on one of [inviteHosts] (the manifest's filter takes only
  * those, but another app can name KJB's activity outright), a Share of audio files (each once, in their order, at most [MAX_OPENED]), or a shortcut.
  * Null for anything else, the launcher icon itself and shared text included. Never a `file:` address: KJB would read it
  * with its own All files access, so any app could make it read a file that app cannot.
@@ -85,6 +89,7 @@ private val AUDIO_TYPES = setOf("application/ogg", "application/x-ogg", "applica
 fun launchOf(intent: LaunchIntent, inviteHosts: Collection<String> = HuddleGraph.hosts): Launch? = when (intent.action) {
     Intent.ACTION_VIEW -> intent.data?.let { data ->
         when {
+            openable(data) && intent.type.equals(PDF_TYPE, ignoreCase = true) -> Launch.Read(data)
             openable(data) -> Launch.Open(listOf(data))
             intent.type == null && INVITE_LINK.matchEntire(data)?.groupValues?.get(1)?.let { host -> inviteHosts.any { it.equals(host, ignoreCase = true) } } == true ->
                 Launch.Invite(data)
@@ -97,7 +102,7 @@ fun launchOf(intent: LaunchIntent, inviteHosts: Collection<String> = HuddleGraph
     else -> Shortcut.entries.firstOrNull { it.action == intent.action }?.launch
 }
 
-private fun openable(uri: String): Boolean = uri.startsWith("content://", ignoreCase = true)
+internal fun openable(uri: String): Boolean = uri.startsWith("content://", ignoreCase = true)
 
 /** A Huddle invite link: https, its host, Huddle's path and a code after the `#` (huddle/Invites.kt). */
 private val INVITE_LINK = Regex("""https://([A-Za-z0-9.-]+)(?::443)?/i/?#[A-Za-z0-9_.-]+""")

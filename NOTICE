@@ -142,6 +142,23 @@ Third-party software built into the app (sound analysis, for Keep this mood)
 - Microsoft 1DS C++ SDK (https://github.com/microsoft/cpp_client_telemetry), inside ONNX Runtime's Java library
   (its META-INF/LICENSE-1DS), Apache License 2.0, Copyright Microsoft Corporation.
 
+Third-party software built into the app (the reader's PDF text)
+
+- PdfBox-Android 2.0.27.0 (com.tom-roush:pdfbox-android, https://github.com/TomRoush/PdfBox-Android), the Android port
+  of Apache PDFBox 2.0.27, Apache License 2.0, Copyright Tom Roush and The Apache Software Foundation. Apache PDFBox's
+  NOTICE: "This product includes software developed at The Apache Software Foundation (http://www.apache.org/). Based
+  on source code originally developed in the PDFBox and FontBox projects. Copyright (c) 2002-2007, www.pdfbox.org.
+  Includes the Adobe Glyph List, Copyright 1997, 1998, 2002, 2007, 2010 Adobe Systems Incorporated. Includes the Zapf
+  Dingbats Glyph List, Copyright 2002, 2010 Adobe Systems Incorporated. Includes the Bidi Mirroring Glyph Property
+  (BidiMirroring-8.0.0.txt), Copyright 1991-2015 Unicode, Inc. Includes parts of TwelveMonkeys ImageIO, Copyright
+  2008-2016 Harald Kuhr." The licences of those parts (PDFBox's LICENSE, "EXTERNAL COMPONENTS") ship in the app as
+  pdfbox-external.txt.
+- Liberation Sans (https://github.com/liberationfonts), LiberationSans-Regular.ttf inside PdfBox-Android, SIL Open Font
+  License 1.1, Copyright (c) 2012 Red Hat, Inc., digitized data Copyright (c) 2010 Google Corporation.
+- Bouncy Castle 1.72 (org.bouncycastle: bcprov-jdk15to18, bcpkix-jdk15to18, bcutil-jdk15to18,
+  https://www.bouncycastle.org), MIT License, Copyright (c) 2000-2022 The Legion of the Bouncy Castle Inc. Brought in
+  by PdfBox-Android.
+
 Sound analysis models (downloaded by the app, not part of it)
 
 - Essentia's Discogs-EffNet (discogs-effnet-bsdynamic-1), MSD-MusiCNN (msd-musicnn-1), and the DEAM and emoMusic

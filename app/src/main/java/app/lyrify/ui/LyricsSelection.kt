@@ -96,8 +96,8 @@ import kotlinx.coroutines.withContext
  */
 internal data class HeldLine(val line: Int, val top: Int, val finger: Offset?)
 
-/** Quote's [words] with the song they are from: its file ([path], the cover), [title] and [artist]. */
-data class Quote(val words: String, val path: String, val title: String, val artist: String?)
+/** Quote's [words] with the song or book they are from: its file ([path], the cover), [title] and [artist]; a book's [cover] in place of the file's (4.4). */
+data class Quote(val words: String, val path: String, val title: String, val artist: String?, val cover: Any? = null)
 
 /**
  * [lines] of the song [ui] plays as one selectable text in a scroll of its own, drawn with [style] and [align] and [gap]
@@ -333,10 +333,10 @@ internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
                 Text(stringResource(R.string.lyrics_quote_kicker).uppercase(), style = CardKicker, color = StoryKicker, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
-                Text(quote.words, style = display(size, size * 4 / 3, -0.02, weight = 650), color = BrandLilac, overflow = TextOverflow.Ellipsis)
+                Text(quote.words, style = display(size, size * 4 / 3, -0.02, weight = 650), color = BrandLilac, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SongCover(SongArt(quote.path), size = 40.dp, shape = RoundedCornerShape(10.dp))
+                SongCover(quote.cover ?: SongArt(quote.path), size = 40.dp, shape = RoundedCornerShape(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(quote.title, style = body(13f, 17, 600), color = BrandLilac, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     quote.artist?.takeIf(String::isNotBlank)?.let { Text(it, style = body(12f, 15), color = BrandLilac.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis) }

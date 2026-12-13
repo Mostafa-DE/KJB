@@ -17,3 +17,7 @@
 # without this R8 removed the constructors and every widget tap failed (3.0.2 to 3.0.4). assembleRelease checks the
 # APK for them (checkReleaseWidgetCallbacks in app/build.gradle.kts).
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }
+
+# The reader's PDF text (reading/PdfText.kt): PdfBox-Android decodes JPEG 2000 images only through the optional
+# com.gemalto.jp2 decoder, which KJB does not ship; reading text never decodes an image.
+-dontwarn com.gemalto.jp2.**

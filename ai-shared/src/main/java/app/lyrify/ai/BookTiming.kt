@@ -43,8 +43,8 @@ object BookTiming {
     /** A word's first frame and end frame in its part. */
     data class WordTime(val start: Int, val end: Int)
 
-    /** The timed words a slice owns, by index in the part's words, and where the next slice starts. */
-    data class Slice(val words: Map<Int, WordTime>, val next: Cursor)
+    /** The timed words a slice owns, by index in the part's words, and where the next slice starts; [final] when the part ends in it. */
+    data class Slice(val words: Map<Int, WordTime>, val next: Cursor, val final: Boolean = false)
 
     /** A sentence's first word's start, its last timed word's end and each word's start (null: not timed), in frames. */
     data class SentenceTime(val start: Int, val end: Int, val wordStarts: List<Int?>)
@@ -61,14 +61,19 @@ object BookTiming {
      * [Ctc.wholeSong]'s emissions of a part whose 16 kHz mono audio comes from [read] (up to count samples into the array
      * from offset; 0 once it has ended), made a window at a time by [model], so the part is never held whole. Windows
      * whose kept frames all lie before the first frame asked for are read but not run (a resume); a full window must give
-     * at least [Ctc.SONG_TRIM_FRAMES] + [Ctc.SONG_HOP_FRAMES] frames (wav2vec2 gives 1499).
+     * at least [Ctc.SONG_TRIM_FRAMES] + [Ctc.SONG_HOP_FRAMES] frames (wav2vec2 gives 1499). After an exact seek to
+     * [seekFrame], [read] starts at window [startWindow]'s first sample and the stream at that window.
      */
-    class Stream(private val read: (FloatArray, Int, Int) -> Int, private val model: (FloatArray) -> Emissions) : Frames {
+    class Stream(
+        private val read: (FloatArray, Int, Int) -> Int,
+        private val model: (FloatArray) -> Emissions,
+        startWindow: Int = 0,
+    ) : Frames {
         private val samples = Floats(Rates.SPEECH)
         private val chunk = FloatArray(Rates.SPEECH)
-        private var samplesFrom = 0L
+        private var samplesFrom = Math.rint(startWindow * Ctc.SONG_HOP_SEC * Rates.SPEECH).toLong()
         private var ended = false
-        private var window = 0
+        private var window = startWindow
         private var done = false
         private var kept = ArrayList<Emissions>()
         private var keptFrom = 0
@@ -113,15 +118,25 @@ object BookTiming {
     }
 
     /**
+     * The window a resume from [frame] starts its [Stream] at: the hop one before the first window that keeps [frame], so
+     * that window settles the resampler and is read but not run.
+     */
+    fun startWindow(frame: Int): Int = max(0, (frame - Ctc.SONG_TRIM_FRAMES) / Ctc.SONG_HOP_FRAMES - 1)
+
+    /** Where in the part's 44.1 kHz audio ([MixDecoder.seek]) window [startWindow] starts. */
+    fun seekFrame(startWindow: Int): Long = Math.rint(startWindow * Ctc.SONG_HOP_SEC * Rates.MIX).toLong()
+
+    /**
      * One slice: [emissions] are the part's frames from [at] (the whole slice), [words] the part's words, each one word
-     * as [Ctc.wordsOf] gives it; [final] when the part ends in this slice, which then owns every word left. No times
-     * when the trellis is past [budget].
+     * as [Ctc.wordsOf] gives it; [final] when the part ends in this slice, which then owns every word left, or with [owns]
+     * false (the part's end in the text is not known) only the words it reaches. No times when the trellis is past [budget].
      */
     fun slice(
         emissions: Emissions,
         words: List<String>,
         at: Cursor,
         final: Boolean,
+        owns: Boolean = true,
         params: BookParams = FROZEN,
         budget: Ctc.Budget = Ctc.Budget(),
         progress: Progress = Progress { _, _ -> },
@@ -129,7 +144,7 @@ object BookTiming {
         val f0 = at.frame
         val f1 = f0 + emissions.frames
         val w0 = at.word
-        val w1 = if (final) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
+        val w1 = if (final && owns) words.size else min(words.size, w0 + (params.wordsPerSec * params.sliceSec).toInt() + params.extraWords)
         requireWords(words, w0, w1)
         val ws = words.subList(w0, w1)
         val target = Ctc.encode(ws)
@@ -144,18 +159,20 @@ object BookTiming {
         val cut = if (final) f1 else f1 - (params.overlapSec / Ctc.FRAME_SEC).toInt()
         val own = ws.indices.filter { starts[first[it]] in 0 until cut }
         if (own.isEmpty()) return Slice(emptyMap(), Cursor(f1, w0))
-        val lastOwn = if (final) ws.lastIndex else own.last()
+        val lastOwn = if (final && owns) ws.lastIndex else own.last()
         val times = (0..lastOwn).filter { starts[first[it]] >= 0 }.associate { k ->
             val start = starts[first[k]]
             val end = ends[first[k] + ws[k].length - 1]
             w0 + k to WordTime(start, if (end >= 0) end else start + 1)
         }
-        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1))
+        return Slice(times, Cursor(max(f0 + 1, times[w0 + own.last()]?.end ?: f1), w0 + lastOwn + 1), final)
     }
 
     /**
      * Every slice of one part from [from]: [words] as [slice] takes them, [frames] the part's emissions. [checkpoint]
-     * hears each slice as it ends; [progress] hears the aligner and may throw to stop it. The words timed from [from].
+     * hears each slice as it ends; [progress] hears the aligner and may throw to stop it. No slice goes past [until] (a
+     * run's quota): the one that reaches it is the run's last, cut there, not the part's. Its last slice owns every word
+     * left, or with [owns] false only those it reaches. The words timed from [from].
      */
     fun part(
         words: List<String>,
@@ -164,21 +181,24 @@ object BookTiming {
         params: BookParams = FROZEN,
         budget: Ctc.Budget = Ctc.Budget(),
         progress: Progress = Progress { _, _ -> },
+        until: Int = Int.MAX_VALUE,
+        owns: Boolean = true,
         checkpoint: (Slice) -> Unit = {},
     ): Map<Int, WordTime> {
         requireWords(words, 0, words.size)
         val sliceFrames = (params.sliceSec / Ctc.FRAME_SEC).toInt()
         val times = HashMap<Int, WordTime>()
         var at = from
-        while (at.word < words.size) {
+        while (at.word < words.size && at.frame < until) {
+            val n = min(sliceFrames, until - at.frame)
             // One frame more than a slice: the slice is the part's last when it is not there.
-            val got = frames.get(at.frame, at.frame + sliceFrames + 1)
+            val got = frames.get(at.frame, at.frame + n + 1)
             if (got.frames == 0) break
-            val final = got.frames <= sliceFrames
-            val slice = slice(if (final) got else got.slice(0, sliceFrames), words, at, final, params, budget, progress)
+            val final = got.frames <= n
+            val slice = slice(if (final) got else got.slice(0, n), words, at, final, owns, params, budget, progress)
             times += slice.words
             checkpoint(slice)
-            if (final) break
+            if (final || at.frame + n >= until) break
             at = slice.next
         }
         return times

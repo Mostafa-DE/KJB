@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.content.Context
 import android.content.res.Resources
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
@@ -91,16 +92,27 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Speed
 import app.lyrify.player.marksOf
+import app.lyrify.reading.Shelf
+import app.lyrify.reading.PDF
+import app.lyrify.reading.ReadAlong
+import app.lyrify.reading.ShelfGraph
+import app.lyrify.reading.ShelfClock
+import app.lyrify.reading.ShelfId
+import app.lyrify.reading.ShelfView
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
 // the Books tab with its Continue row and cards, the chapter sheet, and the player's book parts.
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
-fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
+/** Whether Library shows [tab] now: the Books tab only while the library holds a book, or the shelf ([view]) a not-here card. */
+fun libraryTabShows(tab: LibraryTab, library: Library?, view: ShelfView?): Boolean =
+    tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true || view != null && shelfOf(emptyList(), view).second.isNotEmpty()
 
 // The menus
 
@@ -136,13 +148,13 @@ internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) 
 
 /** `books.json` as it is now, for the screens. */
 @Composable
-private fun rememberBooks(): BookState {
+internal fun rememberBooks(): BookState {
     val context = LocalContext.current
     return remember(context) { BooksGraph.store(context).state }.collectAsStateWithLifecycle().value
 }
 
 /** [book] plays from where it stands ("Continue", a tap on its card), and the player opens. */
-private fun play(connection: PlayerConnection, book: Book, state: BookState, nav: Navigator) {
+internal fun play(connection: PlayerConnection, book: Book, state: BookState, nav: Navigator) {
     val place = state.placeOf(book)
     connection.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
     nav.show(FullScreen.Player)
@@ -170,10 +182,12 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val state = rememberBooks()
     val chapters = remember(context) { BooksGraph.chapters(context) }
     val connection = remember(context) { PlayerGraph.connection(context) }
+    val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     // The single files' chapters, read once each for their cards.
     LaunchedEffect(library) { library.books.forEach(chapters::ensure) }
-    val books = remember(library, state) { booksInOrder(library.books, state) }
-    val going = remember(library, state) { continueBook(library.books, state) }
+    val (shelved, away) = remember(library, view) { shelfOf(library.books, view) }
+    val books = remember(shelved, state) { booksInOrder(shelved, state) }
+    val going = remember(shelved, state) { continueBook(shelved, state) }
     var acting by remember { mutableStateOf<Book?>(null) }
     val grid = rememberLazyGridState()
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }
@@ -206,11 +220,33 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
                 Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
             }
             items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
-                BookCard(book, bookStatus(book, state), rowMotion(reduced), onLongPress = { acting = book }) { play(connection, book, state, nav) }
+                val status = bookStatus(book, state)
+                BookCard(
+                    SongArt(book.parts.first().path, book.parts.first().ref.mediaStoreId), book.title, book.author, statusWords(status), stringResource(R.string.player_play), rowMotion(reduced),
+                    onLongPress = { acting = book },
+                    onClick = { play(connection, book, state, nav) },
+                ) { StatusLines(status) }
+            }
+            if (view != null) {
+                items(away, key = { "away ${it.hex}" }, contentType = { "book" }) { id ->
+                    if (id !in view.here) {
+                        NotHereCard(view, id, rowMotion(reduced)) { nav.show(FullScreen.BookPage(id.hex)) }
+                    } else {
+                        val words = stringResource(R.string.reader_pdf)
+                        BookCard(
+                            rememberShelfCover(view, id), view.text(id, "title").orEmpty(), view.text(id, "author"), words, stringResource(R.string.reader_read), rowMotion(reduced),
+                            onLongPress = { nav.show(FullScreen.BookPage(id.hex)) },
+                            onClick = { nav.show(FullScreen.Reader(id.hex)) },
+                        ) { Text(words, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+                    }
+                }
             }
         }
     }
-    acting?.let { book -> BookActionsSheet(book, state) { acting = null } }
+    acting?.let { book ->
+        val members = view?.attached?.get(book.id)?.let(view.identity::groupOf)
+        BookActionsSheet(book, state, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
+    }
 }
 
 @Composable
@@ -247,27 +283,28 @@ private fun ContinueCard(book: Book, status: BookStatus, modifier: Modifier, onP
     }
 }
 
-/** A book's card: its cover filling the width, its title, its author and where it stands. */
+/**
+ * A book's card: its [cover] filling the width, its title, its author and [lines] on where it stands, which TalkBack
+ * hears as [words]; a tap does [onClick] ([clickLabel]), a long press [onLongPress] when there is one.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookCard(book: Book, status: BookStatus, modifier: Modifier, onLongPress: () -> Unit, onPlay: () -> Unit) {
-    val words = listOfNotNull(book.title, book.author, statusWords(status)).joinToString(", ")
-    val play = stringResource(R.string.player_play)
+private fun BookCard(cover: Any?, title: String, author: String?, words: String, clickLabel: String, modifier: Modifier, onLongPress: (() -> Unit)?, onClick: () -> Unit, lines: @Composable () -> Unit) {
     val more = stringResource(R.string.books_more)
     Column(
         modifier
             .clip(RoundedCornerShape(22.dp))
-            .combinedClickable(role = Role.Button, onClickLabel = play, onLongClickLabel = more, onLongClick = onLongPress, onClick = onPlay)
-            .semantics(mergeDescendants = true) { contentDescription = words }
+            .combinedClickable(role = Role.Button, onClickLabel = clickLabel, onLongClickLabel = onLongPress?.let { more }, onLongClick = onLongPress, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(title, author, words).joinToString(", ") }
             .padding(bottom = 8.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-            SongCover(SongArt(book.parts.first().path, book.parts.first().ref.mediaStoreId), size = maxWidth, shape = RoundedCornerShape(20.dp))
+            SongCover(cover, size = maxWidth, shape = RoundedCornerShape(20.dp))
         }
         Column(Modifier.clearAndSetSemantics {}.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(book.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            book.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            StatusLines(status)
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            author?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            lines()
         }
     }
 }
@@ -301,29 +338,50 @@ private fun statusWords(status: BookStatus): String = when (status) {
 
 /** "2 h 10 m", or "45 m" under an hour. */
 @Composable
-private fun duration(ms: Long): String {
+internal fun duration(ms: Long): String {
     val (hours, minutes) = hoursAndMinutes(ms)
     return if (hours > 0) stringResource(R.string.book_hours_minutes, hours, minutes) else stringResource(R.string.book_minutes, minutes)
 }
 
 @Composable
-private fun ThinProgress(share: Float) {
+internal fun ThinProgress(share: Float) {
     val highlight = LocalBrandColors.current.highlight
     Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(highlight.copy(alpha = TRACK_ALPHA))) {
         Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(highlight))
     }
 }
 
-/** A long press on a card: Start over, Mark finished, Not a book, then the book's bookmarks, each playing it from there. */
+/**
+ * A long press on a card, and a book page's menu: Start over, Mark finished, Not a book, with its record ([members]) Book
+ * page ([onBookPage], not on the page itself), Read along ([ReadAlongSheet] in its place) and Remove from shelf, then the
+ * book's bookmarks, each playing it from there.
+ */
 @Composable
-private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit) {
+internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfId>?, onBookPage: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
+    // Remove's toast and its Undo outlive the sheet and the book page.
+    val lasting = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(context) { BooksGraph.store(context) }
     val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
+    val view = ShelfGraph.view.collectAsStateWithLifecycle().value
+    var readAlong by remember { mutableStateOf(false) }
+    if (readAlong && members != null && view != null) {
+        ReadAlongSheet(
+            view,
+            members,
+            // Read again when KJB at the front clears a model that did not load (MainActivity.onStart).
+            hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
+            keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
+            onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book).partIndex) } },
+            onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
+            onDismiss = onDismiss,
+        )
+        return
+    }
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
@@ -342,6 +400,20 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
             onDismiss()
             scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book) } }
         }
+        onBookPage?.let { open ->
+            SheetAction(R.drawable.ic_info, stringResource(R.string.shelf_book_page)) {
+                onDismiss()
+                open()
+            }
+        }
+        if (members != null) {
+            val paired = view?.let { shown -> ReadAlong.paired(shown.shelf, members)?.let { shown.shelf.records[it]?.title.orEmpty() } }
+            SheetAction(R.drawable.ic_description, paired?.let { stringResource(R.string.read_along_paired, it) } ?: stringResource(R.string.read_along)) { readAlong = true }
+            SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove)) {
+                onDismiss()
+                lasting.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } }
+            }
+        }
         if (marks.isNotEmpty()) {
             SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
             BookmarkList(marks, book) { at ->
@@ -353,9 +425,74 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
     }
 }
 
+/** Read-along's steps on an audiobook's sheet: its menu once paired, the PDFs, then Keep running. */
+private enum class ReadAlongStep { MENU, PICK, KEEP_RUNNING }
+
+/**
+ * An audiobook's read-along ([members]): the PDFs to pair it with ([ReadAlong.pdfs]), a pick through [onPair], then the
+ * AI's Keep running sheet with read-along's line while [keepRunning] (B1), once: as the AI asks when it is switched on,
+ * it follows the first pairing, not a change. Paired, it says why its run waits ([hold]), with Change PDF and Stop
+ * read-along (null to [onPair]).
+ */
+@Composable
+internal fun ReadAlongSheet(view: ShelfView, members: List<ShelfId>, hold: ReadAlong.Hold?, keepRunning: Boolean, onPair: (ShelfId?) -> Unit, onOpenAppInfo: () -> Unit, onDismiss: () -> Unit) {
+    val paired = ReadAlong.paired(view.shelf, members)
+    var step by remember { mutableStateOf(if (paired == null) ReadAlongStep.PICK else ReadAlongStep.MENU) }
+    SheetFlow(step, onDismiss) { at ->
+        when (at) {
+            ReadAlongStep.MENU -> LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+                Text(stringResource(R.string.read_along), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
+                hold?.let {
+                    val (title, detail) = when (it) {
+                        ReadAlong.Hold.MODEL -> R.string.read_along_held_model to R.string.read_along_held_model_detail
+                        ReadAlong.Hold.UNABLE -> R.string.read_along_held_unable to R.string.read_along_held_unable_detail
+                        ReadAlong.Hold.STUCK -> R.string.read_along_held_stuck to R.string.read_along_held_stuck_detail
+                        ReadAlong.Hold.BATTERY -> R.string.read_along_held_battery to R.string.read_along_held_battery_detail
+                        ReadAlong.Hold.LIMIT -> R.string.ai_held_limit to R.string.ai_held_limit_detail
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (it == ReadAlong.Hold.BATTERY) LyrifyButton(stringResource(R.string.open_app_info), onClick = onOpenAppInfo, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+                SheetAction(R.drawable.ic_swap_horiz, stringResource(R.string.read_along_change)) { step = ReadAlongStep.PICK }
+                SheetAction(R.drawable.ic_link_off, stringResource(R.string.read_along_stop)) {
+                    onPair(null)
+                    onDismiss()
+                }
+            }
+            ReadAlongStep.PICK -> LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+                Text(stringResource(R.string.read_along), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
+                val pdfs = ReadAlong.pdfs(view, members)
+                if (pdfs.isEmpty()) {
+                    Text(stringResource(R.string.read_along_no_pdfs), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
+                }
+                pdfs.forEach { pdf ->
+                    SheetAction(R.drawable.ic_description, view.shelf.records[pdf]?.title.orEmpty(), selected = pdf == paired) {
+                        onPair(pdf)
+                        if (keepRunning && paired == null) step = ReadAlongStep.KEEP_RUNNING else onDismiss()
+                    }
+                }
+            }
+            ReadAlongStep.KEEP_RUNNING -> AskSheet(
+                R.drawable.ic_battery_full,
+                R.string.setup_battery_title,
+                R.string.read_along_ask_battery,
+                R.string.open_app_info,
+                onAction = {
+                    onOpenAppInfo()
+                    onDismiss()
+                },
+                onNotNow = onDismiss,
+            )
+        }
+    }
+}
+
 /** A row of a book's sheets: its icon and words, 52 dp tall. */
 @Composable
-private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+internal fun SheetAction(icon: Int, text: String, selected: Boolean = false, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val brand = LocalBrandColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -373,6 +510,44 @@ private fun SheetAction(icon: Int, text: String, selected: Boolean = false, trai
         Text(text, style = MaterialTheme.typography.bodyLarge, color = if (selected) brand.onHighlightContainer else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         trailing?.invoke()
     }
+}
+
+// The shelf (reader S1, design 4.1)
+
+/**
+ * The shelf: the live [books] but those whose record was removed from it, and the records not removed with no file here
+ * or no live book (a PDF, here or not), by title; with no shelf read yet, the live books.
+ */
+internal fun shelfOf(books: List<Book>, view: ShelfView?): Pair<List<Book>, List<ShelfId>> {
+    if (view == null) return books to emptyList()
+    val removed = { id: ShelfId -> view.identity.groupOf(id).all(view.shelf::shownRemoved) }
+    val away = view.shelf.records.keys.map { view.identity.groupOf(it).first() }.distinct().filter { (it !in view.here || view.text(it, "kind") == PDF) && !removed(it) }
+    return books.filter { book -> view.attached[book.id]?.let(removed) != true } to away.sortedBy { view.text(it, "title")?.lowercase() }
+}
+
+/** A record's card with no file here: its cover copy, title, author and a quiet "Not on this device"; a tap opens its book page. */
+@Composable
+internal fun NotHereCard(view: ShelfView, id: ShelfId, modifier: Modifier, onOpen: () -> Unit) {
+    val away = stringResource(R.string.shelf_not_here)
+    BookCard(rememberShelfCover(view, id), view.text(id, "title").orEmpty(), view.text(id, "author"), away, stringResource(R.string.shelf_book_page), modifier, onLongPress = null, onClick = onOpen) {
+        Text(away, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+/** A record's cover copy (4.1), read off the main thread; null, KJB's default cover, until then or with none. */
+@Composable
+internal fun rememberShelfCover(view: ShelfView, id: ShelfId): File? {
+    val context = LocalContext.current
+    val sha = view.text(id, "coverSha")
+    return produceState<File?>(null, sha) { value = sha?.let { withContext(Dispatchers.IO) { ShelfGraph.store(context).coverOf(it) } } }.value
+}
+
+/** Remove from shelf on [members] through [change], then its toast, whose Undo puts the book back with newer stamps (4.1); else [forget]. */
+internal suspend fun ToastState.removeFromShelf(resources: Resources, members: List<ShelfId>, forget: suspend () -> Unit, change: suspend ((Shelf, ShelfClock) -> Shelf) -> Boolean) {
+    if (!change { shelf, clock -> shelf.removal(members, true, clock) }) return
+    val undo = show(Toast(resources.getString(R.string.shelf_removed), R.drawable.ic_delete, action = resources.getString(R.string.player_undo)))
+    // Kept off the shelf, the book's read-along job, times and greedy words go (r2 R9).
+    if (undo) change { shelf, clock -> shelf.removal(members, false, clock) } else forget()
 }
 
 // The player in book mode

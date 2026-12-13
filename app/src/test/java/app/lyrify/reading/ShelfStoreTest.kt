@@ -129,6 +129,20 @@ class ShelfStoreTest {
     }
 
     @Test
+    fun `one place moved at 1,000 audiobooks with their parts is one read-modify-write in under two seconds`() {
+        val store = ShelfStore(memory())
+        val ids = (1..1000).map { ShelfId("%032x".format(it)) }
+        assertTrue(store.save(Shelf(records = ids.associateWith { record(it, "kind" to "AUDIOBOOK") }, parts = ids.flatMap { id -> (0 until 20).map { (id to "audio:$id-$it") to part(id, "audio:$id-$it", it, 600_000) } }.toMap()), clock))
+
+        val started = System.nanoTime()
+        val moved = store.update(clock) { it.moved(listOf(ids[500]), ids[500], Place.Audio("audio:${ids[500]}-3", 42_000), clock) }
+        val ms = (System.nanoTime() - started) / 1_000_000
+
+        assertEquals(Place.Audio("audio:${ids[500]}-3", 42_000), moved?.groupPlace(listOf(ids[500]))?.place)
+        assertTrue("$ms ms", ms < 2_000)
+    }
+
+    @Test
     fun `a stored cover's row keeps the local ms it was written at`() {
         val store = ShelfStore(memory())
         assertTrue(store.putCover("c1", "f1", T0))
@@ -167,6 +181,61 @@ class ShelfStoreTest {
 
         assertEquals(listOf("[\"/b/part 1.m4a\"]", "s1", "[3,4]"), db.readableDatabase.rawQuery("SELECT paths, sketch, sessions.pages FROM parts, sessions", null).use { it.moveToFirst(); (0..2).map(it::getString) })
         assertEquals("Part one" to T0 + 60_000, store.load()!!.let { it.parts.getValue(BOOK to "audio:1").title to it.sessions.getValue(run.id).end })
+    }
+
+    @Test
+    fun `a reading run's pages are kept, and a later save of the run with none keeps them`() {
+        val store = ShelfStore(memory())
+        val run = ShelfId("31".repeat(16))
+        assertTrue(store.update(clock) { it.ran(run, BOOK, T0, T0 + 60_000, 60_000, null, null, clock, listOf(2, 3, 5)) } != null)
+        assertEquals(listOf(2, 3, 5), store.load()!!.sessions.getValue(run).pages)
+        assertTrue(store.update(clock) { it.ran(run, BOOK, T0, T0 + 90_000, 90_000, null, null, clock) } != null)
+        assertEquals(listOf(2, 3, 5) to T0 + 90_000, store.load()!!.sessions.getValue(run).let { it.pages to it.end })
+    }
+
+    @Test
+    fun `this device's re-anchor results say which highlights were not found, by layer`() {
+        val store = ShelfStore(memory())
+        val found = ShelfId("41".repeat(16))
+        val lost = ShelfId("42".repeat(16))
+        assertTrue(store.anchorsHere(mapOf(found to PageWords(2, 4, 2, 6), lost to null), "text:a"))
+        assertEquals(setOf(lost), store.unplaced("text:a"))
+        assertEquals(emptySet<ShelfId>(), store.unplaced("text:b"))
+        assertTrue(store.anchorsHere(mapOf(lost to PageWords(3, 0, 3, 1)), "text:a"))
+        assertEquals(emptySet<ShelfId>(), store.unplaced("text:a"))
+    }
+
+    @Test
+    fun `a part keeps its last 20 known paths, newest first, through a save of the part`() {
+        val store = ShelfStore(memory())
+        val part = part(BOOK, "audio:1", 0, 600_000)
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to part)), clock))
+        (1..22).forEach { assertTrue(store.notePaths(mapOf("/b/$it/part 1.m4a" to (BOOK to "audio:1")))) }
+        assertTrue(store.notePaths(mapOf("/b/5/part 1.m4a" to (BOOK to "audio:1"))))
+        val expected = listOf("/b/5/part 1.m4a") + (22 downTo 3).filter { it != 5 }.map { "/b/$it/part 1.m4a" }
+        assertEquals(mapOf((BOOK to "audio:1") to expected), store.paths())
+
+        assertTrue(store.save(Shelf(parts = mapOf((BOOK to "audio:1") to part.edited("title", JsonPrimitive("Part one"), Stamp(T0 + 1_000, PHONE)))), clock))
+        assertEquals(expected, store.paths()?.get(BOOK to "audio:1"))
+    }
+
+    @Test
+    fun `Wren's picks read back by book path and record, a later answer replacing an earlier one`() {
+        val store = ShelfStore(memory())
+        assertTrue(store.pick(mapOf(("/Music/Salt Lattice" to BOOK) to true, ("/Download/Salt Lattice" to BOOK) to false)))
+        assertTrue(store.pick(mapOf(("/Download/Salt Lattice" to BOOK) to true)))
+        assertEquals(mapOf(("/Music/Salt Lattice" to BOOK) to true, ("/Download/Salt Lattice" to BOOK) to true), store.picks())
+    }
+
+    @Test
+    fun `a file's key holds while its size and change time do, and the mirror's first run is written once`() {
+        val store = ShelfStore(memory())
+        assertTrue(store.putKey("/b/part 1.m4a", 100, 5, "audio:1", T0))
+        assertEquals(mapOf("/b/part 1.m4a" to "audio:1"), store.keys(mapOf("/b/part 1.m4a" to (100L to 5L), "/b/part 2.m4a" to (100L to 5L))))
+        assertEquals(emptyMap<String, String>(), store.keys(mapOf("/b/part 1.m4a" to (100L to 6L))))
+        assertEquals(emptyMap<String, String>(), store.keys(mapOf("/b/part 1.m4a" to (101L to 5L))))
+        assertEquals(T0, store.since(T0))
+        assertEquals(T0, store.since(T0 + 1_000))
     }
 
     @Test

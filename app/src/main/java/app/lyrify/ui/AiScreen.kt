@@ -128,7 +128,7 @@ data class AiState(
 }
 
 /**
- * What the AI tab can do. [readLog]: the last lines of the AI's run log. The add-on: get or update it, cancel that, open
+ * What the AI tab can do. [readLog]: the last lines of the AI's run log; [readAlongLog]: read-along's. The add-on: get or update it, cancel that, open
  * the phone's "Install unknown apps" switch for KJB, or the add-on's own app info (to uninstall one that is not KJB's).
  * Run when locked: the add-on's own request ([onAllowLocked]), and the hint after a pause put away ([onLockedHintSeen]).
  */
@@ -146,6 +146,7 @@ data class AiActions(
     val onOpenAddonInfo: () -> Unit = {},
     val onAllowLocked: () -> Unit = {},
     val onLockedHintSeen: () -> Unit = {},
+    val readAlongLog: suspend () -> String = { "" },
 )
 
 // The glance: one ring, one line, at most one action

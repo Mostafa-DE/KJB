@@ -103,6 +103,18 @@ val THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Okio", "com.squareup.okio: okio 3.18.2, the Huddle backup's gzip", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("OkHttp", "com.squareup.okhttp3: okhttp 5.5.1 (okhttp-android), Huddle's live link to its server", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped(
+        "PdfBox-Android",
+        "com.tom-roush: pdfbox-android 2.0.27.0, the reader's PDF text, with Apache PDFBox's own parts: the Adobe glyph lists, " +
+            "CMaps and core font metrics, the Unicode bidi mirroring table and TwelveMonkeys code",
+        APACHE, "Tom Roush and The Apache Software Foundation", listOf(APACHE_TEXT, "pdfbox-external.txt"),
+    ),
+    Shipped("Liberation Sans", "LiberationSans-Regular.ttf, inside PdfBox-Android", "OFL 1.1", "Red Hat, Inc.", listOf("ofl-1.1-liberation.txt")),
+    Shipped(
+        "Bouncy Castle",
+        "org.bouncycastle 1.72: bcprov-jdk15to18, bcpkix-jdk15to18, bcutil-jdk15to18, brought in by PdfBox-Android",
+        "MIT", "The Legion of the Bouncy Castle Inc.", listOf("mit-bouncycastle.txt"),
+    ),
+    Shipped(
         "Public Suffix List",
         "Mozilla's list of domain suffixes, compiled by OkHttp into its assets/PublicSuffixDatabase.list",
         "MPL 2.0", "The Public Suffix List contributors", listOf("mpl-2.0.txt"),

@@ -181,7 +181,7 @@ data class InkStroke(
         "InkStroke(id=$id, recordId=$recordId, page=$page, createdAt=$createdAt, points=${points.contentToString()}, deleted=$deleted, deletedStamp=$deletedStamp, format=$format, extra=$extra)"
 }
 
-/** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]. */
+/** One play or reading run (2.2), saved as it goes: the same id with a newer [stamp] and a later [end]; an e-book's [pages] shown in it. */
 data class ReadSession(
     val id: ShelfId,
     val recordId: ShelfId,
@@ -194,6 +194,7 @@ data class ReadSession(
     val stamp: Stamp,
     val format: Int = 1,
     val extra: JsonObject = NO_EXTRA,
+    val pages: List<Int>? = null,
 )
 
 /** A content key removed on purpose (2.2): a read-time filter while its newest stamp says [removed] (13.3). */
@@ -316,6 +317,19 @@ data class Shelf(
         )
     }
 
+    /**
+     * Remove from shelf ([removed] true) or its Undo (4.1): `removed` on every member, and a tombstone on each content key
+     * of the group's parts as stored, one stamp past the newest tombstone that resolves to the same key (9.2 step 2).
+     */
+    fun removal(members: Collection<ShelfId>, removed: Boolean, clock: ShelfClock): Shelf {
+        val stones = parts.values.filter { it.recordId in members }.map { it.key }.distinct().associateWith { key ->
+            val row = tombstones[key]
+            val newest = tombstones.values.filter { resolved(it.key) == resolved(key) }.maxOfOrNull { it.stamp }
+            RecordTombstone(key, removed, clock.past(clock.next(), newest), row?.format ?: 1, row?.extra ?: NO_EXTRA)
+        }
+        return edited(members, "removed", JsonPrimitive(removed), clock).copy(tombstones = tombstones + stones)
+    }
+
     /** Start over: one W1 to [start] on the place member, and `finishedAt` null on every member (13.4, 13.5). */
     fun startedOver(members: Collection<ShelfId>, pathMember: ShelfId?, start: Place, clock: ShelfClock): Shelf =
         moved(members, pathMember, start, clock).edited(members, "finishedAt", JsonNull, clock)
@@ -337,11 +351,11 @@ data class Shelf(
         return written.fold(this, Shelf::added)
     }
 
-    /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept. */
-    fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock): Shelf {
+    /** A play or reading run saved as it goes (2.2): the same [id] again with a later [end], a newer stamp and its `extra` kept; an e-book's [pages] shown, kept when a save names none. */
+    fun ran(id: ShelfId, recordId: ShelfId, start: Long, end: Long, activeMs: Long, fromMs: Long?, toMs: Long?, clock: ShelfClock, pages: List<Int>? = null): Shelf {
         val row = sessions[id]
         val stamp = clock.past(clock.next(), row?.stamp)
-        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA)))
+        return copy(sessions = sessions + (id to ReadSession(id, recordId, clock.device, start, end, activeMs, fromMs, toMs, stamp, row?.format ?: 1, row?.extra ?: NO_EXTRA, pages ?: row?.pages)))
     }
 
     /** `readMs` (13.7): every run's time on any member, from every device. */
@@ -432,7 +446,9 @@ data class LibraryRead(val shelf: Shelf, val attached: Map<String, ShelfId>, val
  * 3.1 at a `Ready` library read, against groups (13.4): a book attaches to the one group it matches Full, Grown or Majority,
  * its new parts joining the member holding most of its keys (ties to the lowest id) at their live index; a Conflict asks
  * until [picks] (this device's, by book path and a member's id, chosen or rejected) answers it for any member of the
- * group, and a rejected copy is left alone; otherwise a new record unless every
+ * group (a file that matched two groups, or a group another live book matched too, never attaches without a "Same",
+ * whatever the others were told), and a rejected copy, or one whose group another live copy was picked for, is left
+ * alone; otherwise a new record unless every
  * key is tombstoned, asking Mixed about each group it shares parts with and no answer joins or cuts. A part not keyed yet
  * takes part in nothing.
  */
@@ -448,8 +464,12 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
         if (true in answers) true else if (false in answers) false else null
     }
     val sharing = live.mapValues { (_, keys) -> keys.flatMap { holders[it].orEmpty() }.map { identity.groupOf(it).first() }.filter { it in groups }.toSet() }
-    val candidates = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) && pick(book.path, it) != false }.sorted() }
-    val claims = candidates.values.flatten().groupingBy { it }.eachCount()
+    val matched = live.mapValues { (book, keys) -> sharing.getValue(book).filter { audioMatch(keys, groupKeys.getValue(it)) } }
+    // Each group's chosen live copy (the last in library order when two were): another copy matching it is left to
+    // Duplicates (3.1) for this read only, so once the chosen copy's files go the other attaches.
+    val chosen = live.keys.flatMap { book -> matched.getValue(book).filter { pick(book.path, it) == true }.map { it to book.path } }.toMap()
+    val candidates = live.mapValues { (book, _) -> matched.getValue(book).filter { pick(book.path, it) != false && (chosen[it] ?: book.path) == book.path }.sorted() }
+    val claims = matched.values.flatten().groupingBy { it }.eachCount()
     val rejected = picks.filterValues { !it }.keys.filter { (path, id) -> identity.groupOf(id).first().let { it in groups && pick(path, it) == false } }.mapTo(mutableSetOf()) { it.first }
     val made = mutableMapOf<ShelfId, ShelfRecord>()
     val added = mutableMapOf<Pair<ShelfId, String>, RecordPart>()
@@ -460,7 +480,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
     for (book in books.filter { live.getValue(it).isNotEmpty() }) {
         val keys = live.getValue(book)
         val mine = candidates.getValue(book)
-        val group = mine.firstOrNull { pick(book.path, it) == true } ?: mine.singleOrNull()?.takeIf { claims[it] == 1 }
+        val group = mine.firstOrNull { pick(book.path, it) == true } ?: mine.singleOrNull()?.takeIf { claims[it] == 1 && matched.getValue(book).size == 1 }
         val others = sharing.getValue(book).filter { pick(book.path, it) != false }
         when {
             group != null -> {
@@ -475,7 +495,7 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
                 asks += mixed(group, others, identity)
             }
             mine.isNotEmpty() -> asks += Ask.Conflict(book.path, mine)
-            book.path in rejected || keys.all(::keyRemoved) -> Unit
+            book.path in rejected || matched.getValue(book).any { (chosen[it] ?: book.path) != book.path } || keys.all(::keyRemoved) -> Unit
             else -> {
                 val id = ShelfId.random(random)
                 val stamp = Stamp(clock.next(), clock.device)
@@ -490,6 +510,22 @@ fun Shelf.libraryRead(books: List<LiveBook>, picks: Map<Pair<String, ShelfId>, B
         }
     }
     return LibraryRead(copy(records = records + made, parts = parts + added), attached, paths, missing, asks)
+}
+
+/**
+ * An e-book file of [kind] opened or found here (4.1; 3.2's Same bytes): the group holding its [key], its removal undone
+ * as Add a book does when it was removed, else a new record with the file as its one part (its pages are the reader's to
+ * write, once it opens the file). The shelf, and the group's survivor.
+ */
+fun Shelf.ebookOpened(kind: String, key: String, size: Long, title: String, random: SecureRandom, clock: ShelfClock): Pair<Shelf, ShelfId> {
+    parts.values.firstOrNull { resolved(it.key) == key && records[it.recordId]?.kind == kind }?.let { part ->
+        val members = identity().groupOf(part.recordId)
+        return (if (members.all(::shownRemoved)) removal(members, false, clock) else this) to members.first()
+    }
+    val id = ShelfId.random(random)
+    val fields = mapOf("kind" to JsonPrimitive(kind), "title" to JsonPrimitive(title.take(TITLE_CHARS)), "addedAt" to JsonPrimitive(clock.now()))
+    val part = mapOf("index" to JsonPrimitive(0), "size" to JsonPrimitive(size))
+    return copy(records = records + (id to ShelfRecord(id, JsonObject(fields), mapOf("title" to Stamp(clock.next(), clock.device)))), parts = parts + ((id to key) to RecordPart(id, key, JsonObject(part), emptyMap()))) to id
 }
 
 /** Mixed questions for [group]: each of [others], the groups sharing a key with its live book, with no person answer between their members. */
@@ -617,6 +653,9 @@ fun mergedFields(a: JsonObject, aStamps: Map<String, Stamp>, b: JsonObject, bSta
 }
 
 private const val WEEK_MS: Long = 7 * DAY_MS
+
+/** 2.2's cap on a title. */
+private const val TITLE_CHARS = 200
 
 /** 3.2's floor for a text layer to count for identity: 1,000 letters, and 100 a page. */
 private const val MIN_LETTERS: Long = 1_000

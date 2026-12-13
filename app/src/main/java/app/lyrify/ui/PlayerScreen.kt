@@ -164,6 +164,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.coroutineScope
 import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -200,6 +201,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.onLiveCamp
 import app.lyrify.player.sourceLabel
+import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlayerUiSettings
@@ -642,6 +644,12 @@ fun rememberOwnNow(): OwnNowSource {
     val clock = rememberClockState(ui?.playing == true)
     ExtrasToasts()
     AutoplayMessage(ui)
+    // Read-along times a paired book's part as it plays, only while KJB is visible (B3): a part change while stopped starts nothing.
+    val playingPart = ui?.let { playingBook(it.queue, it.library, it.item.uid) }
+    LifecycleStartEffect(playingPart?.book?.id, playingPart?.partIndex) {
+        val played = playingPart?.let { lifecycle.coroutineScope.launch { ReadAlong.played(context, it.book.id, it.partIndex) } }
+        onStopOrDispose { played?.cancel() }
+    }
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val shown by rememberUpdatedState(settings.playerUi.recentQueueHintShown)

@@ -30,6 +30,8 @@ import app.lyrify.auto.CoverKey
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerGraph
+import app.lyrify.reading.ReadAlong
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsStore
 import app.lyrify.similar.SimilarWorker
@@ -83,6 +85,9 @@ class LyrifyApplication : Application(), Configuration.Provider {
         super.onCreate()
         // Crashes are kept on the phone from here on (Settings > About > Crash reports), never sent.
         CrashLog.install(this)
+        // The reader's PDF process (reading/ReadingService.kt) reads only the file it is given, and read-along's
+        // (reading/ReadAlong.kt) only its job: none of what follows.
+        if (getProcessName().endsWith(":reading") || getProcessName().endsWith(":readalong")) return
         if (BuildConfig.DEBUG) {
             StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
         }
@@ -101,6 +106,12 @@ class LyrifyApplication : Application(), Configuration.Provider {
         SoundAnalysis.follow(this, Lyrify.background)
         // "Your weekly mix is ready" follows its switch in Settings > Suggestions (off by default).
         WeeklyMixWorker.follow(this, Lyrify.background)
+        // The shelf mirrors books.json, the bookmarks and the book log at each library read (reader S1), here only.
+        if (getProcessName() == packageName) {
+            ShelfGraph.start(this)
+            // A book removed while KJB ended during Remove's toast has its read-along files forgotten now (r4).
+            Lyrify.background.launch { ReadAlong.forgetRemoved(this@LyrifyApplication) }
+        }
     }
 }
 

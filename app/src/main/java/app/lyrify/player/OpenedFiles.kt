@@ -527,7 +527,7 @@ object OpenedFiles {
      * [uri]'s bytes copied into [into] under its [name], at most [budget] bytes and never into the last [SPARE_BYTES] of
      * room; null, with nothing left behind, when it cannot be read or does not fit.
      */
-    private fun copy(resolver: ContentResolver, uri: Uri, into: File, name: String?, budget: Long): File? {
+    internal fun copy(resolver: ContentResolver, uri: Uri, into: File, name: String?, budget: Long): File? {
         val room = minOf(budget, into.parentFile?.let { (it.apply { mkdirs() }.usableSpace - SPARE_BYTES) } ?: 0)
         if (room <= 0) return null
         into.mkdirs()
