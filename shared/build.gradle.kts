@@ -50,9 +50,14 @@ kotlin {
     }
 }
 
-// As :app: test classes spread over a quarter of the cores.
+// As :app: test classes spread over a quarter of the cores, and what they read as files declared.
+@Suppress("UNCHECKED_CAST")
+val testReads = (rootProject.extra["testReads"] as Map<String, Map<String, FileCollection>>)[path].orEmpty()
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
-    // SharedSourceRulesTest reads commonMain's sources: a change there runs the tests again instead of reusing a result.
-    inputs.dir("src/commonMain").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("commonSources")
+    testReads.forEach { (read, files) -> inputs.files(files).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("reads.$read") }
+    // TimelineCheckTest's size comes from these (TIMELINE_DEPTH=10 TIMELINE_TRACES=1000000 is its full run, set by hand or
+    // by a gate that runs it through Gradle): a result is reused only for the same size.
+    inputs.property("timelineDepth", providers.environmentVariable("TIMELINE_DEPTH").orElse(""))
+    inputs.property("timelineTraces", providers.environmentVariable("TIMELINE_TRACES").orElse(""))
 }
