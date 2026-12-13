@@ -394,22 +394,11 @@ class CampPartTest {
         val exos get() = slots.map { slot -> GaplessEngine::class.java.getDeclaredField("player").apply { isAccessible = true }.get(slot) as androidx.media3.exoplayer.ExoPlayer }
         private val loopers get() = exos.map { shadowOf(it.playbackLooper) }
 
-        /**
-         * [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. A turn spent buffering does not
-         * count and gives the loader 10 ms of real time, since it reads in real time: on a busy machine the virtual time
-         * ran out while the next song was still being read, and it never started.
-         */
-        fun step(ms: Long) {
-            var left = ms / 10
-            var waits = 0
-            while (left > 0) {
-                ShadowSystemClock.advanceBy(Duration.ofMillis(10))
-                loopers.forEach { it.idle() }
-                shadowOf(Looper.getMainLooper()).idle()
-                if (engine.playbackState != Player.STATE_BUFFERING) left--
-                else if (++waits < 3_000) Thread.sleep(10)
-                else error("never read the next song: ${exos.first().totalBufferedDuration} ms read ahead")
-            }
+        /** [ms] of virtual time, 10 ms at a time: each player's thread, then the main thread. */
+        fun step(ms: Long) = repeat((ms / 10).toInt()) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(10))
+            loopers.forEach { it.idle() }
+            shadowOf(Looper.getMainLooper()).idle()
         }
 
         /**
@@ -513,7 +502,9 @@ class CampPartTest {
         // song's last samples ahead of playing them; with the pause on it marks the song's stream final then
         // (ExoPlayerImplInternal.maybeUpdateReadingPeriod), and a stream final cannot be followed by the next song's: the
         // audio renderer plays out, is disabled and enabled again (RendererHolder.replaceStreamsOrDisableRendererForTransition),
-        // a gap. Robolectric's AudioTrack takes a short song whole, so here the song's end is read as soon as it is ready.
+        // a gap. Robolectric's AudioTrack takes a short song whole while paused and counts it all as played, so once playing
+        // Media3 may take the song's end as its place at once (a race with its loader): the late pause goes before the Play,
+        // once the song's end is read.
         for (lateRelease in listOf(true, false)) {
             val real = RealPlayer()
             try {
@@ -533,12 +524,23 @@ class CampPartTest {
                     }
                 })
                 real.ready()
-                // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
-                if (!lateRelease) real.buffered(4_000)
+                if (lateRelease) {
+                    val exo = real.exos.single()
+                    val audio = exo.getRenderer((0 until exo.rendererCount).first { exo.getRendererType(it) == C.TRACK_TYPE_AUDIO })
+                    repeat(3_000) {
+                        if (!audio.hasReadStreamToEnd()) {
+                            real.step(10)
+                            Thread.sleep(10)
+                        }
+                    }
+                    assertTrue("the first song's end read", audio.hasReadStreamToEnd())
+                    real.engine.setPauseAtEndOfItems(false)
+                } else {
+                    // Both songs read (the pause at the end on, the first song's end is read but not the next song's).
+                    real.buffered(4_000)
+                }
                 real.engine.setPlayWhenReady(true)
-                real.step(500)
-                if (lateRelease) real.engine.setPauseAtEndOfItems(false)
-                real.step(4_000)
+                real.step(4_500)
                 assertEquals("late $lateRelease: the next song went on by itself", listOf(2L to true), started)
                 assertEquals("late $lateRelease: the audio renderer went off and on again between the songs", if (lateRelease) 1 else 0, disabled)
             } finally {
