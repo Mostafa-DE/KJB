@@ -468,7 +468,7 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
         is CampMoment.Thanked -> moment.self
         is CampMoment.NewHost -> moment.self
         is CampMoment.Said -> moment.self
-        is CampMoment.Moved -> return null
+        is CampMoment.Moved -> moment.self
         is CampMoment.Closed -> return null
     }
     val you = who == null || who == self
@@ -501,7 +501,16 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
             CampNote(BYE_WORDS.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { resources.getString(R.string.camp_mic_bye, mic, resources.getString(it)) } ?: mic, face, NOTE_MS, announce = true)
         }
         is CampMoment.Said -> cueWords(moment.code, clean)?.let { CampNote(resources.getString(it), face, NOTE_MS, loud = !clean && moment.code in CLEAN_TWINS) }
-        is CampMoment.Moved -> null
+        is CampMoment.Moved -> CampNote(
+            when (moment.action) {
+                CampAction.NEXT -> resources.getString(R.string.camp_moved_next, name)
+                CampAction.PREVIOUS -> resources.getString(R.string.camp_moved_previous, name)
+                CampAction.SEEK -> resources.getString(R.string.camp_moved_seek, name, clock(moment.positionMs))
+                else -> resources.getString(R.string.camp_moved_pick, name, moment.song?.title ?: return null)
+            },
+            face,
+            NOTE_MS,
+        )
         is CampMoment.Closed -> null
     }
 }

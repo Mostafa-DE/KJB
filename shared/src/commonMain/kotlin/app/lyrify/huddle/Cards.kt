@@ -376,7 +376,8 @@ class NowCover(val jpeg: ByteArray)
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
  * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi". From 4.7 (F2): a MEET_ASK's or a MEET's "wh" and "iv",
- * and a HEARD's that acks a MEET_ASK, a member's "mt".
+ * and a HEARD's that acks a MEET_ASK, a member's "mt". Who moved: a state's "mv" ("i" id, "r" time, "w" who, "a" a Next's, a
+ * Previous' or a seek's action, "p" a seek's place, "s" a pick's song).
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -695,6 +696,20 @@ object Messages {
                         }
                         CampSuggestAnswer(answer.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@let null, added)
                     },
+                    // A move a newer KJB tells, of no one or no time, a seek with no place or a pick with no song: none.
+                    moved = (camp[MOVED_KEY] as? JsonObject)?.let move@{ move ->
+                        val action = move.text(ACTION_KEY)?.let { name ->
+                            CampAction.entries.firstOrNull { it.name.lowercase() == name && (it == CampAction.NEXT || it == CampAction.PREVIOUS || it == CampAction.SEEK) } ?: return@move null
+                        }
+                        CampMove(
+                            move.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@move null,
+                            move.long(SERVER_MS_KEY) ?: return@move null,
+                            move.text(SELF_KEY)?.takeIf(Invites.SELF::matches) ?: return@move null,
+                            action,
+                            if (action == CampAction.SEEK) move.long(POSITION_KEY)?.takeIf { it >= 0 } ?: return@move null else 0,
+                            if (action == null) (move[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return@move null else null,
+                        )
+                    },
                 )
             }
             // A member's reactions to its host (4.3): a kind 4.2 does not know, never sent to it.
@@ -922,6 +937,17 @@ object Messages {
                                 }
                                 message.closing?.let { put(CLOSING_KEY, JsonPrimitive(it)) }
                                 message.suggestAnswer?.let { put(SUGGEST_ANSWER_KEY, JsonObject(mapOf(ID_KEY to JsonPrimitive(it.id), ANSWERED_KEY to JsonPrimitive(if (it.added) ADDED else NOT_NOW)))) }
+                                message.moved?.let { move ->
+                                    put(
+                                        MOVED_KEY,
+                                        JsonObject(
+                                            listOfNotNull(
+                                                ID_KEY to JsonPrimitive(move.id), SERVER_MS_KEY to JsonPrimitive(move.at), SELF_KEY to JsonPrimitive(move.self), move.action?.let { ACTION_KEY to JsonPrimitive(it.name.lowercase()) },
+                                                (POSITION_KEY to JsonPrimitive(move.positionMs)).takeIf { move.action == CampAction.SEEK }, move.song?.let { SONG_KEY to songJson(it) },
+                                            ).toMap(),
+                                        ),
+                                    )
+                                }
                             },
                         ),
                     )
@@ -983,7 +1009,7 @@ object Messages {
             is Message.Play -> copy(song = song.cut())
             is Message.Now -> copy(song = song.cut())
             is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
-            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
+            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) }, moved = moved?.copy(song = moved.song?.cut()))
             is Message.CampSignal -> copy(song = song?.cut(), songs = songs.map { it.copy(song = it.song.cut()) })
             is Message.Bye, is Message.Profile, is Message.CampReact -> this
         }
@@ -1201,6 +1227,9 @@ object Messages {
     /** A member's asks to invite (F1): who, and Friends can invite. */
     private const val WHO_KEY = "wh"
     private const val MEMBERS_INVITE_KEY = "mi"
+
+    /** Who moved the song last (who moved). */
+    private const val MOVED_KEY = "mv"
 
     /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
     private const val MEET_CODE_KEY = "iv"

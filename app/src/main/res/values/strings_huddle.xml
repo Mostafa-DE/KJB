@@ -743,6 +743,11 @@
     <string name="camp_dedication_note">%1$s: %2$s</string>
     <string name="camp_thanks">❤️ Thanks</string>
     <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- Who moved the song for everyone: "Auk skipped the track ⏭", "Auk dropped in Paper Lantern", "Auk jumped to 1:23". -->
+    <string name="camp_moved_next">%1$s skipped the track ⏭</string>
+    <string name="camp_moved_previous">%1$s rewound to the last track ⏮</string>
+    <string name="camp_moved_pick">%1$s dropped in %2$s</string>
+    <string name="camp_moved_seek">%1$s jumped to %2$s</string>
     <!-- A one-song Add's dedication on the pick sheet (4.5, social): a friend in the Camp, then a one-line note. -->
     <string name="camp_dedicate_to">Dedicate to… (optional)</string>
     <string name="camp_dedicate_note">Add a note, like: this solo is yours 🎸</string>

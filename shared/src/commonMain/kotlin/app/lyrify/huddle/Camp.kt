@@ -1862,6 +1862,13 @@ class Camp(
     /** The host's gone list, as its states carry it. */
     private var gone = emptyList<CampGone>()
 
+    /**
+     * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, which its states carry for
+     * [REACT_RIDE_MS]; and another phone's move waiting to show ([heardMove]) with its timer.
+     */
+    private var moved: CampMove? = null
+    private var showing: Pair<CampMoment.Moved, Job>? = null
+
     /** The entry (or the song, on a host's own queue) whose dedication was told last. */
     private var dedicatedFor: Pair<Long?, String>? = null
 
@@ -3216,6 +3223,7 @@ class Camp(
                 _view.update { it.copy(suggestAnswer = answer) }
             }
             arrivedCues(state.cues, own).forEach { _moments.tryEmit(momentOf(v, it, serverNow)) }
+            state.moved?.let { heardMove(state.campId, it, own) }
             arrived(state.reactions, own)
         }
         floats.forEach(_reactions::tryEmit)
@@ -3281,6 +3289,29 @@ class Camp(
     private fun arrivedCues(cues: List<CampCue>, own: String?): List<CampCue> {
         val serverNow = serverNow() ?: return emptyList()
         return cues.sortedBy { it.at }.filter { cue -> firstSeen(cue.id) && (own == null || cue.self != own) && abs(serverNow - cue.at) <= REACT_STALE_MS && cueRoom(cue.code, cue.self, cue.at, serverNow) }
+    }
+
+    /**
+     * [move] in the Camp [campId] as this phone hears it (who moved), none of its [own], one seen before or past
+     * [REACT_STALE_MS]: shown once its mover made no other for [MOVE_QUIET_MS], so a scrub shows where it ended and a skip
+     * then a seek the seek; another mover's shows the one waiting at once. Under [lock].
+     */
+    private fun heardMove(campId: String, move: CampMove, own: String?) {
+        val serverNow = serverNow() ?: return
+        if (move.self == own || !firstSeen(move.id) || abs(serverNow - move.at) > REACT_STALE_MS) return
+        val moment = CampMoment.Moved(campId, move.self, move.action, move.positionMs, move.song)
+        showing?.let { (waiting, timer) ->
+            timer.cancel()
+            if (waiting.self != move.self) _moments.tryEmit(waiting)
+        }
+        showing = moment to scope.launch {
+            delay(MOVE_QUIET_MS)
+            lock.withLock {
+                if (showing?.first !== moment || _view.value.campId != campId) return@launch
+                showing = null
+            }
+            _moments.tryEmit(moment)
+        }
     }
 
     /**
@@ -3846,6 +3877,22 @@ class Camp(
             val atOnce = command is Timeline.Command.Tapping && command.by.phone == line.host && pending == null
             val folded = line.apply(command, serverNow, startLead() - (if (atOnce) COALESCE_MS else 0), startLead(seek = true) - (if (atOnce) COALESCE_MS else 0))
             this.line = folded
+            // Who moved: a tap folded now that moved the room or waits to (held), named by its mover, the host by its own self.
+            val tap = command as? Timeline.Command.Tapping
+            val took = tap?.takeIf { new -> line.taps.none { it.by == new.by } }?.let { new -> folded.taps.lastOrNull { it.by == new.by } }?.takeIf { it.outcome == Timeline.Outcome.APPLIED || it.outcome == Timeline.Outcome.HELD }
+            val mover = took?.by?.phone?.let { phone -> if (phone == line.host) phone else joined.firstOrNull { it.friendId == phone }?.self }?.takeIf { it.isNotEmpty() }
+            val action = when (command) {
+                is Timeline.Command.Tap -> command.action.takeIf { it == CampAction.NEXT || it == CampAction.PREVIOUS || it == CampAction.SEEK }
+                is Timeline.Command.Skip -> CampAction.NEXT
+                else -> null
+            }
+            val picked = (command as? Timeline.Command.Pick)?.let { pick -> folded.entries.firstOrNull { it.id == pick.id }?.card }
+            val campId = _view.value.campId
+            if (took != null && mover != null && campId != null && (action != null || picked != null)) {
+                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, action, if (action == CampAction.SEEK) took.targetMs else 0, picked)
+                moved = move
+                heardMove(campId, move, line.host)
+            }
             val state = _view.value.state
             val sent = state?.let { base -> folded.at(serverNow, base) }
             _view.update { it.copy(state = sent?.wire(null)) }
@@ -4251,6 +4298,7 @@ class Camp(
                     gone = gone,
                     closing = closing,
                     suggestAnswer = null,
+                    moved = moved?.takeIf { serverNow - it.at < REACT_RIDE_MS },
                 )
                 listMoments(state.campId, state.members, huddle.self)
                 lastSent = nowMs()
@@ -4728,6 +4776,9 @@ class Camp(
         enteredAt = null
         goneSeen.clear()
         gone = emptyList()
+        moved = null
+        showing?.second?.cancel()
+        showing = null
         dedicatedFor = null
         suggesting = null
         suggestAnsweredAt = LONG_AGO
@@ -4875,6 +4926,9 @@ class Camp(
         private const val REACT_GAP_MS: Long = 1_000
         private const val REACT_RIDE_MS: Long = 2_000
         private const val REACT_STALE_MS: Long = 5_000
+
+        /** Who moved: one mover's moves this close together show once, the last (a scrub, or a skip then a seek). */
+        private const val MOVE_QUIET_MS: Long = 1_500
         private const val REACT_SENDS = 270
         private const val REACT_SEND_MS: Long = 2_400
         private const val REACT_SEND_LEAST = 3
