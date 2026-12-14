@@ -1045,7 +1045,7 @@ class CardsTest {
     }
 
     @Test
-    fun `who moved never takes a full state over its 8,000 bytes: it goes first, whole, before any song, member or reaction gives way (who moved)`() {
+    fun `who moved never takes a full state over its 8,000 bytes, as it goes first, whole, before any song, member or reaction gives way (who moved)`() {
         // The fullest state there is (every tag, hash and name at its longest, 20 next songs, 9 members, 12 reactions, who can
         // join), and the longest move: a pick whose song's tags are as long.
         val long = "\uD834\uDD1E".repeat(Messages.TEXT_MAX / 2)

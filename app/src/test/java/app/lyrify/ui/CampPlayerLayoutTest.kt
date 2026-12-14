@@ -3823,7 +3823,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     val box = bubble(note)
                     assertTrue("right to left $rtl: in the width, $box", box.left >= 0.dp && box.right <= 360.dp)
                     // labelLarge's line is 20 sp, 40 at 2x: a second line at most, never a third.
-                    assertTrue("right to left $rtl: two lines at most, $box against one line's $one", box.height <= one.height + 40.5.dp)
+                    assertTrue("right to left $rtl: two lines at most, $box against one line's $one", box.bottom - box.top <= one.bottom - one.top + 40.5.dp)
                 }
             }
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
