@@ -88,6 +88,7 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
       - name: Gradle warm-up
         # Configuration-time resolution only (plugins, markers, buildscript classpath); a disabled repo lasts one build.
+        timeout-minutes: 15
         env:
           TASKS: ${{ matrix.tasks }}
         run: |
@@ -107,7 +108,7 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
-          # Retried: resets, timeouts, 5xx, 408, 429 (5 tries, 2 s backoff doubling). A 404 is a miss; DNS and TLS disable the repo.
+          # Retried (5 tries, 2 s backoff doubling), then the repo is disabled: timeouts, resets, 5xx, 408, 429. A 404 is a miss; DNS and TLS disable it at once.
           ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
             --init-script .github/gradle/test-forks.init.gradle.kts \
             -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
