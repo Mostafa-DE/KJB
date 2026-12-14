@@ -17,6 +17,7 @@
 
     <!-- The player in book mode. -->
     <string name="books_chapters">Chapters</string>
+    <string name="book_no_chapters">No chapters</string>
     <string name="book_heard">Heard</string>
     <plurals name="book_chapters_left_out">
         <item quantity="one">%1$d more chapter not shown</item>

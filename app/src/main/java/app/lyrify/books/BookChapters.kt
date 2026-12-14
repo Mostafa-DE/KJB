@@ -18,7 +18,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -435,8 +437,20 @@ fun interface ChapterReader {
     suspend fun read(path: String, durationMs: Long): ReadChapters?
 }
 
-/** Whether the player says [book] has no chapters. */
-fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean = false
+/**
+ * Whether the player says [book] has no chapters: a single file without any kept, whose chapters could not be read
+ * ([failed]: [BookChapters.failed]), or were read and none found in a file over an hour, where a book is expected to
+ * have some. Not while they are still to be read.
+ */
+fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean {
+    if (book.kind != BookKind.SINGLE) return false
+    val file = book.parts.single()
+    val entry = state.entryOf(book)
+    return entry?.chapters.isNullOrEmpty() && (book.id in failed || entry?.chaptersStamp == chaptersStamp(file) && file.durationMs > LONG_FILE_MS)
+}
+
+/** A file this long without chapters is worth a word: a book's chapters would be expected. */
+private const val LONG_FILE_MS: Long = 3_600_000
 
 /**
  * Keeps the single files' chapters in `books.json`: [ensure] reads a book's when they are not kept for its file as it is
@@ -446,8 +460,10 @@ fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean = fal
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
 
-    /** The books whose file could not be read at the last try. */
-    val failed: StateFlow<Set<String>> = MutableStateFlow(emptySet())
+    private val failing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The books whose file could not be read at the last try, until one works ([noChapters]). */
+    val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
     fun ensure(book: Book) {
         if (book.kind != BookKind.SINGLE) return
@@ -462,8 +478,10 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                 if (read == null) {
                     // Nothing kept: read again the next time it is asked for.
                     log("books: chapters not read")
+                    failing.update { it + book.id }
                     return@launch
                 }
+                failing.update { it - book.id }
                 store.change { it.withChapters(book, stamp, read.chapters, read.leftOut) }
             } finally {
                 reading.remove(book.id)

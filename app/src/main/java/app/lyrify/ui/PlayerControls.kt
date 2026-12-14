@@ -74,6 +74,8 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
+import app.lyrify.books.BooksGraph
+import app.lyrify.books.noChapters
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPart
@@ -401,8 +403,10 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
     val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
+    val books = rememberBooks()
+    val failed by remember(context) { BooksGraph.chapters(context).failed }.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
+        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEachIndexed { at, button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.
@@ -429,7 +433,15 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                     val next = connection.cycleRepeat()
                     scope.launch { toasts.show(Toast(resources.getString(repeatLabel(next)), if (next == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat)) }
                 }
-                PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
+                // Where Chapters would be: a book whose chapters could not be read, or a long file without any, says so,
+                // in its place and on a tap, never as a message by itself.
+                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, books, failed)) {
+                    RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = 0.38f)) {
+                        scope.launch { toasts.show(Toast(resources.getString(R.string.book_no_chapters), R.drawable.ic_format_list_numbered)) }
+                    }
+                } else {
+                    Spacer(Modifier.size(TOUCH))
+                }
             }
         }
     }
