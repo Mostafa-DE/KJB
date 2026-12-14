@@ -4859,6 +4859,7 @@ class Camp(
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
         gate = null
+        keptAsks.clear()
         rollBack()
         sampling?.cancel()
         sampling = null

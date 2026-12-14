@@ -643,12 +643,11 @@ class CampDriver(
     }
 
     /**
-     * Back from a suspension (F-26), told next to [Camp.resumed] or seen by [run] itself: a hold starts over and its cap's
-     * latch lets go, as time suspended is not held (F-25).
+     * Back from a suspension (F-26), told next to [Camp.resumed] or seen by [run] itself: a hold starts over, as time
+     * suspended is not held (F-25). A cap reached stays reached: only the front or a play holds again.
      */
     fun resumed() {
         heldSince = null
-        latched = false
     }
 
     /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
