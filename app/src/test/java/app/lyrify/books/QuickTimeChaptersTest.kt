@@ -296,6 +296,40 @@ class QuickTimeChaptersTest {
         val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) } + text("1. مقدمة".toByteArray(Charsets.UTF_16BE))
         assertEquals(titles.flatMap { listOf(it, it) } + "1. مقدمة", read(book(samples)).map { it.title?.value })
     }
+
+    // Books audit round 3: a line break, or bytes after a NUL, never make a UTF-8 title into UTF-16.
+    @Test
+    fun `common titles ending in a line break, or in a NUL and junk, read as they are`() {
+        val titles = (1..60).map { "Chapter $it" } + (1..20).map { "Part $it" } + (1..40).map { "%02d".format(it) } + (1..40).map { "$it" } + listOf(
+            "Prologue", "Epilogue", "Introduction", "Preface", "Foreword", "Afterword", "Credits", "Opening Credits", "End Credits", "Acknowledgments",
+            "Dedication", "Interlude", "Appendix", "Contents", "Title", "Intro", "Outro", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+            "Nine", "Ten", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+            "Chapter One", "Chapter Two", "Chapter Three", "The Boy Who Lived", "The Vanishing Glass", "Kapitel 1", "Capítulo 1", "الفصل 1", "فصل ١",
+        )
+        for (tail in listOf("\r", "\n", "\r\n", "\u000B", "\u0000junk", "\u0000\u0000\u0012\u0034")) {
+            assertEquals("tail ${tail.map { it.code }}", titles, read(book(titles.map { text((it + tail).toByteArray()) })).map { it.title?.value })
+        }
+    }
+
+    @Test
+    fun `a line break inside a title is a space, and a short title with one stays text`() {
+        val samples = listOf("Part\n", "AB\nC", "é\n", "AB\r\nC").map { text(it.toByteArray()) }
+        assertEquals(listOf("Part", "AB C", "é", "AB C"), read(book(samples)).map { it.title?.value })
+    }
+
+    @Test
+    fun `an Arabic title with harakat reads in UTF-16 without a mark and in windows-1256`() {
+        val title = "مُقَدِّمَة الكِتَاب"
+        val samples = listOf(Charsets.UTF_16BE, Charsets.UTF_16LE, charset("windows-1256")).map { text(title.toByteArray(it)) }
+        assertEquals(List(3) { title }, read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 3: accented capitals are Arabic letters in windows-1256, and three in a row are no Arabic word.
+    @Test
+    fun `accented capitals in a row stay windows-1252`() {
+        val titles = listOf("CANCIÓN ÁÉÍ", "ÞÁÍÐ")
+        assertEquals(titles, read(book(titles.map { text(it.toByteArray(charset("windows-1252"))) })).map { it.title?.value })
+    }
 }
 
 /**

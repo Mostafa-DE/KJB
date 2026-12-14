@@ -39,4 +39,18 @@ class Media3ChaptersTest {
         val read = Media3Chapters(RuntimeEnvironment.getApplication()).read(file.absolutePath, 12_000)
         assertEquals(listOf(0L, 4_000L, 8_000L), read?.chapters?.map { it.startMs })
     }
+
+    // Books audit round 3: an mvhd over ten times MediaStore's length is broken, and keeps no chapter past MediaStore's.
+    @Test
+    fun `an mvhd over ten times MediaStore's length is not the book's length`() = runTest {
+        suspend fun starts(mvhdSeconds: Int): List<Long>? {
+            val bytes = File("src/androidTest/assets/books/lantern-qt-only.m4b").readBytes()
+            val mvhd = String(bytes, Charsets.ISO_8859_1).indexOf("mvhd") + 4
+            ByteBuffer.wrap(bytes).putInt(mvhd + 16, ByteBuffer.wrap(bytes).getInt(mvhd + 12) * mvhdSeconds)
+            val file = folder.newFile().apply { writeBytes(bytes) }
+            return Media3Chapters(RuntimeEnvironment.getApplication()).read(file.absolutePath, 6_000)?.chapters?.map { it.startMs }
+        }
+        assertEquals(listOf(0L, 4_000L), starts(1_000))
+        assertEquals(listOf(0L, 4_000L, 8_000L), starts(50))
+    }
 }
