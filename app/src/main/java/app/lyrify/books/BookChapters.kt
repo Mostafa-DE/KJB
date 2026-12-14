@@ -130,7 +130,8 @@ private fun titleOf(mark: Media3Chapter): String? {
 fun quickTimeChapters(file: SeekableByteChannel): QuickTimeRead {
     val boxes = Mp4Boxes(file)
     val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return QuickTimeRead(emptyList(), 0, null)
-    val tracks = boxes.children(moov).filter { it.type == TRAK }.map { trak ->
+    val top = boxes.children(moov)
+    val tracks = top.filter { it.type == TRAK }.map { trak ->
         val inside = boxes.children(trak)
         val chapters = inside.firstOrNull { it.type == TREF }?.let(boxes::children)?.firstOrNull { it.type == CHAP }?.let(boxes::trackIds).orEmpty()
         val media = inside.firstOrNull { it.type == MDIA }
@@ -143,7 +144,7 @@ fun quickTimeChapters(file: SeekableByteChannel): QuickTimeRead {
         .map(boxes::chapterTrack)
         .firstOrNull { it.isNotEmpty() }
         .orEmpty()
-    return QuickTimeRead(chapters, 0, null)
+    return QuickTimeRead(chapters, 0, top.firstOrNull { it.type == MVHD }?.let(boxes::lengthMs))
 }
 
 /** What [quickTimeChapters] reads in an MP4: its chapter track's first [chapters], the samples that track holds in all ([count]), and the movie's length ([durationMs], null when its `mvhd` says none). */
@@ -187,6 +188,14 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 
     /** A `tkhd`'s track id, after the creation and change times of its version. */
     fun trackId(tkhd: Mp4Box): Long? = body(tkhd, 0, 1)?.let { version -> body(tkhd, if (version[0].toInt() == 1) 20 else 12, 4)?.u32(0) }
+
+    /** An `mvhd`'s length in ms, after the creation and change times of its version; null when it says none (0, or all ones). */
+    fun lengthMs(mvhd: Mp4Box): Long? {
+        val wide = body(mvhd, 0, 1)?.get(0)?.toInt() == 1
+        val scale = body(mvhd, if (wide) 20 else 12, 4)?.u32(0)?.takeIf { it > 0 } ?: return null
+        val ticks = (if (wide) body(mvhd, 24, 8)?.long(0) else body(mvhd, 16, 4)?.u32(0)?.takeIf { it != 0xFFFF_FFFFL }) ?: return null
+        return ticks.takeIf { it in 1..Long.MAX_VALUE / 1_000 }?.let { it * 1_000 / scale }
+    }
 
     /** The track ids a `chap` box names, at most [MAX_REFERENCES]. */
     fun trackIds(chap: Mp4Box): List<Long> {
@@ -381,6 +390,7 @@ private fun ByteArray.long(at: Int): Long = u32(at) shl 32 or u32(at + 4)
 private fun fourcc(type: String): Int = type.fold(0) { code, char -> code shl 8 or char.code }
 
 private val MOOV = fourcc("moov")
+private val MVHD = fourcc("mvhd")
 private val TRAK = fourcc("trak")
 private val TKHD = fourcc("tkhd")
 private val TREF = fourcc("tref")
@@ -462,14 +472,15 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * [ChapterReader] on its own thread: an MP4's QuickTime chapter track ([quickTimeChapters]), else what Media3's
  * MetadataRetriever reads (an MP4's Nero chpl, ID3 CHAP, Ogg comments). An m4b with both has its QuickTime chapters,
  * even when its chpl says otherwise: they are the ones Apple's players show and its tools write, with no 255-byte titles,
- * and a chpl is most often a copy written beside them.
+ * and a chpl is most often a copy written beside them. In the file's own length when it states one, as the player
+ * plays it: MediaStore's [durationMs] can be short, and would leave the last chapters out.
  */
 @OptIn(UnstableApi::class)
 class Media3Chapters(private val context: Context, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
-            val quickTime = Files.newByteChannel(File(path).toPath(), StandardOpenOption.READ).use(::quickTimeChapters).chapters
-            ReadChapters(chaptersOf(quickTime.ifEmpty { media3Entries(path) }, durationMs))
+            val mp4 = Files.newByteChannel(File(path).toPath(), StandardOpenOption.READ).use(::quickTimeChapters)
+            ReadChapters(if (mp4.chapters.isNotEmpty()) chaptersOf(mp4.chapters, mp4.durationMs ?: durationMs) else media3Chapters(path, durationMs))
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
             null
@@ -482,14 +493,15 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
         }
     }
 
-    /** Every track's metadata entries, as Media3's MetadataRetriever reads them. */
-    private fun media3Entries(path: String): List<Metadata.Entry> =
+    /** The chapters in every track's metadata entries ([chaptersOf]) as Media3's MetadataRetriever reads them, in the length it reads, else [durationMs]. */
+    private fun media3Chapters(path: String, durationMs: Long): List<Chapter> =
         MetadataRetriever.Builder(context, MediaItem.fromUri(Uri.fromFile(File(path)))).build().use { retriever ->
             val groups = retriever.retrieveTrackGroups().get(READ_WAIT_S, TimeUnit.SECONDS)
-            (0 until groups.length).flatMap { g ->
+            val entries = (0 until groups.length).flatMap { g ->
                 val group = groups[g]
                 (0 until group.length).flatMap { f -> group.getFormat(f).metadata?.let { metadata -> (0 until metadata.length()).map(metadata::get) }.orEmpty() }
             }
+            chaptersOf(entries, retriever.retrieveDurationUs().get(READ_WAIT_S, TimeUnit.SECONDS).takeIf { it > 0 }?.div(1_000) ?: durationMs)
         }
 
     private companion object {
