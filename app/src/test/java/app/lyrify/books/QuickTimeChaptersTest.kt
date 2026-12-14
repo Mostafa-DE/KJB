@@ -339,9 +339,9 @@ class QuickTimeChaptersTest {
         assertEquals(titles, read(book(titles.map { text(it.toByteArray(charset("windows-1256"))) })).map { it.title?.value })
     }
 
-    // Books audit round 4, a known limit: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.
+    // This records a known limit, not the wanted result: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.
     @Test
-    fun `three accented capitals in a row read as Arabic, a known limit`() {
+    fun `records a known limit, not the goal, three accented capitals in a row reading as Arabic`() {
         val titles = listOf("CANCIÓN ÁÉÍ", "ÞÁÍÐ")
         assertEquals(listOf("CANCIسN ءةح", "قءحذ"), read(book(titles.map { text(it.toByteArray(charset("windows-1252"))) })).map { it.title?.value })
     }

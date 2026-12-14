@@ -356,8 +356,9 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 /**
  * A chapter sample's text, up to a NUL, its line breaks one space, trimmed: UTF-16 after its byte order mark; else UTF-8
  * (its own mark dropped), or UTF-16 without a mark when that UTF-8 has a control other than a tab or line break, or a
- * NUL before the end, and a byte order reads every byte up to the last that is not NUL (4 or more) as printable ASCII
- * and, past it, letters, digits, marks, spaces and punctuation of one block of 256 (one script), marks aside. Bytes that
+ * NUL before the end, and a byte order reads every byte up to the last that is not NUL (4 or more) as Latin-1 other
+ * than controls and, past it, letters, digits, marks, spaces and punctuation of one block of 256 (one script), marks
+ * aside; of two such orders, the one with more Latin-1. Bytes that
  * are no UTF-8 are in the 8-bit code page they look like: windows-1256 when they hold an Arabic word there, else
  * windows-1252. Never a replacement character, nor blank for text in any of them. Only a title [cut] at
  * [Mp4Boxes.MAX_TEXT_BYTES] may end in part of a UTF-8 character.
@@ -380,17 +381,18 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
                     eight
                 } else {
                     val units = (end + 1) and -2
-                    listOf(Charsets.UTF_16BE, Charsets.UTF_16LE).takeIf { units in 4..bytes.size }?.firstNotNullOfOrNull { order ->
+                    // Of two orders that read, the one with more Latin-1: little-endian "II" read big-endian is two CJK letters.
+                    listOf(Charsets.UTF_16BE, Charsets.UTF_16LE).takeIf { units in 4..bytes.size }?.mapNotNull { order ->
                         val wide = CharBuffer.allocate(units / 2)
                         if (order.newDecoder().decode(ByteBuffer.wrap(bytes, 0, units), wide, true).isError) {
                             null
                         } else {
                             String(wide.array(), 0, wide.position()).takeIf { text ->
-                                text.all { if (it.code <= 0xFF) it in ' '..'~' else it.isLetterOrDigit() || it.category.code[0] in "PMZ" } &&
+                                text.all { if (it.code <= 0xFF) it in ' '..'~' || it.code >= 0xA0 else it.isLetterOrDigit() || it.category.code[0] in "PMZ" } &&
                                     text.filter { it.code > 0xFF && it.category.code[0] != 'M' }.map { it.code shr 8 }.distinct().size <= 1
                             }
                         }
-                    } ?: eight
+                    }?.maxByOrNull { text -> text.count { it.code <= 0xFF } } ?: eight
                 }
             } else {
                 val arabic = String(until, WINDOWS_1256)
