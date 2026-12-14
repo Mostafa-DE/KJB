@@ -6704,20 +6704,29 @@ class CampTest {
     }
 
     @Test
-    fun `a self only one friend holds stays with the member listed by it, at a late fill and at a rejoin`() = runTest {
+    fun `a member listed as no one gets no self at a late fill that a member still listed by it holds`() = runTest {
         val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
         val (wren, kit) = listOf("wren", "kit").map { net[it] }
         net["auk"].link.online = false
-        // The host lets go of Auk's record while Auk's row still holds s-auk, so only Kit's record does.
+        // The host lets go of Auk's record: till its next state finds Auk gone, Auk's row holds s-auk and only Kit's record does.
         net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
         assertTrue(kit.camp.react("❤️"))
-        wait(2_000)
+        runCurrent()
+        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+    }
+
+    @Test
+    fun `a member who joins gets no self that a member still listed by it holds`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
         assertTrue(kit.camp.leave())
         wait(2_000)
+        net["auk"].link.online = false
+        net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
         assertTrue(kit.camp.join(camp(net)))
-        wait(2_000)
-        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
-        assertEquals(listOf("s-auk", null), wren.view.state!!.members.sortedBy { it.name }.map { it.self })
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertNull(wren.view.state!!.members.single { it.name == "kit" }.self)
     }
 
     @Test
