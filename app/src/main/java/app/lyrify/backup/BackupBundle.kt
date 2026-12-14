@@ -411,7 +411,7 @@ object BackupBundle {
     private fun bare(book: QueueBook): QueueBook = book.copy(queues = book.queues.map { queue -> queue.copy(items = queue.items.map { it.copy(song = bare(it.song)) }) })
 
     /** The books without the chapters read from their files: the phone they come back to reads them again. */
-    private fun bare(state: BookState): BookState = state.copy(books = state.books.mapValues { (_, entry) -> entry.copy(chapters = null, chaptersStamp = null) })
+    private fun bare(state: BookState): BookState = state.copy(books = state.books.mapValues { (_, entry) -> entry.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0) })
 
     /** The downloads saved and not saved: one waiting or under way belongs to the run of the phone it was asked on. */
     private fun bare(memory: DownloadsMemory): DownloadsMemory = memory.copy(items = memory.items.filterNot { it.active })
