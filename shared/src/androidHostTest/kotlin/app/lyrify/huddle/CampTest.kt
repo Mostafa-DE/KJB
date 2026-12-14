@@ -5262,19 +5262,38 @@ class CampTest {
     }
 
     @Test
-    fun `a Next held for its song's file then started again from the top by its mover shows the start again, never the skip it took back (who moved)`() = runTest {
+    fun `a Next held for its song's file then a Previous by its mover, folded by the host, never shows the skip it took back (who moved)`() = runTest {
         val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
-        val kit = net["kit"]
-        kit.link.online = false
-        val state = net.states("kit").last()
-        val now = kit.camp.serverNow()!!
-        // The host's states as it folds Auk's Next, held while its song is not hashed (Timeline.kt:320), then Auk's Previous
-        // past 3 s, which starts the song again and takes the held Next back (Timeline.kt:447, 473): a seek to its start.
-        kit.camp.received(net.friend("kit", "wren"), state.copy(seq = state.seq + 1, moved = CampMove("bmV4dC1oZWxkLTEyMzQ1Njc", now, "s-auk", CampAction.NEXT)))
-        wait(300)
-        kit.camp.received(net.friend("kit", "wren"), state.copy(seq = state.seq + 2, moved = CampMove("dG9wLWFnYWluLTEyMzQ1Njc", now + 300, "s-auk", CampAction.SEEK)))
+        val wren = net["wren"]
+        // The song after the one playing not hashed yet, its read longer than the test: Auk's Next is held (Timeline.kt:320).
+        wren.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
+        wren.player.songMs = mapOf(tinRoof.path to 600_000L)
+        val line = wren.camp.timeline!!
+        val now = wren.camp.serverNow()!!
+        val added = line.apply(Timeline.Command.Add(listOf(Timeline.Entry(0, ferry)), next = false), now, 0)
+        wren.camp.putLine(added.apply(Timeline.Command.Move(line.nextId, added.entries.first { it.hash == "h-bell" }.id), now, 0), mapOf(line.nextId to tinRoof))
+        wait(5_000)
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(500)
+        net["auk"].camp.control(CampAction.PREVIOUS)
         wait(3_000)
-        assertEquals(listOf(listOf("s-auk", CampAction.SEEK, 0L, null)), net.moved("kit"))
+        // The Previous goes on from the held Next (Timeline.kt:384-385): from Tin Roof back to the song before, the one
+        // playing, at its start, the Next replaced. So a Previous to the others, never the skip.
+        val (next, previous) = wren.camp.timeline!!.taps.takeLast(2)
+        assertEquals(listOf(Timeline.Outcome.REPLACED, Timeline.Outcome.APPLIED), listOf(next.outcome, previous.outcome))
+        assertEquals(listOf(next.target, line.current!!.entryId), listOf(previous.base, previous.target!!.entryId))
+        assertEquals(listOf(listOf("s-auk", CampAction.PREVIOUS, 0L, null)), net.moved("kit"))
+        assertEquals(emptyList<List<Any?>>(), net.moved("auk"))
+    }
+
+    @Test
+    fun `a song change then a drag to the start within the quiet shows the song change, never the start (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(700)
+        net["auk"].camp.control(CampAction.SEEK, 0)
+        wait(3_000)
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("kit"))
     }
 
     @Test
