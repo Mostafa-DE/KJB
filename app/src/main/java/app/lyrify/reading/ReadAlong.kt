@@ -158,6 +158,9 @@ object ReadAlong {
     /** Up while a user-started run waits for the models: a running AI night stops after its current step (AiRunEnd.READ_ALONG). */
     val wantsModels = MutableStateFlow(false)
 
+    /** Off in release builds until the held-out accuracy run passes (READ_ALONG, app/build.gradle.kts); the tests set it. */
+    internal var on = true
+
     private const val MODELS = "readalong-models"
     private const val RETRY_MINUTES = 15L
     private val JSON = Json { ignoreUnknownKeys = true }
