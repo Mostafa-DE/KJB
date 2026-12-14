@@ -324,6 +324,13 @@ class QuickTimeChaptersTest {
         assertEquals(List(3) { title }, read(book(samples)).map { it.title?.value })
     }
 
+    // Books audit round 4: an Arabic word in windows-1256 made only of letters from 0xC0..0xDF is still Arabic.
+    @Test
+    fun `an Arabic word of letters from 0xC0 to 0xDF in windows-1256 reads as Arabic`() {
+        val titles = listOf("كتاب", "باب", "Chapter 1 كتاب")
+        assertEquals(titles, read(book(titles.map { text(it.toByteArray(charset("windows-1256"))) })).map { it.title?.value })
+    }
+
     // Books audit round 3: accented capitals are Arabic letters in windows-1256, and three in a row are no Arabic word.
     @Test
     fun `accented capitals in a row stay windows-1252`() {
