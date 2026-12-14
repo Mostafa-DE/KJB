@@ -538,6 +538,7 @@ fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, on
  * ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill ([rowFill]). In a custom order the
  * row starts with its [handle], before the cover, and TalkBack gets the row's [moves]. A suggested song may carry the suggestion [mark] before
  * its artist and its [reason] in grey under it (suggestions/). The song's length ends the artist's line ([SongLength]).
+ * A favourite song has the coral heart after its artist and lyrics icon, as Camp's queue rows show theirs.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -570,8 +571,9 @@ fun SongRow(
         LyricsMark.PLAIN -> stringResource(R.string.lib_mark_plain)
         LyricsMark.NONE -> null
     }
+    val favourite = ui.isFavourite(song)
     // TalkBack says the length in words, "5 minutes 7 seconds".
-    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(R.string.lib_playing) else null, mark, reason, lengthWords(song.durationMs).ifEmpty { null })
+    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(R.string.lib_playing) else null, mark, reason, lengthWords(song.durationMs).ifEmpty { null }, if (favourite) stringResource(R.string.lib_favourite) else null)
     val tapLabel = stringResource(if (selecting) R.string.lib_select else R.string.lib_play)
     val holdLabel = if (onLongPress != null) stringResource(R.string.lib_select) else null
     val tap = rememberWaitingTap(onTap)
@@ -641,6 +643,8 @@ fun SongRow(
                         if (note != null) Text(stringResource(R.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         // A song with lyrics, synced or plain: the lyrics icon right after its artist.
                         if (marks.lyrics != LyricsMark.NONE) LyricsIcon(Modifier.padding(start = 6.dp))
+                        // On the artist's line, so the title keeps its room. Decorative: the row says "Favourite".
+                        if (favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
                     // The song's length at the row's end, before "⋯": small print in the secondary ink, never wrapped or cut.
                     SongLength(song.durationMs, Modifier.padding(start = 8.dp))
@@ -675,11 +679,11 @@ fun SongRow(
 }
 
 /**
- * What TalkBack says for a song's row: its title, artist, lyrics, note, [length] in words and lyrics line, ([playing]) that
- * it plays, and a suggestion's [mark] and [reason].
+ * What TalkBack says for a song's row: its title, artist, lyrics, ([favourite]) that it is a favourite, note, [length] in
+ * words and lyrics line, ([playing]) that it plays, and a suggestion's [mark] and [reason].
  */
 fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, mark: String? = null, reason: String? = null, length: String? = null, favourite: String? = null): String =
-    listOfNotNull(title, artist, lyrics, note, length, line, playing, mark, reason).joinToString(", ")
+    listOfNotNull(title, artist, lyrics, favourite, note, length, line, playing, mark, reason).joinToString(", ")
 
 /**
  * A song's length at the end of its row, as the player's time labels show it ([clock]): "5:07", "1:02:13" from an hour.
