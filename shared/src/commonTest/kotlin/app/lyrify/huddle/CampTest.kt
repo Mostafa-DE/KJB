@@ -7298,6 +7298,8 @@ class CampTest {
         net.freeze("wren")
         wait(70_000)
         repeat(5) { host.link.syncAnswers.add(false) }
+        // Only the state in flight is slow, so a resend would come within the wait.
+        host.link.slowTo.remove("f-kit")
         val before = net.sent.size
         net.thaw("wren")
         host.camp.resumed()
