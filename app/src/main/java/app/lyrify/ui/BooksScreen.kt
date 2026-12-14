@@ -387,13 +387,13 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
             SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
-                store.change { it.startOver(book) }
+                store.change { it.startOver(book, System.currentTimeMillis()) }
                 onDismiss()
             }
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
-                store.change { it.markFinished(book) }
+                store.change { it.markFinished(book, System.currentTimeMillis()) }
                 onDismiss()
             }
         }
@@ -669,7 +669,7 @@ internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
     val state = rememberBooks()
     val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
     val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book))) } }
+    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book)), System.currentTimeMillis()) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */
