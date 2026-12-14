@@ -469,7 +469,8 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
         is CampMoment.Thanked -> moment.self
         is CampMoment.NewHost -> moment.self
         is CampMoment.Said -> moment.self
-        is CampMoment.Moved -> moment.self
+        // A skip the host let a member have is theirs, when this phone knows them; else the host's.
+        is CampMoment.Moved -> moment.asked?.takeIf { it == self || faceOf(it) != null } ?: moment.self
         is CampMoment.Closed -> return null
     }
     val you = who == null || who == self
@@ -503,12 +504,18 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
         }
         is CampMoment.Said -> cueWords(moment.code, clean)?.let { CampNote(resources.getString(it), face, NOTE_MS, loud = !clean && moment.code in CLEAN_TWINS) }
         is CampMoment.Moved -> CampNote(
-            when (moment.action) {
-                CampAction.NEXT -> resources.getString(R.string.camp_moved_next, name)
-                CampAction.PREVIOUS -> resources.getString(R.string.camp_moved_previous, name)
-                // A seek to the start, a Previous that started the song again too (Camp's fold).
-                CampAction.SEEK -> if (moment.positionMs == 0L) resources.getString(R.string.camp_moved_top, name) else resources.getString(R.string.camp_moved_seek, name, clock(moment.positionMs))
-                else -> resources.getString(R.string.camp_moved_pick, name, moment.song?.title ?: return null)
+            if (who == moment.asked) {
+                resources.getString(R.string.camp_moved_called, name)
+            } else {
+                when (moment.action) {
+                    CampAction.NEXT -> resources.getString(R.string.camp_moved_next, name)
+                    CampAction.PREVIOUS -> resources.getString(R.string.camp_moved_previous, name)
+                    // A seek to the start, a Previous that started the song again too (Camp's fold).
+                    CampAction.SEEK -> if (moment.positionMs == 0L) resources.getString(R.string.camp_moved_top, name) else resources.getString(R.string.camp_moved_seek, name, clock(moment.positionMs))
+                    null -> resources.getString(R.string.camp_moved_pick, name, moment.song?.title ?: return null)
+                    // A Play or a Pause, which no move names.
+                    else -> return null
+                }
             },
             face,
             NOTE_MS,
@@ -522,14 +529,14 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
 
 /**
  * [note]'s words as its bubble ([CampBubble]) lays them out in [style], [width] px wide: a move's mover's name cut to end in
- * "…" till the words up to a pick's song (which the bubble's ellipsis may still cut) fit its two lines, so what they did
- * always shows, at any text size and either direction.
+ * "…" till the words up to a pick's song (which the bubble's ellipsis may still cut, with what follows it) fit its two
+ * lines, so what they did always shows, at any text size and either direction.
  */
 internal fun campWords(note: CampNote, measurer: TextMeasurer, style: TextStyle, width: Int): String {
     val name = note.name ?: return note.words
     return (name.length downTo 1).asSequence()
         .map { kept -> if (kept == name.length) note.words else note.words.replaceFirst(name, name.take(kept).trimEnd() + "…") }
-        .firstOrNull { words -> measurer.measure(words, style, constraints = Constraints(maxWidth = width)).getLineForOffset(words.length - (note.title?.length ?: 0) - 1) <= 1 }
+        .firstOrNull { words -> measurer.measure(words, style, constraints = Constraints(maxWidth = width)).getLineForOffset((note.title?.let { words.lastIndexOf(it) } ?: words.length) - 1) <= 1 }
         ?: note.words.replaceFirst(name, "…")
 }
 
@@ -779,7 +786,7 @@ internal fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> U
     }
     val noteOf by rememberUpdatedState { moment: CampMoment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, resources) }
     LaunchedEffect(camp) {
-        // A dedication's bubble keeps its time and its Thanks: a move while it shows says nothing.
+        // A dedication's bubble keeps its time and its Thanks: a move while it shows says nothing, then or after.
         camp.moments.collect { moment -> noteOf(moment)?.takeUnless { moment is CampMoment.Moved && note?.value?.dedication == true }?.let { note = IndexedValue(++notes, it) } }
     }
     CampBand(

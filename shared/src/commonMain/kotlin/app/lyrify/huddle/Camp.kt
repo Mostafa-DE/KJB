@@ -1146,7 +1146,10 @@ sealed interface CampMoment {
     /** [self] says the phrase [code], shown and never kept. */
     data class Said(override val campId: String, val self: String?, val code: String) : CampMoment
 
-    /** [self] moved the song for everyone ([CampMove]): a Next, a Previous, a seek to [positionMs], or a pick of [song] (no [action]); shown and never kept. */
+    /**
+     * [self] moved the song for everyone ([CampMove]): a Next, a Previous, a seek to [positionMs], or a pick of [song] (no
+     * [action]), a skip [asked] for by a member; shown and never kept.
+     */
     data class Moved(override val campId: String, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null) : CampMoment
 }
 
@@ -1864,7 +1867,8 @@ class Camp(
 
     /**
      * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, which its states carry for
-     * [REACT_RIDE_MS]; and another phone's move waiting to show ([heardMove]) with its timer.
+     * [REACT_RIDE_MS]; and another phone's move waiting to show ([heardMove]) with its timer. On purpose, the host's own
+     * queue's player, a Remove of the song playing and a car's or voice's Play now name no one.
      */
     private var lastMove: CampMove? = null
     private var showing: Pair<CampMoment.Moved, Job>? = null
@@ -2591,14 +2595,16 @@ class Camp(
      * On the Timeline it is the host's Skip from the start the member saw, which the Timeline finds stale or a duplicate (18.11).
      */
     suspend fun answerSkip(skip: Boolean) {
-        val from = lock.withLock {
+        val (from, asker) = lock.withLock {
             val v = _view.value
             if (v.asking == null && v.skipAsks.isEmpty()) return
             _view.update { it.copy(asking = null, skipAsks = emptyList()) }
             skipping = emptyList()
-            if (v.skipAsks.isEmpty()) asked else skipFrom
+            // Who moved names the newest to ask, as a member still in the Camp.
+            val newest = v.skipAsks.lastOrNull() ?: v.asking
+            (if (v.skipAsks.isEmpty()) asked else skipFrom) to joined.firstOrNull { it.friendId == newest?.friendId }?.self?.takeIf { it.isNotEmpty() }
         }
-        if (skip) apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
+        if (skip) apply(CampAction.NEXT, null, asker) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
     }
 
     /**
@@ -3296,15 +3302,16 @@ class Camp(
     /**
      * [move] in the Camp [campId] as this phone hears it (who moved), none of its [own], one seen before or past
      * [REACT_STALE_MS]: shown once its mover made no other for [MOVE_QUIET_MS], so a scrub shows where it ended, and a song
-     * change (a Next, a Previous or a pick) over a seek either side of it; another mover's shows the one waiting at once.
-     * Under [lock].
+     * change (a Next, a Previous or a pick) over a seek either side of it, but for one to the start: a Previous that started
+     * the song again, which a held Next it replaced must not outlive. Another mover's shows the one waiting at once. Under
+     * [lock].
      */
     private fun heardMove(campId: String, move: CampMove, own: String?) {
         val serverNow = serverNow() ?: return
         if (move.self == own || !firstSeen(move.id) || abs(serverNow - move.at) > REACT_STALE_MS) return
-        val moment = CampMoment.Moved(campId, move.self, move.action, move.positionMs, move.song)
+        val moment = CampMoment.Moved(campId, move.self, move.action, move.positionMs, move.song, move.asked)
         showing?.let { (waiting, timer) ->
-            if (waiting.self == move.self && waiting.action != CampAction.SEEK && move.action == CampAction.SEEK) return
+            if (waiting.self == move.self && waiting.action != CampAction.SEEK && move.action == CampAction.SEEK && move.positionMs != 0L) return
             timer.cancel()
             if (waiting.self != move.self) _moments.tryEmit(waiting)
         }
@@ -3784,12 +3791,12 @@ class Camp(
 
     /**
      * A host's control: its own queue's player does it, Play and Pause everyone's; else [tap] of its Timeline folds (tl2a), a
-     * Play or Pause too, which no one is let (18.14).
+     * Play or Pause too, which no one is let (18.14), a skip with the member who [asked] for it.
      */
-    private suspend fun apply(action: CampAction, positionMs: Long?, tap: (Timeline, Long) -> Timeline.Command?) {
+    private suspend fun apply(action: CampAction, positionMs: Long?, asked: String? = null, tap: (Timeline, Long) -> Timeline.Command?) {
         val own = if (action == CampAction.PLAY || action == CampAction.PAUSE) _view.value.ownQueue else ownLeads()
         if (!own) {
-            fold(tap)
+            fold(asked, tap)
             return
         }
         when (action) {
@@ -3808,10 +3815,10 @@ class Camp(
      * False when its own queue has no such song next (a member's queue out of date): nothing changes.
      */
     private suspend fun picked(hash: String, nth: Int, pick: (Timeline, Long) -> Timeline.Command?): Boolean {
-        if (!_view.value.ownQueue) return fold(pick)
+        if (!_view.value.ownQueue) return fold(make = pick)
         val now = lock.withLock { _view.value.state?.let { state -> serverNow()?.let(state::rebased) } } ?: return false
         if (now.next.nth(hash, nth) == null) return false
-        if (!ownLeads()) return fold(pick)
+        if (!ownLeads()) return fold(make = pick)
         player?.pick(hash, nth)
         changed()
         return true
@@ -3870,9 +3877,10 @@ class Camp(
     /**
      * The command [make] makes of this host's Timeline at the server's time now, folded (tl2a, section 3) and shown here at
      * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. The host's own tap with no state
-     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue.
+     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue. Who moved
+     * names who [asked] for a skip.
      */
-    private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
+    private suspend fun fold(asked: String? = null, make: (Timeline, Long) -> Timeline.Command?): Boolean {
         val going = lock.withLock {
             val line = written() ?: return false
             val serverNow = serverNow() ?: return true
@@ -3883,7 +3891,10 @@ class Camp(
             this.line = folded
             // Who moved: a tap folded now that moved the room or waits to (held), named by its mover, the host by its own self.
             val tap = command as? Timeline.Command.Tapping
-            val took = tap?.takeIf { new -> line.taps.none { it.by == new.by } }?.let { new -> folded.taps.lastOrNull { it.by == new.by } }?.takeIf { it.outcome == Timeline.Outcome.APPLIED || it.outcome == Timeline.Outcome.HELD }
+            val took = tap
+                ?.takeIf { new -> line.taps.none { it.by == new.by } }
+                ?.let { new -> folded.taps.lastOrNull { it.by == new.by } }
+                ?.takeIf { it.outcome == Timeline.Outcome.APPLIED || it.outcome == Timeline.Outcome.HELD }
             val mover = took?.by?.phone?.let { phone -> if (phone == line.host) phone else joined.firstOrNull { it.friendId == phone }?.self }?.takeIf { it.isNotEmpty() }
             val action = when (command) {
                 is Timeline.Command.Tap -> command.action.takeIf { it == CampAction.NEXT || it == CampAction.PREVIOUS || it == CampAction.SEEK }
@@ -3895,7 +3906,7 @@ class Camp(
             if (took != null && mover != null && campId != null && (action != null || picked != null)) {
                 // A Previous that starts the same song again (past its first 3 s, or on the first song) changed no song: its start.
                 val restart = action == CampAction.PREVIOUS && took.target?.entryId == took.base?.entryId
-                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, if (restart) CampAction.SEEK else action, if (action == CampAction.SEEK) took.targetMs else 0, picked)
+                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, if (restart) CampAction.SEEK else action, if (action == CampAction.SEEK) took.targetMs else 0, picked, asked.takeIf { command is Timeline.Command.Skip })
                 lastMove = move
                 heardMove(campId, move, line.host)
             }
@@ -4933,7 +4944,7 @@ class Camp(
         private const val REACT_RIDE_MS: Long = 2_000
         private const val REACT_STALE_MS: Long = 5_000
 
-        /** Who moved: one mover's moves this close together show once, the last (a scrub, or a skip then a seek). */
+        /** Who moved: one mover's moves this close together show once, the last but a seek after a song change ([heardMove]). */
         private const val MOVE_QUIET_MS: Long = 1_500
         private const val REACT_SENDS = 270
         private const val REACT_SEND_MS: Long = 2_400

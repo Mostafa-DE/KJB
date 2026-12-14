@@ -140,7 +140,8 @@ data class CampGone(val self: String, val bye: String? = null, val at: Long)
 /**
  * Who moved a Camp's song for everyone, in its host's states for a moment (who moved): its random [id], when on the server's
  * clock ([at]), who ([self], their [HuddleState.self]), and what: a Next, a Previous or a seek to [positionMs] ([action]),
- * or none for a pick of [song] from the Camp queue.
+ * or none for a pick of [song] from the Camp queue. A skip the host let a member have names who [asked] for it, as the
+ * host knew them.
  */
 data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null)
 
@@ -709,6 +710,7 @@ object Messages {
                             action,
                             if (action == CampAction.SEEK) move.long(POSITION_KEY)?.takeIf { it >= 0 } ?: return@move null else 0,
                             if (action == null) (move[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return@move null else null,
+                            move.text(ASKED_KEY)?.takeIf(Invites.SELF::matches),
                         )
                     },
                 )
@@ -945,6 +947,7 @@ object Messages {
                                             listOfNotNull(
                                                 ID_KEY to JsonPrimitive(move.id), SERVER_MS_KEY to JsonPrimitive(move.at), SELF_KEY to JsonPrimitive(move.self), move.action?.let { ACTION_KEY to JsonPrimitive(it.name.lowercase()) },
                                                 (POSITION_KEY to JsonPrimitive(move.positionMs)).takeIf { move.action == CampAction.SEEK }, move.song?.let { SONG_KEY to songJson(it) },
+                                                move.asked?.let { ASKED_KEY to JsonPrimitive(it) },
                                             ).toMap(),
                                         ),
                                     )
@@ -1231,6 +1234,9 @@ object Messages {
 
     /** Who moved the song last (who moved). */
     private const val MOVED_KEY = "mv"
+
+    /** In who moved: the member who asked for the skip the host let go. */
+    private const val ASKED_KEY = "q"
 
     /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
     private const val MEET_CODE_KEY = "iv"

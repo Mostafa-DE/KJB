@@ -743,10 +743,10 @@
     <string name="camp_dedication_note">%1$s: %2$s</string>
     <string name="camp_thanks">❤️ Thanks</string>
     <string name="camp_thanked">%1$s: ❤️ Thanks</string>
-    <!-- Who moved the song for everyone: "Auk skipped the track ⏭", "Auk dropped in Paper Lantern", "Auk jumped to 1:23". -->
+    <!-- Who moved the song for everyone: "Auk skipped the track ⏭", "Auk cued up Paper Lantern 🎸", "Auk jumped to 1:23". -->
     <string name="camp_moved_next">%1$s skipped the track ⏭</string>
-    <string name="camp_moved_previous">%1$s rewound to the last track ⏮</string>
-    <string name="camp_moved_pick">%1$s dropped in %2$s</string>
+    <string name="camp_moved_previous">%1$s spun it back a track ⏮</string>
+    <string name="camp_moved_pick">%1$s cued up %2$s 🎸</string>
     <string name="camp_moved_seek">%1$s jumped to %2$s</string>
     <string name="camp_moved_top">%1$s ran it back from the top 🔁</string>
     <string name="camp_moved_called">%1$s called the skip ⏭</string>
