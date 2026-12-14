@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -238,7 +239,7 @@ class CampScreenDeviceTest {
                     onPlay = { done += "play ${rows[it].item!!.uid}" },
                     onOut = { done += "out ${it.uid}" },
                     onMove = { item, by -> done += "move ${item.uid} $by" },
-                    reorder = remember { Reorder() },
+                    reorder = remember { Reorder({}, { LazyListState().layoutInfo }) },
                     handle = { _, title, _ -> Box(Modifier.size(48.dp).semantics { contentDescription = "Move $title" }) },
                     onDismiss = {},
                 )
