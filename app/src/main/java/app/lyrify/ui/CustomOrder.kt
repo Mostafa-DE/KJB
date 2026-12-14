@@ -549,7 +549,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
  * start (the top bar: Compose places them that far down, [LazyListLayoutInfo.viewportStartOffset] being minus it), so
  * that room runs from 0 to the end of the viewport less the padding at the end (the Now bar and the dock).
  */
-fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edge: Float, most: Float, top: Float = 0f): Float {
+fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edge: Float, most: Float, top: Float = 0f, lifted: Float? = null): Float {
     val top = row.offset + offset
     return edgeScroll(top, top + row.size, 0f, (info.viewportEndOffset - info.afterContentPadding).toFloat(), edge, most)
 }

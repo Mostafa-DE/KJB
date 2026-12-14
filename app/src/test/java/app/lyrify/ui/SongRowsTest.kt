@@ -328,6 +328,22 @@ class SongRowsTest {
         assertEquals(10f, step(940))
     }
 
+    @Test
+    fun `a row lifted inside an edge scrolls toward it only as it goes deeper than it was lifted`() {
+        // The first row shown grabbed to move it down a place never sends the list flying up.
+        val info = layout(size = 1000, before = 0, after = 0)
+        fun step(offset: Int, lifted: Float) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f, lifted = lifted)
+
+        // The first row shown, lifted at the list's top: still there or moved down, it scrolls nothing; moved up, as deep.
+        assertEquals(0f, step(0, lifted = 0f))
+        assertEquals(0f, step(20, lifted = 0f))
+        assertEquals(-1.25f, step(-25, lifted = 0f))
+        assertEquals(-10f, step(-60, lifted = 0f))
+        // The last row shown, lifted at the list's foot.
+        assertEquals(0f, step(940, lifted = 940f))
+        assertEquals(1.25f, step(965, lifted = 940f))
+    }
+
     // Stable entries, and the writes in turn
 
     @Test
