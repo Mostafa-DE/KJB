@@ -31,6 +31,10 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1111,6 +1115,20 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(100L, read.playedAt)
     }
 
+    @Test
+    fun `X10 a finish keeps CD2 superseded through a filter, so after a speed write and the skip lifted the book stays Finished`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val away = lib(cd1)
+        val cd2Entry = piece(cd2, at = cd2[3], ms = 200_000, played = 20)
+        val finished = state(piece(cd1, finished = true, played = 10), cd2Entry).markFinished(away.only(), 100, away)
+        assertTrue(cd2Entry.first in finished.books.getValue(away.only().id).supersedes)
+        val skipped = lib(cd1 + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2"))))
+        val sped = finished.withSpeed(skipped.only(), Speed(1.5f), 200, skipped)
+        assertTrue(cd2Entry.first in sped.books.getValue(skipped.only().id).supersedes)
+        assertRead(sped.read(lib(cd1 + cd2)), BookPlace(), finished = true)
+    }
+
     private val uT = 1_800_000_000_000L
 
     /** Books460's phone as 4.6.0 kept it, written by 4.6.0's own encoder: per disc, per m4b part, a folder book, a single m4b. */
@@ -1331,5 +1349,27 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(keeperRead, today.books.getValue(keeper))
         assertEquals(V460Place(3, 60_000), today.books.getValue(id).place)
         assertEquals(parts, today.books.getValue(id).parts)
+    }
+
+    @Test
+    fun `today's books json keeps 4_6_0's schema version, so 4_6_0 restores every book's state from a new file`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val merged = BookEntry(
+            folderBookId("${VOLUME}Audiobooks/Lantern Road", "Lantern Road"), "Lantern Road", "Kit Calloway", (cd1 + cd2).map { it.path },
+            BookPlace(5, 70_000), cd2[1].path, Speed(1.25f), 30, writtenAt = 40, carried = setOf(cd2[3].path), supersedes = setOf("old"),
+        )
+        val single = BookEntry("${VOLUME}Audiobooks/Quiet Orchard.m4b", "Quiet Orchard", parts = listOf("${VOLUME}Audiobooks/Quiet Orchard.m4b"), lastPlayedAt = 9, finished = true)
+        val text = BooksJson.encode(BookState(mapOf(merged.id to merged, single.id to single)))
+        assertEquals(V460Json.SCHEMA_VERSION, Json.parseToJsonElement(text).jsonObject["schemaVersion"]!!.jsonPrimitive.int)
+        val read = V460Json.decode(text)!!
+        listOf(merged, single).forEach { entry ->
+            val old = read.books.getValue(entry.id)
+            assertEquals(entry.place, BookPlace(old.place.partIndex, old.place.positionMs))
+            assertEquals(entry.partPath, old.partPath)
+            assertEquals(entry.finished, old.finished)
+            assertEquals(entry.speed, old.speed)
+            assertEquals(entry.lastPlayedAt, old.lastPlayedAt)
+        }
     }
 }
