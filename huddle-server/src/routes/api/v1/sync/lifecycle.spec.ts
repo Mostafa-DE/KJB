@@ -4,7 +4,7 @@ import { promisify } from "node:util"
 import { wordlist } from "@scure/bip39/wordlists/english.js"
 import { and, eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { deleteIdleSync, pullAnswer, pushItems, signedInDevice } from "@/data-access/sync"
+import { createAccount, deleteIdleSync, pullAnswer, pushItems, signedInDevice } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents, syncResets } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
@@ -108,13 +108,20 @@ describe("POST /api/v1/sync/open {create}", () => {
 
   it.each([
     ["no HUDDLE_SYNC_BOOTSTRAP", "", SETUP_CODE],
-    ["no HUDDLE_SYNC_BOOTSTRAP and an empty setup code", "", ""],
     ["a wrong setup code", SETUP_CODE, "not-the-owner-setup-code-for-it"],
     ["a setup code of another length", SETUP_CODE, `${SETUP_CODE}!`],
   ])("refuses bootstrap with %s: 403 setup_code_wrong", async (_, configured, sent) => {
     vi.stubEnv("HUDDLE_SYNC_BOOTSTRAP", configured)
 
     expect(await create({ bootstrap: sent })).toMatchObject({ status: 403, body: { error: "setup_code_wrong" } })
+    expect(await db.$count(syncAccounts)).toBe(0)
+  })
+
+  it("refuses an empty setup code while the server has none, below the route's blank check too", async () => {
+    vi.stubEnv("HUDDLE_SYNC_BOOTSTRAP", "")
+    const code = newCode()
+
+    await expect(createAccount(code.handle, code.auth, { bootstrap: "" })).rejects.toMatchObject({ status: 403, code: "setup_code_wrong" })
     expect(await db.$count(syncAccounts)).toBe(0)
   })
 

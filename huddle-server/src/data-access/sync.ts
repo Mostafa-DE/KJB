@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto"
 import { wordlist } from "@scure/bip39/wordlists/english.js"
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, min, notExists, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, min, notExists, or, sql } from "drizzle-orm"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents, syncResets } from "@/db/schema"
 import { ApiError, enforceRate, idSchema } from "@/lib/api"
@@ -38,6 +38,11 @@ async function wasReset(executor: typeof db | Tx, hash: string) {
   return (await executor.$count(syncResets, eq(syncResets.hash, hash))) > 0
 }
 
+/** For a token whose device or account is gone: `410 reset` while a reset of the last 30 days retired it, else `401 signed_out`. */
+async function goneAnswer(executor: typeof db | Tx, tokenHash: string) {
+  return (await wasReset(executor, tokenHash)) ? new ApiError(410, "reset") : new ApiError(401, "signed_out")
+}
+
 /** The device and account a token belongs to; `410 reset` for a token a reset retired, else `401 signed_out`. */
 export async function signedInDevice(token: string | undefined) {
   const [device] = idSchema.safeParse(token).success
@@ -48,7 +53,7 @@ export async function signedInDevice(token: string | undefined) {
         .where(eq(syncDevices.tokenHash, storageKey(token ?? "")))
     : []
   if (device) return device
-  throw idSchema.safeParse(token).success && (await wasReset(db, storageKey(token ?? ""))) ? new ApiError(410, "reset") : new ApiError(401, "signed_out")
+  throw idSchema.safeParse(token).success ? await goneAnswer(db, storageKey(token ?? "")) : new ApiError(401, "signed_out")
 }
 
 /**
@@ -63,7 +68,11 @@ async function lockedAccount(tx: Tx, handle: string, auth: string) {
     .from(syncAccounts)
     .where(eq(syncAccounts.handleHash, storageKey(handle)))
     .for("update")
-  if (!account && (await wasReset(tx, storageKey(handle)))) throw new ApiError(410, "reset")
+  if (!account && (await wasReset(tx, storageKey(handle)))) {
+    // A retired handle is no wrong guess: its 410 must never end behind the window's 429.
+    giveBack()
+    throw new ApiError(410, "reset")
+  }
   const sent = createHash("sha256").update(Buffer.from(auth, "base64url")).digest()
   if (!account || !timingSafeEqual(sent, Buffer.from(account.verifier, "hex"))) throw new ApiError(401, "wrong_code")
   giveBack()
@@ -304,7 +313,8 @@ export async function pushItems(
       .from(syncAccounts)
       .where(eq(syncAccounts.id, device.accountId))
       .for("update")
-    if (!account || account.seq !== pulledTo) return { outcome: "pull_first" } as const
+    if (!account) throw await goneAnswer(tx, device.tokenHash)
+    if (account.seq !== pulledTo) return { outcome: "pull_first" } as const
     // The head's digest counts only items at the account's key version, so another version would split the devices.
     if (items.some((entry) => entry.keyVersion !== account.keyVersion)) return { outcome: "key_changed" } as const
 
@@ -358,7 +368,7 @@ export async function pullAnswer(device: Awaited<ReturnType<typeof signedInDevic
   const read = await db.transaction(
     async (tx) => {
       const [account] = await tx.select({ seq: syncAccounts.seq, head: syncAccounts.head }).from(syncAccounts).where(eq(syncAccounts.id, accountId))
-      if (!account) throw new ApiError(401, "signed_out")
+      if (!account) throw await goneAnswer(tx, device.tokenHash)
       const head = account.head ?? Buffer.alloc(0)
       const page = tx.$with("page").as(
         tx
@@ -468,8 +478,13 @@ export async function deleteIdleSync(now: Date) {
   const devices = await db.delete(syncDevices).where(lt(syncDevices.lastPulled, before))
   const accounts = await db.transaction(async (tx) => {
     // Locked, then checked for devices by a later statement: one DELETE that waited on a join's lock would not re-check,
-    // and would take the device that join just added.
-    const idle = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(lt(syncAccounts.lastPulled, before)).for("update")
+    // and would take the device that join just added. Locked in id order, as set-owner locks, so the two never deadlock.
+    const idle = await tx
+      .select({ id: syncAccounts.id })
+      .from(syncAccounts)
+      .where(lt(syncAccounts.lastPulled, before))
+      .orderBy(asc(syncAccounts.id))
+      .for("update")
     return tx.delete(syncAccounts).where(
       and(
         inArray(syncAccounts.id, idle.map((account) => account.id)),
@@ -516,14 +531,20 @@ export async function deleteAccountById(id: string) {
 }
 
 /**
- * Moves `owner` to the account `id` for the owner script, under the owner lock: the target locked first (so a delete
- * waits, and an unknown id leaves the owner as it is), every owner row cleared, then exactly one set.
+ * Moves `owner` to the account `id` for the owner script, under the owner lock: the target and the current owner locked
+ * first, in id order as the cleanup locks (so a delete waits, and an unknown id leaves the owner as it is), every owner
+ * row cleared, then exactly one set.
  */
 export async function setOwner(id: string) {
   await db.transaction(async (tx) => {
     await tx.execute(OWNER_LOCK)
-    const [target] = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.id, id)).for("update")
-    if (!target) throw new Error(`no such account: ${id}`)
+    const locked = await tx
+      .select({ id: syncAccounts.id })
+      .from(syncAccounts)
+      .where(or(eq(syncAccounts.id, id), eq(syncAccounts.owner, true)))
+      .orderBy(asc(syncAccounts.id))
+      .for("update")
+    if (!locked.some((row) => row.id === id)) throw new Error(`no such account: ${id}`)
     await tx.update(syncAccounts).set({ owner: false }).where(eq(syncAccounts.owner, true))
     const set = await tx.update(syncAccounts).set({ owner: true }).where(eq(syncAccounts.id, id))
     if (set.rowCount !== 1) throw new Error(`no such account: ${id}`)

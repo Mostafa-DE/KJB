@@ -68,6 +68,7 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | Status | `error` | When |
 |---|---|---|
 | 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape; or a `sync/push` body that does not parse. |
+| 400 | `pass_and_setup` | `sync/open` with `create` and both a `pass` and a `bootstrap`: send one. |
 | 401 | `wrong_code` | A sync call with a recovery code (`open`, `pass`, `reset`, `sign-out`, `delete`) whose handle has no account, or whose `auth` is not its code's (one answer for both). |
 | 401 | `signed_out` | A sync call with a device token that is unknown, signed out or removed after 180 days. |
 | 403 | `pass_or_setup_needed` | `sync/open` with `create` and neither `pass` nor `bootstrap`. |
@@ -612,17 +613,17 @@ longest, so the phone can name them with its keys and sign one out:
 { "error": "too_many_devices", "devices": [{ "id": "<22 chars>", "lastPulled": 1734000000000, "item": { "id": "<22 chars>", "keyVersion": 1, "data": "<base64url>" } }] }
 ```
 
-`item` is that device's sealed `device` item, or null when it pushed none. Limits: 20 opens an hour per IP, and 10
-failed tries an hour per handle, counted across every call that takes the code (`open`, `pass`, `reset`, `sign-out`,
+`item` is that device's sealed `device` item, or null when it pushed none. Limits: 20 an hour per IP, counted across
+`open`, `pass`, `reset`, `delete` and `sign-out` with a code, and 10 failed tries an hour per handle, counted across every call that takes the code (`open`, `pass`, `reset`, `sign-out`,
 `delete`), after which they all get `429` for that handle (the right code too) until the window ends. A handle a reset
-retired gets `410 reset` for 30 days.
+retired gets `410 reset` for 30 days, which never counts as a failed try.
 
 **Resuming a reset**: with `"deviceNonce": "<22 chars>"`, the nonce a `reset` sent, the device row that reset made takes
 a fresh token instead of a new row being added (for a phone that lost the reset's answer); the row is the same, so the
 answer's `device` is the reset's. The nonce works until that device's first completed pull.
 
 **Creating**: with `"create": true` and one of `"pass": "<4 words>"` (any case and spacing) or `"bootstrap": "<owner
-setup code>"`, the server makes a new account for the code with this device on it, and answers as a join does. The
+setup code>"` (a blank one counts as not sent; both at once get `400 pass_and_setup`), the server makes a new account for the code with this device on it, and answers as a join does. The
 setup code makes the owner account, and only while none exists: after the owner account expired or was deleted it works
 again. A pass is used up by the create it makes. Refused: `403 pass_or_setup_needed` with neither (the phone then asks
 for the owner setup code), `403 setup_code_wrong`, `403 pass_wrong`, `409 owner_exists`, `409 account_exists` for a code
@@ -834,7 +835,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Sync push | 1 MiB body, 16 items, 49,181 sealed bytes an item, 4,096 bytes of head |
 | Sync account | 12 MiB of sealed items; 10 devices |
 | Sync pull answer | items up to 1 MiB with their framing; `pull-items` 64 ids |
-| `sync/open`, per IP / per handle | 20 per hour / 10 failed per hour (every call that takes the code) |
+| `sync/open`, `pass`, `reset`, `delete`, `sign-out` with a code: per IP / per handle | 20 per hour together / 10 failed per hour |
 | Sync accounts | 40 at most; creates with a pass or setup code 2 per day per IP |
 | Sync passes | 10 per 30 days; each good for one create within 7 days |
 | `sync/reset`, per lineage / per IP | 3 per 30 days each, counted in the database |

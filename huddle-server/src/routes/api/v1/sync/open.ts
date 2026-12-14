@@ -14,14 +14,17 @@ export const handleSyncOpen = apiRoute(
     auth: idSchema,
     deviceNonce: syncIdSchema.optional(),
     create: z.literal(true).optional(),
-    pass: z.string().max(100).optional(),
-    bootstrap: z.string().max(256).optional(),
+    // Blank counts as not sent, so the phone is asked for the owner setup code and no create is counted.
+    pass: z.string().max(100).optional().transform((value) => (value?.trim() ? value : undefined)),
+    bootstrap: z.string().max(256).optional().transform((value) => (value?.trim() ? value : undefined)),
   }),
   async ({ handle, auth, deviceNonce, create, pass, bootstrap }, ip) => {
     enforceRate(`sync-open:${ip}`, LIMITS.rate.syncOpen)
     if (create) {
       // The phone asks for the owner setup code on this answer, so it counts toward no create window.
       if (bootstrap === undefined && pass === undefined) throw new ApiError(403, "pass_or_setup_needed")
+      // One credential a call: a stale setup code beside a good pass would otherwise decide which one counts.
+      if (bootstrap !== undefined && pass !== undefined) throw new ApiError(400, "pass_and_setup")
       enforceRate(`sync-creates:${ip}`, LIMITS.rate.syncCreates)
       return json(200, await createAccount(handle, auth, bootstrap === undefined ? { pass: pass ?? "" } : { bootstrap }))
     }

@@ -46,13 +46,29 @@ find nothing to act on). `HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (
 creates the owner sync account (API.md, `sync/open`). The owner sets it in the dashboard to make or re-make that
 account, and may unset it afterwards; without it no owner account can be made.
 
-The owner manages sync accounts from the service's shell (there is no admin route):
+The owner manages sync accounts with `pnpm sync:accounts` (there is no admin route). It runs from a dev checkout of
+`huddle-server/` on the owner's computer, after `pnpm install` (it needs `tsx`, a devDependency), with `DATABASE_URL`
+pointing at the production database. `railway run --service huddle` alone does not reach it: the service's
+`DATABASE_URL` names the database on Railway's private network, which only Railway's own services can reach. Two ways
+in (docs.railway.com, CLI `connect` and `variable`); **owner: try `list` once after the first deploy**, and fix this
+section if a form needs a change:
 
 ```sh
-railway run --service huddle pnpm sync:accounts                  # lists accounts: owner, lineage, last pull, bytes, devices, whose pass
-railway run --service huddle pnpm sync:accounts delete <id>      # deletes one with its devices and items
-railway run --service huddle pnpm sync:accounts pass             # prints a pass for a friend (counts toward the 10 in 30 days)
-railway run --service huddle pnpm sync:accounts set-owner <id>   # moves the owner flag; an unknown id leaves it where it is
+# 1. Through a tunnel: the first terminal opens it and prints the database URL; keep it open.
+railway connect postgres --tunnel-only
+DATABASE_URL='<the URL it printed>' pnpm sync:accounts list     # second terminal, in huddle-server/
+
+# 2. In one line, while the postgres service has its public TCP proxy (DATABASE_PUBLIC_URL):
+DATABASE_URL="$(railway variable list --service postgres --kv | sed -n 's/^DATABASE_PUBLIC_URL=//p')" pnpm sync:accounts list
+```
+
+The commands, with `DATABASE_URL` set either way:
+
+```sh
+pnpm sync:accounts list             # accounts: owner, lineage, last pull, bytes, devices, whose pass made it
+pnpm sync:accounts delete <id>      # deletes one with its devices and items
+pnpm sync:accounts pass             # prints a pass for a friend (counts toward the 10 in 30 days)
+pnpm sync:accounts set-owner <id>   # moves the owner flag; an unknown id leaves it where it is
 ```
 
 After the bucket is first made, check it does what the server counts on (presigned PUT with a signed length, GET by

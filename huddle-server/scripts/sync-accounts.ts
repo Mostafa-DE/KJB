@@ -1,8 +1,9 @@
-// The owner's tool for sync accounts; there is no admin route. Run it in the service's shell:
-//   railway run --service huddle pnpm sync:accounts                  lists the accounts
-//   railway run --service huddle pnpm sync:accounts delete <id>      deletes one, with its devices and items
-//   railway run --service huddle pnpm sync:accounts pass             prints a pass for a friend (10 in 30 days)
-//   railway run --service huddle pnpm sync:accounts set-owner <id>   moves the owner flag to that account
+// The owner's tool for sync accounts; there is no admin route. Run from a dev checkout with DATABASE_URL pointing at the
+// database (README.md, "sync accounts", has the tunnel); tsx is a devDependency.
+//   pnpm sync:accounts [list]          lists the accounts
+//   pnpm sync:accounts delete <id>     deletes one, with its devices and items
+//   pnpm sync:accounts pass            prints a pass for a friend (10 in 30 days)
+//   pnpm sync:accounts set-owner <id>  moves the owner flag to that account
 // Exit 1 on an unknown command or id.
 import { deleteAccountById, listAccounts, makeScriptPass, setOwner } from "@/data-access/sync"
 import { db } from "@/db"
@@ -10,7 +11,7 @@ import { db } from "@/db"
 const [command, id = ""] = process.argv.slice(2)
 
 try {
-  if (command === undefined) {
+  if (command === undefined || command === "list") {
     for (const account of await listAccounts()) {
       console.info(
         `${account.id} ${account.owner ? "owner" : "-"} lineage=${account.lineageId} created=${account.createdAt.toISOString()}` +
@@ -27,7 +28,7 @@ try {
     await setOwner(id)
     console.info(`owner is now ${id}`)
   } else {
-    throw new Error("usage: pnpm sync:accounts [delete <id> | pass | set-owner <id>]")
+    throw new Error("usage: pnpm sync:accounts [list | delete <id> | pass | set-owner <id>]")
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
