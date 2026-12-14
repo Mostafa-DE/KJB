@@ -43,6 +43,7 @@ import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.dupes.TrashedSong
 import app.lyrify.overnight.NightStatus
+import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 
@@ -285,14 +286,16 @@ fun AiPage(
                                     },
                                 )
                             }
-                            MenuRow(
-                                stringResource(R.string.menu_read_along_log),
-                                R.drawable.ic_notes,
-                                onClick = {
-                                    menu = false
-                                    scope.launch { runLog = actions.readAlongLog() }
-                                },
-                            )
+                            if (ReadAlong.on) {
+                                MenuRow(
+                                    stringResource(R.string.menu_read_along_log),
+                                    R.drawable.ic_notes,
+                                    onClick = {
+                                        menu = false
+                                        scope.launch { runLog = actions.readAlongLog() }
+                                    },
+                                )
+                            }
                         }
                     }
                 },
