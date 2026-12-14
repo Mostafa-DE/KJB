@@ -432,8 +432,11 @@ private val TEXT_HANDLERS = setOf(fourcc("text"), fourcc("sbtl"), fourcc("subt")
 /** The handler of an audio track, whose `tref/chap` names the book's chapter track. */
 private val SOUN = fourcc("soun")
 
-/** What makes a single file's kept chapters still its own: its size and change time ([BookEntry.chaptersStamp]). */
-fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
+/**
+ * What makes a single file's kept chapters still its own ([BookEntry.chaptersStamp]): the reader's version, so that a
+ * newer reader reads each file once again, then its size and change time.
+ */
+fun chaptersStamp(song: Song): String = "2:${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
 /** [book]'s chapters: a folder book's parts, or a single file's as read ([BookEntry.chapters]); none when not read yet. */
 fun bookChapters(book: Book, state: BookState): List<Chapter> = when (book.kind) {
