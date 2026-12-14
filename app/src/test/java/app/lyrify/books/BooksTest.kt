@@ -388,6 +388,16 @@ class BooksTest {
         assertEquals(listOf("Caliban's War", "Leviathan Wakes"), books.map { it.title })
     }
 
+    // Council r2 (J8): two books of one folder are never one id, so neither is dropped, whatever order the files come in.
+    @Test
+    fun `an m4b set and an album of its title in one folder are two books, in any order`() {
+        val set = (1..2).map { song("Audiobooks/Shelf/Leviathan Wakes Part $it.m4b", album = "The Expanse") }
+        val album = (1..2).map { song("Audiobooks/Shelf/0$it.mp3", album = "Leviathan Wakes", track = it) }
+        val books = booksOf(set + album, BookMarks())
+        assertEquals(setOf(set, album), books.map { it.parts }.toSet())
+        (1..5).map { seed -> (set + album).shuffled(Random(seed)) }.forEach { files -> assertEquals(books.map { it.id }, booksOf(files, BookMarks()).map { it.id }) }
+    }
+
     // Books audit B8: one part without a track number keeps the track order of the others.
     @Test
     fun `one part without a track number keeps the others in track order`() {
@@ -465,5 +475,20 @@ class BooksTest {
         val disc = BookState().markFolder("Music/Box/CD1", cd.map { it.path }, on = true).withFiles(cd).marks
         val intro = song("Music/Crate/Intro.mp3", album = "Harbour Glass")
         assertEquals(listOf(rips.map { it.fileName }), Library.of(cd.map { moved(it, "Music/Crate/CD1/${it.fileName}") } + intro, Settings(), disc).books.map { book -> book.parts.map { it.fileName } })
+    }
+
+    // Council r2 (J9): a mark noted on a volume not mounted now never follows, so a copy on another one never takes it.
+    @Test
+    fun `a mark of an unmounted card never follows to a copy on the phone`() {
+        val card = "/storage/1234-ABCD/"
+        fun onCard(song: Song) = song.copy(ref = SongRef(card + song.path.removePrefix(VOLUME), song.ref.mediaStoreId))
+        val talk = onCard(song("Music/Talks/Quiet Orchard.mp3", id = 31))
+        val rips = (1..2).map { onCard(song("Music/Rips/0$it.mp3", album = "Lantern Keeper", id = 40L + it)) }
+        val marks = BookState().markSongs(listOf(talk.path), on = true).markFolder("Music/Rips", rips.map { it.path }, on = true).withFiles(rips + talk).marks
+        val copies = listOf(song("Music/Saved/Quiet Orchard.mp3", id = 131)) + (1..2).map { song("Music/Kept/0$it.mp3", album = "Lantern Keeper", id = 140L + it) }
+        assertTrue(Library.of(copies, Settings(), marks).books.isEmpty())
+        // With the card mounted and the files gone from it, the copies are where they moved.
+        val mounted = copies + onCard(song("Music/Harbour Glass/Paper Lantern.mp3", id = 99))
+        assertEquals(listOf("Lantern Keeper", "Quiet Orchard"), Library.of(mounted, Settings(), marks).books.map { it.title })
     }
 }
