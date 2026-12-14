@@ -1866,7 +1866,7 @@ class Camp(
      * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, which its states carry for
      * [REACT_RIDE_MS]; and another phone's move waiting to show ([heardMove]) with its timer.
      */
-    private var moved: CampMove? = null
+    private var lastMove: CampMove? = null
     private var showing: Pair<CampMoment.Moved, Job>? = null
 
     /** The entry (or the song, on a host's own queue) whose dedication was told last. */
@@ -3890,7 +3890,7 @@ class Camp(
             val campId = _view.value.campId
             if (took != null && mover != null && campId != null && (action != null || picked != null)) {
                 val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, action, if (action == CampAction.SEEK) took.targetMs else 0, picked)
-                moved = move
+                lastMove = move
                 heardMove(campId, move, line.host)
             }
             val state = _view.value.state
@@ -4298,7 +4298,7 @@ class Camp(
                     gone = gone,
                     closing = closing,
                     suggestAnswer = null,
-                    moved = moved?.takeIf { serverNow - it.at < REACT_RIDE_MS },
+                    moved = lastMove?.takeIf { serverNow - it.at < REACT_RIDE_MS },
                 )
                 listMoments(state.campId, state.members, huddle.self)
                 lastSent = nowMs()
@@ -4776,7 +4776,7 @@ class Camp(
         enteredAt = null
         goneSeen.clear()
         gone = emptyList()
-        moved = null
+        lastMove = null
         showing?.second?.cancel()
         showing = null
         dedicatedFor = null
