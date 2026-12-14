@@ -159,7 +159,7 @@ object ReadAlong {
     val wantsModels = MutableStateFlow(false)
 
     /** Off in release builds until the held-out accuracy run passes (READ_ALONG, app/build.gradle.kts); the tests set it. */
-    internal var on = true
+    internal var on = BuildConfig.READ_ALONG
 
     private const val MODELS = "readalong-models"
     private const val RETRY_MINUTES = 15L
@@ -397,6 +397,7 @@ object ReadAlong {
      * the download. A removed book never raises it (r5). True once the run's start went out.
      */
     fun start(context: Context, book: ShelfId, playing: Int): Boolean {
+        if (!on) return false
         if (ShelfGraph.shelf.value?.shownRemoved(book) == true) return false.also { log(context, "read-along: the book was removed") }
         if (!modelFile(context).isFile) {
             waiting = book to playing
@@ -439,6 +440,7 @@ object ReadAlong {
 
     /** The hourly charging windows ([ReadAlongWorker]), with the battery and storage not low; KEEP leaves a schedule as it is. */
     private fun schedule(context: Context) {
+        if (!on) return
         val request = PeriodicWorkRequestBuilder<ReadAlongWorker>(1, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build())
             .build()

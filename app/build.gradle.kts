@@ -150,6 +150,7 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "true")
+            buildConfigField("boolean", "READ_ALONG", "true")
             // The AI add-on beside KJB dev: app.lyrify.ai.debug, signed with the debug key (ai-addon/).
             buildConfigField("String", "AI_ADDON_PACKAGE", "\"app.lyrify.ai.debug\"")
             buildConfigField("String", "AI_CERT_SHA256", "\"${certPins.getValue("debug")}\"")
@@ -171,6 +172,8 @@ android {
             // The one build that may change the user's own files anywhere (data/SharedWrites.kt). Every other build type
             // sets this true, and the check under androidComponents fails the build when one does not.
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "false")
+            // Read-along stays out of release, the bench builds included, until its held-out accuracy run passes.
+            buildConfigField("boolean", "READ_ALONG", "false")
             // The AI add-on, app.lyrify.ai, signed with KJB's release key (the bench builds below keep these: they bind
             // nothing, being signed with the debug key).
             buildConfigField("String", "AI_ADDON_PACKAGE", "\"app.lyrify.ai\"")

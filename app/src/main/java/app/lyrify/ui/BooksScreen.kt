@@ -407,8 +407,10 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
             }
         }
         if (members != null) {
-            val paired = view?.let { shown -> ReadAlong.paired(shown.shelf, members)?.let { shown.shelf.records[it]?.title.orEmpty() } }
-            SheetAction(R.drawable.ic_description, paired?.let { stringResource(R.string.read_along_paired, it) } ?: stringResource(R.string.read_along)) { readAlong = true }
+            if (ReadAlong.on) {
+                val paired = view?.let { shown -> ReadAlong.paired(shown.shelf, members)?.let { shown.shelf.records[it]?.title.orEmpty() } }
+                SheetAction(R.drawable.ic_description, paired?.let { stringResource(R.string.read_along_paired, it) } ?: stringResource(R.string.read_along)) { readAlong = true }
+            }
             SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove)) {
                 onDismiss()
                 lasting.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } }
