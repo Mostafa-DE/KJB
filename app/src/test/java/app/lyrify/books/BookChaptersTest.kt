@@ -116,7 +116,7 @@ class BookChaptersTest {
             ChapterTocFrame("toc", true, true, arrayOf("ch2", "ch0", "ch1"), emptyArray()),
         )
         assertEquals(listOf(0L, 4_000L, 8_000L), chaptersOf(toc, 12_000).map { it.startMs })
-        // MP4 chapters out of order, one past the end of the file, and an end past it.
+        // MP4 chapters out of order, one past the end of the file, and an end past it (and past the next start).
         val mp4 = listOf<Metadata.Entry>(
             Media3Chapter.Builder().setStartTimeMs(8_000).setEndTimeMs(C.TIME_UNSET).build(),
             Media3Chapter.Builder().setStartTimeMs(0).setEndTimeMs(C.TIME_UNSET).build(),
@@ -124,7 +124,7 @@ class BookChaptersTest {
             Media3Chapter.Builder().setStartTimeMs(4_000).setEndTimeMs(99_000).build(),
         )
         val read = chaptersOf(mp4, 12_000)
-        assertEquals(listOf(Chapter(0, 4_000, null), Chapter(4_000, 12_000, null), Chapter(8_000, 12_000, null)), read)
+        assertEquals(listOf(Chapter(0, 4_000, null), Chapter(4_000, 8_000, null), Chapter(8_000, 12_000, null)), read)
         assertEquals(1, chapterAt(read, 5_000))
         // A length MediaStore does not know (0) keeps every chapter, in time order.
         assertEquals(listOf(0L, 4_000L, 8_000L, 20_000L), chaptersOf(mp4, 0).map { it.startMs })

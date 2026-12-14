@@ -85,8 +85,9 @@ private val CHAPTER_TIME = Regex("""(\d{1,4}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?"""
 /**
  * The chapters Media3 found in a file, from its tracks' metadata [entries]: its `Chapter` entries (MP4, ID3 `CHAP` with
  * its `TIT2` title) in time order (the root `CTOC`'s order only between equal starts, as [chapterAt] searches by start);
- * hidden ones and those starting past the end of the file left out. Without any, the Ogg comments ([oggChapters]). An
- * end Media3 does not know is the next later chapter's start, the last one's [durationMs]; every end is within the file.
+ * hidden ones and those starting past the end of the file left out. Without any, the Ogg comments ([oggChapters]). Each
+ * ends at the earlier of its own end and the next later chapter's start, the last without one at [durationMs]; every
+ * end is within the file.
  */
 @OptIn(UnstableApi::class)
 fun chaptersOf(entries: List<Metadata.Entry>, durationMs: Long): List<Chapter> {
@@ -100,7 +101,7 @@ fun chaptersOf(entries: List<Metadata.Entry>, durationMs: Long): List<Chapter> {
     return ordered.mapIndexed { at, mark ->
         val start = mark.startTimeMs.coerceAtLeast(0)
         val next = ordered.subList(at + 1, ordered.size).firstOrNull { it.startTimeMs > start }?.startTimeMs
-        val end = mark.endTimeMs.takeIf { it != C.TIME_UNSET && it > start } ?: next ?: durationMs
+        val end = listOfNotNull(mark.endTimeMs.takeIf { it != C.TIME_UNSET && it > start }, next).minOrNull() ?: durationMs
         Chapter(start, endIn(end, start, durationMs), titleOf(mark))
     }
 }

@@ -257,11 +257,14 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
         playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.let { books.speedOf(it.book) }
     }.distinctUntilChanged()
 
-/** "End of chapter" in a single file of [chapters] at [positionMs]: stop at the end of the chapter playing; null without chapters. */
+/**
+ * "End of chapter" in a single file of [chapters] at [positionMs]: stop at the end of the chapter playing, never past the
+ * next chapter's start (chapters kept before [chaptersOf] said so may end later); null without chapters.
+ */
 fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByChapter? {
     if (chapters.isEmpty()) return null
-    val at = chapterAt(chapters, positionMs).coerceAtLeast(0)
-    return SleepTimer.ByChapter(chapters[at].endMs, chapters.map { it.endMs })
+    val ends = chapters.mapIndexed { at, chapter -> chapters.getOrNull(at + 1)?.startMs?.takeIf { it > chapter.startMs }?.coerceAtMost(chapter.endMs) ?: chapter.endMs }
+    return SleepTimer.ByChapter(ends[chapterAt(chapters, positionMs).coerceAtLeast(0)], ends)
 }
 
 /**
