@@ -761,7 +761,7 @@ internal fun CampSettingsSheet(
 
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
- * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
+ * a friend's [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
  * (4.5, design 3.2; none when not known).
  */
@@ -770,13 +770,13 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
  * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
- * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
- * Camp's faces name them ([campReactor]; 4.5).
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either, nor for your own (the row's own
+ * heart is yours, live). Who it is dedicated to as the Camp's faces name them ([campReactor]; 4.5).
  */
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.singleOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
-    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && by != null, wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
 }
 
 /**
@@ -906,7 +906,7 @@ internal fun CampQueueSheet(
                                             if (row.favourite) {
                                                 Icon(
                                                     painterResource(R.drawable.ic_favorite_fill),
-                                                    if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
+                                                    stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
                                                     tint = LocalBrandColors.current.highlight,
                                                     modifier = Modifier.size(14.dp),
                                                 )
