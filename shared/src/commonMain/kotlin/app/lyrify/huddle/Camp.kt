@@ -2522,6 +2522,7 @@ class Camp(
      * Camp and the room left in it. Each counts once the host acks it ([CampView.brought]); one lost costs nothing.
      */
     suspend fun bring(friendIds: List<String>) {
+        gapCheck()
         val v = _view.value
         val host = v.hostId ?: return
         val huddle = link.huddle()
@@ -2555,6 +2556,7 @@ class Camp(
      * nothing to ask, [REQUESTS_MAX] open ([CampSaid.RequestsFull]), or no answer ([CampSaid.NoAnswer]).
      */
     suspend fun addFriend(self: String): Boolean = scope.async {
+        gapCheck()
         val v = _view.value
         val member = v.state?.members?.firstOrNull { it.self == self } ?: return@async false
         val campId = v.campId ?: return@async false
@@ -3796,7 +3798,8 @@ class Camp(
                 if (friend.level < Messages.BRING_LEVEL) return
                 val again = lock.withLock {
                     val v = _view.value
-                    if (v.phase != CampPhase.HOSTING || v.campId != signal.campId || rules.join != CampJoin.INVITE || joined.size >= Messages.CAMP_MEMBERS_MAX) return
+                    // A host its gate holds after a freeze takes no ask (F-26): one lost costs nothing.
+                    if (v.phase != CampPhase.HOSTING || v.campId != signal.campId || rules.join != CampJoin.INVITE || joined.size >= Messages.CAMP_MEMBERS_MAX || gate?.holds == true) return
                     val asks = bringAsks[friend.id].orEmpty()
                     if (who !in asks && asks.size >= Messages.CAMP_BRINGS_MAX) return
                     bringAsks[friend.id] = asks + who
@@ -3827,7 +3830,8 @@ class Camp(
                 val who = signal.who ?: return
                 val code = signal.code ?: return
                 val from = friend.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
-                val target = lock.withLock { joined.firstOrNull { it.self == who } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
+                // Not while a gate holds this host after a freeze (F-26): the member asks again.
+                val target = lock.withLock { joined.firstOrNull { it.self == who }.takeIf { gate?.holds != true } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
                 val hash = code.encodeUtf8().sha256()
                 if (lock.withLock { relays[friend.id to who] } != hash) {
                     if (link.post(target.friendId) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.MEET, who = from, code = code) } != PostAnswer.POSTED) return
