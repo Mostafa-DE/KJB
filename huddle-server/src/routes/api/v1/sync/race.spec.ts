@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { completePull, deleteIdleSync } from "@/data-access/sync"
+import { completePull, deleteIdleSync, setOwner } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
@@ -211,5 +211,18 @@ describe.skipIf(notOnRealPostgres)("PassTest: passes at once at 9 this month", (
 
     expect(made.map((answer) => answer.status).sort()).toEqual([200, 429, 429, 429])
     expect(await db.$count(syncPasses)).toBe(LIMITS.syncPassesPerMonth)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("ResetTest: set-owner twice at once", () => {
+  it("lets both commit one after the other, leaving exactly one owner", async () => {
+    await seedAccount({ owner: true })
+    const next = [await seedAccount(), await seedAccount()]
+
+    await Promise.all(next.map((account) => setOwner(account.id)))
+
+    const owners = await db.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.owner, true))
+    expect(owners).toHaveLength(1)
+    expect(next.map((account) => account.id)).toContain(owners[0].id)
   })
 })

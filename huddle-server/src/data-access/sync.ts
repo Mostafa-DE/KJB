@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto"
 import { wordlist } from "@scure/bip39/wordlists/english.js"
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, min, notExists, or, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, min, notExists, sql } from "drizzle-orm"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents, syncResets } from "@/db/schema"
 import { ApiError, enforceRate, idSchema } from "@/lib/api"
@@ -459,8 +459,8 @@ export async function syncStoreIsFull(fresh = false) {
 
 /**
  * Deletes devices 180 days past their last completed pull, then accounts left with no device 180 days past their own,
- * with their items; then reset rows and reset events past 30 days, and passes past 30 days that are unused or whose
- * lineage is gone (younger ones still count toward the 10 a month). Answers how many went.
+ * with their items; then reset rows and reset events past 30 days, and passes past 30 days whose lineage is gone (an
+ * unused pass has none; younger ones still count toward the 10 a month). Answers how many went.
  */
 export async function deleteIdleSync(now: Date) {
   const before = new Date(now.getTime() - LIMITS.syncKeepMs)
@@ -479,12 +479,9 @@ export async function deleteIdleSync(now: Date) {
   const since = new Date(now.getTime() - LIMITS.syncMonthMs)
   const resets = await db.delete(syncResets).where(lt(syncResets.resetAt, since))
   const resetEvents = await db.delete(syncResetEvents).where(lt(syncResetEvents.at, since))
-  const passes = await db.delete(syncPasses).where(
-    and(
-      lt(syncPasses.createdAt, since),
-      or(isNull(syncPasses.usedAt), notExists(db.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.lineageId, syncPasses.lineageId)))),
-    ),
-  )
+  const passes = await db
+    .delete(syncPasses)
+    .where(and(lt(syncPasses.createdAt, since), notExists(db.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.lineageId, syncPasses.lineageId)))))
   return {
     devices: devices.rowCount ?? 0,
     accounts: accounts.rowCount ?? 0,

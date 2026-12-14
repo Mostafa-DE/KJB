@@ -77,6 +77,7 @@ describe("POST /api/v1/sync/open {create}", () => {
 
   it.each([
     ["no HUDDLE_SYNC_BOOTSTRAP", "", SETUP_CODE],
+    ["no HUDDLE_SYNC_BOOTSTRAP and an empty setup code", "", ""],
     ["a wrong setup code", SETUP_CODE, "not-the-owner-setup-code-for-it"],
     ["a setup code of another length", SETUP_CODE, `${SETUP_CODE}!`],
   ])("refuses bootstrap with %s: 403 setup_code_wrong", async (_, configured, sent) => {
@@ -340,6 +341,17 @@ describe("POST /api/v1/sync/reset", () => {
     expect((await reset(byLineage)).status).toBe(429)
     expect((await reset(byAddress, { ip })).status).toBe(429)
     expect((await reset(byAddress)).status).toBe(200)
+  })
+
+  it("no longer counts resets 30 days old that the cleanup has not removed yet", async () => {
+    const old = await seedAccount()
+    const ip = randomIp()
+    const at = new Date(Date.now() - LIMITS.syncMonthMs - 1000)
+    for (let i = 0; i < LIMITS.syncResetsPerMonth; i++) {
+      await db.insert(syncResetEvents).values({ lineageId: old.lineageId, addressHash: storageKey(ip), at })
+    }
+
+    expect((await reset(old, { ip })).status).toBe(200)
   })
 
   it("answers the 4th reset from one address in 30 days 429, across lineages", async () => {
