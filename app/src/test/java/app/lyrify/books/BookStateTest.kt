@@ -459,6 +459,58 @@ class BookStateTest {
         // One file gone and a new one in: it may be that file, so it stays finished.
         val unsure = booksOf(road.take(3) + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
         assertEquals(true, state.entryOf(unsure)?.finished)
+        // Council r4 (J15): a file renamed and a new one in: the new one was never played.
+        val more = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/202 Harbour.mp3") + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
+        assertEquals(false, state.entryOf(more)?.finished)
+    }
+
+    // Council r4 (J13): a book of more files than an entry keeps finishes all the same.
+    @Test
+    fun `a book of more than 500 files stays finished after its end and after Mark finished`() {
+        listOf(501, 1_189).forEach { count ->
+            val book = booksOf((1..count).map { song("Audiobooks/Long Book/${"%04d".format(it)}.mp3", album = "Long Book", track = it) }, BookMarks()).single()
+            assertEquals("$count", true, BookState().finished(book, now = 1).entryOf(book)?.finished)
+            assertEquals("$count", true, BookState().markFinished(book).entryOf(book)?.finished)
+        }
+    }
+
+    // Council r4 (J14): a file renamed in a book still kept in its 4.6.0 pieces keeps their state; a deleted one keeps it too.
+    @Test
+    fun `a file renamed or deleted in a book kept in its v460 pieces keeps its finished and its place`() {
+        val songs = Books460.library.mapIndexed { i, song -> song.copy(ref = song.ref.copy(mediaStoreId = 900L + i)) }
+        val state = BooksJson.decode(Books460.json)!!.settled(Library.of(songs, Settings()))
+        // Harbour Steps, both discs finished: disc 1's file renamed.
+        val disc1 = songs.single { it.path == Books460.steps[0].path }
+        val steps = Library.of(songs - disc1 + at(disc1, "Audiobooks/Harbour Steps/Disc 1/01 Harbour.mp3"), Settings()).bookOf(Books460.steps[1].path)!!
+        assertEquals(2, steps.parts.size)
+        assertEquals(true, state.entryOf(steps)?.finished)
+        assertEquals(BookPlace(), state.placeOf(steps))
+        // Lantern Road at 420000 ms in CD2's second file: that file renamed.
+        val cd2 = songs.single { it.path == Books460.road[3].path }
+        val road = Library.of(songs - cd2 + at(cd2, "Audiobooks/Lantern Road/CD2/02 Harbour.mp3"), Settings()).bookOf(Books460.road[0].path)!!
+        assertEquals(BookPlace(road.parts.indexOfFirst { "02 Harbour" in it.path }, 420_000), state.placeOf(road))
+        // A disc 1 file deleted: the place stays, and a book of finished discs stays finished.
+        val deleted = Library.of(songs.filter { it.path != Books460.road[1].path }, Settings()).bookOf(Books460.road[0].path)!!
+        assertEquals(BookPlace(2, 420_000), state.placeOf(deleted))
+        val discs = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc) } }
+        val done = BookState(
+            (1..2).associate { disc ->
+                val id = "${VOLUME}Audiobooks/Lantern Road/CD$disc\u0000Lantern Road"
+                id to BookEntry(id, "Lantern Road", "Kit Calloway", discs.drop(2 * disc - 2).take(2).map { it.path }, lastPlayedAt = disc.toLong(), finished = true)
+            },
+        )
+        assertEquals(true, done.entryOf(booksOf(discs - discs[1], BookMarks()).single())?.finished)
+    }
+
+    // Council r4 (J16): by name and size only among files no entry holds, so another disc's file of that name never stands in.
+    @Test
+    fun `a renamed file with a new id never takes another disc's file of its name and size`() {
+        val road = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc, id = 60L + 10 * disc + it) } }
+        val book = booksOf(road, BookMarks()).single()
+        val renamed = booksOf(road.drop(1) + at(road[0], "Audiobooks/Lantern Road/CD1/01 Harbour.mp3", 170), BookMarks()).single()
+        assertEquals(true, BookState().markFinished(book).entryOf(renamed)?.finished)
+        val playing = BookState().withPlace(book, BookPlace(0, 60_000), now = 1)
+        assertEquals(BookPlace(renamed.parts.indexOfFirst { "01 Harbour" in it.path }, 60_000), playing.placeOf(renamed))
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
