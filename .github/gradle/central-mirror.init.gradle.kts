@@ -20,7 +20,12 @@ fun RepositoryHandler.centralMirror() {
     }
 }
 
+// Also runs for buildSrc. An empty plugin list means Gradle's default, the Plugin Portal, so that goes first; an empty
+// dependency list has no default, so it stays empty.
 settingsEvaluated {
-    pluginManagement.repositories { centralMirror() }
-    dependencyResolutionManagement.repositories { centralMirror() }
+    pluginManagement.repositories {
+        if (isEmpty()) gradlePluginPortal()
+        centralMirror()
+    }
+    dependencyResolutionManagement.repositories { if (isNotEmpty()) centralMirror() }
 }
