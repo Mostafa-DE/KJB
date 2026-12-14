@@ -1964,9 +1964,9 @@ class Camp(
 
     /**
      * A member's friend request on its way to its host (F2): its [code], the [sends] made, the last [sentAt] (ms), whether the
-     * host [heard] it, and the host that [keptBy] it while its gate held, to pass on later (F-26).
+     * host [heard] it, and the host that [keptBy] it while its gate held, to pass on later, from [keptAt] (ms, F-26).
      */
-    private data class MeetAsk(val code: String, val sends: Int, val sentAt: Long, val heard: Boolean = false, val keptBy: String? = null)
+    private data class MeetAsk(val code: String, val sends: Int, val sentAt: Long, val heard: Boolean = false, val keptBy: String? = null, val keptAt: Long = 0)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     fun putView(view: CampView) {
@@ -3591,7 +3591,7 @@ class Camp(
             // open; else of its ask to invite (F1).
             signal.type == CampSignalType.HEARD && friend.id == v.hostId && v.phase in MEMBER -> signal.who?.let { who ->
                 if (signal.code != null) {
-                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true, keptBy = friend.id.takeIf { signal.kept }) } }?.heard == false) {
+                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true, keptBy = friend.id.takeIf { signal.kept }, keptAt = nowMs()) } }?.heard == false) {
                         v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
                     }
                 } else if (who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
@@ -4476,7 +4476,9 @@ class Camp(
         val posts = to.map { (friend, posting) ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 val answer = posting.withLock {
-                    if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq }) return@launch
+                    // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
+                    gapCheck()
+                    if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq || gate?.holds == true }) return@launch
                     link.post(friend, make = made.getValue(friend))
                 }
                 lock.withLock {
@@ -4676,8 +4678,9 @@ class Camp(
                         // Past a full window of next songs it may be in all the same, unseen: let go unsaid.
                         if (v.state?.next.orEmpty().size < Messages.CAMP_NEXT_MAX) _said.tryEmit(CampSaid.NotAdded(lost.first.song))
                     }
-                    // One a host held after a freeze kept goes to a new host as new, its tries anew (F-26).
-                    asks.filterValues { it.keptBy != null && it.keptBy != v.hostId }.forEach { (who, ask) ->
+                    // One a host held after a freeze kept goes again as new, its tries anew: to a new host, or once its pass-on is
+                    // overdue (F-26).
+                    asks.filterValues { it.keptBy != null && (it.keptBy != v.hostId || now - it.keptAt >= KEPT_WAIT_MS) }.forEach { (who, ask) ->
                         hostId = v.hostId
                         asks[who] = MeetAsk(ask.code, 1, now)
                         meetAsks += Message.CampSignal("", 0, v.campId, CampSignalType.MEET_ASK, who = who, code = ask.code)
@@ -4749,7 +4752,20 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
-        kept.forEach { (friend, signal) -> scope.launch { hostHeard(friend, signal) } }
+        // A kept ask's pass-on goes again on the member's own schedule while it gets no answer, then is dropped: the member's
+        // wait asks again (F-26).
+        kept.forEach { (friend, signal) ->
+            scope.launch {
+                val key = friend.id to (signal.who ?: return@launch)
+                val hash = signal.code?.encodeUtf8()?.sha256()
+                repeat(ASK_TRIES) { n ->
+                    if (n > 0) delay(ASK_HEARD_MS)
+                    if (_view.value.let { it.phase != CampPhase.HOSTING || it.campId != signal.campId }) return@launch
+                    hostHeard(friend, signal)
+                    if (lock.withLock { relays[key] == hash || key in keptAsks }) return@launch
+                }
+            }
+        }
         gaveUp.forEach { who -> scope.launch { if (endRequest(who) !is Cancelled.Joined) _said.tryEmit(CampSaid.NoAnswer) } }
         (listOfNotNull(here, rejoin, joinAgain) + meetAsks).forEach { signal ->
             val answer = link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) }
