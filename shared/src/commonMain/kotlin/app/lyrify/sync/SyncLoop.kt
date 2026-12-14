@@ -16,7 +16,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,7 +53,8 @@ class SyncPull(val items: List<PulledItem>, val due: List<HeldItem>, val held: M
 
 /**
  * An item to push, rebuilt from the synced copy and local edits (3.3): its [info] and [elements]. Stamps are written
- * `"<at>:<device hex>"` (3.5) under the fields the hold reads at any depth (`SyncLoop.STAMP_KEYS`), or the hold misses them.
+ * `"<at>:<device hex>"` (3.5) in each element's own `stamp`, `savedAt`, `deletedStamp` or `stamps` map, the only places
+ * the hold reads (`SyncLoop.STAMPED`), or the hold misses them.
  */
 class Outgoing(val info: ByteArray, val elements: JsonObject)
 
@@ -173,7 +173,9 @@ class SyncClock(val wall: () -> Long, private val ticks: () -> Long, private val
  * to the end, checks the head, holds what is over a day ahead, has [store] merge, then pushes what changed, at most 16
  * items and [MAX_PUSH_BYTES] a push. A 409 pulls again and rebuilds from scratch, never resending a body. Retries as
  * HuddleClient.call does, which is private to it (G-N10): a 502, or a 503 without the server's error, once more after
- * [HuddleClient.RETRY_MS]; a 429 holds its route back for its Retry-After.
+ * [HuddleClient.RETRY_MS]; a 429 holds its route back for its Retry-After. [wholeKinds] are the kinds whose payload is
+ * one row, held or applied whole by its own stamps; every other kind is held per element. Y4b must list the playlist
+ * kind (its manifest and emptied chunks) and every shelf row it sends whole.
  */
 class SyncLoop(
     private val host: String,
@@ -252,7 +254,7 @@ class SyncLoop(
         val limit = (if (clock.pushes) clock.now() else clock.state?.serverMs)?.plus(DAY_MS) ?: Long.MIN_VALUE
         val hold = HashMap<ByteString, HeldItem>()
         val due = state.held.mapNotNull { (id, item) ->
-            val (later, now) = split(item.elements, limit)
+            val (later, now) = split(item.elements, item.info[0], limit)
             if (later.isNotEmpty()) hold[id] = HeldItem(item.info, later)
             HeldItem(item.info, now).takeIf { now.isNotEmpty() }
         }
@@ -260,7 +262,7 @@ class SyncLoop(
             val plain = SyncCodec.open(binding.keys, item) ?: return paused("an item that does not open")
             val elements = plain.payload.takeIf { plain.format == SyncCodec.FORMAT }?.let { if (it.isEmpty()) JsonObject(emptyMap()) else jsonObject(it.decodeToString()) }
                 ?: return@map PulledItem(item, plain, null)
-            val (later, now) = split(elements, limit)
+            val (later, now) = split(elements, plain.info[0], limit)
             if (later.isNotEmpty()) item.id.toByteString().let { id -> hold[id] = HeldItem(plain.info, JsonObject(hold[id]?.elements.orEmpty() + later)) }
             PulledItem(item, plain, now)
         }
@@ -308,26 +310,24 @@ class SyncLoop(
     }
 
     /**
-     * [elements] split into those whose newest stamp is past [limit], a day ahead, and the rest (5.3). A payload with a
-     * stamp of its own, as a playlist manifest or an emptied chunk has, is held or applied whole.
+     * [elements] split into those whose newest stamp is past [limit], a day ahead, and the rest (5.3). A payload of one
+     * of [wholeKinds] is one row, held or applied whole.
      */
-    private fun split(elements: JsonObject, limit: Long): Pair<JsonObject, JsonObject> {
+    private fun split(elements: JsonObject, kind: Byte, limit: Long): Pair<JsonObject, JsonObject> {
         val none = JsonObject(emptyMap())
-        if (elements.keys.any { it in STAMP_KEYS }) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
-        val (later, now) = elements.entries.partition { (_, element) -> (newest(element) ?: Long.MIN_VALUE) > limit }
+        if (kind in wholeKinds) return if (newest(elements, WHOLE_STAMPED) > limit) elements to none else none to elements
+        val (later, now) = elements.entries.partition { (_, element) -> ((element as? JsonObject)?.let { newest(it, STAMPED) } ?: Long.MIN_VALUE) > limit }
         return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
     }
 
     /**
-     * The newest `at` of every stamp text under [STAMP_KEYS] anywhere in [element], read as `ShelfStore.stampOf` reads it
+     * The newest `at` of [row]'s own [fields] and of its `stamps` map's values, read as `ShelfStore.stampOf` reads it
      * (app/.../ShelfStore.kt:500, out of :shared's reach); one it cannot read counts as the far future, so it is held.
+     * Only these fixed places: an object key elsewhere may be a user's name (a favourite folder called `stamp`).
      */
-    private fun newest(element: JsonElement, key: String? = null): Long? = when (element) {
-        is JsonObject -> element.entries.mapNotNull { (name, value) -> newest(value, if (key in STAMP_KEYS) key else name) }.maxOrNull()
-        is JsonArray -> element.mapNotNull { newest(it, key) }.maxOrNull()
-        JsonNull -> null
-        is JsonPrimitive -> if (key !in STAMP_KEYS) null else element.takeIf { it.isString }?.content?.substringBefore(':')?.toLongOrNull() ?: Long.MAX_VALUE
-    }
+    private fun newest(row: JsonObject, fields: Set<String>): Long =
+        (fields.mapNotNull { row[it] } + (row[STAMPS] as? JsonObject)?.values.orEmpty()).filter { it !is JsonNull }
+            .maxOfOrNull { (it as? JsonPrimitive)?.takeIf { it.isString }?.content?.substringBefore(':')?.toLongOrNull() ?: Long.MAX_VALUE } ?: Long.MIN_VALUE
 
     private fun bug(what: String): SyncResult {
         log("sync: $what, a bug in this KJB")
@@ -437,11 +437,16 @@ class SyncLoop(
         private const val SERVICE_UNAVAILABLE = 503
         private const val INSUFFICIENT_STORAGE = 507
         private val REDIRECTS = 300..399
+        private const val STAMPS = "stamps"
 
         /**
-         * Every field a merge reads as a stamp, as stored (ShelfStore's `stamp`, `stamps`, `saved_at`) and as the shelf
-         * model names it (`savedAt`, ink's `deletedStamp`), and an emptied chunk's (3.5): Y4b's codecs pick their names.
+         * A row's own stamp fields as its JSON names them, the model's names that ShelfStore maps to columns
+         * (ShelfStore.kt:76-84): `stamp` (Shelf.kt:70, 124, 194, 201, 204), a place's `savedAt` (Shelf.kt:121) and ink's
+         * `deletedStamp` (Shelf.kt:171); with the per-field `stamps` map (Shelf.kt:60, 133, 146, 155).
          */
-        private val STAMP_KEYS = setOf("stamp", "stamps", "saved_at", "savedAt", "deletedStamp", "emptied")
+        private val STAMPED = setOf("stamp", "savedAt", "deletedStamp")
+
+        /** A whole payload's: a row's, a manifest's `stamp`, and an emptied chunk's `emptied` (plan 3.5). */
+        private val WHOLE_STAMPED = STAMPED + "emptied"
     }
 }
