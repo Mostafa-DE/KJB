@@ -26,7 +26,7 @@ const val T0: Long = 1_797_238_800_000L
 const val HOUR_MS: Long = 60 * 60 * 1000L
 val CODE_KEYS: SyncKeys = SyncAccount.derive("legal winner thank year wave sausage worth useful", rounds = 1)!!.keys
 
-/** A set kind's item in bucket [n] (3.5): kind 22, zero record id, depth 8. */
+/** A favouriteSongs (22) item in bucket [n] (3.5): zero record id, depth 8; the tests' element keys stand in for songKeys. */
 fun bucket(n: Int): ByteArray = SyncCodec.info(0x22, ByteArray(16), byteArrayOf(8, n.toByte(), 0, 0, 0))
 
 /**
@@ -264,7 +264,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
 }
 
 /** Wren's devices, each with its own KJB device id. */
-/** The tests' whole-payload kinds: a shelf record (0x01), and a playlist's manifest and chunks (0x05). */
-val WHOLE_KINDS: Set<Byte> = setOf(0x01, 0x05)
+/** The plan's whole kinds (3.5, "Where stamps sit"): settings 0x20, playlist 0x21 and device 0x0b. */
+val WHOLE_KINDS: Set<Byte> = setOf(0x20, 0x21, SyncCodec.DEVICE)
 
 fun wrens(server: FakeSyncServer, count: Int): List<FakeDevice> = List(count) { FakeDevice(server, ShelfId("%032x".format(it + 1))) }

@@ -103,7 +103,7 @@ class HoldTest {
             "upper" to """{"value":"b","stamp":"$year:${"A".repeat(32)}"}""",
             "short" to """{"value":"c","stamp":"$year:${"a".repeat(31)}"}""",
             "unreadable" to """{"value":"d","stamp":"soon:$wren"}""",
-            // No row nests a stamp in a sub-object: a place is its own row (Shelf.kt:117-126).
+            // A set kind never nests a stamp in a sub-object: a place is its own songState element (plan.md:537, :541).
             "nested" to """{"value":"e","stamp":"0:$wren","place":{"ms":5,"stamp":"$year:$wren"}}""",
             // `stamps` is a map of field stamps (ShelfStore.kt:458), never a list.
             "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
@@ -129,7 +129,7 @@ class HoldTest {
         // Every caller names its whole-payload kinds; with none, every item is held per element.
         val kit = FakeDevice(server, ShelfId("%032x".format(9)), wholeKinds = emptySet())
         val collections = SyncCodec.info(0x23, ByteArray(16), ByteArray(5))
-        val settings = SyncCodec.info(0x21, ByteArray(16), ByteArray(5))
+        val settings = SyncCodec.info(0x20, ByteArray(16), byteArrayOf(2))
         val names = listOf("stamp", "stamps", "saved_at", "savedAt", "deletedStamp", "emptied")
         names.forEach { rook.edit(bucket(1), it, "Kit's $it") }
         listOf("stamp", "emptied").forEach { rook.edit(collections, it, "FOLDER") }
@@ -143,8 +143,48 @@ class HoldTest {
     }
 
     @Test
+    fun `songState keeps each place and bookmark in its own element, so their stamps are held and a note is not`() = runTest {
+        val year = T0 + 365 * DAY_MS
+        val wren = "0".repeat(31) + "1"
+        val songState = SyncCodec.info(0x24, ByteArray(16), byteArrayOf(8, 1, 0, 0, 0))
+        val song = "harbour glass|kjb test band|tide charts|54"
+        mapOf(
+            song to """{"ms":5000,"stamp":"$year:$wren"}""",
+            "$song b1" to """{"id":"b1","ms":1000,"note":"chorus","addedAt":$T0,"deleted":false,"stamps":{"note":"$year:$wren","deleted":"0:$wren"}}""",
+            "$song b2" to """{"id":"b2","ms":2000,"note":"stamp","addedAt":$T0,"deleted":false,"stamps":{"note":"0:$wren","deleted":"0:$wren"}}""",
+        ).forEach { (key, element) -> rook.library.getOrPut(songState.toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
+        rook.dirty += songState.toByteString()
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals(setOf(song, "$song b1"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("$song b2"), phone.library.getValue(songState.toByteString()).keys)
+    }
+
+    @Test
+    fun `a settings group with one setting a year ahead is held whole`() = runTest {
+        val display = SyncCodec.info(0x20, ByteArray(16), byteArrayOf(6))
+        val wren = "0".repeat(31) + "1"
+        server.stored(display, SyncCodec.plaintext(display, """{"theme":{"value":"dark","stamp":"${T0 + 365 * DAY_MS}:$wren"},"pureBlack":{"value":"true","stamp":"0:$wren"}}""".encodeToByteArray()))
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals(setOf("theme", "pureBlack"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertTrue(phone.library[display.toByteString()].isNullOrEmpty())
+    }
+
+    @Test
+    fun `a settings group whose stamps are all fine is applied, a stamp deeper than its settings never read`() = runTest {
+        val display = SyncCodec.info(0x20, ByteArray(16), byteArrayOf(6))
+        val wren = "0".repeat(31) + "1"
+        // Stamps sit at the root or one level down in a whole kind (plan 3.5, "Where stamps sit").
+        server.stored(display, SyncCodec.plaintext(display, """{"theme":{"value":{"stamp":"${T0 + 365 * DAY_MS}:$wren"},"stamp":"0:$wren"},"pureBlack":{"value":"true","stamp":"0:$wren"}}""".encodeToByteArray()))
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertTrue(phone.held.isEmpty())
+        assertEquals("true", phone.value(display, "pureBlack"))
+        assertEquals(setOf("theme", "pureBlack"), phone.library.getValue(display.toByteString()).keys)
+    }
+
+    @Test
     fun `an emptied playlist chunk stamped a year ahead is held whole`() = runTest {
-        val chunk = SyncCodec.info(0x05, ByteArray(16), byteArrayOf(1, 0, 0, 0, 0))
+        val chunk = SyncCodec.info(0x21, ByteArray(16), byteArrayOf(1, 0, 0, 0, 0))
         server.stored(chunk, SyncCodec.plaintext(chunk, """{"emptied":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}""".encodeToByteArray()))
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals(setOf("emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
@@ -152,17 +192,17 @@ class HoldTest {
     }
 
     @Test
-    fun `a row sent whole with its stamps map a year ahead is held whole, its fields with it`() = runTest {
-        val record = SyncCodec.info(0x01, ByteArray(16), ByteArray(5))
-        server.stored(record, SyncCodec.plaintext(record, """{"title":"Harbour Glass","stamps":{"title":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}}""".encodeToByteArray()))
+    fun `a playlist manifest with its stamps map a year ahead is held whole, its fields with it`() = runTest {
+        val record = SyncCodec.info(0x21, ByteArray(16), byteArrayOf(0, 0, 0, 0, 0))
+        server.stored(record, SyncCodec.plaintext(record, """{"name":"Harbour Glass","stamps":{"name":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}}""".encodeToByteArray()))
         assertEquals(SyncResult.SYNCED, phone.sync())
-        assertEquals(setOf("title", "stamps"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("name", "stamps"), phone.held.values.flatMap { it.elements.keys }.toSet())
         assertTrue(phone.library[record.toByteString()].isNullOrEmpty())
     }
 
     @Test
     fun `a playlist manifest stamped a year ahead is held whole`() = runTest {
-        val manifest = SyncCodec.info(0x05, ByteArray(16), ByteArray(5))
+        val manifest = SyncCodec.info(0x21, ByteArray(16), byteArrayOf(0, 0, 0, 0, 0))
         server.stored(manifest, SyncCodec.plaintext(manifest, """{"name":"Rook's road trip","stamp":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}""".encodeToByteArray()))
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals(setOf("name", "stamp"), phone.held.values.flatMap { it.elements.keys }.toSet())
