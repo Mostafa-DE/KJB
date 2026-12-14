@@ -506,42 +506,13 @@ class LibrarySmoothnessTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun atFontScaleTwoOnANarrowPhoneTheHeartStaysWholeInsideTheRowAndTheArtistAndNoteGiveWay() {
-        val song = made("Kit made-up song 1").copy(artist = "Kit made-up artist with a name far too long for one line of any phone")
-        val ledger = mutableStateOf(LedgerState().put(synced(song)))
-        val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(song.ref)), ledgerState = ledger)
-        var scale by mutableStateOf(1f)
-        var heart = Color.Unspecified
-        compose.setContent {
-            Shell(ledger) {
-                LyrifyTheme {
-                    heart = LocalBrandColors.current.highlight
-                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = scale)) {
-                        Column(Modifier.width(320.dp)) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}, note = "12 plays") }
-                    }
-                }
-            }
-        }
-        val px = compose.activity.resources.displayMetrics.density
-        // The heart's drawn box, and the row's, in pixels.
-        fun drawn(): Pair<android.graphics.Rect, android.graphics.Rect> {
-            compose.waitForIdle()
-            val image = compose.onRoot().captureToImage().asAndroidBitmap()
-            val bounds = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true).getBoundsInRoot()
-            val coral = coralPixels(image, bounds, heart)
-            assertTrue("the heart drawn at font scale $scale", coral.isNotEmpty())
-            // Past the column's 320 dp nothing is drawn: every pixel there is the one at its top.
-            val past = (320.dp.value * px).toInt() until image.width
-            assertTrue("drawn past the row at font scale $scale", (0 until image.height).all { y -> past.all { x -> image.getPixel(x, y) == image.getPixel(past.first, 0) } })
-            val row = android.graphics.Rect((bounds.left.value * px).toInt(), (bounds.top.value * px).toInt(), (bounds.right.value * px).toInt(), (bounds.bottom.value * px).toInt())
-            return android.graphics.Rect(coral.minOf { it.first }, coral.minOf { it.second }, coral.maxOf { it.first } + 1, coral.maxOf { it.second } + 1) to row
-        }
-        val (roomy, _) = drawn()
-        compose.runOnUiThread { scale = 2f }
-        val (cramped, row) = drawn()
-        // The same 14 dp heart as with room to spare, all of it inside the row: the artist and the note gave way.
-        assertEquals("the heart's width", roomy.width(), cramped.width())
-        assertEquals("the heart's height", roomy.height(), cramped.height())
-        assertTrue("$cramped in $row", row.contains(cramped))
+        assertHeartWholeAtFontScaleTwo(mark = null)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun atFontScaleTwoOnANarrowPhoneASuggestedSongsHeartStaysWholeAndItsMarkGivesWayLast() {
+        assertHeartWholeAtFontScaleTwo(mark = "Because you played Kit made-up artist all week")
     }
 
     @Test
@@ -1428,6 +1399,49 @@ class LibrarySmoothnessTest {
         override fun get(key: String): LedgerEntry? = super.get(key).also { if (Throwable().stackTrace.any { "filterCounts" in it.methodName }) compared() }
 
         override fun hashCode(): Int = super.hashCode()
+    }
+
+    /**
+     * At 320 dp a favourite row with a long artist, the note "12 plays", lyrics, its length and a suggestion [mark] keeps
+     * the 14 dp heart whole inside the row at font scale 2, as at 1, and draws nothing past the row: the artist, the note
+     * and the mark give way instead.
+     */
+    private fun assertHeartWholeAtFontScaleTwo(mark: String?) {
+        val song = made("Kit made-up song 1").copy(artist = "Kit made-up artist with a name far too long for one line of any phone")
+        val ledger = mutableStateOf(LedgerState().put(synced(song)))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(song.ref)), ledgerState = ledger)
+        var scale by mutableStateOf(1f)
+        var heart = Color.Unspecified
+        compose.setContent {
+            Shell(ledger) {
+                LyrifyTheme {
+                    heart = LocalBrandColors.current.highlight
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = scale)) {
+                        Column(Modifier.width(320.dp)) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}, note = "12 plays", mark = mark) }
+                    }
+                }
+            }
+        }
+        val px = compose.activity.resources.displayMetrics.density
+        // The heart's drawn box, and the row's, in pixels.
+        fun drawn(): Pair<android.graphics.Rect, android.graphics.Rect> {
+            compose.waitForIdle()
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            val bounds = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true).getBoundsInRoot()
+            val coral = coralPixels(image, bounds, heart)
+            assertTrue("the heart drawn at font scale $scale", coral.isNotEmpty())
+            // Past the column's 320 dp nothing is drawn: every pixel there is the one at its top.
+            val past = (320.dp.value * px).toInt() until image.width
+            assertTrue("drawn past the row at font scale $scale", (0 until image.height).all { y -> past.all { x -> image.getPixel(x, y) == image.getPixel(past.first, 0) } })
+            val row = android.graphics.Rect((bounds.left.value * px).toInt(), (bounds.top.value * px).toInt(), (bounds.right.value * px).toInt(), (bounds.bottom.value * px).toInt())
+            return android.graphics.Rect(coral.minOf { it.first }, coral.minOf { it.second }, coral.maxOf { it.first } + 1, coral.maxOf { it.second } + 1) to row
+        }
+        val (roomy, _) = drawn()
+        compose.runOnUiThread { scale = 2f }
+        val (cramped, row) = drawn()
+        assertEquals("the heart's width", roomy.width(), cramped.width())
+        assertEquals("the heart's height", roomy.height(), cramped.height())
+        assertTrue("$cramped in $row", row.contains(cramped))
     }
 
     /** The song rows shown, by their titles, and whether TalkBack hears each is a favourite. */
