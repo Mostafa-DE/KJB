@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.lyrify.BuildConfig
 import app.lyrify.ai.BookTiming
 import app.lyrify.overnight.AiLyrics
 import com.google.common.util.concurrent.Futures
@@ -154,7 +155,7 @@ class ReadAlongRunsTest {
         ReadAlong.held.value = false
         ReadAlong.wantsModels.value = false
         ReadAlong.modelFailed.value = false
-        ReadAlong.on = true
+        ReadAlong.on = BuildConfig.READ_ALONG
     }
 
     @Test

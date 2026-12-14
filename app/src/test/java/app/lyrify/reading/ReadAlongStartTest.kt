@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import app.lyrify.BuildConfig
 import app.lyrify.overnight.AiLyrics
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -48,13 +49,13 @@ class ReadAlongStartTest {
     fun cleanUp() {
         ReadAlong.modelFile(app).delete()
         AiLyrics.appOpened(app)
-        ReadAlong.on = true
+        ReadAlong.on = BuildConfig.READ_ALONG
     }
 
     @Test
     fun `read-along is on in debug builds and off in release ones, the bench builds included`() {
-        // Unit tests run on the debug build; nonMinifiedRelease and benchmarkRelease start from release and keep its value.
-        assertTrue(ReadAlong.on)
+        // nonMinifiedRelease and benchmarkRelease start from release and keep its value.
+        assertEquals(BuildConfig.DEBUG, ReadAlong.on)
         val gradle = File("build.gradle.kts").readText()
         assertTrue(gradle.substringAfter("\n        debug {").substringBefore("\n        }\n").contains("buildConfigField(\"boolean\", \"READ_ALONG\", \"true\")"))
         assertTrue(gradle.substringAfter("\n        release {").substringBefore("\n        }\n").contains("buildConfigField(\"boolean\", \"READ_ALONG\", \"false\")"))

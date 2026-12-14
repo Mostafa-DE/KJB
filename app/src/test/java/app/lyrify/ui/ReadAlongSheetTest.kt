@@ -10,11 +10,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.BuildConfig
 import app.lyrify.books.Book
 import app.lyrify.books.BookKind
 import app.lyrify.books.BookState
 import app.lyrify.data.LedgerState
 import app.lyrify.library.song
+import app.lyrify.models.NpuChips
 import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
 import app.lyrify.reading.Shelf
@@ -40,7 +42,7 @@ import org.robolectric.annotation.Config
  * Read-along's pairing on an audiobook's sheet (Q5): the shelf's PDFs, the book's own group's first and then by title;
  * a pick pairs it and, while battery use is not Unrestricted, shows Keep running with read-along's line; a paired book
  * shows why its run waits, Change PDF and Stop read-along. Tools' AI page shows read-along's run log. The book's sheet
- * offers Read along only while read-along is on: debug builds, until the held-out accuracy run passes.
+ * offers Read along, and Tools its log, only while read-along is on: debug builds, until the held-out accuracy run passes.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -77,11 +79,12 @@ class ReadAlongSheetTest {
 
     @After
     fun cleanUp() {
-        ReadAlong.on = true
+        ReadAlong.on = BuildConfig.READ_ALONG
     }
 
     @Test
     fun `a book's sheet offers Read along while read-along is on`() {
+        ReadAlong.on = true
         compose.setContent {
             CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
                 Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), members, onBookPage = null) {} }
@@ -197,6 +200,7 @@ class ReadAlongSheetTest {
 
     @Test
     fun `Tools' AI page has Read-along log, which shows read-along's run log`() {
+        ReadAlong.on = true
         val ledger = LedgerState()
         compose.setContent {
             CompositionLocalProvider(
@@ -219,6 +223,33 @@ class ReadAlongSheetTest {
         compose.onNodeWithContentDescription("More options").performClick()
         compose.onNodeWithText("Read-along log").performClick()
         compose.onNodeWithText("read-along: stopped").assertIsDisplayed()
+    }
+
+    @Test
+    fun `with read-along off Tools' AI page has no Read-along log`() {
+        ReadAlong.on = false
+        val ledger = LedgerState()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) },
+                LocalLyrics provides LyricsUi(ledger, PlainTiming.NO_AI, RemovalState({ emptySet() }, {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {}),
+            ) {
+                Toasts {
+                    AiPage(
+                        AiState(NpuChips.ALL.first(), newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        emptyMap(),
+                        waiting = null,
+                        doneToday = 0,
+                        AiActions({}, {}, {}, {}, { "" }, readAlongLog = { "read-along: stopped" }),
+                        onOpenStatus = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Run log").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Read-along log").fetchSemanticsNodes().size)
     }
 
     @Test
