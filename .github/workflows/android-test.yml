@@ -1,0 +1,189 @@
+# KJB's Android tests (lyrify-bench handoff/ci/plan.md): gate-v2's gates a, b, c, d and g, without gate f. No secrets,
+# no environment, contents: read only; pull_request and never pull_request_target, so a fork's code runs with no secret.
+name: Android tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# GitHub's bash -e default has no pipefail; shell: bash runs bash --noprofile --norc -eo pipefail {0}.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: android-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    # A same-repo pull request's commits already run on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: test (${{ matrix.part }})
+    # x64, 4 CPUs, 16 GB, 14 GB disk (standard runner, public repo).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: app
+            tasks: :app:testDebugUnitTest
+          - part: modules
+            tasks: >-
+              :shared:testAndroidHostTest :ai-shared:testDebugUnitTest :ai-addon:testDebugUnitTest
+              :addon-shared:testDebugUnitTest :dl-addon:testDebugUnitTest
+          - part: checks
+            tasks: >-
+              :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :shared:lint
+              :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun
+              :shared:compileKotlinIosArm64 --rerun :shared:compileTestKotlinIosSimulatorArm64
+    env:
+      # legion's zone, where every gate-v2 result so far was made: CI must give the same answer.
+      TZ: Asia/Amman
+      # main's debug APK plus about 5% (handoff/ci/plan.md 4.4); re-based in the commit that grows it on purpose.
+      APK_DEBUG_MAX: '108500000'
+      ON_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read check
+        if: matrix.part == 'checks'
+        run: python3 -I tools/ci/test-reads-check.py "$PWD"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          # One writer: the basic provider's key is the same for every job, so only checks on a main push saves it.
+          cache-read-only: ${{ matrix.part != 'checks' || env.ON_MAIN_PUSH != 'true' }}
+          add-job-summary: on-failure
+      - name: SDK packages the build pins
+        # Answers from a file, not `yes |`: under bash -eo pipefail a pipe from yes exits 141 or never ends.
+        run: |
+          printf 'y\n%.0s' {1..20} > "$RUNNER_TEMP/answers"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" < "$RUNNER_TEMP/answers"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: robolectric
+        if: matrix.part == 'app'
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: konan
+        if: matrix.part == 'checks'
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - name: Gradle warm-up
+        # Configuration-time resolution only (plugins, markers, buildscript classpath); a disabled repo lasts one build.
+        timeout-minutes: 15
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          read -ra tasks <<< "$TASKS"
+          for try in 1 2 3; do
+            ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
+              --init-script .github/gradle/test-forks.init.gradle.kts \
+              -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+              --dry-run --no-configuration-cache "${tasks[@]}" && break
+            echo "::warning::Gradle warm-up try $try failed"
+            test "$try" -lt 3
+            sleep 30
+          done
+      - name: Gradle
+        id: gradle
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          read -ra tasks <<< "$TASKS"
+          # Retried (5 tries, 2 s backoff doubling), then the repo is disabled: timeouts, resets, 5xx, 408, 429. A 404 is a miss; DNS and TLS disable it at once.
+          ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
+            --init-script .github/gradle/test-forks.init.gradle.kts \
+            -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+            "${tasks[@]}"
+      - name: Network probe
+        # Failure only: curl exit 6 is DNS, 7 connect, 28 timeout, 35 or 60 TLS (Google answers 404 for this POM).
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          kv=$(sed -n 's/^kotlin = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          pom="org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$kv/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$kv.pom"
+          for base in https://dl.google.com/dl/android/maven2 https://repo.maven.apache.org/maven2 \
+            https://plugins.gradle.org/m2 https://maven-central.storage-download.googleapis.com/maven2; do
+            host=${base#https://}; host=${host%%/*}
+            timeout 5 getent hosts "$host" || echo "$host: getent exit $?"
+            rc=0; out=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code} %{time_total}s' "$base/$pom") || rc=$?
+            echo "$host: $out curl exit $rc"
+          done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          env.ON_MAIN_PUSH == 'true' && matrix.part == 'app' && steps.gradle.outcome == 'success' &&
+          steps.robolectric.outputs.cache-hit != 'true'
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric.outputs.cache-primary-key }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          env.ON_MAIN_PUSH == 'true' && matrix.part == 'checks' && steps.gradle.outcome == 'success' &&
+          steps.konan.outputs.cache-hit != 'true'
+        with:
+          path: ~/.konan
+          key: ${{ steps.konan.outputs.cache-primary-key }}
+      - name: Test counts
+        if: ${{ !cancelled() && matrix.part != 'checks' && steps.gradle.outcome != 'skipped' }}
+        run: |
+          python3 -I - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for d in sorted(glob.glob("*/build/test-results/test*UnitTest") + glob.glob("*/build/test-results/testAndroidHostTest")):
+              s = [ET.parse(f).getroot() for f in glob.glob(d + "/*.xml")]
+              n = lambda k: sum(int(r.get(k, 0)) for r in s)
+              print("- %s: %d run, %d failed, %d skipped" % (d.split("/")[0], n("tests"), n("failures") + n("errors"), n("skipped")))
+          PY
+      # Each check below runs when Gradle passed (a missing input then fails it) or when its input exists anyway.
+      - name: Duplicate classes (dexdup)
+        if: >-
+          ${{ !cancelled() && matrix.part == 'checks' && (steps.gradle.outcome == 'success' ||
+          hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '') }}
+        run: |
+          export DEXDUMP="$ANDROID_HOME/build-tools/36.0.0/dexdump"
+          test -x "$DEXDUMP"
+          bash tools/ci/dexdup.sh app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/dexdup.txt"
+          grep -qE 'classes [1-9]' "$RUNNER_TEMP/dexdup.txt"
+      - name: Debug APK size
+        if: >-
+          ${{ !cancelled() && matrix.part == 'checks' && (steps.gradle.outcome == 'success' ||
+          hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '') }}
+        run: |
+          size=$(stat -c %s app/build/outputs/apk/debug/app-debug.apk)
+          echo "debug APK: $size B, ceiling $APK_DEBUG_MAX B" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -le "$APK_DEBUG_MAX"
+      - name: Lint against the pinned list
+        if: >-
+          ${{ !cancelled() && matrix.part == 'checks' && (steps.gradle.outcome == 'success' ||
+          hashFiles('app/build/reports/lint-results-debug.xml') != '') }}
+        run: |
+          python3 -I tools/ci/lint-check.py "$PWD" tools/ci/lint-expected.txt app/build/reports/lint-results-debug.xml \
+            shared/build/reports/lint-results-androidMain.xml shared/build/reports/lint-results.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: reports-${{ matrix.part }}
+          path: |
+            */build/reports/tests/
+            */build/test-results/
+            */build/reports/lint-results*
+          retention-days: 7
+          if-no-files-found: ignore
