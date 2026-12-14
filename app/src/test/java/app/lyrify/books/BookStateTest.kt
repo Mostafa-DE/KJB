@@ -297,8 +297,9 @@ class BookStateTest {
         assertEquals(listOf(BookPlace(), BookPlace()), book(after, copy).map(state::placeOf))
         // Another size is another file.
         assertEquals(BookPlace(), state.placeOf(book(after.copy(sizeBytes = 4_000_001)).single()))
-        // Two entries it could be: neither.
-        val twice = state.withPlace(book(at(before, "Old/Quiet Orchard.m4b", 6)).single(), BookPlace(0, 9_000), now = 2)
+        // Two entries it could be (kept while both files were there): neither.
+        val old = at(before, "Old/Quiet Orchard.m4b", 6)
+        val twice = state.withPlace(book(before, old).single { old in it.parts }, BookPlace(0, 9_000), now = 2)
         assertEquals(BookPlace(), twice.placeOf(book(after).single()))
     }
 

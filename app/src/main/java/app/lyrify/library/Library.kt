@@ -4,6 +4,7 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookMarks
 import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
+import app.lyrify.books.followedMarks
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
 import app.lyrify.settings.ArtistSplit
@@ -177,13 +178,15 @@ class Library private constructor(
             // A hidden song is found as a playlist's is: by its path, then by its id on the same volume, so a rename or a
             // move in place keeps it hidden.
             val hidden = settings.library.hiddenSongs.mapNotNullTo(HashSet()) { resolver.find(it)?.path }
+            // A book mark follows its file or folder moved or renamed, by the same finder.
+            val followed = followedMarks(marks, all, resolver)
             // A book's short parts stay in it: "Skip short clips" is for music. A hidden file is in no book.
             val shown = all.filter { inLibrary(it, settings.copy(playback = settings.playback.copy(skipShortClips = false)), hidden) }
-            val books = booksOf(shown, marks)
+            val books = booksOf(shown, followed)
             // A hidden file is in no book; one with a book's sign of its own (the user's mark, else an automatic signal)
             // still never gets lyrics, when a playlist or a queue plays it.
             val shownPaths = shown.mapTo(HashSet()) { it.path }
-            val hiddenBooks = all.filter { it.path !in shownPaths && (userMark(it, marks) ?: autoBook(it)) }.mapTo(HashSet()) { it.path }
+            val hiddenBooks = all.filter { it.path !in shownPaths && (userMark(it, followed) ?: autoBook(it)) }.mapTo(HashSet()) { it.path }
             val bookPaths = books.flatMapTo(HashSet()) { book -> book.parts.map { it.path } }
             val root = folderOf("", "", shown.filter { it.path in bookPaths || inLibrary(it, settings, hidden) }, collator)
             val songs = root.allSongs.filterNot { it.path in bookPaths }

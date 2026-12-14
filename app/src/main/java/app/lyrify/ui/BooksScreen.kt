@@ -140,7 +140,7 @@ internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) 
     MenuRow(stringResource(if (holdsBook) R.string.book_not else R.string.book_mark), R.drawable.ic_auto_stories, onClick = {
         close()
         val own = folder.songs.map { it.path }
-        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook) } }
+        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook).withFiles(folder.songs) } }
     })
 }
 
@@ -398,7 +398,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         }
         SheetAction(R.drawable.ic_auto_stories, stringResource(R.string.book_not)) {
             onDismiss()
-            scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book) } }
+            scope.launch { toasts.markBooks(context, resources, marked = false) { it.notABook(book).withFiles(book.parts) } }
         }
         onBookPage?.let { open ->
             SheetAction(R.drawable.ic_info, stringResource(R.string.shelf_book_page)) {

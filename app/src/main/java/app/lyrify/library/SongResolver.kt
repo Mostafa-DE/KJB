@@ -5,8 +5,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * What is known about a song to find it again: a [SongRef]'s path and id hint, an m3u line (its path and `#EXTINF`), or a
- * backup's entry (its path, title, artist and length). [path] may come from another phone or computer.
+ * What is known about a song to find it again: a [SongRef]'s path and id hint, an m3u line (its path and `#EXTINF`), a
+ * backup's entry (its path, title, artist and length), or a book's file as `books.json` keeps it (its path, id hint and
+ * size). [path] may come from another phone or computer.
  */
 data class SongClue(
     val path: String? = null,
@@ -14,6 +15,7 @@ data class SongClue(
     val title: String? = null,
     val artist: String? = null,
     val durationMs: Long? = null,
+    val sizeBytes: Long? = null,
 )
 
 /** The ways to find a song again, always tried in this order; each caller takes the ones its spec allows. */
@@ -27,6 +29,9 @@ enum class FindBy {
      * song on another volume, or with another name in another folder, is not taken.
      */
     ID_HINT,
+
+    /** The same file name and the same size in bytes, on any volume: a book's file moved, or copied back with a new id. */
+    NAME_AND_SIZE,
 
     /** The same file name in a folder of the same name, anywhere ("Harbour Glass/01 Paper Lantern.mp3"), case aside. */
     NAME_IN_FOLDER,
@@ -50,6 +55,7 @@ class SongResolver(private val songs: List<Song>) {
         songs.mapNotNull { song -> nameInFolder(song.path)?.let { it to song } }.groupBy({ it.first }, { it.second })
     }
     private val byTitle: Map<String, List<Song>> by lazy { songs.groupBy { TrackNames.normalize(it.title) } }
+    private val byNameAndSize: Map<Pair<String, Long>, List<Song>> by lazy { songs.groupBy { it.fileName to it.sizeBytes } }
 
     /** A song a queue, a playlist or Favourites kept: by its path, then its id hint ([IN_APP]). */
     fun find(ref: SongRef): Song? = find(SongClue(ref.path, ref.mediaStoreId), IN_APP)
@@ -59,6 +65,7 @@ class SongResolver(private val songs: List<Song>) {
         when (step) {
             FindBy.PATH -> clue.path?.let(byPath::get)
             FindBy.ID_HINT -> byIdHint(clue)
+            FindBy.NAME_AND_SIZE -> clue.sizeBytes?.let { size -> clue.path?.let { byNameAndSize[it.substringAfterLast('/') to size] } }?.singleOrNull()
             FindBy.NAME_IN_FOLDER -> clue.path?.let(::nameInFolder)?.let { byNameInFolder[it] }?.singleOrNull()
             FindBy.TAGS -> byTags(clue)
         }
@@ -92,6 +99,9 @@ class SongResolver(private val songs: List<Song>) {
 
         /** Backup restore: the path, then title, artist and length. */
         val BACKUP: Set<FindBy> = setOf(FindBy.PATH, FindBy.TAGS)
+
+        /** A book's files and the marks on them (books/), moved or renamed on this phone: by the id, else the name and size. */
+        val MOVED: Set<FindBy> = setOf(FindBy.ID_HINT, FindBy.NAME_AND_SIZE)
 
         /** On the same volume: the same name in another folder, or another name in the same folder; not both. */
         private fun renamedOrMoved(old: String, now: String): Boolean {

@@ -11,7 +11,10 @@ import androidx.datastore.dataStoreFile
 import app.lyrify.LOG_TAG
 import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
+import app.lyrify.library.FindBy
 import app.lyrify.library.Song
+import app.lyrify.library.SongClue
+import app.lyrify.library.SongResolver
 import app.lyrify.logFailures
 import app.lyrify.player.Speed
 import kotlinx.coroutines.CancellationException
@@ -56,9 +59,10 @@ import java.nio.file.StandardOpenOption
 
 /**
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
- * backup and for a book whose files moved. The place is part [place] at its position, the part known by its path
- * ([partPath]) first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a
- * single file's as read, kept while [chaptersStamp] (its size and change time) holds.
+ * backup and for a book whose files moved, with each part's MediaStore id ([partIds], empty when none had one) and size
+ * ([partSizes]); 4.6.0 kept neither. The place is part [place] at its position, the part known by its path ([partPath])
+ * first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a single file's
+ * as read, kept while [chaptersStamp] (its size and change time) holds.
  */
 data class BookEntry(
     val id: String,
@@ -72,31 +76,76 @@ data class BookEntry(
     val finished: Boolean = false,
     val chapters: List<Chapter>? = null,
     val chaptersStamp: String? = null,
+    val partIds: List<Long?> = emptyList(),
+    val partSizes: List<Long> = emptyList(),
 )
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
 data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: BookMarks = BookMarks()) {
+    /** The entries by each part's path ("p"), id ("i"), and name and size ("n"), and by title ("t") for one without either, as 4.6.0 wrote them. */
+    private val index: Map<String, List<BookEntry>> by lazy {
+        books.values.flatMap { entry ->
+            val keys = entry.parts.flatMapIndexed { i, path ->
+                listOfNotNull("p$path", entry.partIds.getOrNull(i)?.let { "i$it" }, entry.partSizes.getOrNull(i)?.let { "n${path.substringAfterLast('/')}/$it" })
+            }
+            (if (entry.partIds.isEmpty() && entry.partSizes.isEmpty()) keys + "t${entry.title}" else keys).map { it to entry }
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    /** [book]'s entry as it reads now ([found]). A single file's chapters only while they are that file's, as another file of its folder and album may stand in it now. */
+    fun entryOf(book: Book): BookEntry? = found(book)?.first
+
     /**
-     * [book]'s entry: the one played last of those under its id, its id before PF10 ([oldFolderBookId]), and its files'
-     * paths (the id a lone file had before its folder and album named it), so an older one never wins over a newer place,
-     * speed or finished; they all go to its id at the book's next change. A single file's chapters only while they are
-     * that file's, as another file of its folder and album may stand in it now.
+     * [book]'s entry, and the keys its next change writes over. Its own are under its id, or its id before PF10
+     * ([oldFolderBookId]) when that holds one of its files. Pieces hold its files under other keys: a lone file's path, or
+     * a book it was grouped in before. Those wholly inside it merge into it with its own: the one played last gives the
+     * place (in this book) and the speed, and it is finished only when every one was and they held all its files. One
+     * that holds other books' files too is split: the book of the file it was in keeps its place, the others start
+     * fresh; each at its speed, and finished when it was; it stays for those other books. With none of these, the one
+     * entry its files moved from ([followed]).
      */
-    fun entryOf(book: Book): BookEntry? {
-        val entry = keysOf(book).mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
-        val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
-        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
+    private fun found(book: Book): Pair<BookEntry, List<String>>? {
+        val paths = book.parts.map { it.path }
+        val files = paths.toHashSet()
+        val own = listOfNotNull(books[book.id], oldFolderBookId(book.id)?.let(books::get)?.takeIf { it.parts.any(files::contains) })
+        val pieces = (paths.mapNotNull(books::get) + paths.flatMap { index["p$it"].orEmpty() }).distinct() - own.toSet()
+        val (whole, split) = pieces.partition { it.parts.all(files::contains) }
+        val moved = if (own.isEmpty() && pieces.isEmpty()) followed(book) else null
+        val kept = (own + whole).ifEmpty { split + listOfNotNull(moved) }
+        val entry = kept.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
+        val finished = kept.all { it.finished } && paths.all { path -> kept.any { path in it.parts || path == it.id } }
+        val pointed = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
+        val read = when {
+            kept == own -> entry
+            entry in split && pointed !in files -> entry.copy(place = BookPlace(), partPath = null, lastPlayedAt = null, finished = finished)
+            else -> entry.copy(partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
+        }
+        val chapters = book.kind != BookKind.SINGLE || read.parts == paths
+        val keys = listOf(book.id) + (own + whole).map { it.id } + paths + listOfNotNull(moved?.takeIf { it.parts.all(files::contains) }?.id)
+        return (if (chapters) read else read.copy(chapters = null, chaptersStamp = null)) to keys
     }
 
     /**
-     * Where `books.json` may keep [book]: its id first (the one kept when none played later), its id before PF10 when that
-     * entry holds one of its files (another folder's book could have had that id too), then its files' paths.
+     * The one entry [book]'s files moved or were renamed from, its parts on their paths now: by the files' ids on the same
+     * volume, else (no file of the book shares its name, [Book.twinned]) by their names and sizes, else, for an entry
+     * 4.6.0 wrote with neither, by its title, author and file names. Null when none is, or two are.
      */
-    private fun keysOf(book: Book): List<String> {
-        val paths = book.parts.map { it.path }
-        val files = paths.toHashSet()
-        val old = oldFolderBookId(book.id)?.takeIf { id -> books[id]?.parts?.any(files::contains) == true }
-        return (listOfNotNull(book.id, old) + paths).distinct()
+    private fun followed(book: Book): BookEntry? {
+        val candidates = (book.parts.flatMap { listOfNotNull(it.ref.mediaStoreId?.let { id -> "i$id" }, "n${it.fileName}/${it.sizeBytes}") } + "t${book.title}")
+            .flatMap { index[it].orEmpty() }.distinct()
+        if (candidates.isEmpty()) return null
+        val resolver = SongResolver(book.parts)
+        fun located(entry: BookEntry, by: Set<FindBy>) =
+            entry.parts.mapIndexed { i, path -> resolver.find(SongClue(path, entry.partIds.getOrNull(i), sizeBytes = entry.partSizes.getOrNull(i)), by)?.path }
+        fun matching(by: FindBy) = candidates.filter { entry -> located(entry, setOf(by)).any { it != null } }
+        val names = book.parts.groupBy { it.fileName }
+        val legacy = candidates.filter { entry ->
+            entry.partIds.isEmpty() && entry.partSizes.isEmpty() && entry.title == book.title.take(MAX_TITLE) && entry.author == book.author?.take(MAX_TITLE) &&
+                entry.parts.map { it.substringAfterLast('/') }.sorted() == book.parts.map { it.fileName }.sorted()
+        }
+        val entry = matching(FindBy.ID_HINT).ifEmpty { if (book.twinned) emptyList() else matching(FindBy.NAME_AND_SIZE).ifEmpty { legacy } }.singleOrNull() ?: return null
+        val parts = located(entry, SongResolver.MOVED).zip(entry.parts) { now, was -> now ?: names[was.substringAfterLast('/')]?.singleOrNull()?.path?.takeIf { entry in legacy } ?: was }
+        return entry.copy(parts = parts, partPath = entry.partPath?.let { parts.getOrNull(entry.parts.indexOf(it)) ?: it })
     }
 
     /**
@@ -188,20 +237,35 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /** The folder menu's book row on [folder] and its own songs ([ownPaths]): "Not a book" when it [holdsBook], else "Mark as book". */
     fun toggledFolder(folder: String, ownPaths: Collection<String>, holdsBook: Boolean): BookState = markFolder(folder, ownPaths, on = !holdsBook)
 
-    @Suppress("UNUSED_PARAMETER")
-    fun withFiles(songs: Collection<Song>): BookState = this
+    /**
+     * The files of [songs] noted under the marks that name them (their own, or their folder's, [folderMarks]), so those
+     * marks follow them when they move or are renamed ([followedMarks]); the notes of marks gone are dropped.
+     */
+    fun withFiles(songs: Collection<Song>): BookState {
+        val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
+        val noted = songs.flatMap { song -> (folderMarks(song) + song.path).filter(named::contains).map { it to SongClue(song.path, song.ref.mediaStoreId, sizeBytes = song.sizeBytes) } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.take(MAX_PARTS) }
+        return copy(marks = marks.copy(files = (marks.files + noted).filterKeys(named::contains)))
+    }
 
     /**
      * [book]'s entry changed (made when new, with its title, author and parts as they are now), within the caps, under its
-     * id alone, the others it was kept under ([keysOf]) gone. Its place is kept as it reads now ([placeOf]), as the parts
-     * it was found by are written over.
+     * id alone, the others it was read from and holds wholly ([found]) gone. Its place is kept as it reads now
+     * ([placeOf]), as the parts it was found by are written over.
      */
     private fun change(book: Book, change: (BookEntry) -> BookEntry): BookState {
-        val now = BookEntry(book.id, book.title.take(MAX_TITLE), book.author?.take(MAX_TITLE), book.parts.take(MAX_PARTS).map { it.path })
-        val kept = entryOf(book)
+        val parts = book.parts.take(MAX_PARTS)
+        val ids = parts.map { it.ref.mediaStoreId }.takeIf { ids -> ids.any { it != null } }.orEmpty()
+        val now = BookEntry(book.id, book.title.take(MAX_TITLE), book.author?.take(MAX_TITLE), parts.map { it.path }, partIds = ids, partSizes = parts.map { it.sizeBytes })
+        val (kept, keys) = found(book) ?: (null to emptyList())
         val place = placeOf(book)
-        val entry = change(kept?.copy(id = book.id, title = now.title, author = now.author, parts = now.parts, place = place, partPath = kept.partPath?.let { book.parts[place.partIndex].path }) ?: now)
-        return copy(books = keepNewest(books - keysOf(book).toSet() + (book.id to entry)))
+        val entry = change(
+            kept?.copy(
+                id = book.id, title = now.title, author = now.author, parts = now.parts, partIds = now.partIds, partSizes = now.partSizes, place = place,
+                partPath = kept.partPath?.let { book.parts[place.partIndex].path },
+            ) ?: now,
+        )
+        return copy(books = keepNewest(books - keys.toSet() + (book.id to entry)))
     }
 
     companion object {
@@ -239,12 +303,13 @@ object BooksJson {
                 SCHEMA_VERSION_KEY to JsonPrimitive(SCHEMA_VERSION),
                 BOOKS_KEY to JsonArray(state.books.values.map(::entry)),
                 MARKS_KEY to JsonObject(
-                    mapOf(
-                        SONGS_KEY to strings(state.marks.songs),
-                        FOLDERS_KEY to strings(state.marks.folders),
-                        NOT_SONGS_KEY to strings(state.marks.notSongs),
-                        NOT_FOLDERS_KEY to strings(state.marks.notFolders),
-                    ),
+                    buildMap {
+                        put(SONGS_KEY, strings(state.marks.songs))
+                        put(FOLDERS_KEY, strings(state.marks.folders))
+                        put(NOT_SONGS_KEY, strings(state.marks.notSongs))
+                        put(NOT_FOLDERS_KEY, strings(state.marks.notFolders))
+                        if (state.marks.files.isNotEmpty()) put(FILES_KEY, JsonObject(state.marks.files.mapValues { (_, files) -> JsonArray(files.map(::file)) }))
+                    },
                 ),
             ),
         ),
@@ -269,7 +334,9 @@ object BooksJson {
             dropped += (read.size - BookState.MAX_MARKS).coerceAtLeast(0)
             return read.take(BookState.MAX_MARKS).toCollection(LinkedHashSet())
         }
-        val state = BookState(BookState.keepNewest(books), BookMarks(set(SONGS_KEY), set(FOLDERS_KEY), set(NOT_SONGS_KEY), set(NOT_FOLDERS_KEY)))
+        val files = (marks?.get(FILES_KEY) as? JsonObject).orEmpty().entries.take(BookState.MAX_MARKS)
+            .associate { (mark, noted) -> mark to (noted as? JsonArray).orEmpty().mapNotNull(::file).take(BookState.MAX_PARTS) }
+        val state = BookState(BookState.keepNewest(books), BookMarks(set(SONGS_KEY), set(FOLDERS_KEY), set(NOT_SONGS_KEY), set(NOT_FOLDERS_KEY), files))
         if (dropped > 0) onDropped(dropped)
         return state
     }
@@ -292,6 +359,8 @@ object BooksJson {
             put(TITLE_KEY, JsonPrimitive(entry.title))
             entry.author?.let { put(AUTHOR_KEY, JsonPrimitive(it)) }
             put(PARTS_KEY, strings(entry.parts))
+            if (entry.partIds.isNotEmpty()) put(PART_IDS_KEY, JsonArray(entry.partIds.map { JsonPrimitive(it) }))
+            if (entry.partSizes.isNotEmpty()) put(PART_SIZES_KEY, JsonArray(entry.partSizes.map { JsonPrimitive(it) }))
             put(PART_INDEX_KEY, JsonPrimitive(entry.place.partIndex))
             put(POSITION_KEY, JsonPrimitive(entry.place.positionMs))
             entry.partPath?.let { put(PART_PATH_KEY, JsonPrimitive(it)) }
@@ -309,11 +378,15 @@ object BooksJson {
         val id = stored[ID_KEY]?.text()?.takeIf(String::isNotEmpty) ?: return null
         val title = stored[TITLE_KEY]?.text() ?: return null
         val chapters = (stored[CHAPTERS_KEY] as? JsonArray)?.mapNotNull { chapter(it) ?: null.also { onDropped() } }
+        val parts = (stored[PARTS_KEY] as? JsonArray).orEmpty().mapNotNull { it.text()?.takeIf(String::isNotEmpty) }.take(BookState.MAX_PARTS)
+        // One id or size per part, or none: a list that does not line up with the parts names no part.
+        val ids = (stored[PART_IDS_KEY] as? JsonArray).orEmpty().map { it.number()?.longOrNull }.takeIf { it.size == parts.size }.orEmpty()
+        val sizes = (stored[PART_SIZES_KEY] as? JsonArray).orEmpty().mapNotNull { it.number()?.longOrNull }.takeIf { it.size == parts.size }.orEmpty()
         return BookEntry(
             id = id,
             title = title.take(BookState.MAX_TITLE),
             author = stored[AUTHOR_KEY]?.text()?.take(BookState.MAX_TITLE),
-            parts = (stored[PARTS_KEY] as? JsonArray).orEmpty().mapNotNull { it.text()?.takeIf(String::isNotEmpty) }.take(BookState.MAX_PARTS),
+            parts = parts,
             place = BookPlace(stored[PART_INDEX_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0, stored[POSITION_KEY]?.number()?.longOrNull?.coerceAtLeast(0) ?: 0),
             partPath = stored[PART_PATH_KEY]?.text()?.takeIf(String::isNotEmpty),
             speed = (stored[SPEED_KEY] as? JsonObject)?.let(::speed),
@@ -321,7 +394,23 @@ object BooksJson {
             finished = stored[FINISHED_KEY]?.number()?.booleanOrNull ?: false,
             chapters = chapters?.let(BookState::capped),
             chaptersStamp = stored[CHAPTERS_STAMP_KEY]?.text(),
+            partIds = ids,
+            partSizes = sizes,
         )
+    }
+
+    private fun file(clue: SongClue): JsonObject = JsonObject(
+        buildMap {
+            put(PATH_KEY, JsonPrimitive(clue.path))
+            clue.mediaStoreId?.let { put(ID_KEY, JsonPrimitive(it)) }
+            clue.sizeBytes?.let { put(SIZE_KEY, JsonPrimitive(it)) }
+        },
+    )
+
+    private fun file(element: JsonElement): SongClue? {
+        val stored = element as? JsonObject ?: return null
+        val path = stored[PATH_KEY]?.text()?.takeIf(String::isNotEmpty) ?: return null
+        return SongClue(path, stored[ID_KEY]?.number()?.longOrNull, sizeBytes = stored[SIZE_KEY]?.number()?.longOrNull)
     }
 
     private fun chapter(chapter: Chapter): JsonObject = JsonObject(
@@ -365,6 +454,11 @@ object BooksJson {
     private const val FOLDERS_KEY: String = "folders"
     private const val NOT_SONGS_KEY: String = "notSongs"
     private const val NOT_FOLDERS_KEY: String = "notFolders"
+    private const val FILES_KEY: String = "files"
+    private const val PATH_KEY: String = "path"
+    private const val SIZE_KEY: String = "size"
+    private const val PART_IDS_KEY: String = "partIds"
+    private const val PART_SIZES_KEY: String = "partSizes"
     private const val ID_KEY: String = "id"
     private const val TITLE_KEY: String = "title"
     private const val AUTHOR_KEY: String = "author"

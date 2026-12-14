@@ -401,8 +401,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         Section.SEARCHES -> Prepared.Searches(checkNotNull(contents.searches))
         Section.BOOKS -> checkNotNull(contents.books).let { state ->
             fun here(paths: Set<String>) = paths.mapNotNullTo(LinkedHashSet()) { found[it]?.path }
-            // A folder mark names the folder below its volume, the same on this phone.
-            val marks = state.marks.copy(songs = here(state.marks.songs), notSongs = here(state.marks.notSongs))
+            // A folder mark names the folder below its volume, the same on this phone; the files the marks noted are the other phone's.
+            val marks = state.marks.copy(songs = here(state.marks.songs), notSongs = here(state.marks.notSongs), files = emptyMap())
             Prepared.Books(BookState(state.books.values.mapNotNull(::matched).associateBy { it.id }, marks))
         }
         Section.BOOK_PLAYS -> Prepared.Plays(here(checkNotNull(contents.bookPlays)), books = true)
@@ -470,7 +470,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         val id = folderBookAlbum(entry.id)?.let { album -> folderBookId(first.substringBeforeLast('/'), album) } ?: first
         val part = entry.partPath?.let { found[it]?.path }
         val place = if (part == null) BookPlace() else entry.place.copy(partIndex = parts.indexOf(part))
-        return entry.copy(id = id, parts = parts, place = place, partPath = part)
+        // The ids and sizes of its parts were the other phone's, and line up with parts left out here.
+        return entry.copy(id = id, parts = parts, place = place, partPath = part, partIds = emptyList(), partSizes = emptyList())
     }
 
     /**
@@ -788,7 +789,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             val folders = marks.folders + marks.notFolders
             return BookState(
                 BookState.keepNewest(now.books + newer.associateBy { it.id }),
-                BookMarks(
+                marks.copy(
                     songs = marks.songs + (restored.marks.songs - songs),
                     folders = marks.folders + (restored.marks.folders - folders),
                     notSongs = marks.notSongs + (restored.marks.notSongs - songs),

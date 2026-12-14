@@ -887,7 +887,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.BOOK -> {
                             sheets.close()
                             val book = library.bookOf(song.path)
-                            scope.launch { toasts.markBooks(context, resources, marked = book == null) { it.toggled(song, book) } }
+                            scope.launch { toasts.markBooks(context, resources, marked = book == null) { it.toggled(song, book).withFiles(book?.parts ?: listOf(song)) } }
                         }
                         SheetRow.NOT_NOW, SheetRow.NEVER -> hold(song.ref, never = row == SheetRow.NEVER, step.place)
                         SheetRow.MORE_LIKE -> {

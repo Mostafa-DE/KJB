@@ -155,8 +155,8 @@ class BookFormatsTest {
         val book = library(*parts.toTypedArray()).bookOf(parts.first().path)!!
         val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1)
 
-        // A new first file without a track number: the order goes by names, part 7 is now the 8th file.
-        val opening = song("Audiobooks/Tin Roof Tales/00 Opening.mp3", album = "Tin Roof Tales", durationMs = 2 * MINUTE)
+        // A new first file, track 0: part 7 is now the 8th file. (Books audit B8: one without a track number would go after the numbered parts.)
+        val opening = song("Audiobooks/Tin Roof Tales/00 Opening.mp3", album = "Tin Roof Tales", track = 0, durationMs = 2 * MINUTE)
         val grown = library(*(parts + opening).toTypedArray()).bookOf(opening.path)!!
         assertEquals(book.id, grown.id)
         assertEquals(opening.path, grown.parts.first().path)

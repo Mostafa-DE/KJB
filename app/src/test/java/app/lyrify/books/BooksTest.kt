@@ -110,8 +110,8 @@ class BooksTest {
             song("Audiobooks/Folder Book/c.mp3", album = "Folder Book", track = 1, disc = 1),
         )
         assertEquals(listOf("c.mp3", "a.mp3", "b.mp3"), partOrder(parts).map { it.fileName })
-        // One part without a number: the names decide.
-        assertEquals(listOf("a.mp3", "b.mp3", "c.mp3"), partOrder(parts + song("Audiobooks/Folder Book/d.mp3", album = "Folder Book")).map { it.fileName }.take(3))
+        // One part without a number comes after them (books audit B8).
+        assertEquals(listOf("c.mp3", "a.mp3", "b.mp3", "d.mp3"), partOrder(parts + song("Audiobooks/Folder Book/d.mp3", album = "Folder Book")).map { it.fileName })
     }
 
     @Test
@@ -143,10 +143,18 @@ class BooksTest {
     }
 
     @Test
-    fun `an m4b is always a book of its own, never a part`() {
+    fun `an m4b is a book of its own unless it is one of two or more numbered parts of one album in its folder`() {
+        // Books audit B5: numbered parts of one album join; a lone one keeps its path as its id.
         val parts = listOf("Part 1.m4b", "Part 2.m4b").map { song("Music/Shelf/$it", album = "Lantern Keeper") }
-        val books = booksOf(parts, BookMarks())
-        assertEquals(listOf(BookKind.SINGLE, BookKind.SINGLE), books.map { it.kind })
+        assertEquals(listOf(BookKind.FOLDER), booksOf(parts, BookMarks()).map { it.kind })
+        assertEquals(listOf(parts[0].path), booksOf(parts.take(1), BookMarks()).map { it.id })
+        // No album, two albums, or no part number: each its own.
+        val untagged = parts.map { it.copy(album = null) }
+        val twoAlbums = listOf(parts[0], parts[1].copy(album = "Quiet Orchard"))
+        val unnumbered = listOf("Lantern Keeper.m4b", "Quiet Orchard.m4b").map { song("Music/Shelf/$it", album = "Lantern Keeper") }
+        listOf(untagged, twoAlbums, unnumbered).forEach { files ->
+            assertEquals(files.toString(), files.map { it.path }.toSet(), booksOf(files, BookMarks()).map { it.id }.toSet())
+        }
     }
 
     @Test
