@@ -353,27 +353,34 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 }
 
 /**
- * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when its first
- * units have a NUL in one byte and not the other; else UTF-8 (its own mark dropped), and bytes that are no UTF-8 in the
+ * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when the bytes read
+ * as UTF-8 with control characters (a NUL before the end among them) and as UTF-16 of one byte order with only letters,
+ * digits, marks, spaces and punctuation, most of them in one block of 256 (one script), the order with more so; else UTF-8
+ * (its own mark dropped), and bytes that are no UTF-8 in the
  * 8-bit code page they look like, windows-1256 when they hold an Arabic word there, else windows-1252. Never a
  * replacement character, nor blank for text in any of them. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in
  * part of a UTF-8 character.
  */
 private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
-    fun nulAt(half: Int) = bytes.size >= 2 && (0 until minOf(bytes.size / 2, 4)).all { bytes[it * 2 + half].toInt() == 0 && bytes[it * 2 + 1 - half].toInt() != 0 }
+    fun oneScript(text: String) = text.groupingBy { it.code shr 8 }.eachCount().values.max().toFloat() / text.length
     val text = when {
         marked(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
         marked(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
         marked(0xEF, 0xBB, 0xBF) -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-        nulAt(0) -> String(bytes, 0, bytes.size and -2, Charsets.UTF_16BE)
-        nulAt(1) -> String(bytes, 0, bytes.size and -2, Charsets.UTF_16LE)
         else -> {
             val until = bytes.copyOf(bytes.indexOf(0).takeIf { it >= 0 } ?: bytes.size)
             val utf8 = CharBuffer.allocate(until.size)
             // A character cut at MAX_TEXT_BYTES is no sign of another code page.
             if (!Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(until), utf8, !cut).isError) {
-                String(utf8.array(), 0, utf8.position())
+                val eight = String(utf8.array(), 0, utf8.position())
+                if (bytes.indexOfLast { it.toInt() != 0 } <= until.size && eight.none { it < ' ' && it != '\t' }) {
+                    eight
+                } else {
+                    listOf(Charsets.UTF_16BE, Charsets.UTF_16LE).map { String(bytes, 0, bytes.size and -2, it).substringBefore('\u0000') }
+                        .filter { wide -> wide.isNotEmpty() && wide.all { it.isLetterOrDigit() || it.category.code[0] in "PMZ" } && oneScript(wide) >= 0.5f }
+                        .maxByOrNull(::oneScript) ?: eight
+                }
             } else {
                 val arabic = String(until, WINDOWS_1256)
                 if (ARABIC_WORD.containsMatchIn(arabic)) arabic else String(until, WINDOWS_1252).takeUnless { '\uFFFD' in it } ?: String(until, Charsets.ISO_8859_1)
