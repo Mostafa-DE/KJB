@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -280,6 +281,9 @@ class ReorderHandleTest {
             val dy = (if (bottom) window.bottom - 3f else window.top + 3f) - from.top - centerY
             repeat(20) { moveBy(Offset(0f, dy / 20)) }
         }
+        // With the clock held, nothing sends the drag's writes on to the composition, so no frame is asked for and the 3
+        // seconds pass with the list never told a row is held; on a phone Compose sends them at once.
+        Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(3_000)
         handle(title).performTouchInput { up() }
         compose.mainClock.autoAdvance = true
