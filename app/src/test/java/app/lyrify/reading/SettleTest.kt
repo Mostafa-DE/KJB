@@ -9,7 +9,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -211,6 +210,59 @@ class SettleTest {
     }
 
     @Test
+    fun `a leave of the background book itself before its PDF opened asks again for its run from its record`() {
+        book(stored = 1)
+        val before = StateFiles.book(out).readText()
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(Trigger.Leave(BookState(pdf.path, KEY, "Kitab", "record", 0, pdf.length(), pdf.lastModified()))))
+        assertEquals(before, StateFiles.book(out).readText())
+    }
+
+    @Test
+    fun `a stopped left book does not take the background turn, so the background book gets its run back`() {
+        book(stored = 1, key = OTHER)
+        book(stored = 1)
+        StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), OTHER)
+        StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
+        assertEquals(listOf(Asked(OTHER, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(leave()))
+        assertEquals(OTHER, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
+    }
+
+    @Test
+    fun `after a Stop, a leave that waits for the open finds the book readable again, however long the open's cancel takes`() {
+        book(stored = 1)
+        StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
+        val release = CompletableDeferred<Unit>()
+        val slow = Works({ release.await(); emptyList() }, { _, _ -> }, {})
+        val fake = Fake()
+        ReadingWork.shown += KEY
+        runBlocking(Dispatchers.IO) {
+            val opened = launch {
+                ReadingWork.cancel(slow, NOW)
+                ReadingWork.settle(context, KEY, Trigger.Open, slow, NOW)
+            }
+            ReadingWork.shown -= KEY
+            val left = launch {
+                opened.join()
+                ReadingWork.settle(context, KEY, leave(), fake.works, NOW)
+            }
+            assertNull(withTimeoutOrNull(WAIT_MS) { left.join() })
+            release.complete(Unit)
+            left.join()
+        }
+        assertFalse(StateFiles.stopped(out).exists())
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), fake.asked)
+    }
+
+    @Test
+    fun `a book is complete only with every page index stored, so a missing page owes a run and keeps the record`() {
+        book(stored = PAGES + 1)
+        val pages = ReadingService.cached(out).filter { it.page != 1 }
+        GZIPOutputStream(out.outputStream()).bufferedWriter().use { it.write(Json.encodeToString(ReadingService.PAGES, pages)) }
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.KEEP)), settled(ENDED, store = { error("no hash for a book missing a page") }))
+        assertTrue(StateFiles.book(out).exists())
+    }
+
+    @Test
     fun `a leave of a book whose read ended at once, complete or refused, asks again for the background book's run its open cancelled`() {
         val hashed = mutableListOf<TextHash>()
         book(stored = 1, key = OTHER)
@@ -289,10 +341,16 @@ class SettleTest {
             book(stored = 1, key = OTHER)
             ReadingWork.appCancels.clear()
             val unique = Unique()
-            runBlocking(Dispatchers.IO) {
-                val end = async { if (!endFirst) yield(); ReadingWork.settle(context, OTHER, Trigger.RunEnd(null, wrote = true), unique.works, NOW) }
-                val left = async { if (endFirst) yield(); ReadingWork.settle(context, KEY, leave(), unique.works, NOW) }
-                awaitAll(end, left)
+            runBlocking {
+                val end = suspend { ReadingWork.settle(context, OTHER, Trigger.RunEnd(null, wrote = true), unique.works, NOW) }
+                val left = suspend { ReadingWork.settle(context, KEY, leave(), unique.works, NOW) }
+                if (endFirst) {
+                    end()
+                    left()
+                } else {
+                    left()
+                    end()
+                }
             }
             assertEquals(KEY, unique.work?.key)
             assertTrue("$endFirst", ReadingWork.appCancels.keys.containsAll(unique.cancelled))
@@ -421,12 +479,14 @@ class SettleTest {
         val main = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText()
         assertTrue(main.substringAfter("override fun onStart()").substringBefore("override fun onStop()").contains("ReadingWork.activityStarted(applicationContext)"))
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText()
-        val opened = reader.substringAfter("LaunchedEffect(key) {").substringBefore("\n    }\n")
-        val steps = listOf("ReadingWork.shown += key", "ReadingWork.cancel(Works.of(context))", "ReadingWork.settle(context.applicationContext, key, Trigger.Open)").map { opened.indexOf(it) }
-        assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
+        assertFalse(reader.contains("LaunchedEffect(key) {"))
         assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
-        val leave = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
-        val left = listOf("ReadingWork.shown -= key", "if (activity?.isChangingConfigurations != true) {", "ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))").map { leave.indexOf(it) }
+        val effect = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
+        val opened = effect.substringBefore("onDispose {")
+        val steps = listOf("ReadingWork.shown += key", "val opened = Lyrify.background.launch {", "ReadingWork.cancel(Works.of(context.applicationContext))", "ReadingWork.settle(context.applicationContext, key, Trigger.Open)").map { opened.indexOf(it) }
+        assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())
+        val leave = effect.substringAfter("onDispose {")
+        val left = listOf("ReadingWork.shown -= key", "if (activity?.isChangingConfigurations != true) {", "opened.join()", "ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))").map { leave.indexOf(it) }
         assertTrue("$left", left.all { it >= 0 } && left == left.sorted())
         assertTrue(reader.substringAfter("override fun ended(failed: PdfText.Refusal?) {").contains("if (!reading) Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }"))
     }
@@ -459,7 +519,7 @@ class SettleTest {
     private class Unique {
         var work: Found? = null
         val cancelled = mutableListOf<UUID>()
-        val works = Works({ delay(WAIT_MS / 10); listOfNotNull(work) }, { request, policy ->
+        val works = Works({ listOfNotNull(work) }, { request, policy ->
             if (work == null || policy == ExistingWorkPolicy.REPLACE) {
                 work?.let { cancelled += it.id }
                 work = Found(request.id, request.tags.first { it.startsWith(ReadingWork.TAG) }.removePrefix(ReadingWork.TAG), running = false, attempts = 0)
