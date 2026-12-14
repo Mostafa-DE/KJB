@@ -1,7 +1,11 @@
 package app.lyrify.sync
 
 import app.lyrify.huddle.HuddleCrypto
+import app.lyrify.reading.DAY_MS
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.ByteString.Companion.toByteString
@@ -10,7 +14,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.security.SecureRandom
 
 /** The loop against the in-memory server (plan 3.3, 3.7): convergence, the 409 rule, paging, retries, refusals, device items. */
 @OptIn(ExperimentalCoroutinesApi::class) // testScheduler: virtual time
@@ -169,8 +172,8 @@ class SyncLoopTest {
     }
 
     @Test
-    fun `401 and 410 on a pull, 413, 507 and 400 on a push end the sync as what they mean`() = runTest {
-        listOf(401 to SyncResult.SIGNED_OUT, 410 to SyncResult.RESET).forEach { (status, result) ->
+    fun `401, 410 and 409 on a pull, 413, 507 and 400 on a push end the sync as what they mean`() = runTest {
+        listOf(401 to SyncResult.SIGNED_OUT, 410 to SyncResult.RESET, 409 to SyncResult.NO_ANSWER).forEach { (status, result) ->
             server.before = { if (it.url.endsWith("/pull")) FakeSyncServer.answer(status) else null }
             assertEquals(result, phone.sync())
         }
@@ -186,6 +189,8 @@ class SyncLoopTest {
             assertEquals(result, phone.sync())
             assertTrue(bucket(1).toByteString() in phone.dirty)
         }
+        // The two that are this KJB's bug, not the account's, each say so.
+        assertTrue(phone.log.any { "bad_request" in it } && phone.log.any { "too_large" in it })
         server.before = null
         assertEquals(SyncResult.SYNCED, phone.sync())
         // A token the server does not know, signed out elsewhere: the server's own 401.
@@ -226,22 +231,70 @@ class SyncLoopTest {
     }
 
     @Test
-    fun `an item of a newer format, or not this KJB's JSON, is kept whole and never merged`() = runTest {
-        val random = SecureRandom()
-        fun pushedRaw(info: ByteArray, plain: ByteArray) {
-            val id = SyncCodec.itemId(CODE_KEYS, info)
-            val blob = HuddleCrypto.seal(CODE_KEYS.records, plain, SyncCodec.aad(id, info[0], 1, null), random)
-            val row = FakeSyncServer.Row(id, info[0], 1, blob, ++server.seq, server.now, ByteArray(16))
-            server.rows[id.toByteString()] = row
-            server.history += row
-            val items = server.rows.values.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
-            server.heads += SyncCodec.sealHead(CODE_KEYS, 1, SyncHead(server.seq, items.size, SyncCodec.digest(CODE_KEYS, items), ByteArray(16), server.now), random)
-        }
-        pushedRaw(bucket(7), SyncCodec.plaintext(bucket(7), """{"a":{"stamp":"1:00000000000000000000000000000001"}}""".encodeToByteArray()).also { it[4] = 2 })
-        pushedRaw(bucket(8), SyncCodec.plaintext(bucket(8), "not json".encodeToByteArray()))
+    fun `an item of a newer format, or not this KJB's JSON, is kept whole and never merged, while an empty item is not`() = runTest {
+        server.stored(bucket(7), SyncCodec.plaintext(bucket(7), """{"a":{"stamp":"1:00000000000000000000000000000001"}}""".encodeToByteArray()).also { it[4] = 2 })
+        server.stored(bucket(8), SyncCodec.plaintext(bucket(8), "not json".encodeToByteArray()))
+        server.stored(bucket(9), SyncCodec.plaintext(bucket(9), ByteArray(0)))
         assertEquals(SyncResult.SYNCED, tablet.sync())
         assertEquals(listOf(2, 1), tablet.opaque.map { it.plain.format })
         tablet.opaque.forEach { assertNull(it.elements) }
-        assertTrue(tablet.library.isEmpty())
+        assertTrue(tablet.library.values.all { it.isEmpty() })
+    }
+
+    @Test
+    fun `a pull gathered past 64 MiB stops with no answer`() = runTest {
+        val blob = ByteArray(1024 * 1024 - 200)
+        server.before = { request ->
+            val seq = FakeSyncServer.after(request) + 1
+            FakeSyncServer.answer(
+                200,
+                Buffer().writeLong(seq).writeByte(if (seq < 80) 1 else 0).writeInt(1)
+                    .writeLong(seq).writeLong(seq).writeByte(0x22).writeInt(1).writeLong(seq).writeLong(T0).write(ByteArray(16)).writeInt(blob.size).write(blob).writeInt(0)
+                    .readByteArray(),
+            )
+        }
+        assertEquals(SyncResult.NO_ANSWER, phone.sync())
+        assertEquals(65, server.pulls().size)
+        assertEquals(0, phone.applies)
+    }
+
+    @Test
+    fun `a page with more set that does not end at its last item pauses`() = runTest {
+        server.before = { request ->
+            val seq = FakeSyncServer.after(request) + 1
+            FakeSyncServer.answer(200, Buffer().writeLong(seq).writeByte(if (seq < 3) 1 else 0).writeInt(0).writeInt(0).readByteArray())
+        }
+        assertEquals(SyncResult.PAUSED, phone.sync())
+        assertEquals(1, server.pulls().size)
+    }
+
+    @Test
+    fun `an item over 40 KiB with its held elements added back stays here, and the rest is pushed`() = runTest {
+        val rook = wrens(server, 3).last()
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        rook.edit(bucket(1), "ahead", "Harbour Glass ".repeat(200), at = T0 + 2 * DAY_MS)
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        phone.edit(bucket(1), "notes", "x".repeat(39 * 1024))
+        phone.edit(bucket(2), "theme", "dark")
+        assertEquals(SyncResult.TOO_LARGE, runCatching { phone.sync() }.getOrNull())
+        assertTrue(bucket(1).toByteString() in phone.dirty)
+        assertFalse(bucket(2).toByteString() in phone.dirty)
+    }
+
+    @Test
+    fun `two syncs at once on one device run one after the other`() = runTest {
+        phone.edit(bucket(1), "theme", "dark")
+        var calls = 0
+        var most = 0
+        server.before = {
+            most = maxOf(most, ++calls)
+            delay(100)
+            calls--
+            null
+        }
+        val both = listOf(async { phone.sync() }, async { phone.sync() }).awaitAll()
+        assertEquals(1, most)
+        assertEquals(listOf(SyncResult.SYNCED, SyncResult.SYNCED), both)
     }
 }

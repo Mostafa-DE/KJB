@@ -150,6 +150,42 @@ class HeadTest {
     }
 
     @Test
+    fun `an old blob sent with the current one is refused, so a compacted removal never comes back`() = runTest {
+        phone.edit(bucket(1), "favourite", "Paper Lantern")
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        // The favourite was removed long ago and compaction dropped its tombstone: the item is empty now.
+        phone.library.getValue(bucket(1).toByteString()).clear()
+        phone.dirty += bucket(1).toByteString()
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        server.replay = { rows -> listOf(server.history.first()) + rows }
+        refused()
+        assertNull(tablet.value(bucket(1), "favourite"))
+    }
+
+    @Test
+    fun `item seqs that go back within a pull are refused`() = runTest {
+        synced()
+        phone.edit(bucket(4), "song", "Harbour Glass")
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        phone.edit(bucket(5), "song", "Kit's mix")
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        server.replay = { it.reversed() }
+        refused()
+    }
+
+    @Test
+    fun `an item at or below where the tablet pulled to, or past the final next seq, is refused`() = runTest {
+        synced()
+        phone.edit(bucket(4), "song", "Harbour Glass")
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        // The current blob of an item the tablet already holds: the copy and the head still match.
+        server.replay = { rows -> listOf(server.rows.values.first { it.seq == 1L }) + rows }
+        refused()
+        server.replay = { rows -> rows.map { FakeSyncServer.Row(it.id, it.kind, it.keyVersion, it.blob, 9, it.writtenAt, it.device) } }
+        refused()
+    }
+
+    @Test
     fun `old versions whose unkeyed hashes XOR to zero still change the keyed digest`() {
         val random = SecureRandom()
         val n = 300

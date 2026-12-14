@@ -1,10 +1,12 @@
 package app.lyrify.sync
 
+import app.lyrify.huddle.ClockSample
 import app.lyrify.reading.DAY_MS
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,5 +104,16 @@ class ClockTest {
         phone.reboot()
         assertEquals(server.now + 6 * HOUR_MS, phone.clock.now())
         assertNotNull(phone.clock.provisional())
+    }
+
+    @Test
+    fun `a sample whose round trip is over a second, or negative, is not taken`() = runTest {
+        phone.edit(bucket(1), "theme", "dark")
+        listOf(2_000_000_000L, -1L).forEach { trip ->
+            phone.sample = { ClockSample(phone.ticks(), server.now.toDouble(), phone.ticks() + trip) }
+            assertEquals(SyncResult.NO_ANSWER, phone.sync())
+            assertNull(phone.clock.state)
+        }
+        assertEquals(0, server.pushes().size)
     }
 }

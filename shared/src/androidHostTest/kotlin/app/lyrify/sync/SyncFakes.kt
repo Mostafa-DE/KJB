@@ -49,6 +49,7 @@ class FakeSyncServer : HttpPort {
     var pageItems: Int = Int.MAX_VALUE
     var before: (suspend (HttpRequest) -> HttpAnswer?)? = null
     var hidden: (Row) -> Boolean = { false }
+    var replay: (List<Row>) -> List<Row> = { it }
     var blobOf: (Row) -> ByteArray = { it.blob }
     var deviceOf: (Row) -> ByteArray = { it.device }
     var headServed: () -> ByteArray? = { heads.lastOrNull() }
@@ -88,14 +89,26 @@ class FakeSyncServer : HttpPort {
         val left = rows.values.filter { it.seq in (after + 1)..end && !hidden(it) }.sortedBy { it.seq }
         val page = left.take(pageItems)
         val more = page.size < left.size
-        val out = Buffer().writeLong(if (more) page.last().seq else end).writeByte(if (more) 1 else 0).writeInt(page.size)
-        page.forEach { row ->
+        val served = replay(page)
+        val out = Buffer().writeLong(if (more) page.last().seq else end).writeByte(if (more) 1 else 0).writeInt(served.size)
+        served.forEach { row ->
             val blob = blobOf(row)
             out.write(row.id).writeByte(row.kind.toInt()).writeInt(row.keyVersion).writeLong(row.seq).writeLong(row.writtenAt)
                 .write(if (row.kind == SyncCodec.DEVICE) deviceOf(row) else ByteArray(16)).writeInt(blob.size).write(blob)
         }
         val head = headServed() ?: ByteArray(0)
         return out.writeInt(head.size).write(head).readByteArray()
+    }
+
+    /** [plain] stored as the item made from [info] with a head that covers it, as a device of another KJB would push it. */
+    fun stored(info: ByteArray, plain: ByteArray) {
+        val random = SecureRandom()
+        val id = SyncCodec.itemId(CODE_KEYS, info)
+        val row = Row(id, info[0], 1, HuddleCrypto.seal(CODE_KEYS.records, plain, SyncCodec.aad(id, info[0], 1, null), random), ++seq, now, ByteArray(16))
+        rows[id.toByteString()] = row
+        history += row
+        val items = rows.values.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
+        heads += SyncCodec.sealHead(CODE_KEYS, 1, SyncHead(seq, items.size, SyncCodec.digest(CODE_KEYS, items), ByteArray(16), now), random)
     }
 
     private fun push(body: ByteArray, device: ByteArray): HttpAnswer {
@@ -143,6 +156,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
     val dirty = LinkedHashSet<ByteString>()
     val provisional = HashMap<Pair<ByteString, String>, Provisional>()
     val opaque = ArrayList<PulledItem>()
+    val sent = ArrayList<Outgoing>()
     var applies = 0
     val log = ArrayList<String>()
     val token: ByteArray
@@ -208,6 +222,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
 
     override suspend fun pushed(items: List<Pair<Outgoing, SyncItem>>, pulledTo: Long, verified: Long) {
         items.forEach { (out, item) ->
+            sent += out
             this.items[item.id.toByteString()] = SyncCodec.sha(item.blob)
             dirty -= out.info.toByteString()
         }
@@ -227,7 +242,8 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
         val where = info.toByteString()
         val mine = library.getOrPut(where) { LinkedHashMap() }
         elements.forEach { (key, element) ->
-            val incoming = element.jsonObject
+            // A manifest's own fields are Y4b's; this fake merges element objects only.
+            val incoming = element as? JsonObject ?: return@forEach
             if (mine[key]?.let { stampOf(it) < stampOf(incoming) } != false) {
                 mine[key] = incoming
                 provisional.remove(where to key)

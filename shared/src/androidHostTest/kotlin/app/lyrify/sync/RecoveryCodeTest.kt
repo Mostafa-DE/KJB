@@ -54,6 +54,15 @@ class RecoveryCodeTest {
     }
 
     @Test
+    fun `a word's first 4 letters are enough, and any Unicode space parts the words`() {
+        assertEquals(code, SyncAccount.normalized("lega winn than year wave saus wort usef"))
+        assertEquals(code, SyncAccount.normalized("legal\u00a0winner\u2003thank year wave sausage worth useful"))
+        assertEquals("act ${"abandon ".repeat(6)}able", SyncAccount.normalized("act aban aban aban aban aban aban able"))
+        assertNull(SyncAccount.normalized("legx winn than year wave saus wort usef"))
+        assertNull(SyncAccount.normalized("lega winn than year wav saus wort usef"))
+    }
+
+    @Test
     fun `seven or nine words, a word not on the list, or nothing is not a code`() {
         assertNull(SyncAccount.normalized("legal winner thank year wave sausage worth"))
         assertNull(SyncAccount.normalized("$code zoo"))

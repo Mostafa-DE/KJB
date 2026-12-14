@@ -104,6 +104,9 @@ enum class SyncResult {
     /** 409 `key_changed`: the account moved to a key version this KJB does not have (v2's rotation); nothing is pushed. */
     KEY_CHANGED,
 
+    /** An item's payload, with its held elements added back, passed 40 KiB: the rest was pushed, that item stays here. */
+    TOO_LARGE,
+
     /** Every push met another device's push first (409) for [SyncLoop.ROUNDS] rounds. */
     BUSY,
 }

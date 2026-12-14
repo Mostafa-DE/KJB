@@ -82,6 +82,7 @@ class HoldTest {
         val elements = Json.parseToJsonElement(payload).jsonObject
         assertEquals(sent, elements["ahead"])
         assertEquals(setOf("ahead", "today", "mine"), elements.keys)
+        assertEquals(elements, phone.sent.last().elements)
         assertNull(phone.value(bucket(1), "ahead"))
         assertEquals(SyncResult.SYNCED, tablet.sync())
         assertEquals("Kit's mix", tablet.value(bucket(1), "mine"))
@@ -89,5 +90,58 @@ class HoldTest {
         server.now += DAY_MS
         assertEquals(SyncResult.SYNCED, tablet.sync())
         assertEquals("from a fast clock", tablet.value(bucket(1), "ahead"))
+    }
+
+    @Test
+    fun `stamps the merge would read as far ahead are held, wherever they sit and however they are written`() = runTest {
+        val year = T0 + 365 * DAY_MS
+        val wren = "0".repeat(31) + "1"
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        mapOf(
+            "digits19" to """{"value":"a","stamp":"1000000000000000000:$wren"}""",
+            "upper" to """{"value":"b","stamp":"$year:${"A".repeat(32)}"}""",
+            "short" to """{"value":"c","stamp":"$year:${"a".repeat(31)}"}""",
+            "unreadable" to """{"value":"d","stamp":"soon:$wren"}""",
+            "nested" to """{"value":"e","stamp":"0:$wren","place":{"ms":5,"stamp":"$year:$wren"}}""",
+            "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
+        ).forEach { (key, element) -> rook.library.getOrPut(bucket(1).toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
+        rook.edit(bucket(1), "today", "Paper Lantern")
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals("Paper Lantern", phone.value(bucket(1), "today"))
+        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks"), phone.held.values.flatMap { it.elements.keys }.toSet())
+    }
+
+    @Test
+    fun `a playlist manifest stamped a year ahead is held whole`() = runTest {
+        val manifest = SyncCodec.info(0x05, ByteArray(16), ByteArray(5))
+        server.stored(manifest, SyncCodec.plaintext(manifest, """{"name":"Rook's road trip","stamp":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}""".encodeToByteArray()))
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals(setOf("name", "stamp"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertTrue(phone.library[manifest.toByteString()].isNullOrEmpty())
+    }
+
+    @Test
+    fun `after a reboot with no sample the hold counts from the last good server time, not a wall clock a year ahead`() = runTest {
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        phone.reboot()
+        phone.wallSkew = 365 * DAY_MS
+        phone.sample = { null }
+        pushedAhead()
+        phone.sync()
+        assertNull(phone.value(bucket(1), "ahead"))
+        assertEquals(setOf("ahead"), phone.held.values.single().elements.keys)
+    }
+
+    @Test
+    fun `a device that never had a good sample holds every stamped element`() = runTest {
+        phone.wallSkew = 365 * DAY_MS
+        phone.sample = { null }
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        rook.edit(bucket(1), "today", "Paper Lantern")
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        phone.sync()
+        assertNull(phone.value(bucket(1), "today"))
+        assertEquals(setOf("today"), phone.held.values.single().elements.keys)
     }
 }
