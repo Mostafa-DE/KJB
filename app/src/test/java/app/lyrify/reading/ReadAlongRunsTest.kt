@@ -19,6 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
+import app.lyrify.BuildConfig
 import app.lyrify.ai.BookTiming
 import app.lyrify.overnight.AiLyrics
 import com.google.common.util.concurrent.Futures
@@ -73,7 +74,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * busy model; make refuses a removed book; KJB's start forgets a book removed during a toast its end cut short.
  * Council r5: a model that failed on this phone is not loaded again until KJB comes to the front; a removed book never
  * starts a run; Stop or Remove ends a book's wait for the model; KJB's start forgets a removed book's times and greedy
- * words with no job left.
+ * words with no job left. Off (release builds, until the held-out run passes), read-along schedules no charging windows.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -154,6 +155,24 @@ class ReadAlongRunsTest {
         ReadAlong.held.value = false
         ReadAlong.wantsModels.value = false
         ReadAlong.modelFailed.value = false
+        ReadAlong.on = BuildConfig.READ_ALONG
+    }
+
+    @Test
+    fun `with read-along off a resumed job schedules no charging windows, and with it on it does`() {
+        val job = job().copy(paths = emptyList())
+        ReadAlong.writeJob(app, job)
+        val (pdf, key) = ShelfGraph.shelf.value!!.parts.keys.single { it.second == job.pdf }
+        assertTrue(ShelfGraph.store(app).notePaths(mapOf(File(app.filesDir, "${pdf.hex}.pdf").apply { writeText("pdf") }.path to (pdf to key))))
+        WorkManager.getInstance(app).cancelUniqueWork(ReadAlong.WINDOWS).result.get()
+        ReadAlong.on = false
+        assertEquals(job.book, runBlocking { ReadAlong.make(app, ShelfId(job.book), 0) }?.first?.book)
+        assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork(ReadAlong.WINDOWS).get().none { it.state == WorkInfo.State.ENQUEUED })
+
+        ReadAlong.on = true
+        assertEquals(job.book, runBlocking { ReadAlong.make(app, ShelfId(job.book), 0) }?.first?.book)
+        assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork(ReadAlong.WINDOWS).get().any { it.state == WorkInfo.State.ENQUEUED })
+        WorkManager.getInstance(app).cancelUniqueWork(ReadAlong.WINDOWS).result.get()
     }
 
     @Test
