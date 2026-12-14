@@ -11,6 +11,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.SongState
+import app.lyrify.player.followLibrary
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LoggedPlay
 import kotlinx.serialization.json.JsonPrimitive
@@ -39,7 +40,7 @@ class AudiobookMirrorTest {
     private val keys = paths.withIndex().associate { (i, path) -> path to "audio:${i + 1}" }
 
     @Test
-    fun `a bookmark dropped with its file by a refresh stays, one Wren removed while the file is here leaves`() {
+    fun `a bookmark kept on its gone file by a library read stays, one Wren removed while the file is here leaves`() {
         val (one, first) = SongState().withBookmark(SongRef(paths[0]), 60_000, "the storm")!!
         val (marked, second) = one.withBookmark(SongRef(paths[1]), 90_000, "")!!
         val made = mirror(Shelf(), songs = marked)!!.read.shelf
@@ -50,10 +51,10 @@ class AudiobookMirrorTest {
         val removed = mirror(made, songs = marked.withoutBookmark(paths[0], first.id))!!.read.shelf
         assertEquals(listOf("audio:2"), removed.annotationsOf(removed.records.keys).map { spot(it).first })
 
-        // Part 2's file is gone: the library and its refresh drop the bookmark with it.
+        // TEST CHANGED: lead ruling J40/MK6, book bookmarks are never deleted: a library read keeps part 2's on its gone file.
         val gone = Library.of(parts - parts[1], Settings())
-        val refreshed = marked.withoutBookmark(paths[0], first.id).refresh { ref -> ref.takeIf { it.path != paths[1] } }
-        assertEquals(emptyList<Long>(), refreshed.bookmarksOf(paths[1]).map { it.id })
+        val refreshed = marked.withoutBookmark(paths[0], first.id).followLibrary(LibraryState.Ready(gone))
+        assertEquals(listOf(second.id), refreshed.bookmarksOf(paths[1]).map { it.id })
         val kept = mirror(removed, library = LibraryState.Ready(gone), songs = refreshed, onDisk = paths.toSet() - paths[1])!!.read.shelf
         assertEquals(listOf("audio:2"), kept.annotationsOf(kept.records.keys).map { spot(it).first })
         assertTrue(kept.annotations.values.single { spot(it).first == "audio:2" }.fields.containsKey("bookmarkId"))

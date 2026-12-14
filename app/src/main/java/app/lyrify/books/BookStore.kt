@@ -80,7 +80,16 @@ data class BookEntry(
     val chaptersStamp: String? = null,
     val partIds: List<Long?> = emptyList(),
     val partSizes: List<Long> = emptyList(),
+    val writtenAt: Long? = null,
+    val carried: Set<String> = emptySet(),
+    val supersedes: Set<String> = emptySet(),
 )
+
+/** How a read found [BookRead.place]: a piece's own place, a fallback, or an end that is shown only (Play there plays nothing). */
+enum class PlaceKind { DIRECT, FALLBACK, END_SHOWN }
+
+/** A book as it reads now: where it stands, finished, its speed and when it last played. */
+data class BookRead(val place: BookPlace, val partPath: String?, val kind: PlaceKind, val finished: Boolean, val speed: Speed, val playedAt: Long?)
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
 data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: BookMarks = BookMarks()) {
@@ -96,6 +105,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     /** [book]'s entry as it reads now ([found]). A single file's chapters only while they are that file's, as another file of its folder and album may stand in it now. */
     fun entryOf(book: Book): BookEntry? = found(book)?.first
+
+    fun readOf(book: Book, library: Library? = null): BookRead {
+        val entry = entryOf(book)
+        val place = placeOf(book)
+        return BookRead(place, entry?.partPath, PlaceKind.DIRECT, entry?.finished == true, entry?.speed ?: Speed(), entry?.lastPlayedAt)
+    }
 
     /**
      * [book]'s entry, and the keys its next change writes over. Its own are under its id, or its id before PF10
@@ -239,7 +254,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun speedOf(book: Book): Speed = entryOf(book)?.speed ?: Speed()
 
     /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. */
-    fun withPlace(book: Book, place: BookPlace, now: Long): BookState {
+    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library? = null): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
         return change(book) { entry ->
@@ -248,16 +263,16 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     }
 
     /** [book] played to its end [now]: finished, its place back at the start. */
-    fun finished(book: Book, now: Long): BookState =
+    fun finished(book: Book, now: Long, library: Library? = null): BookState =
         change(book) { it.copy(place = BookPlace(), partPath = null, lastPlayedAt = now, finished = true) }
 
     /** "Start over": at the start, not finished. */
-    fun startOver(book: Book): BookState = change(book) { it.copy(place = BookPlace(), partPath = null, finished = false) }
+    fun startOver(book: Book, now: Long = 0, library: Library? = null): BookState = change(book) { it.copy(place = BookPlace(), partPath = null, finished = false) }
 
     /** "Mark finished" on the card: finished, at the start. */
-    fun markFinished(book: Book): BookState = change(book) { it.copy(place = BookPlace(), partPath = null, finished = true) }
+    fun markFinished(book: Book, now: Long = 0, library: Library? = null): BookState = change(book) { it.copy(place = BookPlace(), partPath = null, finished = true) }
 
-    fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
+    fun withSpeed(book: Book, speed: Speed, now: Long = 0, library: Library? = null): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>): BookState =
