@@ -394,7 +394,8 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
                 }
             } else {
                 val arabic = String(until, WINDOWS_1256)
-                if (ARABIC_WORD.containsMatchIn(arabic)) arabic else String(until, WINDOWS_1252).takeUnless { '\uFFFD' in it } ?: String(until, Charsets.ISO_8859_1)
+                // Accented capitals (0xC0..0xDF) are Arabic letters there too; an Arabic word has one from ل to ي.
+                if (ARABIC_WORD.findAll(arabic).any { word -> word.value.any { it in '\u0644'..'\u064A' } }) arabic else String(until, WINDOWS_1252).takeUnless { '\uFFFD' in it } ?: String(until, Charsets.ISO_8859_1)
             }
         }
     }
@@ -409,8 +410,8 @@ private val WINDOWS_1252: Charset by lazy { if (Charset.isSupported("windows-125
 /** Line breaks inside a title, read as one space. */
 private val LINE_BREAKS = Regex("[\r\n\u000B\u000C]+")
 
-/** Three Arabic letters in a row: a word, where Western text read in windows-1256 gives only stray ones. */
-private val ARABIC_WORD = Regex("[\u0621-\u064A]{3}")
+/** Three Arabic letters in a row, harakat between them: a word, where Western text read in windows-1256 gives only stray ones. */
+private val ARABIC_WORD = Regex("(?:[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*){3,}")
 
 private fun ByteArray.u16(at: Int): Int = (this[at].toInt() and 0xFF shl 8) or (this[at + 1].toInt() and 0xFF)
 
