@@ -27,6 +27,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
+import java.nio.charset.Charset
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -354,7 +355,7 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 /**
  * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when its first
  * units have a NUL in one byte and not the other; else UTF-8 (its own mark dropped), and bytes that are no UTF-8 in the
- * 8-bit code page they look like, windows-1256 when most of their letters are Arabic there, else ISO-8859-1. Never a
+ * 8-bit code page they look like, windows-1256 when they hold an Arabic word there, else windows-1252. Never a
  * replacement character, nor blank for text in any of them. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in
  * part of a UTF-8 character.
  */
@@ -375,16 +376,20 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
                 String(utf8.array(), 0, utf8.position())
             } else {
                 val arabic = String(until, WINDOWS_1256)
-                val letters = arabic.filter { it.code >= 0x80 }
-                if (letters.count { it in '\u0600'..'\u06FF' } * 2 > letters.length) arabic else String(until, Charsets.ISO_8859_1)
+                if (ARABIC_WORD.containsMatchIn(arabic)) arabic else String(until, WINDOWS_1252).takeUnless { '\uFFFD' in it } ?: String(until, Charsets.ISO_8859_1)
             }
         }
     }
     return text.substringBefore('\u0000').trim()
 }
 
-/** The Arabic 8-bit code page of older Windows tools. */
-private val WINDOWS_1256 = charset("windows-1256")
+/** The Arabic and Western 8-bit code pages of older Windows tools; ISO-8859-1 on a phone without them. */
+private val WINDOWS_1256: Charset by lazy { if (Charset.isSupported("windows-1256")) charset("windows-1256") else Charsets.ISO_8859_1 }
+
+private val WINDOWS_1252: Charset by lazy { if (Charset.isSupported("windows-1252")) charset("windows-1252") else Charsets.ISO_8859_1 }
+
+/** Three Arabic letters in a row: a word, where Western text read in windows-1256 gives only stray ones. */
+private val ARABIC_WORD = Regex("[\u0621-\u064A]{3}")
 
 private fun ByteArray.u16(at: Int): Int = (this[at].toInt() and 0xFF shl 8) or (this[at + 1].toInt() and 0xFF)
 
