@@ -70,8 +70,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.BookNow
+import app.lyrify.books.BooksGraph
+import app.lyrify.books.noChapters
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampPart
@@ -82,9 +86,12 @@ import app.lyrify.player.ShuffleStep
 import app.lyrify.player.onLiveCamp
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 // The player's controls near the thumb (P1): the progress bar, the main row (seek back, Previous, Play/Pause, Next,
 // seek forward) and the secondary row (Shuffle, Queue, the heart, Library, Repeat). PlayerScreen.kt lays them out.
@@ -382,15 +389,24 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
     val toasts = LocalToasts.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val (favourite, heart) = rememberHeart(ui.item.song)
+    val context = LocalContext.current
+    // A friend's Listen first copy (`kjbfile://`) is no song of the library: the heart asks "Keep this song?" first, then
+    // loves the kept song, as the cover's double tap does.
+    val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
+    val own = campOwnSong(ui.item.song, incoming)
+    val (favourite, heart) = rememberHeart(own ?: ui.item.song)
+    var keeping by remember(ui.item.song) { mutableStateOf(false) }
+    val taps = LocalDoubleTaps.current
     val step = ui.queue.shuffleStep
     val suggestions = rememberSuggestions()
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
     val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
+    val books = rememberBooks()
+    val failed by remember(context) { BooksGraph.chapters(context).failed }.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
+        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEachIndexed { at, button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.
@@ -407,16 +423,29 @@ internal fun SecondaryRow(ui: PlayerUi, connection: PlayerConnection, onQueue: (
                 }
                 PlayerButton.CHAPTERS -> RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.books_chapters), onClick = onChapters)
                 PlayerButton.QUEUE -> RoundButton(R.drawable.ic_queues, stringResource(R.string.player_queue), onClick = onQueue)
-                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
+                // Keep this song? only while the Listen first copy is here; gone, the heart is as for any song not here.
+                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) R.drawable.ic_favorite_fill else R.drawable.ic_favorite, stringResource(heartLabel(favourite)), on = favourite, bar = false) {
+                    val path = incoming[ui.item.song.path.substringAfter("://")]?.takeIf { own == null && it.listen && it.stage == FileStage.SAVED }?.saved
+                    if (path == null) heart() else scope.launch { if (withContext(Dispatchers.IO) { File(path).isFile }) keeping = true else heart() }
+                }
                 PlayerButton.LIBRARY -> RoundButton(DockTab.LIBRARY.icon, stringResource(DockTab.LIBRARY.label), onClick = onLibrary)
                 PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat, stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
                     val next = connection.cycleRepeat()
                     scope.launch { toasts.show(Toast(resources.getString(repeatLabel(next)), if (next == Repeat.ONE) R.drawable.ic_repeat_one else R.drawable.ic_repeat)) }
                 }
-                PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
+                // Where Chapters would be: a book whose chapters could not be read, or a long file without any, says so,
+                // in its place and on a tap, never as a message by itself.
+                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, books, failed)) {
+                    RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = 0.38f)) {
+                        scope.launch { toasts.show(Toast(resources.getString(R.string.book_no_chapters), R.drawable.ic_format_list_numbered)) }
+                    }
+                } else {
+                    Spacer(Modifier.size(TOUCH))
+                }
             }
         }
     }
+    if (keeping) CampSaveAsk(ui.item.song, onDismiss = { keeping = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
 }
 
 /**

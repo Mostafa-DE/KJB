@@ -70,7 +70,7 @@ class ImportMatchTest {
     }
 
     @Test
-    fun `a path is not taken when the line's own text names another song (review panel-im1, finding 2)`() {
+    fun `a path is not taken when the line's own text names another song`() {
         // An m3u line at Paper Lantern's path whose #EXTINF names Salt Road: the tags find Salt Road.
         assertEquals(road, matcher.find(hint(lantern.path, info = "Mira Solen - Salt Road", durationMs = 199_000)))
         // A pls line whose title names a song this phone does not have: none, never the file at that path.

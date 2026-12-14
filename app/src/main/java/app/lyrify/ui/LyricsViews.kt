@@ -280,14 +280,15 @@ fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Bo
     val context = LocalContext.current
     val incoming by remember(context) { HuddleGraph.files(context).incoming }.collectAsStateWithLifecycle()
     // A Camp's song file playing as it arrives (`kjbfile://`, fx14) shows its copy's once saved, a temporary one's too, from
-    // the `.lrc` that came with it (4.3). No lookup is made for a temporary copy, nor one not here: none, never Finding.
+    // the `.lrc` that came with it (4.3). No lookup is made for a temporary or Listen first copy, nor one not here: none,
+    // never Finding.
     val camp = path.startsWith("${SongFiles.SCHEME}://")
     val file = if (camp) incoming[path.substringAfter("://")] else null
     val own = file?.takeIf { it.stage == FileStage.SAVED }?.saved ?: path
     val entry = entries[own]
     // With the song they were read for: the next song's are null until read, never the old song's lines (u5fix).
     val read by produceState<Pair<String, PanelLyrics?>?>(null, own, entry?.status, entry?.updatedAt, book) {
-        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && own != path)) }
+        value = own to withContext(Dispatchers.IO) { songLyrics(own, entry, book, lrc = { readLrc(it) }, plain = { plainText(context, it) }, looked = !camp || (file?.temporary == false && file.listen == false && own != path)) }
     }
     return read?.takeIf { it.first == own }?.second
 }

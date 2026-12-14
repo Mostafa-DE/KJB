@@ -771,7 +771,7 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
  */
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
-    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
+    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.singleOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
     return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
 }
 
@@ -1014,7 +1014,8 @@ private fun CampLineChips(codes: List<String>, words: List<Int>, @StringRes none
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
  * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
  * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]), and another's offers Add
- * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2). Names wrap, never cut; TalkBack reads each row
+ * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2); one on a KJB before 4.5 needs an update for
+ * hearts and phrases ([CampFace.oldSocial]). Names wrap, never cut; TalkBack reads each row
  * as one, its buttons apart.
  */
 @Composable
@@ -1044,6 +1045,7 @@ internal fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl
                                 },
                             ),
                             stringResource(R.string.camp_member_controls).takeIf { face.controls },
+                            stringResource(R.string.camp_member_old_social).takeIf { face.oldSocial },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1431,9 +1433,10 @@ internal fun CampAnswerSheets(view: CampView) {
  * says why on the heart instead; Cancel leaves it temporary. The wait is on the activity's scope, so a love asked for lands
  * even once the player is closed. The same audio here already saves nothing and says so, [then] acting on this phone's
  * copy; another version here asks first, as a friend's card does: Get it saves theirs, No thanks leaves it temporary (u6).
+ * A friend's Listen first copy asks "Keep this song?" in its place; [asked]: Keep was tapped already, so it keeps at once.
  */
 @Composable
-internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {
+internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, asked: Boolean = false, then: (SongRef) -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toasts = LocalToasts.current
@@ -1454,7 +1457,7 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
                 }
                 KeepAnswer.SAVED, KeepAnswer.HAD -> {
                     onDismiss()
-                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) }
+                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_had), R.drawable.ic_check)) } else if (asked) launch { toasts.show(Toast(resources.getString(R.string.huddle_file_saved), R.drawable.ic_check)) }
                     files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
                 }
             }
@@ -1472,10 +1475,15 @@ internal fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef
         )
         return
     }
+    if (asked) {
+        LaunchedEffect(playing) { save(false) }
+        return
+    }
+    val listen = HuddleGraph.files(context).incoming.collectAsStateWithLifecycle().value[playing.path.substringAfter("://")]?.listen == true
     ConfirmDialog(
-        title = stringResource(R.string.camp_save_ask),
-        text = stringResource(R.string.camp_save_ask_text),
-        confirm = stringResource(R.string.camp_save),
+        title = stringResource(if (listen) R.string.huddle_keep_ask else R.string.camp_save_ask),
+        text = stringResource(if (listen) R.string.huddle_keep_ask_text else R.string.camp_save_ask_text),
+        confirm = stringResource(if (listen) R.string.camp_keep else R.string.camp_save),
         dismiss = stringResource(R.string.remove_cancel),
         icon = R.drawable.ic_download,
         destructive = false,

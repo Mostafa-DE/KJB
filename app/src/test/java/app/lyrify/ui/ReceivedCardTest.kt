@@ -8,23 +8,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.TextLayoutResult
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.SecureRandom
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.Invite
+import app.lyrify.huddle.Invites
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,6 +169,42 @@ class ReceivedCardTest {
             HuddleGraph.unmetered.value = false
             runBlocking { Lyrify.settings(compose.activity).update { it.copy(huddle = it.huddle.copy(wifiOnly = false)) } }
         }
+    }
+
+    @Test
+    fun aCardNotOpenedYetSaysNewInWordsOnTheHuddlePageAndInLibraryAndAnOpenedOneDoesNot() {
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        val now = System.currentTimeMillis()
+        val fresh = Received("r-fresh", wren.id, now - 60_000, Card(CardKind.SONG, listOf(lantern)))
+        val opened = Received("r-opened", wren.id, now - 60_000, Card(CardKind.SONG, listOf(CardSong("Tide Bell", "Kit Calloway", "Harbour Glass", 200_000))), opened = true)
+        compose.setContent {
+            Shell {
+                Column {
+                    for (received in listOf(fresh, opened)) {
+                        KeptPostcard(received, "Wren", friendColor(wren.id), matcher = null, tilt = 0f, onOpen = {}, onPlay = {})
+                        FromCard(received, wren, now, matcher = null, Modifier, onOpen = {}, onSendBack = {}, onHide = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // The mark is a word on the card TalkBack reads with it: on the postcard and on Library's card of the one not opened.
+        val marked = compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_new).uppercase())).fetchSemanticsNodes()
+        assertEquals(2, marked.size)
+        marked.forEach { card -> assertTrue(card.config[SemanticsProperties.Text].any { "Paper Lantern" in it.text }) }
+    }
+
+    @Test
+    fun anInvitesLongNoteShowsAtMostFourLines() {
+        val random = SecureRandom()
+        val note = (1..25).joinToString(" ") { "made-up word $it" }
+        val invite = Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES).also(random::nextBytes), "Wren", Card(CardKind.SONG, listOf(lantern), note = note))
+        // The code alone, as pasted: the sheet reads it as the link.
+        compose.setContent { Shell { AcceptInviteSheet(Invites.link("made-up.example", invite, random).substringAfter('#'), onDismiss = {}, onPlay = {}) } }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(note, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(note, substring = true, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertEquals(4, results.single().lineCount)
     }
 
     @Composable

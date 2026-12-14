@@ -84,18 +84,21 @@ class OcrTextHashTest {
     fun `no hash while a page is unread, or an OCR page waits for the models`() {
         val text = PageText(0, 600f, 800f, 0, PageSource.TEXT, PdfText.LAYER, lines = listOf(TextLine(TextDir.LTR, TextBox(0f, 0f, 1f, 1f), listOf(Word("Kit", TextBox(0f, 0f, 1f, 1f), 0)))))
         val waiting = PageText(1, 600f, 800f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
-        assertNull(ReadingService.textHash(mapOf(0 to text), 2))
-        assertNull(ReadingService.textHash(mapOf(0 to text, 1 to waiting), 2))
-        val read = ReadingService.textHash(mapOf(0 to text, 1 to waiting.copy(layer = Ocr.LAYER)), 2)
+        assertNull(ReadingService.textHashWithOcr(mapOf(0 to text), 2))
+        assertNull(ReadingService.textHashWithOcr(mapOf(0 to text, 1 to waiting), 2))
+        val read = ReadingService.textHashWithOcr(mapOf(0 to text, 1 to waiting.copy(layer = Ocr.LAYER)), 2)
         assertEquals(Ocr.LAYER to 3L, read?.let { it.first to it.third })
-        assertEquals(PdfText.LAYER, ReadingService.textHash(mapOf(0 to text), 1)?.first)
+        assertEquals(PdfText.LAYER, ReadingService.textHashWithOcr(mapOf(0 to text), 1)?.first)
         // A page another OCR layer read counts as read, and names the hash; two layers in one book give none.
         val older = waiting.copy(layer = "ocr:pp4:pdfbox-2.0.27.0:r1:f1")
-        assertEquals(older.layer, ReadingService.textHash(mapOf(0 to text, 1 to older), 2)?.first)
-        assertEquals(older.layer, ReadingService.textHash(mapOf(0 to older, 1 to older.copy(page = 1)), 2)?.first)
-        assertNull(ReadingService.textHash(mapOf(0 to older.copy(page = 0), 1 to waiting.copy(layer = Ocr.LAYER)), 2))
+        assertEquals(older.layer, ReadingService.textHashWithOcr(mapOf(0 to text, 1 to older), 2)?.first)
+        assertEquals(older.layer, ReadingService.textHashWithOcr(mapOf(0 to older, 1 to older.copy(page = 1)), 2)?.first)
+        assertNull(ReadingService.textHashWithOcr(mapOf(0 to older.copy(page = 0), 1 to waiting.copy(layer = Ocr.LAYER)), 2))
         // The text's own hash: the folded words of every page in order, joined by spaces.
-        assertEquals(sha(foldText("Kit").text.encodeToByteArray()).substringAfter(':'), ReadingService.textHash(mapOf(0 to text), 1)?.second)
+        assertEquals(sha(foldText("Kit").text.encodeToByteArray()).substringAfter(':'), ReadingService.textHashWithOcr(mapOf(0 to text), 1)?.second)
+        // Read-along's hash keeps the text layer alone: none for a book with an OCR page, the same where none is OCR's.
+        assertNull(ReadingService.textHash(mapOf(0 to text, 1 to waiting.copy(layer = Ocr.LAYER)), 2))
+        assertEquals(ReadingService.textHashWithOcr(mapOf(0 to text), 1), ReadingService.textHash(mapOf(0 to text), 1))
     }
 
     private fun service(blank: Boolean = false): ReadingService = Robolectric.buildService(ReadingService::class.java).create().get().apply {

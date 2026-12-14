@@ -89,10 +89,12 @@ import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.campJoins
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -341,9 +343,6 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss()
         onSendBack(kept.friend)
     }
-    if (playNow && card.kind == CardKind.SONG) {
-        LaunchedEffect(found) { (found?.singleOrNull() as? Match.Found)?.let { play(listOf(it.song)) } }
-    }
     if (card.kind == CardKind.SONG) {
         val song = card.songs.first()
         val match = found?.firstOrNull()
@@ -355,6 +354,15 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
         // The card's file, with another version of the song here (u6): theirs only on Get it.
         val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY }
+        // Keep on a Listen first copy: kept at once, asking only when another version is here (u6).
+        var keeping by remember { mutableStateOf(false) }
+        // The postcard's Play: a song you have, or a Listen first copy here, plays at once; one still coming opens the sheet.
+        if (playNow) {
+            LaunchedEffect(found) {
+                found ?: return@LaunchedEffect
+                ((found.singleOrNull() as? Match.Found)?.song ?: arriving?.takeIf { it.listen && it.stage == FileStage.SAVED }?.let { files.playable(it.file.hash, it.fileId) }?.let { files.arriving.value[it.path] })?.let { play(listOf(it)) }
+            }
+        }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
@@ -390,6 +398,18 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                             modifier = Modifier.fillMaxWidth(),
                             kind = ButtonKind.SECONDARY,
                         )
+                    }
+                    // A Listen first copy: played from the card, kept into the library only on Keep.
+                    arriving?.listen == true && arriving.stage == FileStage.SAVED -> {
+                        LyrifyButton(
+                            stringResource(R.string.huddle_play),
+                            onClick = { files.playable(arriving.file.hash, arriving.fileId)?.let { files.arriving.value[it.path] }?.let { play(listOf(it)) } },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = R.drawable.ic_play_arrow_fill,
+                        )
+                        if (answerable) LyrifyButton(stringResource(R.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_send)
+                        LyrifyButton(stringResource(R.string.camp_keep), onClick = { keeping = true }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_download)
+                        if (keeping) CampSaveAsk(SongRef("${SongFiles.SCHEME}://${arriving.fileId}"), onDismiss = { keeping = false }, asked = true) {}
                     }
                     offer is PeekOffer.Play -> {
                         LyrifyButton(stringResource(R.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_play_arrow_fill)
@@ -563,7 +583,8 @@ internal fun localSong(song: Song): String = listOfNotNull(song.title, song.arti
 
 /**
  * What a friend's song you do not have says of their copy ([copy], item 140; their [name]): how to get it, asked, not on
- * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on).
+ * their phone, or where their file is (waiting for Wi-Fi with [wifiOnly] on). A Listen first copy says the days it has left,
+ * then that it went.
  */
 @Composable
 internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (copy) {
@@ -574,10 +595,15 @@ internal fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String
     is CopyState.File -> when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(R.string.huddle_file_getting, copy.file.got * 100 / FileSeal.records(copy.file.file.size).coerceAtLeast(1))
-        // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
-        FileStage.SAVED -> stringResource(if (copy.file.had) R.string.huddle_found else R.string.huddle_file_saved)
+        FileStage.SAVED -> if (copy.file.listen) {
+            ((copy.file.at + SongFiles.LISTEN_MS - System.currentTimeMillis() + DAY_MS - 1) / DAY_MS).toInt().coerceAtLeast(1).let { days -> pluralStringResource(R.plurals.huddle_listen_left, days, days) }
+        } else {
+            // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
+            stringResource(if (copy.file.had) R.string.huddle_found else R.string.huddle_file_saved)
+        }
         FileStage.OTHER_COPY -> stringResource(R.string.huddle_file_other_copy)
-        FileStage.EXPIRED -> stringResource(R.string.huddle_file_expired)
+        // Gone after 7 days only once it came: one the server let go before it came is expired as any.
+        FileStage.EXPIRED -> stringResource(if (copy.file.listen && copy.file.got >= FileSeal.records(copy.file.file.size)) R.string.huddle_listen_gone else R.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(R.string.huddle_file_failed)
         FileStage.NO_ROOM -> stringResource(R.string.huddle_file_no_room)
         // Left on the server till its end (fx13): the days left, or expired once past it, before KJB starts again says so.
@@ -818,9 +844,11 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) R.string.huddle_file_wifi else R.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(R.string.huddle_get_percent, file.got * 100 / FileSeal.records(file.file.size).coerceAtLeast(1)) to null
-                // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
-                // on the disk the library has not listed yet is being added.
-                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = withContext(Dispatchers.IO) { file.saved?.let { !File(it).isFile } == true } }.value) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
+                // A Listen first copy plays from here. Its audio here once (u6), or saved and its file deleted since: their copy,
+                // asked for anew (council). A file still on the disk the library has not listed yet is being added.
+                FileStage.SAVED -> if (file.listen) {
+                    stringResource(R.string.huddle_play) to { files.playable(file.file.hash, file.fileId)?.let { files.arriving.value[it.path] }?.let(onPlay) }
+                } else if (file.had || produceState(false, file.saved) { value = withContext(Dispatchers.IO) { file.saved?.let { !File(it).isFile } == true } }.value) stringResource(R.string.huddle_get_copy, name) to get else stringResource(R.string.huddle_file_saved) to null
                 FileStage.HELD -> stringResource(R.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(R.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
@@ -837,7 +865,7 @@ internal fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, 
         words,
         onClick = { act?.invoke() },
         modifier = modifier.fillMaxWidth(),
-        icon = if (offer is PeekOffer.Play) R.drawable.ic_play_arrow_fill else R.drawable.ic_download.takeIf { act != null },
+        icon = if (offer is PeekOffer.Play || (copy as? CopyState.File)?.file?.let { it.listen && it.stage == FileStage.SAVED } == true) R.drawable.ic_play_arrow_fill else R.drawable.ic_download.takeIf { act != null },
         enabled = act != null,
         compact = compact,
     )

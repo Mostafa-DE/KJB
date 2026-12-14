@@ -63,6 +63,7 @@ import app.lyrify.logFailures
 import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
 import app.lyrify.reading.PDF_TYPE
+import app.lyrify.reading.ReadAlong
 import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
@@ -165,6 +166,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // 3.2: KJB at the front looks for re-downloaded PDFs, at most once an hour.
         ShelfGraph.front(this)
+        // Read-along's model that did not load on this phone is tried again from here (its "can't start" line).
+        ReadAlong.modelFailed.value = false
         // Reader S4: KJB at the front gets Android's 6 hours of background reading back.
         Lyrify.background.launch { ReadingWork.activityStarted(applicationContext) }
     }
@@ -467,6 +470,7 @@ private fun App(ledger: LedgerStore, destination: Page?, view: FullScreen?, onVi
                         onDelete = { Lyrify.deleteModels(context) },
                         onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
                         readLog = { withContext(Dispatchers.IO) { AiLyrics.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
+                        readAlongLog = { withContext(Dispatchers.IO) { ReadAlong.runLog(context).tail(RUN_LOG_LINES).joinToString("\n") } },
                         onOpenNotificationSettings = { context.startFirst(notificationSettingsIntents(context), toasts) },
                         onGetAddon = { AddonInstalls.installer(context).start() },
                         onCancelInstall = { AddonInstalls.installer(context).cancel() },

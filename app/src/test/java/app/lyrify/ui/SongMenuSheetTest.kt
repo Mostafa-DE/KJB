@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -161,6 +163,35 @@ class SongMenuSheetTest {
         // Search myself for the song, its title in the field.
         compose.onNodeWithText(text(R.string.check_search_hint)).assertExists()
         compose.onNodeWithText("Tide Bell").assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSongSheetsHeadAndSongInfoSayTheLengthInWordsAsTheRowsDo() {
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitForIdle()
+        // "3:20" on the head, "3 minutes 20 seconds" to TalkBack.
+        compose.onNode(hasText("3:20", substring = true) and hasContentDescription("3 minutes 20 seconds")).assertExists()
+        compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }
+        compose.waitForIdle()
+        compose.onNode(hasText(text(R.string.lib_info_length)) and hasContentDescription("3 minutes 20 seconds")).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun songInfoHasEditTagsWhichOpensTheTagEditorForTheSong() {
+        val sheets = SongSheets(OpenSheet.Info(bell.ref))
+        var nav: Navigator? = null
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SongSheetsHost(sheets, ui)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.lib_edit_tags)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<FullScreen>(FullScreen.EditTags(listOf(bell.ref))), nav!!.state.views)
+        compose.onAllNodesWithText(text(R.string.lib_song_info)).assertCountEquals(0)
     }
 
     /** A made-up queue playing Paper Lantern, then Tide Bell, which Autoplay put there; none while the queues are not [read]. */

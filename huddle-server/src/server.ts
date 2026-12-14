@@ -1,6 +1,7 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry"
 import type { Server } from "srvx"
 import { deleteExpiredRows } from "@/data-access/store"
+import { deleteIdleSync, syncStoreIsFull } from "@/data-access/sync"
 import { db } from "@/db"
 import { clientIp, describeError, enforceRate, errorResponse, json } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
@@ -27,12 +28,23 @@ async function cleanUp() {
   } catch (error) {
     console.error("huddle: cleanup failed:", describeError(error))
   }
+  try {
+    const deleted = await deleteIdleSync(new Date())
+    console.info(
+      `huddle: cleanup removed ${deleted.devices} sync devices, ${deleted.accounts} sync accounts, ${deleted.resets} sync reset` +
+        ` rows, ${deleted.resetEvents} sync reset events and ${deleted.passes} sync passes`,
+    )
+  } catch (error) {
+    console.error("huddle: sync cleanup failed:", describeError(error))
+  }
 }
 
 // Expired rows are never served; this frees their space, and deletes ended song files from the bucket: once at start,
 // then every 10 minutes.
 void cleanUp()
 setInterval(cleanUp, LIMITS.cleanupEveryMs).unref()
+// The sync guard logs an error line at each measure while full, so it is measured every 5 minutes, pushes or not.
+setInterval(() => void syncStoreIsFull(true).catch((error) => console.error("huddle: sync guard check failed:", describeError(error))), LIMITS.storeCheckMs).unref()
 
 export default {
   ...createServerEntry({

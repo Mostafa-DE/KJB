@@ -706,7 +706,7 @@ class CardsTest {
     }
 
     @Test
-    fun `the invite back to an old host names the new host's seq, and an invite without one reads as before (fx3 item 9)`() {
+    fun `the invite back to an old host names the new host's seq, and an invite without one reads as before`() {
         val invite = Message.CampSignal("m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = lantern, startedAt = 5, seq = 42)
         assertEquals(invite, Messages.decode(Messages.encode(invite)))
         assertNull((Messages.decode(Messages.encode(invite.copy(seq = null))) as Message.CampSignal).seq)
@@ -825,7 +825,7 @@ class CardsTest {
     }
 
     @Test
-    fun `each Camp message's keys stay distinct, every field its own (18_27 item 5)`() {
+    fun `each Camp message's keys stay distinct, every field its own`() {
         val state = camp.copy(
             by = "AAECAwQFBgcICQoLDA0ODw", favourite = true, membersAdd = true, autoSend = false, membersKeep = false, ended = true, join = CampJoin.FREE,
             reactions = listOf(CampReaction("cmVhY3Qtb25lLTEyMzQ1NA", Messages.CAMP_REACTIONS.first(), 5)), startMs = 1_700_000_001_400,
@@ -1068,7 +1068,7 @@ class CardsTest {
     // A member asks its host to invite a friend (F1, level 6).
 
     @Test
-    fun `a member's ask and the host's ack each name the friend asked for as "wh", one missing or malformed reading as none, never the signal (F1)`() {
+    fun `a member's ask and the host's ack each name the friend asked for as "wh", one missing or malformed reading as none, never the signal`() {
         val bring = Message.CampSignal("m1", 1, campId, CampSignalType.BRING, who = auk)
         val heard = Message.CampSignal("m2", 1, campId, CampSignalType.HEARD, who = auk)
         assertEquals(bring, Messages.decode(Messages.encode(bring)))
@@ -1086,7 +1086,7 @@ class CardsTest {
     }
 
     @Test
-    fun `Friends can invite goes in the state as "mi", absent reads off, a KJB 4_5 passes over it, and a member's ask needs level 6 (F1)`() {
+    fun `Friends can invite goes in the state as "mi", absent reads off, a KJB 4_5 passes over it, and a member's ask needs level 6`() {
         val invite = camp.copy(membersInvite = true)
         assertEquals(invite, Messages.decode(Messages.encode(invite)))
         assertEquals(setOf("mi"), qOf(invite).keys - qOf(camp).keys)
@@ -1101,7 +1101,7 @@ class CardsTest {
     // A friend request in a Camp (F2, level 7).
 
     @Test
-    fun `a friend request names who as "wh" and its code as "iv", the host's ack of one names who and the code it acks, and a code too long, too short or not base64url reads as none, never the signal (F2)`() {
+    fun `a friend request names who as "wh" and its code as "iv", the host's ack of one names who and the code it acks, and a code too long, too short or not base64url reads as none, never the signal`() {
         val code = "A".repeat(Messages.MEET_CODE_MAX)
         val ask = Message.CampSignal("m1", 1, campId, CampSignalType.MEET_ASK, who = auk, code = code)
         val meet = Message.CampSignal("m2", 1, campId, CampSignalType.MEET, who = auk, code = code)
@@ -1123,7 +1123,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a HEARD with no code is F1's to the byte, and one naming its code is the same ack plus "iv", which F1's parser passes over (F2, ruling 1)`() {
+    fun `a HEARD with no code is F1's to the byte, and one naming its code is the same ack plus "iv", which F1's parser passes over`() {
         // The same two boxes are read by F1's own Cards.kt at 71782721 (handoff/camp/camp-f2-old-parser-71782721.log).
         val code = "A".repeat(Messages.MEET_CODE_MAX)
         fun box(text: String) = (text.encodeToByteArray() + 0x80.toByte()).copyOf(1_024)
@@ -1137,7 +1137,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a member who takes friend requests goes in the state as "mt", absent reads off, and this KJB speaks level 7 (F2)`() {
+    fun `a member who takes friend requests goes in the state as "mt", absent reads off, and this KJB speaks level 7`() {
         val meets = camp.copy(members = listOf(CampMember("Kit", CampMemberState.LISTENING, self = auk, meets = true)))
         assertEquals(meets, Messages.decode(Messages.encode(meets)))
         assertEquals(setOf("n", "e", "w", "mt"), ((qOf(meets)["m"] as JsonArray).single() as JsonObject).keys)

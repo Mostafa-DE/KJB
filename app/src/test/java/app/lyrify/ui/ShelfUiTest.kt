@@ -236,6 +236,7 @@ class ShelfUiTest {
     fun removeFromShelfHidesWrensBookThroughALibraryReadAndUndoBringsItBack() {
         var view = mirror(Shelf())
         val members = listOf(view.attached.getValue(book.id))
+        var forgotten = 0
         compose.setContent {
             val toasts = remember { ToastState() }
             val resources = compose.activity.resources
@@ -244,7 +245,7 @@ class ShelfUiTest {
                     Box {
                         ToastSlot()
                         LaunchedEffect(Unit) {
-                            toasts.removeFromShelf(resources, members) { change ->
+                            toasts.removeFromShelf(resources, members, forget = { forgotten++ }) { change ->
                                 now += 1_000
                                 view = view.copy(shelf = change(view.shelf, clock))
                                 true
@@ -264,6 +265,36 @@ class ShelfUiTest {
         compose.onNodeWithText("Undo").performClick()
         compose.waitUntil(10_000) { !view.shelf.shownRemoved(members.single()) }
         assertEquals(listOf(book) to emptyList<ShelfId>(), shelfOf(library.books, mirror(view.shelf)))
+        assertEquals(0, forgotten)
+    }
+
+    @Test
+    fun removeFromShelfKeptOffForgetsTheBooksReadAlongFiles() {
+        var view = mirror(Shelf())
+        val members = listOf(view.attached.getValue(book.id))
+        var forgotten = 0
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val resources = compose.activity.resources
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                LyrifyTheme {
+                    Box {
+                        ToastSlot()
+                        LaunchedEffect(Unit) {
+                            toasts.removeFromShelf(resources, members, forget = { forgotten++ }) { change ->
+                                view = view.copy(shelf = change(view.shelf, clock))
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Removed from shelf").assertExists()
+        compose.waitUntil(30_000) { forgotten > 0 }
+
+        assertEquals(1, forgotten)
+        assertTrue(view.shelf.shownRemoved(members.single()))
     }
 
     @Test
@@ -272,9 +303,12 @@ class ShelfUiTest {
         assertTrue(books.contains("shelfOf(library.books, view)"))
         assertTrue(books.contains("onBookPage = view?.pageOf(book.id)"))
         assertTrue(books.substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n").contains("SheetAction(R.drawable.ic_delete, stringResource(R.string.shelf_remove))"))
-        assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/BookPage.kt").readText().contains("toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) })"))
+        assertTrue(books.contains("toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) })"))
         assertTrue(File("src/main/java/app/lyrify/ui/AppShell.kt").readText().contains("is FullScreen.BookPage -> BookPageView(view)"))
-        assertTrue(File("src/main/java/app/lyrify/Lyrify.kt").readText().contains("if (getProcessName() == packageName) ShelfGraph.start(this)"))
+        val main = File("src/main/java/app/lyrify/Lyrify.kt").readText().substringAfter("if (getProcessName() == packageName) {", "").substringBefore("\n        }\n")
+        assertTrue(main.contains("ShelfGraph.start(this)"))
+        assertTrue(main.contains("Lyrify.background.launch { ReadAlong.forgetRemoved(this@LyrifyApplication) }"))
     }
 
     @Test

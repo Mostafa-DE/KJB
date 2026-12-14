@@ -76,6 +76,7 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Levelling
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
@@ -108,7 +109,7 @@ data class Grants(
 )
 
 /** The sheet open over Settings. */
-private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS, START_FRESH }
+private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSSFADE, NOTIFICATION_BUTTONS, BOOST, START_WHEN_CONNECTED, THEME, CRASHES, WHATS_NEW, SONG_REQUESTS, RECEIVED, START_FRESH }
 
 /**
  * Tools > Settings: every option in its section (Playback, Library, Display, Lyrics, AI, Downloads, Backup, About), each
@@ -294,11 +295,17 @@ fun SettingsScreen(
                 SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) R.string.set_huddle_wifi_on else R.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
                     onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
                 }
-                // A friend's song file is fetched at once, or waits on the server for its Download (fx13).
-                val download = settings.huddle.autoDownload
-                SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) R.string.set_huddle_download_on else R.string.set_huddle_download_off), download) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
-                }
+                // A friend's song file: Listen first, Always keep, or left on the server for its Download (fx13).
+                ValueRow(
+                    SettingItem.HUDDLE_RECEIVED,
+                    stringResource(
+                        when (settings.huddle.received) {
+                            ReceivedSongs.LISTEN_FIRST -> R.string.set_huddle_listen_first
+                            ReceivedSongs.ALWAYS_KEEP -> R.string.set_huddle_always_keep
+                            ReceivedSongs.ASK_FIRST -> R.string.set_huddle_ask_download
+                        },
+                    ),
+                ) { sheet = SettingsSheet.RECEIVED }
                 // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
                 val openCamps = settings.huddle.openCamps
                 SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) R.string.set_huddle_open_camps_on else R.string.set_huddle_open_camps_off), openCamps) { on ->
@@ -446,6 +453,27 @@ fun SettingsScreen(
             { if (it) R.string.set_huddle_ask_on else R.string.set_huddle_ask_off },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
+        SettingsSheet.RECEIVED -> ChoiceSheet(
+            R.string.set_huddle_received,
+            R.string.set_huddle_received_sheet,
+            ReceivedSongs.entries,
+            settings.huddle.received,
+            {
+                when (it) {
+                    ReceivedSongs.LISTEN_FIRST -> R.string.set_huddle_listen_first
+                    ReceivedSongs.ALWAYS_KEEP -> R.string.set_huddle_always_keep
+                    ReceivedSongs.ASK_FIRST -> R.string.set_huddle_ask_download
+                }
+            },
+            {
+                when (it) {
+                    ReceivedSongs.LISTEN_FIRST -> R.string.set_huddle_listen_first_text
+                    ReceivedSongs.ALWAYS_KEEP -> R.string.set_huddle_always_keep_text
+                    ReceivedSongs.ASK_FIRST -> R.string.set_huddle_ask_download_text
+                }
+            },
+            close,
+        ) { choice -> onChange { it.copy(huddle = it.huddle.copy(received = choice)) } }
         // Start fresh lets rotation delete the backups that still hold the lost data, so it asks first.
         SettingsSheet.START_FRESH -> ConfirmDialog(
             title = stringResource(R.string.backup_fresh_title),

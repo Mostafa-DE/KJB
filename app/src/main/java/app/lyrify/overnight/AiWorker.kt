@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -49,6 +50,8 @@ import app.lyrify.models.ModelState
 import app.lyrify.models.ModelStore
 import app.lyrify.models.NpuChips
 import app.lyrify.models.inForeground
+import app.lyrify.reading.ReadAlong
+import app.lyrify.sound.ModelLock
 import app.lyrify.ui.DESTINATION_AI
 import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.MainActivity
@@ -133,6 +136,8 @@ class AiWorker(context: Context, params: WorkerParameters) : CoroutineWorker(con
         if (!Environment.isExternalStorageManager() || !AiLyrics.pluggedIn(context).first()) return Result.success()
         if (AiLyrics.limitHolds(context, now)) {
             Log.i(LOG_TAG, "AI: the daily limit for long work was reached; waiting")
+            // The marker read-along wrote holds the AI too, so the AI card says so.
+            AiLyrics.held(AiHold.DAILY_LIMIT)
             return Result.success()
         }
         val ledger = LedgerRepository(context)
@@ -178,6 +183,8 @@ class AiWorker(context: Context, params: WorkerParameters) : CoroutineWorker(con
             ready = { lease.session().port.status()?.models is ModelState.Ready },
             thermalStatus = { power.currentThermalStatus },
             pluggedIn = AiLyrics.pluggedIn(context),
+            readAlong = ReadAlong.wantsModels,
+            holdModels = { block -> ModelLock.of(context).holding(wait = false) { block() } },
             clock = System::currentTimeMillis,
             guard = AiLyrics.crashGuard(context, log),
             loadFailures = loadFailures,
@@ -422,7 +429,6 @@ object AiLyrics {
      * Whether the phone is plugged in (any `EXTRA_PLUGGED` source: AC, USB, wireless, dock), charging or not, from the
      * battery broadcast.
      */
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun pluggedIn(context: Context): Flow<Boolean> = callbackFlow {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -430,23 +436,21 @@ object AiLyrics {
             }
         }
         // A system broadcast: delivered although the receiver is not exported. The sticky intent is the state now.
-        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED)?.let { trySend(plugged(it)) }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)?.let { trySend(plugged(it)) }
         awaitClose { context.unregisterReceiver(receiver) }
     }.conflate().distinctUntilChanged()
 
     private fun plugged(intent: Intent): Boolean = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
 
     /** The battery now, for the run log: "plugged in (usb), not charging, 81%". */
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun battery(context: Context): String {
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), Context.RECEIVER_NOT_EXPORTED) ?: return "battery unknown"
+        val intent = ContextCompat.registerReceiver(context, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED) ?: return "battery unknown"
         val plugged = when (val source = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)) {
             0 -> "not plugged in"
             BatteryManager.BATTERY_PLUGGED_AC -> "plugged in (ac)"
             BatteryManager.BATTERY_PLUGGED_USB -> "plugged in (usb)"
             BatteryManager.BATTERY_PLUGGED_WIRELESS -> "plugged in (wireless)"
-            BatteryManager.BATTERY_PLUGGED_DOCK -> "plugged in (dock)"
-            else -> "plugged in ($source)"
+            else -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && source == BatteryManager.BATTERY_PLUGGED_DOCK) "plugged in (dock)" else "plugged in ($source)"
         }
         val status = when (val code = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
             BatteryManager.BATTERY_STATUS_CHARGING -> "charging"

@@ -62,6 +62,13 @@ val huddleHost = findProperty("huddleHost")?.toString() ?: "kjb-huddle.up.railwa
 val soundModelsUrl = findProperty("soundModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.2.0"
 
 /**
+ * Where read-along's wav2vec2 is (reading/ReadAlong.kt): the folder of a GitHub release with Xenova's
+ * wav2vec2-base-960h q4 file attached unchanged as wav2vec2-base-960h_q4.onnx; its size and SHA-256 are ModelSpec.WAV2VEC2's.
+ * The release lane attaches it and sets the tag here. -PreadAlongModelsUrl points a test build at another release.
+ */
+val readAlongModelsUrl = findProperty("readAlongModelsUrl")?.toString() ?: "https://github.com/$kjbRepo/releases/download/v4.7.0"
+
+/**
  * Where the reader's OCR models are (reading/Ocr.kt OcrModels, design 6.1): the folder of a GitHub release with
  * lyrify-bench's converted PP-OCRv5 files attached under their own names; sizes and SHA-256 pinned in the code. The
  * release lane attaches them and sets the tag here. -PocrModelsUrl points a test build at another release (GitHub only).
@@ -109,6 +116,7 @@ android {
         buildConfigField("String", "HUDDLE_HOST", "\"$huddleHost\"")
         buildConfigField("String", "HUDDLE_DOMAIN", "\"$huddleDomain\"")
         buildConfigField("String", "SOUND_MODELS_URL", "\"$soundModelsUrl\"")
+        buildConfigField("String", "READ_ALONG_MODELS_URL", "\"$readAlongModelsUrl\"")
         buildConfigField("String", "OCR_MODELS_URL", "\"$ocrModelsUrl\"")
         manifestPlaceholders["huddleHost"] = huddleHost
 
@@ -150,6 +158,7 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "true")
+            buildConfigField("boolean", "READ_ALONG", "true")
             // The AI add-on beside KJB dev: app.lyrify.ai.debug, signed with the debug key (ai-addon/).
             buildConfigField("String", "AI_ADDON_PACKAGE", "\"app.lyrify.ai.debug\"")
             buildConfigField("String", "AI_CERT_SHA256", "\"${certPins.getValue("debug")}\"")
@@ -171,6 +180,8 @@ android {
             // The one build that may change the user's own files anywhere (data/SharedWrites.kt). Every other build type
             // sets this true, and the check under androidComponents fails the build when one does not.
             buildConfigField("boolean", "TEST_FOLDER_ONLY", "false")
+            // Read-along stays out of release, the bench builds included, until its held-out accuracy run passes.
+            buildConfigField("boolean", "READ_ALONG", "false")
             // The AI add-on, app.lyrify.ai, signed with KJB's release key (the bench builds below keep these: they bind
             // nothing, being signed with the debug key).
             buildConfigField("String", "AI_ADDON_PACKAGE", "\"app.lyrify.ai\"")
@@ -514,6 +525,8 @@ dependencies {
     testImplementation(libs.mockwebserver3)
     // The sound analysis's stand-in models on the laptop (sound/SoundTest.kt).
     testImplementation(libs.onnxruntime.jvm)
+    // Read-along's charging windows run on the laptop (reading/ReadAlongRunsTest.kt).
+    testImplementation(libs.androidx.work.testing)
     // Screens drawn and touched on the laptop (ui/IndexStripLayoutTest.kt).
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))

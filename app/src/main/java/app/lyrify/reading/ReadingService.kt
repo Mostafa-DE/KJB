@@ -26,6 +26,10 @@ import app.lyrify.ai.api.Wire
 import app.lyrify.models.ModelStore
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -275,7 +279,7 @@ class ReadingService : Service() {
                     val written = fresh == 0 && crashed == null || write()
                     if (written) marker.delete()
                     Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
-                    val hash = if (override == PdfText.Override.NONE) synchronized(pages) { textHash(pages, document.numberOfPages) } else null
+                    val hash = if (override == PdfText.Override.NONE) synchronized(pages) { textHashWithOcr(pages, document.numberOfPages) } else null
                     if (unsent || !written) {
                         reply(FAILED, PdfText.Refusal.RETRY.ordinal)
                     } else if (queue.isEmpty()) {
@@ -409,12 +413,25 @@ class ReadingService : Service() {
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         /**
+         * Read-along's 3.2 text hash of a book read whole ([pages] of [count]): the text layer, the SHA-256 of the folded
+         * words of every page in order, one space apart, and the letters in them; null while a page is not read or is OCR's.
+         * With no OCR page it is [textHashWithOcr]'s.
+         */
+        fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
+            val all = (0 until count).map { pages[it] ?: return null }
+            if (all.any { it.source == PageSource.OCR }) return null
+            val folded = foldText(all.flatMap { page -> page.lines.flatMap { it.words } }.joinToString(" ") { it.text }).text
+            val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+            return Triple(PdfText.LAYER, sha, letters(folded).toLong())
+        }
+
+        /**
          * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (the one OCR layer
          * its OCR pages were read under, the text layer with none), the SHA-256 of the folded words of every page in
          * order, one space apart, and the letters in them; null while a page is not read or waits, or while two OCR
          * layers read the book.
          */
-        fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
+        fun textHashWithOcr(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
             val all = (0 until count).map { pages[it] ?: return null }
             val layers = all.filter { it.source == PageSource.OCR }.map { it.layer }.toSet()
             if (all.any { Ocr.waits(it, models = true) } || layers.size > 1) return null
@@ -561,8 +578,14 @@ internal data class LayerCheck(val kept: Boolean, val layer: String)
  * own replyTo, an ended read takes nothing, and a PART no pull of the read asked for is dropped, as the service
  * answers a PART from the book it read last. The service gone (disconnected, its binding dead) or silent for [silenceMs]
  * while a read or a pull is out ends the read with [PdfText.Refusal.RETRY] (S2a carry item e). [close] unbinds.
+ * A [background] client (read-along's) never stops a reader's read: its READ, when it would be sent while a reader's
+ * client is open ([readers]), is not sent and ends with RETRY.
  */
-internal class ReadingClient(private val context: Context, private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS) {
+internal class ReadingClient(
+    private val context: Context,
+    private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS,
+    private val background: Boolean = false,
+) {
     /**
      * What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null
      * when the book was read, after 3.2's text hash when KJB's own reading has read it whole.
@@ -581,6 +604,11 @@ internal class ReadingClient(private val context: Context, private val silenceMs
     private var service: Messenger? = null
     private var bound = false
     private var current: Read? = null
+    private var counted = !background
+
+    init {
+        if (counted) openReaders.update { it + 1 }
+    }
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -616,6 +644,8 @@ internal class ReadingClient(private val context: Context, private val silenceMs
     }
 
     fun close() {
+        if (counted) openReaders.update { it - 1 }
+        counted = false
         current?.drop()
         current = null
         service = null
@@ -650,6 +680,7 @@ internal class ReadingClient(private val context: Context, private val silenceMs
 
         fun send() {
             if (sent || ended) return
+            if (background && readers.value > 0) return end(PdfText.Refusal.RETRY)
             sent = true
             val fd = try {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -752,8 +783,13 @@ internal class ReadingClient(private val context: Context, private val silenceMs
         }
     }
 
-    private companion object {
+    companion object {
         /** Beyond a page's cap, the open of a big file and a busy phone. */
-        const val SILENCE_MARGIN_MS = 20_000L
+        private const val SILENCE_MARGIN_MS = 20_000L
+
+        private val openReaders = MutableStateFlow(0)
+
+        /** This process's open clients that are not [background]: the reader's, while it is open. */
+        val readers: StateFlow<Int> = openReaders.asStateFlow()
     }
 }

@@ -17,7 +17,12 @@
 
     <!-- The player in book mode. -->
     <string name="books_chapters">Chapters</string>
+    <string name="book_no_chapters">No chapters</string>
     <string name="book_heard">Heard</string>
+    <plurals name="book_chapters_left_out">
+        <item quantity="one">%1$d more chapter not shown</item>
+        <item quantity="other">%1$d more chapters not shown</item>
+    </plurals>
     <string name="book_previous_chapter">Previous chapter</string>
     <string name="book_next_chapter">Next chapter</string>
     <string name="sleep_end_of_chapter">End of chapter</string>

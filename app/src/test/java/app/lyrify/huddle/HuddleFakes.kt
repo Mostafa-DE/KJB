@@ -156,8 +156,7 @@ class FakeServer : HuddleServer {
         val newer = { boxes.associateWith { box -> this.boxes[box].orEmpty().filter { it.seq > (after[box] ?: 0) } }.filterValues { it.isNotEmpty() } }
         if (waitMs > 0) withTimeoutOrNull(waitMs) { landed.first { newer().isNotEmpty() } }
         val read = newer()
-        // Plays go as they are read.
-        read.values.flatten().filter { kinds[it.seq] == Kind.PLAY }.forEach { once -> this.boxes.values.forEach { box -> box.removeAll { it.seq == once.seq } } }
+        // As the server answers a KJB that acks plays: each stays until the ack (D12).
         delay(answerDelay)
         return read
     }
@@ -255,6 +254,10 @@ class JdbcHuddleLog(val db: JdbcPlayLog = JdbcPlayLog()) : HuddleLog, CampLog, A
     override suspend fun opened(id: String, dismissed: Boolean): Boolean = write { db.update(PlaysSchema.CARD_OPENED, if (dismissed) 1L else 0L, id) }
 
     override suspend fun opened(ids: List<String>): Boolean = write { ids.forEach { db.update(PlaysSchema.CARD_OPENED, 0L, it) } }
+
+    override suspend fun unplayed(): List<Received>? = read(PlaysSchema.UNPLAYED) { keptCardOf(it) as? Received }
+
+    override suspend fun cardsPlayed(ids: List<String>): Boolean = write { ids.forEach { db.update(PlaysSchema.CARD_PLAYED, it) } }
 
     override suspend fun forget(friend: String): Boolean = !forgetFails && write {
         db.update(PlaysSchema.FORGET_FRIEND_CARDS, friend)

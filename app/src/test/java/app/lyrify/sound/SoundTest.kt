@@ -9,6 +9,9 @@ import app.lyrify.ai.Rates
 import app.lyrify.ai.ResampleFrac
 import app.lyrify.ai.channelMean
 import app.lyrify.models.Download
+import app.lyrify.models.ModelSpec
+import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.fileSha256
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -125,6 +128,17 @@ class SoundTest {
         override fun usingProxy(): Boolean = false
 
         override fun connect() = Unit
+    }
+
+    @Test
+    fun `the SHA-256 the download checks is the one read-along checks a model that did not load against`() = runBlocking {
+        val folder = tmp.newFolder("models")
+        val zeros = tmp.newFile("zeros").apply { writeBytes(ByteArray(1_000)) }
+        val spec = ModelSpec("model.onnx", "https://github.com/someone/kjb/releases/download/v4.2.0/model.onnx", PayloadHash.fileSha256(zeros.toPath()), 1_000)
+        val end = SoundModels.download(folder, listOf(spec), open = { uri -> Zeros(uri, 1_000) })
+
+        assertEquals(end.toString(), Download.Done, end)
+        assertEquals(spec.sha256, PayloadHash.fileSha256(File(folder, spec.name).toPath()))
     }
 
     @Test

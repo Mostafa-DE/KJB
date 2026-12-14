@@ -248,31 +248,34 @@ class SoundWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         // One run at a time: the hourly one and a run asked for at once can meet.
         if (!SoundAnalysis.running.tryLock()) return Result.success()
         val run = try {
-            val store = SoundAnalysis.store(app)
-            val data = withContext(Dispatchers.IO) { store.read() }
-            val analyser = try {
-                SoundAnalyser(data.model) { file -> Ort.cpuSessionOptions(THREADS).use { Ort.env.createSession(File(folder, file).path, it) } }
-            } catch (e: Exception) {
-                // A file that matched its SHA-256 and still does not load: downloaded again, then tried again.
-                Log.w(LOG_TAG, "Sound: a model did not load (${e.javaClass.simpleName}); downloading the models again")
-                SoundModels.delete(folder, SoundAnalysis.specs)
-                SoundAnalysis.download(app)
-                return Result.success()
-            }
-            analyser.use {
-                SoundRunner(
-                    songs = songs,
-                    analyse = { song, model ->
-                        currentCoroutineContext().ensureActive()
-                        if (song.durationMs > MAX_SONG_MS) null else analyser.analyse(MixDecoder(File(song.path), MAX_SONG_MS / MS_PER_SECOND), model)
-                    },
-                    save = store::write,
-                    pluggedIn = { SoundAnalysis.pluggedIn(app) },
-                    clock = SystemClock::elapsedRealtime,
-                    budgetMs = RUN_MS,
-                    log = { Log.i(LOG_TAG, it) },
-                ).run(data)
-            }
+            // The models' lock across KJB's processes, tried once: read-along or the AI night holding it ends this run.
+            ModelLock.of(app).holding(wait = false) {
+                val store = SoundAnalysis.store(app)
+                val data = withContext(Dispatchers.IO) { store.read() }
+                val analyser = try {
+                    SoundAnalyser(data.model) { file -> Ort.cpuSessionOptions(THREADS).use { Ort.env.createSession(File(folder, file).path, it) } }
+                } catch (e: Exception) {
+                    // A file that matched its SHA-256 and still does not load: downloaded again, then tried again.
+                    Log.w(LOG_TAG, "Sound: a model did not load (${e.javaClass.simpleName}); downloading the models again")
+                    SoundModels.delete(folder, SoundAnalysis.specs)
+                    SoundAnalysis.download(app)
+                    return Result.success()
+                }
+                analyser.use {
+                    SoundRunner(
+                        songs = songs,
+                        analyse = { song, model ->
+                            currentCoroutineContext().ensureActive()
+                            if (song.durationMs > MAX_SONG_MS) null else analyser.analyse(MixDecoder(File(song.path), MAX_SONG_MS / MS_PER_SECOND), model)
+                        },
+                        save = store::write,
+                        pluggedIn = { SoundAnalysis.pluggedIn(app) },
+                        clock = SystemClock::elapsedRealtime,
+                        budgetMs = RUN_MS,
+                        log = { Log.i(LOG_TAG, it) },
+                    ).run(data)
+                }
+            } ?: return Result.success()
         } finally {
             SoundAnalysis.running.unlock()
         }

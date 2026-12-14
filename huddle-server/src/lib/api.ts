@@ -25,6 +25,9 @@ export const idSchema = z.string().length(43).regex(BASE64URL)
 /** A song file's id: 16 random bytes the server made, as base64url without padding. */
 export const fileIdSchema = z.string().length(22).regex(BASE64URL)
 
+/** A sync handle, item id or server device id: 16 bytes, the same shape as a song file's id. */
+export const syncIdSchema = fileIdSchema
+
 /** Ciphertext as base64url without padding (a length of 1 mod 4 cannot come from whole bytes). */
 export const dataSchema = z
   .string()
@@ -144,10 +147,12 @@ export function clientIpFrom(realIp: string | undefined) {
   return `${groups.slice(0, 4).map((group) => group.toString(16)).join(":")}::/64`
 }
 
-async function readJsonBody(request: Request) {
-  const mediaType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()
-  if (mediaType !== "application/json") throw new ApiError(415, "unsupported_media_type")
-  if (Number(request.headers.get("content-length") ?? 0) > LIMITS.bodyBytes) throw new ApiError(413, "too_large")
+/** The body of a request of `mediaType`, at most `maxBytes` long. */
+export async function readBody(request: Request, mediaType: string, maxBytes: number) {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== mediaType) {
+    throw new ApiError(415, "unsupported_media_type")
+  }
+  if (Number(request.headers.get("content-length") ?? 0) > maxBytes) throw new ApiError(413, "too_large")
 
   const chunks: Uint8Array[] = []
   let received = 0
@@ -156,15 +161,20 @@ async function readJsonBody(request: Request) {
     const reader = request.body.getReader()
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
       received += chunk.value.byteLength
-      if (received > LIMITS.bodyBytes) {
+      if (received > maxBytes) {
         await reader.cancel()
         throw new ApiError(413, "too_large")
       }
       chunks.push(chunk.value)
     }
   }
+  return Buffer.concat(chunks)
+}
+
+async function readJsonBody(request: Request) {
+  const body = await readBody(request, "application/json", LIMITS.bodyBytes)
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) as unknown
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as unknown
   } catch {
     throw new ApiError(400, "bad_request")
   }

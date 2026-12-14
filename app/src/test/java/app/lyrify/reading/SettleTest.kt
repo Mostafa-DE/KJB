@@ -136,7 +136,7 @@ class SettleTest {
         assertTrue(StateFiles.book(out).exists())
         assertEquals(emptyList<Asked>(), settled(ENDED, store = { shelved += it; true }))
         assertFalse(StateFiles.book(out).exists())
-        val (layer, hash, letters) = checkNotNull(ReadingService.textHash(ReadingService.cached(out).associateBy { it.page }, PAGES))
+        val (layer, hash, letters) = checkNotNull(ReadingService.textHashWithOcr(ReadingService.cached(out).associateBy { it.page }, PAGES))
         assertEquals(setOf(TextHash(KEY, layer, hash, letters)), shelved.toSet())
     }
 

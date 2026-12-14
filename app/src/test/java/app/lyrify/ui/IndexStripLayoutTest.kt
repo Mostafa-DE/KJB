@@ -1,17 +1,21 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.graphics.Insets
 import android.graphics.Rect
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -30,6 +34,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
@@ -37,6 +43,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -49,6 +56,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
@@ -66,29 +74,40 @@ import app.lyrify.huddle.HuddleLog
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.KeptCard
+import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
+import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PastFriend
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerGraph
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
@@ -739,6 +758,62 @@ class IndexStripLayoutTest {
     }
 
     @Test
+    fun aSongRowsLengthEndsTheArtistsLineWholeAndTheArtistGivesWayFirstSoANoteFitsToo() {
+        // Four rows alike but for one thing each: a long artist and a note, a short artist, no length, no note.
+        val long = "Made-up artist whose name runs on well past the row"
+        val rows = listOf(
+            made("Kit 1").copy(artist = long),
+            made("Kit 2"),
+            made("Kit 3").copy(artist = long, durationMs = 0),
+            made("Kit 4").copy(artist = long),
+        )
+        val ui = LibraryUi(LibraryState.Ready(Library.of(rows, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.setContent {
+            Shell {
+                Column(Modifier.width(300.dp)) {
+                    rows.forEachIndexed { at, song -> SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}, note = "3 days ago".takeIf { at < 3 }) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        // The artist's line of row [at] (under the middle of the row), from [from] to [to] before the end of its words.
+        fun line(at: Int, from: Dp, to: Dp): List<Int> {
+            val row = compose.onNodeWithContentDescription("Kit ${at + 1}, ", substring = true).getBoundsInRoot()
+            return pixels(DpRect(row.right - 8.dp - from, (row.top + row.bottom) / 2 + 2.dp, row.right - 8.dp - to, row.bottom - 8.dp))
+        }
+        val end = (0..3).map { line(it, 16.dp, 0.dp) }
+        assertTrue("the length drawn at the line's end", end[0].toSet().size > 1)
+        assertEquals("the length whole after a long artist", end[1], end[0])
+        assertNotEquals("the length, not the note's end", end[2], end[0])
+        assertNotEquals("the note before the length, not more of the artist", line(3, 90.dp, 34.dp), line(0, 90.dp, 34.dp))
+    }
+
+    @Test
+    fun aNavRowWithALengthShowsItAtItsLinesEndAndSaysItInWords() {
+        compose.setContent {
+            Shell {
+                Column(Modifier.width(300.dp)) {
+                    NavRow("Made-up play", "Made-up artist", lengthMs = 307_000, lead = {}) {}
+                    NavRow("Made-up folder", "Made-up artist", lead = {}) {}
+                    NavRow("Made-up count", "", lengthMs = 307_000, lead = {}) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Made-up play, Made-up artist, 5 minutes 7 seconds").assertExists()
+        compose.onNodeWithContentDescription("Made-up folder, Made-up artist").assertExists()
+        // An empty line (a count still read) is not said.
+        compose.onNodeWithContentDescription("Made-up count, 5 minutes 7 seconds").assertExists()
+        // The end of the line, before the chevron: the length there, nothing on a row without one.
+        fun end(title: String): Set<Int> {
+            val row = compose.onNodeWithContentDescription("$title, ", substring = true).getBoundsInRoot()
+            return pixels(DpRect(row.right - 58.dp, (row.top + row.bottom) / 2 + 2.dp, row.right - 42.dp, row.bottom - 8.dp)).toSet()
+        }
+        assertTrue(end("Made-up play").size > 1)
+        assertEquals(1, end("Made-up folder").size)
+    }
+
+    @Test
     fun youAndAFriendHasTheDateThumbAndADragOnItSaysAndLandsOnEachMonth() {
         // 60 cards, one a month back from Nov 2026, yours and theirs in turn: a list by date, so the thumb and not the strip.
         history(cards = (1..60).map { card(it, juniper.id, sent = it % 2 == 1) })
@@ -808,7 +883,7 @@ class IndexStripLayoutTest {
     }
 
     @Test
-    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsWithItsRetry() {
+    fun sentToYouSaysALaterPageItCouldNotReadWhereTheListStopsAndItsRetryKeepsTheListWhereItWas() {
         // The first page of 60 reads and the next fails (P-43): Couldn't read and Retry where the list stops too, the header
         // far above.
         history(cards = (1..70).map { card(it, juniper.id) })
@@ -839,7 +914,12 @@ class IndexStripLayoutTest {
             field.set(huddle, log)
             // A tap once the thumb has faded, as it takes the touches at the screen's edge while it shows.
             compose.mainClock.advanceTimeBy(2_000)
+            val top = rowsShown("Made-up note").first()
             compose.onNodeWithText(compose.activity.getString(R.string.retry_failed)).performClick()
+            // Read again as many as were read: the rows stay and so does the place (the end's words go, so it may move by a row).
+            compose.waitUntil(5_000) { compose.onAllNodesWithText(notRead, substring = true).fetchSemanticsNodes().isEmpty() && compose.onAllNodes(hasText("Made-up note", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+            assertTrue("$top after the retry: ${rowsShown("Made-up note")}", top in rowsShown("Made-up note"))
             compose.waitUntil(5_000) {
                 compose.onRoot().performTouchInput { swipeUp() }
                 compose.waitForIdle()
@@ -1008,6 +1088,231 @@ class IndexStripLayoutTest {
         awaitOpened("Made-up note 001")
     }
 
+    @Test
+    fun aCardReadAgainAtTheTopOfTheNextPageShowsOnce() {
+        // A card kept at the top between two reads moves the next page down by one: it starts with the last card read (c5).
+        history(cards = (1..70).map { card(it, juniper.id) })
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val field = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }
+        val log = field.get(huddle) as HuddleLog
+        field.set(huddle, object : HuddleLog by log {
+            override suspend fun received(from: Int, limit: Int): List<Received>? = log.received(if (from > 0) from - 1 else 0, limit)
+        })
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
+            awaitRow("Made-up note 001")
+            compose.waitUntil(5_000) {
+                jump(1f)
+                compose.onRoot().performTouchInput { swipeUp() }
+                compose.waitForIdle()
+                compose.onAllNodesWithText("Made-up note 070", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitUntil(5_000) {
+                compose.onRoot().performTouchInput { swipeDown(startY = height * 0.3f, endY = height * 0.5f) }
+                compose.waitForIdle()
+                compose.onAllNodesWithText("Made-up note 060", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(1, compose.onAllNodes(hasText("Made-up note 060", substring = true) and hasClickAction()).fetchSemanticsNodes().size)
+        } finally {
+            field.set(huddle, log)
+        }
+    }
+
+    @Test
+    fun aTurnOfThePhoneBringsWhatAFriendPlayedBackWhereItWasPastItsFirstPage() {
+        val now = System.currentTimeMillis()
+        history(plays = (1..150).map { FriendPlay(juniper.id, now - it * 2 * DAY_MS, CardSong("Made-up play %03d".format(it), "Made-up artist", null, 200_000)) })
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Shell { HuddleHistoryPage(Page.HuddlePlays(juniper.id)) } }
+        awaitRow("Made-up play 001")
+        // Past the first page of 60, which a turn of the phone would read alone.
+        compose.waitUntil(10_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            rowsShown("Made-up play").any { it.removePrefix("Made-up play ").toInt() > 60 }
+        }
+        val top = rowsShown("Made-up play").first()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(5_000) { rowsShown("Made-up play").isNotEmpty() }
+        compose.waitForIdle()
+        assertTrue("$top after the turn: ${rowsShown("Made-up play")}", top in rowsShown("Made-up play"))
+    }
+
+    @Test
+    fun aFriendsPlayInWhatTheyPlayedPlaysInTheirOwnQueueAsThePeeksPlayDoes() {
+        val now = System.currentTimeMillis()
+        history(plays = listOf(FriendPlay(juniper.id, now - 60_000, made)))
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val matcher = cardMatcher(listOf(made("Made-up song")))
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(matcher))
+        var peek by mutableStateOf(false)
+        try {
+            compose.setContent {
+                Shell {
+                    if (peek) {
+                        val live = Message.Now("n-1", System.currentTimeMillis() - 1_000, made, NowState.PLAYING, 60_000)
+                        PeekSheet(juniper, HuddleState(name = "Made-up Wren", friends = listOf(juniper), live = mapOf(juniper.id to live)), matcher, onPlayer = {}, onPage = {}, onSheet = {})
+                    } else {
+                        HuddleHistoryPage(Page.HuddlePlays(juniper.id))
+                    }
+                }
+            }
+            awaitRow("Made-up song")
+            compose.onNode(hasContentDescription("Made-up song, ", substring = true) and hasClickAction()).performClick()
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current != null }
+            val played = core.book.value.current!!
+            assertEquals(QueueSource(SourceKind.HUDDLE, "friend:${juniper.id}", juniper.shownName), played.source)
+            assertEquals(listOf(made("Made-up song").ref), played.items.map { it.song })
+            compose.runOnUiThread { core.change { QueueBook() } }
+            peek = true
+            compose.waitForIdle()
+            compose.onNodeWithText(compose.activity.getString(R.string.huddle_play)).performClick()
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current != null }
+            assertEquals(played.source, core.book.value.current!!.source)
+            assertEquals(played.items.map { it.song }, core.book.value.current!!.items.map { it.song })
+        } finally {
+            HuddleGraph.putMatcher(kept)
+            compose.runOnUiThread { core.change { QueueBook() } }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h2400dp-xxhdpi")
+    fun aFriendsCardOnTheHuddlePagePlaysInTheirOwnQueueAsTheirPlaysDo() {
+        history(plays = listOf(FriendPlay(juniper.id, System.currentTimeMillis() - 600_000, made)))
+        // A play asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        // Friends' nows live in memory only (Huddle.live): put there as a read would.
+        @Suppress("UNCHECKED_CAST")
+        val live = huddleField("live") as MutableStateFlow<Map<String, Message.Now>>
+        live.value = mapOf(juniper.id to Message.Now("n-1", System.currentTimeMillis() - 1_000, made, NowState.PLAYING, 60_000))
+        try {
+            compose.setContent { Shell { HuddlePage(onBack = {}) } }
+            val play = hasText(compose.activity.getString(R.string.huddle_play)) and hasClickAction()
+            compose.waitUntil(10_000) { compose.onAllNodes(play).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(play).performClick()
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); core.book.value.current != null }
+            assertEquals(QueueSource(SourceKind.HUDDLE, "friend:${juniper.id}", juniper.shownName), core.book.value.current!!.source)
+            assertEquals(listOf(made("Made-up song").ref), core.book.value.current!!.items.map { it.song })
+        } finally {
+            live.value = emptyMap()
+            HuddleGraph.putMatcher(kept)
+            compose.runOnUiThread { core.change { QueueBook() } }
+        }
+    }
+
+    @Test
+    fun aCardYouSentOpensAsYoursToWhomItWentWithPlayAndNeitherSendBackNorGetTheirCopy() {
+        history(cards = listOf(card(1, juniper.id, sent = true), card(2, juniper.id)))
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        val activity = compose.activity
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+            awaitRow("Made-up note 001")
+            compose.onNode(hasText("Made-up note 001", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 001")
+            compose.onNodeWithText(activity.getString(R.string.huddle_you_sent_song, juniper.shownName)).assertExists()
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsEnabled()
+            for (words in listOf(activity.getString(R.string.huddle_send_back), activity.getString(R.string.huddle_get_copy, juniper.shownName))) {
+                assertEquals(words, 0, compose.onAllNodesWithText(words).fetchSemanticsNodes().size)
+            }
+            // Theirs, for the difference: Send back.
+            activity.onBackPressedDispatcher.onBackPressed()
+            compose.waitForIdle()
+            compose.onNode(hasText("Made-up note 002", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 002")
+            compose.onNodeWithText(activity.getString(R.string.huddle_sent_song, juniper.shownName)).assertExists()
+            compose.onNodeWithText(activity.getString(R.string.huddle_send_back)).assertExists()
+        } finally {
+            HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun aCardNotHereOpensWithTheirCopyToGetFromAFriendAndAPlayThatWaitsWhenYouSentItAndOnlyTheirsCountsAsOpened() {
+        val gone = CardSong("Made-up song not here", "Made-up artist", "Made up", 200_000)
+        history(cards = listOf(Sent("az1-1", juniper.id, monthAt(1), Card(CardKind.SONG, listOf(gone), note = "Made-up note 001")), Received("az1-2", juniper.id, monthAt(2), Card(CardKind.SONG, listOf(gone), note = "Made-up note 002"))))
+        // Juniper's phone can give its copy, so only the card you sent has none to ask for.
+        runBlocking { assertTrue((huddleField("storage") as HuddleStorage).change { it.copy(friends = listOf(juniper.copy(self = "s-juniper", level = Messages.FILE_LEVEL), rook)) }) }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val activity = compose.activity
+        val asks = listOf(activity.getString(R.string.huddle_get_copy, juniper.shownName), activity.getString(R.string.huddle_copy_missing, juniper.shownName))
+        try {
+            // Each opened alone, as from its list, so each is a sheet of its own.
+            var opened by mutableStateOf<String?>(null)
+            compose.setContent { Shell { ReceivedHost(opened, onPlayer = {}, onSendBack = {}) { opened = null } } }
+            val written = huddle.cardsWritten.value
+            opened = "az1-1"
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Made-up note 001", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+            for (words in asks) assertEquals(words, 0, compose.onAllNodesWithText(words).fetchSemanticsNodes().size)
+            opened = null
+            compose.waitForIdle()
+            opened = "az1-2"
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Made-up note 002", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            for (words in asks) compose.onNodeWithText(words).assertExists()
+            // Theirs is marked opened; yours wrote nothing.
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); runBlocking { (huddle.card("az1-2") as Received).opened } }
+            compose.waitForIdle()
+            assertEquals(written + 1, huddle.cardsWritten.value)
+        } finally {
+            HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun aPastFriendsCardOpensUnderTheirNameWithPlayAndNeitherSendBackNorGetTheirCopy() {
+        // They left: one card whose song is here, one whose song is not.
+        history(
+            cards = listOf(
+                Received("az1-1", "az1-gone", monthAt(1), Card(CardKind.SONG, listOf(made), note = "Made-up note 001")),
+                Received("az1-2", "az1-gone", monthAt(2), Card(CardKind.SONG, listOf(CardSong("Made-up song not here", "Made-up artist", "Made up", 200_000)), note = "Made-up note 002")),
+            ),
+        )
+        runBlocking { assertTrue((huddleField("storage") as HuddleStorage).change { it.copy(past = listOf(PastFriend("az1-gone", "Made-up Gone", 1))) }) }
+        val kept = HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(listOf(made("Made-up song")))))
+        val activity = compose.activity
+        val sendBack = activity.getString(R.string.huddle_send_back)
+        try {
+            compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread("az1-gone")) } }
+            awaitRow("Made-up note 001")
+            compose.onNode(hasText("Made-up note 001", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 001")
+            compose.onNodeWithText(activity.getString(R.string.huddle_sent_song, "Made-up Gone")).assertExists()
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsEnabled()
+            assertEquals(0, compose.onAllNodesWithText(sendBack).fetchSemanticsNodes().size)
+            activity.onBackPressedDispatcher.onBackPressed()
+            compose.waitForIdle()
+            compose.onNode(hasText("Made-up note 002", substring = true) and hasClickAction()).performClick()
+            awaitOpened("Made-up note 002")
+            compose.onNodeWithText(activity.getString(R.string.huddle_play)).assertIsNotEnabled()
+            for (words in listOf(sendBack, activity.getString(R.string.huddle_get_copy, "Made-up Gone"))) assertEquals(words, 0, compose.onAllNodesWithText(words).fetchSemanticsNodes().size)
+        } finally {
+            HuddleGraph.putMatcher(kept)
+        }
+    }
+
+    @Test
+    fun youAndAFriendReadsItsCardsPastTheFirstPage() {
+        history(cards = (1..70).map { card(it, juniper.id, sent = it % 2 == 1) })
+        compose.setContent { Shell { HuddleHistoryPage(Page.HuddleThread(juniper.id)) } }
+        awaitRow("Made-up note 001")
+        compose.waitUntil(5_000) {
+            jump(1f)
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+            compose.onAllNodesWithText("Made-up note 070", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     /** Two made-up friends, whose cards and plays the Huddle tests keep in the history; both let go after each ([forget]). */
     private val juniper = Friend("az1-juniper", "Made-up Juniper", "out-j", "in-j", "ok", "ik", "join-j", addedAt = 1)
     private val rook = Friend("az1-rook", "Made-up Rook", "out-r", "in-r", "ok", "ik", "join-r", addedAt = 1)
@@ -1059,6 +1364,15 @@ class IndexStripLayoutTest {
 
     /** The card whose note is [note] opened: its sheet says the note under the postcard's. */
     private fun awaitOpened(note: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(note, substring = true).fetchSemanticsNodes().size == 2 }
+
+    /** The rows of [prefix] and their numbers on the screen under the page's top bar ([listTop]), from the top. */
+    private fun rowsShown(prefix: String): List<String> {
+        val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        return compose.onAllNodes(hasText(prefix, substring = true) or hasContentDescription(prefix, substring = true)).fetchSemanticsNodes()
+            .filter { it.boundsInRoot.bottom > listTop * compose.activity.resources.displayMetrics.density && it.boundsInRoot.top < screen.bottom }
+            .sortedBy { it.boundsInRoot.top }
+            .mapNotNull { node -> (node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()).firstNotNullOfOrNull { Regex("$prefix \\d+").find(it)?.value } }
+    }
 
     /** TalkBack moves the thumb to [at] of its way. */
     private fun jump(at: Float) {

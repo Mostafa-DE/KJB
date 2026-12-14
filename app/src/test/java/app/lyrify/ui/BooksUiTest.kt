@@ -73,4 +73,23 @@ class BooksUiTest {
         assertFalse(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains('\u2014'))
         File("src/main/java/app/lyrify/books").listFiles().orEmpty().forEach { assertFalse(it.name, it.readText().contains('\u2014')) }
     }
+
+    // Books audit, red until fixed
+
+    // Books audit U7: where Chapters would be, a book without them says so, TalkBack included.
+    @Test
+    fun `a book without chapters says so where Chapters would be`() {
+        assertEquals("No chapters", strings["book_no_chapters"])
+        val controls = File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("internal fun SecondaryRow(")
+        assertTrue(controls.contains("noChapters(book.book, books, failed)"))
+        assertTrue(controls.contains("RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.book_no_chapters)"))
+    }
+
+    // Books audit U11: the chapter sheet's last row says how many chapters were left out at the cap.
+    @Test
+    fun `the chapter sheet says how many chapters are not shown`() {
+        assertTrue(File("src/main/res/values/strings_books.xml").readText().contains("<item quantity=\"other\">%1\$d more chapters not shown</item>"))
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun ChapterSheet(")
+        assertTrue(sheet.contains("pluralStringResource(R.plurals.book_chapters_left_out, leftOut, leftOut)"))
+    }
 }

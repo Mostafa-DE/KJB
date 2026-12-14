@@ -14,7 +14,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import app.lyrify.player.SleepTimer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,9 +61,11 @@ class BookChaptersTest {
     }
 
     @Test
-    fun `Ogg chapters are capped`() {
+    fun `Ogg chapters are all read, and the book keeps the cap`() {
         val many = (1..BookState.MAX_CHAPTERS + 20).flatMap { n -> listOf("CHAPTER%04d".format(n) to "00:00:%02d.000".format(n % 60)) }
-        assertEquals(BookState.MAX_CHAPTERS, oggChapters(many, 60_000).size)
+        val read = oggChapters(many, 60_000)
+        assertEquals(BookState.MAX_CHAPTERS + 20, read.size)
+        assertEquals(BookState.MAX_CHAPTERS, BookState().withChapters(single, "1:1", read).entryOf(single)!!.chapters!!.size)
     }
 
     @Test
@@ -114,7 +118,7 @@ class BookChaptersTest {
             ChapterTocFrame("toc", true, true, arrayOf("ch2", "ch0", "ch1"), emptyArray()),
         )
         assertEquals(listOf(0L, 4_000L, 8_000L), chaptersOf(toc, 12_000).map { it.startMs })
-        // MP4 chapters out of order, one past the end of the file, and an end past it.
+        // MP4 chapters out of order, one past the end of the file, and an end past it (and past the next start).
         val mp4 = listOf<Metadata.Entry>(
             Media3Chapter.Builder().setStartTimeMs(8_000).setEndTimeMs(C.TIME_UNSET).build(),
             Media3Chapter.Builder().setStartTimeMs(0).setEndTimeMs(C.TIME_UNSET).build(),
@@ -122,7 +126,7 @@ class BookChaptersTest {
             Media3Chapter.Builder().setStartTimeMs(4_000).setEndTimeMs(99_000).build(),
         )
         val read = chaptersOf(mp4, 12_000)
-        assertEquals(listOf(Chapter(0, 4_000, null), Chapter(4_000, 12_000, null), Chapter(8_000, 12_000, null)), read)
+        assertEquals(listOf(Chapter(0, 4_000, null), Chapter(4_000, 8_000, null), Chapter(8_000, 12_000, null)), read)
         assertEquals(1, chapterAt(read, 5_000))
         // A length MediaStore does not know (0) keeps every chapter, in time order.
         assertEquals(listOf(0L, 4_000L, 8_000L, 20_000L), chaptersOf(mp4, 0).map { it.startMs })
@@ -165,7 +169,7 @@ class BookChaptersTest {
     @Test
     fun `chapters are read once per file as it is, again when it changes, never for a folder book`() = runTest {
         val reads = mutableListOf<String>()
-        val reader = ChapterReader { path, durationMs -> reads += path; listOf(Chapter(0, durationMs, "Chapter One")) }
+        val reader = ChapterReader { path, durationMs -> reads += path; ReadChapters(listOf(Chapter(0, durationMs, "Chapter One"))) }
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = BookState()
@@ -206,5 +210,118 @@ class BookChaptersTest {
         assertEquals(2, reads)
         assertTrue(bookChapters(single, store.state.value).isEmpty())
         assertNull(store.state.value.entryOf(single)?.chaptersStamp)
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B12: a chapter whose stated end runs past the next start ends there, so End of chapter stops there.
+    @Test
+    fun `a chapter end past the next chapter's start ends at that start, and End of chapter stops there`() {
+        val entries = listOf<Metadata.Entry>(
+            Media3Chapter.Builder().setStartTimeMs(0).setEndTimeMs(C.TIME_UNSET).build(),
+            Media3Chapter.Builder().setStartTimeMs(4_000).setEndTimeMs(99_000).build(),
+            Media3Chapter.Builder().setStartTimeMs(8_000).setEndTimeMs(C.TIME_UNSET).build(),
+        )
+        val read = chaptersOf(entries, 12_000)
+        assertEquals(8_000L, read[1].endMs)
+        assertEquals(8_000L, sleepToChapterEnd(read, 5_000)?.endMs)
+        // Chapters kept in books.json before this rule stop at the next start too.
+        val kept = listOf(Chapter(0, 4_000, null), Chapter(4_000, 99_000, null), Chapter(8_000, 12_000, null))
+        assertEquals(SleepTimer.ByChapter(8_000, listOf(4_000L, 8_000L, 12_000L)), sleepToChapterEnd(kept, 5_000))
+    }
+
+    // Books audit U11: chapters past the cap are counted where the book keeps them, for the chapter sheet's last row.
+    @Test
+    fun `chapters past the cap are counted where the book keeps them`() = runTest {
+        val many = (1..BookState.MAX_CHAPTERS + 20).flatMap { n -> listOf("CHAPTER%04d".format(n) to "%02d:%02d:00.000".format(n / 60, n % 60)) }
+        val kept = BookState().withChapters(single, "1:1", oggChapters(many, 0)).entryOf(single)!!
+        assertEquals(BookState.MAX_CHAPTERS, kept.chapters!!.size)
+        assertEquals(20, kept.chaptersLeftOut)
+        val marks = List(BookState.MAX_CHAPTERS + 5) { Media3Chapter.Builder().setStartTimeMs(it * 1_000L).setEndTimeMs(C.TIME_UNSET).build() }
+        assertEquals(BookState.MAX_CHAPTERS + 5, chaptersOf(marks, 0).size)
+        // A reader that stops at the cap says how many more the file holds.
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        BookChapters(store, { _, durationMs -> ReadChapters(listOf(Chapter(0, durationMs, "Chapter One")), leftOut = 7) }, scope).ensure(single)
+        runCurrent()
+        assertEquals(7, store.state.value.entryOf(single)?.chaptersLeftOut)
+    }
+
+    // Books audit U7: the player says a book has no chapters when they could not be read, or a long file has none.
+    @Test
+    fun `a long file read without chapters, or a file that could not be read, says it has none`() {
+        val long = booksOf(listOf(song("Audiobooks/Long Night.m4b", durationMs = 2 * 3_600_000L, addedAt = 1_000)), BookMarks()).single()
+        val stamp = chaptersStamp(long.parts.single())
+        assertFalse(noChapters(long, BookState(), emptySet()))
+        assertTrue(noChapters(long, BookState().withChapters(long, stamp, emptyList()), emptySet()))
+        assertFalse(noChapters(long, BookState().withChapters(long, stamp, listOf(Chapter(0, 1_000, "One"))), emptySet()))
+        // A short file without marks is no surprise.
+        assertFalse(noChapters(single, BookState().withChapters(single, chaptersStamp(single.parts.single()), emptyList()), emptySet()))
+        assertTrue(noChapters(single, BookState(), setOf(single.id)))
+        val folder = booksOf(listOf("1", "2").map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book") }, BookMarks()).single()
+        assertFalse(noChapters(folder, BookState(), setOf(folder.id)))
+    }
+
+    // Books audit U7: a file that could not be read is failed until a read works.
+    @Test
+    fun `a file that cannot be read is failed until it reads`() = runTest {
+        var result: ReadChapters? = null
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        val chapters = BookChapters(store, { _, _ -> result }, scope)
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(setOf(single.id), chapters.failed.value)
+        result = ReadChapters(emptyList())
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(emptySet<String>(), chapters.failed.value)
+    }
+
+    // Books audit round 2: chapters an older reader kept (v4.6.0's stamp) are read once again, and stay when that read fails.
+    @Test
+    fun `chapters an older reader kept are read once again, and kept when that read fails`() = runTest {
+        val file = single.parts.single()
+        val old = BookState().withChapters(single, "${file.sizeBytes}:${file.modifiedAt ?: 0}", listOf(Chapter(0, 4_000, "SeÙ‹or")))
+        var result: ReadChapters? = null
+        var reads = 0
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = old
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        val chapters = BookChapters(store, { _, _ -> reads++; result }, scope)
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(old.entryOf(single)?.chapters, store.state.value.entryOf(single)?.chapters)
+        result = ReadChapters(listOf(Chapter(0, 4_000, "Señor")))
+        chapters.ensure(single)
+        runCurrent()
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(listOf(Chapter(0, 4_000, "Señor")), store.state.value.entryOf(single)?.chapters)
+        assertEquals(2, reads)
+    }
+
+    // Books audit round 2: a count past any real book is no count.
+    @Test
+    fun `chapters not shown are counted only up to a plausible number`() {
+        val stamp = chaptersStamp(single.parts.single())
+        assertEquals(100_000, BookState().withChapters(single, stamp, emptyList(), leftOut = 100_000).entryOf(single)?.chaptersLeftOut)
+        assertEquals(0, BookState().withChapters(single, stamp, emptyList(), leftOut = 100_001).entryOf(single)?.chaptersLeftOut)
+        assertEquals(0, BookState().withChapters(single, stamp, emptyList(), leftOut = Int.MAX_VALUE).entryOf(single)?.chaptersLeftOut)
+    }
+
+    // Books audit round 2: End of chapter looks past kept chapters that share a start, as chaptersOf does.
+    @Test
+    fun `End of chapter stops at the next later start when kept chapters share one`() {
+        val kept = listOf(Chapter(0, 12_000, "One"), Chapter(0, 12_000, "One again"), Chapter(4_000, 12_000, "Two"))
+        assertEquals(SleepTimer.ByChapter(4_000, listOf(4_000L, 4_000L, 12_000L)), sleepToChapterEnd(kept, 1_000))
     }
 }

@@ -840,6 +840,51 @@ internal class CampPlayerLayoutTest : CampPlayerFixtures() {
     }
 
     @Test
+    fun theHostsListSaysAMemberOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrases() {
+        val people = listOf(
+            CampFace("Wren", "s-wren", you = true, host = true, away = false),
+            CampFace("Auk", "f-auk", you = false, host = false, away = false, oldSocial = true),
+            CampFace("Kit", "f-kit", you = false, host = false, away = false),
+        )
+        compose.setContent { Shell(1f) { CampMembersSheet(people, getting = false, onDismiss = {}) } }
+        val activity = compose.activity
+        val listening = activity.getString(R.string.camp_listening)
+        val update = activity.getString(R.string.camp_member_old_social)
+        assertEquals("their KJB shows every reaction but the hearts and phrases", "Needs a KJB update for hearts and phrases", update)
+        compose.onNode(hasText("Auk") and hasText("$listening · $update")).assertExists()
+        compose.onNode(hasText("Kit") and hasText(listening)).assertExists()
+        assertEquals(1, compose.onAllNodesWithText(update, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aMembersPickerSaysItsHostOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrasesTillTheHostUpdates() {
+        val activity = compose.activity
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL - 1)
+        val line = activity.getString(R.string.camp_host_old_social, "Kit")
+        assertEquals("Kit needs a KJB update for hearts and phrases", line)
+        fun host(friend: Friend) {
+            runBlocking { assertTrue(storage.change { it.copy(friends = listOf(friend)) }) }
+            compose.waitForIdle()
+        }
+        try {
+            host(kit)
+            player()
+            camp(member)
+            compose.onNodeWithContentDescription(activity.getString(R.string.camp_react)).performClick()
+            compose.onNodeWithText(line).assertExists()
+            compose.onNodeWithText(activity.getString(R.string.camp_celebrate)).assertDoesNotExist()
+            // The host updates mid-Camp: the player's own campSocial turns the hearts and phrases on.
+            host(kit.copy(level = Messages.SOCIAL_LEVEL))
+            compose.onNodeWithText(line).assertDoesNotExist()
+            compose.onNodeWithText(activity.getString(R.string.camp_celebrate)).assertExists()
+        } finally {
+            runBlocking { storage.change { before } }
+        }
+    }
+
+    @Test
     fun whoIsInTheCampOpensOnTheHostsPhoneAndAMembersFromTheAppsCamp() {
         val members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val activity = compose.activity
@@ -3901,7 +3946,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
         compose.waitUntil(5_000) { toasts.current?.toast?.text == activity.getString(R.string.camp_suggest_no, "Kit") }
     }
 
-    @Test
+    @Test(timeout = 60_000)
     fun aPhraseFromThePickerShowsAsYourBubbleUnderTheBandAndAHeartFloatsAndCountsForTheFirstRow() {
         // 4.5 (design 3.3 and 5.2): the cue and the reaction go through the app's Camp, which hands them back at once.
         val activity = compose.activity
@@ -3931,7 +3976,12 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     compose.mainClock.advanceTimeByFrame()
                     compose.onAllNodesWithTag(CAMP_REACTION_TAG, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.waitUntil(5_000) { runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1 }
+                // The tap's coroutine counts it once Camp.react is back, which can be after the float shows: with the clock
+                // paused, only runCurrent runs it.
+                compose.waitUntil(5_000) {
+                    compose.mainClock.scheduler.runCurrent()
+                    runBlocking { store.settings.first() }.camp.reactionsSent[Messages.CAMP_HEARTS[0]] == 1
+                }
                 compose.onNodeWithText(activity.getString(R.string.camp_cue_riff)).performScrollTo().performClick()
                 compose.waitUntil(5_000) {
                     compose.mainClock.advanceTimeByFrame()

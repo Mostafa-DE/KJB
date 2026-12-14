@@ -339,7 +339,7 @@ class OutputRoutesTest {
     }
 
     @Test
-    fun `on Android 12 the output music plays on wins too, as each playback names its device (Grok P2)`() {
+    fun `on Android 12 the output music plays on wins too, as each playback names its device`() {
         // Council c9 round 1 (Grok P2): below 13 the output was ranked among those connected, so buds left connected while
         // the music moved to the speaker played the buds' profile there. Android 12 names each playback's device, with no
         // app's own told apart: the media playing is KJB's while it plays.

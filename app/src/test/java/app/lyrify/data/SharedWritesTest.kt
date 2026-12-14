@@ -471,6 +471,8 @@ class SharedWritesTest {
             "reading/Ocr.kt",
             // An unreadable reader.json kept aside as reader-corrupt.json, in the app's files.
             "reading/ReaderSettings.kt",
+            // Read-along's job, its books' word times and its model download, in the app's files.
+            "reading/ReadAlong.kt",
             "settings/SettingsStore.kt",
             // Similar artists' cache, similar-artists.json, written aside and moved over.
             "similar/SimilarArtists.kt",

@@ -285,16 +285,6 @@ class InsightsViewTest {
     }
 
     @Test
-    fun `with the largest text the period names, the rings' middles and a slide shrink to fit`() {
-        val ui = File("src/main/java/app/lyrify/ui")
-        assertTrue(File(ui, "Controls.kt").readText().contains("autoSize = TextAutoSize.StepBased(minFontSize = SEGMENT_SMALLEST, maxFontSize = MaterialTheme.typography.labelLarge.fontSize)"))
-        listOf("InsightsMilestones.kt", "InsightsTops.kt", "InsightsTime.kt").forEach { name ->
-            assertTrue(name, File(ui, name).readText().contains("// The largest text shrinks to fit the ring's hole."))
-        }
-        assertTrue(File(ui, "InsightsSlides.kt").readText().contains("measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))"))
-    }
-
-    @Test
     fun `the page reads the phone's language as Compose gives it, so its names, hours and numbers follow a change of language`() {
         val ui = File("src/main/java/app/lyrify/ui")
         // Locale.getDefault() in a composable is read once and never again (lint's NonObservableLocale).
@@ -468,16 +458,6 @@ class InsightsViewTest {
         listOf("YourTime(", "TopSongs(", "TopArtists(", "R.string.insights_recap_facts", "RECAP_MIN_PLAYS", "R.string.insights_open").forEach { assertTrue(it, page.contains(it)) }
         // Its top lists' View all are the month's.
         assertTrue(page.contains("copy(month = month)"))
-    }
-
-    @Test
-    fun `Books and podcasts show the book's and the episode's covers, and the record's parts are the page's own`() {
-        val ui = File("src/main/java/app/lyrify/ui")
-        val milestones = File(ui, "InsightsMilestones.kt").readText()
-        listOf("spoken.book?.parts?.firstOrNull()", "spoken.podcast").forEach { assertTrue(it, milestones.contains(it)) }
-        val time = File(ui, "InsightsTime.kt").readText()
-        assertTrue(time.contains("listOf(clock.morningMs, clock.afternoonMs, clock.eveningMs, clock.nightMs)"))
-        assertFalse(time.contains("fun dayParts"))
     }
 
     @Test

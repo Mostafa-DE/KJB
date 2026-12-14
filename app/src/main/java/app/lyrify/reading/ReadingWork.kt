@@ -81,7 +81,7 @@ class ReadingWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 Log.w(LOG_TAG, "reading: not in the foreground (${e.javaClass.simpleName})")
             }
             failed = withContext(Dispatchers.Main) {
-                val client = ReadingClient(app)
+                val client = ReadingClient(app, background = true)
                 try {
                     suspendCancellableCoroutine { ended ->
                         client.read(file, out, 0, true, object : ReadingClient.Reader {
@@ -322,7 +322,7 @@ internal object ReadingWork {
         if (pages.map { it.page }.toSet().containsAll((0 until book.pages).toList()) && pages.none { Ocr.waits(it, models) } && !StateFiles.nuqta(out).exists()) {
             // Complete only with no page waiting either, models here or not.
             if (pages.none { Ocr.waits(it, models = true) }) {
-                val hash = ReadingService.textHash(pages.associateBy { it.page }, book.pages)
+                val hash = ReadingService.textHashWithOcr(pages.associateBy { it.page }, book.pages)
                 if (hash == null || store(TextHash(key, hash.first, hash.second, hash.third))) bookFile.delete()
             }
             return
