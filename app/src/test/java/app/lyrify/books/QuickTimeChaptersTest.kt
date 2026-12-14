@@ -313,8 +313,8 @@ class QuickTimeChaptersTest {
 
     @Test
     fun `a line break inside a title is a space, and a short title with one stays text`() {
-        val samples = listOf("Part\n", "AB\nC", "é\n", "AB\r\nC").map { text(it.toByteArray()) }
-        assertEquals(listOf("Part", "AB C", "é", "AB C"), read(book(samples)).map { it.title?.value })
+        val samples = listOf("Part\n", "AB\nC", "é\n", "AB\r\nC", "AA\u0000\u0000AA").map { text(it.toByteArray()) }
+        assertEquals(listOf("Part", "AB C", "é", "AB C", "AA"), read(book(samples)).map { it.title?.value })
     }
 
     @Test
