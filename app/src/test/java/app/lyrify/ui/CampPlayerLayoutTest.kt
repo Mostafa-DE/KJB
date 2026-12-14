@@ -3801,7 +3801,9 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
         }
         for (rtl in listOf(false, true)) {
             direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-            val one = bubble(CampNote("Hey", kit, 3_400))
+            // Two lines of every script and emoji a move's words can hold, each line as tall as theirs can be (an emoji's line
+            // is taller than a plain one, 44 against 37 dp at 2x): no move's bubble is taller.
+            val two = bubble(CampNote("W \u0639 ⏭ ⏮ 🔁\nW \u0639 ⏭ ⏮ 🔁", kit, 3_400))
             for (face in listOf(long, arabic)) {
                 for (moment in listOf(
                     CampMoment.Moved("camp-1", face.key, CampAction.NEXT),
@@ -3822,8 +3824,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     }
                     val box = bubble(note)
                     assertTrue("right to left $rtl: in the width, $box", box.left >= 0.dp && box.right <= 360.dp)
-                    // labelLarge's line is 20 sp, 40 at 2x: a second line at most, never a third.
-                    assertTrue("right to left $rtl: two lines at most, $box against one line's $one", box.bottom - box.top <= one.bottom - one.top + 40.5.dp)
+                    assertTrue("right to left $rtl: two lines at most, $box against two lines' $two", box.bottom - box.top <= two.bottom - two.top + 0.5.dp)
                 }
             }
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
