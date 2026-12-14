@@ -1108,6 +1108,15 @@ class CardsTest {
     }
 
     @Test
+    fun `a held host's ack of a friend request it keeps is marked "kp" and reads as kept only on a HEARD F-26`() {
+        val code = "A".repeat(Messages.MEET_CODE_MAX)
+        val kept = Message.CampSignal("m1", 1, campId, CampSignalType.HEARD, who = auk, code = code, kept = true)
+        assertEquals(kept, Messages.decode(Messages.encode(kept)))
+        assertEquals(setOf("c", "y", "wh", "iv", "kp"), qOf(kept).keys)
+        assertFalse(signal(CampSignalType.MEET, ""","wh":"$auk","iv":"$code","kp":true""")!!.kept)
+    }
+
+    @Test
     fun `a HEARD with no code is F1's to the byte and one naming its code is the same ack plus "iv" which F1's parser passes over F2 ruling 1`() {
         // The same two boxes are read by F1's own Cards.kt at 71782721 (handoff/camp/camp-f2-old-parser-71782721.log).
         val code = "A".repeat(Messages.MEET_CODE_MAX)

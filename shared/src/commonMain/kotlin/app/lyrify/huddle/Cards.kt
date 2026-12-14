@@ -337,6 +337,7 @@ sealed interface Message {
         val drink: Boolean = false,
         val who: String? = null,
         val code: String? = null,
+        val kept: Boolean = false,
     ) : Message
 }
 

@@ -7425,6 +7425,69 @@ class CampTest {
     }
 
     @Test
+    fun `a member whose friend request a held host kept asks the member that takes over which passes it on T-A11-24`() = runTest {
+        val net = meeting(listOf("kit", "auk", "rook"), iphones = setOf("wren"), apart = listOf("auk", "rook"))
+        val auk = net["auk"]
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        assertTrue(auk.camp.addFriend("s-rook"))
+        runCurrent()
+        wait(50_000)
+        net.thaw("wren")
+        wait(60_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        assertEquals("f-kit", auk.view.hostId)
+        assertEquals(listOf("kit"), net.signals(CampSignalType.MEET).filter { it.to == "rook" }.map { it.from }, "passed on once, by the member that took over")
+        assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>())
+    }
+
+    @Test
+    fun `a member asking a new host again after a takeover has all its tries anew T-A11-24`() = runTest {
+        val net = meeting(listOf("kit", "auk", "rook"), iphones = setOf("wren"), apart = listOf("auk", "rook"))
+        val auk = net["auk"]
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        assertTrue(auk.camp.addFriend("s-rook"))
+        runCurrent()
+        wait(50_000)
+        net.thaw("wren")
+        // Kit frozen as soon as Auk follows it, so the request asked of it again stays unanswered.
+        repeat(3_000) { if (auk.view.hostId != "f-kit") wait(10) }
+        assertEquals("f-kit", auk.view.hostId)
+        net.freeze("kit")
+        wait(45_000)
+        assertTrue(net.signals(CampSignalType.MEET).none { it.to == "rook" }, "not passed on by the frozen Kit")
+        assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>(), "three tries again, not what was left")
+    }
+
+    @Test
+    fun `a member whose friend request its host passed on asks no member that takes over again T-A11-24`() = runTest {
+        val net = meeting(listOf("kit", "auk", "rook"), iphones = setOf("wren"), apart = listOf("auk", "rook"))
+        val auk = net["auk"]
+        assertTrue(auk.camp.addFriend("s-rook"))
+        wait(2_000)
+        assertEquals(listOf("wren"), net.signals(CampSignalType.MEET).filter { it.to == "rook" }.map { it.from })
+        net.freeze("wren")
+        wait(70_000)
+        assertEquals("f-kit", auk.view.hostId)
+        wait(5_000)
+        assertTrue(net.signals(CampSignalType.MEET_ASK).none { it.from == "auk" && it.to == "kit" }, "not asked again")
+        assertEquals(listOf("wren"), net.signals(CampSignalType.MEET).filter { it.to == "rook" }.map { it.from })
+    }
+
+    @Test
+    fun `a member that hears the same friend request twice shows it once and keeps it declined T-A11-24`() = runTest {
+        val net = meeting(iphones = setOf("wren"))
+        val auk = net["auk"]
+        meet(net, "auk", "kit")
+        auk.camp.declineRequest("s-kit")
+        meet(net, "auk", "kit")
+        assertTrue(auk.view.meets.single().declined, "the same request, not a new one")
+    }
+
+    @Test
     fun `a host back from a freeze runs the gap check before a friend request it hears before its first tick T-A11-24`() = runTest {
         val net = meeting(iphones = setOf("wren"))
         val host = net["wren"]
@@ -9962,10 +10025,10 @@ class CampTest {
         assertTrue(kit.view.state!!.membersInvite)
     }
 
-    /** Wren hosts [members] (Kit and Auk unless said), none of them a friend of another (F2), the clock samples taken. */
-    private suspend fun TestScope.meeting(members: List<String> = listOf("kit", "auk"), iphones: Set<String> = emptySet()): Net {
+    /** Wren hosts [members] (Kit and Auk unless said), none of [apart] (all unless said) a friend of another (F2), the clock samples taken. */
+    private suspend fun TestScope.meeting(members: List<String> = listOf("kit", "auk"), iphones: Set<String> = emptySet(), apart: List<String> = members): Net {
         val net = camped(members, iphones = iphones)
-        members.forEach { name -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name in members }) } }
+        apart.forEach { name -> net.change(name) { it.copy(friends = it.friends.filterNot { friend -> friend.name in apart }) } }
         return net
     }
 
