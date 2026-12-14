@@ -378,6 +378,36 @@ class BookPlaybackTest {
         assertEquals(PlayingBook(library.bookOf(Books460.tales.path)!!, 0), playingBook(split, library))
     }
 
+    // Council r3 (J11): a one-file queue's end parks it with a seek to its start in the same song, told after the end.
+    @Test
+    fun `a v460 one-file disc queue played to its end keeps the next disc's start, and after the last disc the book finished`() = runTest {
+        val library = Library.of(Books460.library, Settings())
+        val state = BooksJson.decode(Books460.json)!!.settled(library)
+        val steps = library.bookOf(Books460.steps[0].path)!!
+        listOf(1 to BookPlace(1, 0), 2 to BookPlace()).forEach { (disc, place) ->
+            val source = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks/Harbour Steps/Disc $disc\u0000Harbour Steps", "Harbour Steps")
+            val queue = QueueBook().play(listOf(Books460.steps[disc - 1].ref), 0, source, now = 1).book.current!!
+            assertEquals(PlayingBook(steps, disc - 1), playingBook(queue, library))
+            val store = BookStore(object : BookStorage {
+                override suspend fun load(): BookState = state
+                override suspend fun save(state: BookState): Boolean = true
+            }, TestScope(StandardTestDispatcher(testScheduler)))
+            val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
+            val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+            runCurrent()
+            driver.songStarted(uid = 1, lap = false, natural = false)
+            driver.playingChanged(true)
+            port.positionMs = 0
+            driver.ended()
+            driver.seeked(0)
+            driver.playingChanged(false)
+            driver.stopped()
+            runCurrent()
+            assertEquals("disc $disc", disc == 2, store.state.value.entryOf(steps)?.finished)
+            assertEquals("disc $disc", place, store.state.value.placeOf(steps))
+        }
+    }
+
     // Council r2 (J3): a 4.6.0 disc's queue played to its end leaves the book at its next disc, never finished.
     @Test
     fun `a v460 disc queue played to its end keeps the book at the next disc's start, not finished`() = runTest {

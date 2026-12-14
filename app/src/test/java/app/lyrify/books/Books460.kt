@@ -71,6 +71,8 @@ object Books460 {
         assertEquals(1.5f, state.speedOf(lantern).speed)
         assertEquals(false, state.entryOf(lantern)?.finished)
         assertEquals(true, state.entryOf(book(steps[0]))?.finished)
+        // Council r3 (Opus nit 3): finished, at the start of its first part, as any finished book.
+        assertEquals(BookPlace(), state.placeOf(book(steps[0])))
 
         // Numbered m4b parts, merged.
         assertEquals(archive, book(archive[0]).parts)

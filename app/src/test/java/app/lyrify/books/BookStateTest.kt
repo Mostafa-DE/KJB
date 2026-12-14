@@ -431,6 +431,19 @@ class BookStateTest {
         assertEquals(BookPlace(3, 60_000), left.placeOf(road))
     }
 
+    // Council r3 (Opus nit 2): a finished book under its own id that takes in a file never played is not finished.
+    @Test
+    fun `a finished book under its own id that gains a file never played is not finished, at that file's start`() {
+        val tagged = (1..2).map { song("Audiobooks/Shelf/Keeper $it.mp3", album = "Lantern Keeper", track = it) }
+        val notes = song("Audiobooks/Shelf/Notes.mp3")
+        val id = folderBookId("${VOLUME}Audiobooks/Shelf", "Lantern Keeper")
+        val state = BookState(mapOf(id to BookEntry(id, "Lantern Keeper", "Kit Calloway", tagged.map { it.path }, lastPlayedAt = 1, finished = true)))
+        val book = booksOf(tagged + notes, BookMarks()).single()
+        assertEquals(id, book.id)
+        assertEquals(false, state.entryOf(book)?.finished)
+        assertEquals(BookPlace(book.parts.indexOf(notes), 0), state.placeOf(book))
+    }
+
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
     @Test
     fun `books json from v460 keeps every place, speed, finished and mark under today's grouping, and keeps the entries no book maps to`() {
