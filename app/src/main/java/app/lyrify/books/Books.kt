@@ -142,16 +142,19 @@ fun userMark(song: Song, marks: BookMarks): Boolean? = when {
  * finds its [BookMarks.files] in [all] (by [resolver]): a song's to its file; a folder's only when every file it noted is
  * found, all in one folder that holds nothing else (a disc folder's to the disc folder). A path or folder with a mark of
  * its own, or that two marks would go to, takes none, and a folder only emptied keeps its mark: a guess is no answer.
+ * Never while a volume its files were on is not mounted, as a copy elsewhere is no move.
  */
 fun followedMarks(marks: BookMarks, all: List<Song>, resolver: SongResolver): BookMarks {
     if (marks.files.isEmpty()) return marks
+    val mounted = all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
+    val files = marks.files.filterValues { clues -> clues.all { clue -> clue.path?.let { SongResolver.volumeOf(it) } in mounted } }
     val paths = all.mapTo(HashSet()) { it.path }
     val inFolder = all.flatMap { song -> folderMarks(song).map { it to song.path } }.groupBy({ it.first }, { it.second })
     val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
     val songs = (marks.songs + marks.notSongs).filterNot(paths::contains)
-        .associateWith { mark -> marks.files[mark]?.singleOrNull()?.let { resolver.find(it, SongResolver.MOVED) }?.path }
+        .associateWith { mark -> files[mark]?.singleOrNull()?.let { resolver.find(it, SongResolver.MOVED) }?.path }
     val dirs = (marks.folders + marks.notFolders).filterNot(inFolder::containsKey).associateWith { mark ->
-        val noted = marks.files[mark].orEmpty()
+        val noted = files[mark] ?: return@associateWith null
         val found = noted.map { clue -> resolver.find(clue, SongResolver.MOVED) ?: return@associateWith null }
         // Noted in the marked folder itself, or in a disc folder under it: the same one under the folder it is in now.
         val to = found.zip(noted) { song, clue -> if (clue.path?.substringBeforeLast('/')?.endsWith("/$mark") == true) folderKey(song) else folderMarks(song).last() }
@@ -185,7 +188,8 @@ fun folderBookAlbum(id: String): String? = when {
 /**
  * The books among [songs] (the library's, already filtered), by [marks] and the automatic signals, by title. A song
  * marked "Mark as book" is a book of its own, and so is an `.m4b` but one of two or more numbered parts of one title and
- * album in one folder other than the Audiobooks folder itself ([PART_NUMBER]): a book of that title, else of the album.
+ * album in one folder other than the Audiobooks folder itself ([PART_NUMBER]): a book of that title, else of the album;
+ * its id names the title and the album, so it is never an album book's of that title.
  * The rest are grouped by folder ([bookDir]: their absolute folder, the one above for disc folders) and album tag, a file without one joining the book of its folder when
  * every other file there, two or more, has that one album: a group is a folder book when its folder is marked or every
  * one of its files has an automatic signal ([autoBook]), so one track tagged Spoken Word never takes its album out of the
@@ -221,7 +225,7 @@ fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
                 // One file left of its folder and album is still that book: the same id, its chapters in the file.
                 group.size == 1 -> books += group.single().let { lone -> if (lone.path.endsWith(M4B, ignoreCase = true)) single(lone) else single(lone).copy(id = folderBookId(dir, album)) }
                 root && album == null -> group.forEach { books += single(it) }
-                else -> books += Book(folderBookId(dir, title ?: album), BookKind.FOLDER, title ?: album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
+                else -> books += Book(folderBookId(dir, title?.let { "$it$FOLDER_BOOK$album" } ?: album), BookKind.FOLDER, title ?: album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
             }
         }
     }

@@ -80,6 +80,7 @@ import app.lyrify.books.booksInOrder
 import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.continueBook
+import app.lyrify.books.folderMarks
 import app.lyrify.books.hoursAndMinutes
 import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
@@ -136,10 +137,10 @@ internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) 
     val toasts = LocalToasts.current
     // The toast and its Undo outlive the menu: they run in the activity's scope, not the menu's.
     val scope = LocalLifecycleOwner.current.lifecycleScope
-    val holdsBook = remember(folder, library) { folder.songs.any { library.bookOf(it.path) != null } }
+    val holdsBook = remember(folder, library) { folder.allSongs.any { folder.path in folderMarks(it) && library.bookOf(it.path) != null } }
     MenuRow(stringResource(if (holdsBook) R.string.book_not else R.string.book_mark), R.drawable.ic_auto_stories, onClick = {
         close()
-        val own = folder.songs.map { it.path }
+        val own = folder.allSongs.filter { folder.path in folderMarks(it) }.map { it.path }
         scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook).withFiles(folder.allSongs) } }
     })
 }
