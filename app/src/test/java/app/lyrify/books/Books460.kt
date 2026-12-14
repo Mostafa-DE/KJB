@@ -80,10 +80,12 @@ object Books460 {
         assertEquals(1.75f, state.speedOf(book(archive[0])).speed)
         assertEquals(false, state.entryOf(book(archive[0]))?.finished)
 
-        // The untagged "Audiobooks" book, split: the file it was in keeps the place, the other starts fresh, both at its speed.
+        // The untagged "Audiobooks" book, split: the file it was in keeps the place, the other starts fresh, both at its speed,
+        // both played (council r6, J22: a reset keeps lastPlayedAt).
         assertEquals(BookPlace(0, 900_000), state.placeOf(book(tales)))
         assertTrue(bookStatus(book(tales), state) is BookStatus.Listening)
-        assertEquals(BookStatus.NotStarted(orchard.durationMs), bookStatus(book(orchard), state))
+        assertEquals(BookPlace(), state.placeOf(book(orchard)))
+        assertTrue(bookStatus(book(orchard), state) is BookStatus.Listening)
         assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it)).speed })
         // Untagged files in a book's own folder: one book, as 4.6.0 had it.
         assertEquals(night.reversed(), book(night[0]).parts)
