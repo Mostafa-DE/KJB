@@ -264,6 +264,38 @@ class QuickTimeChaptersTest {
         assertEquals(BookState.MAX_CHAPTERS, read.chapters.size)
         assertEquals(BookState.MAX_CHAPTERS + 50L, read.count)
     }
+
+    // Books audit round 2: 8-bit titles are windows-1252 unless they hold an Arabic word in windows-1256.
+    @Test
+    fun `a legacy 8-bit title reads as windows-1252, and as windows-1256 only when it holds an Arabic word`() {
+        val western = listOf("Señor", "Größe", "São Paulo", "niño", "À la carte", "Café", "Café à minuit", "“Intro” – part 1")
+        val arabic = listOf("مقدمة الكتاب", "Chapter 1 مقدمة")
+        val samples = western.map { text(it.toByteArray(charset("windows-1252"))) } + arabic.map { text(it.toByteArray(charset("windows-1256"))) }
+        assertEquals(western + arabic, read(book(samples)).map { it.title?.value })
+    }
+
+    @Test
+    fun `ASCII and well-formed UTF-8 titles read as they are`() {
+        val titles = listOf("Chapter 1", "Señor Größe São Paulo", "الفصل الأول")
+        assertEquals(titles, read(book(titles.map { text(it.toByteArray()) })).map { it.title?.value })
+    }
+
+    // Books audit round 2: only a title cut at the read limit may end in part of a UTF-8 character.
+    @Test
+    fun `a Latin-1 title ending past ASCII is whole, and UTF-8 cut at the read limit is still UTF-8`() {
+        val titles = listOf("Café", "Två", "É", "ß")
+        val cut = "a" + "ب".repeat(600)
+        val samples = titles.map { text(it.toByteArray(Charsets.ISO_8859_1)) } + text(cut.toByteArray())
+        assertEquals(titles + cut.take(512), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 2: UTF-16 without a byte order mark in any script, not only one that starts with Latin letters.
+    @Test
+    fun `an Arabic or Cyrillic UTF-16 title without a byte order mark reads as its text`() {
+        val titles = listOf("مقدمة", "Предисловие")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) } + text("1. مقدمة".toByteArray(Charsets.UTF_16BE))
+        assertEquals(titles.flatMap { listOf(it, it) } + "1. مقدمة", read(book(samples)).map { it.title?.value })
+    }
 }
 
 /**

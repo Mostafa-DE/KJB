@@ -283,4 +283,45 @@ class BookChaptersTest {
         runCurrent()
         assertEquals(emptySet<String>(), chapters.failed.value)
     }
+
+    // Books audit round 2: chapters an older reader kept (v4.6.0's stamp) are read once again, and stay when that read fails.
+    @Test
+    fun `chapters an older reader kept are read once again, and kept when that read fails`() = runTest {
+        val file = single.parts.single()
+        val old = BookState().withChapters(single, "${file.sizeBytes}:${file.modifiedAt ?: 0}", listOf(Chapter(0, 4_000, "SeÙ‹or")))
+        var result: ReadChapters? = null
+        var reads = 0
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = old
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        val chapters = BookChapters(store, { _, _ -> reads++; result }, scope)
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(old.entryOf(single)?.chapters, store.state.value.entryOf(single)?.chapters)
+        result = ReadChapters(listOf(Chapter(0, 4_000, "Señor")))
+        chapters.ensure(single)
+        runCurrent()
+        chapters.ensure(single)
+        runCurrent()
+        assertEquals(listOf(Chapter(0, 4_000, "Señor")), store.state.value.entryOf(single)?.chapters)
+        assertEquals(2, reads)
+    }
+
+    // Books audit round 2: a count past any real book is no count.
+    @Test
+    fun `chapters not shown are counted only up to a plausible number`() {
+        val stamp = chaptersStamp(single.parts.single())
+        assertEquals(100_000, BookState().withChapters(single, stamp, emptyList(), leftOut = 100_000).entryOf(single)?.chaptersLeftOut)
+        assertEquals(0, BookState().withChapters(single, stamp, emptyList(), leftOut = 100_001).entryOf(single)?.chaptersLeftOut)
+        assertEquals(0, BookState().withChapters(single, stamp, emptyList(), leftOut = Int.MAX_VALUE).entryOf(single)?.chaptersLeftOut)
+    }
+
+    // Books audit round 2: End of chapter looks past kept chapters that share a start, as chaptersOf does.
+    @Test
+    fun `End of chapter stops at the next later start when kept chapters share one`() {
+        val kept = listOf(Chapter(0, 12_000, "One"), Chapter(0, 12_000, "One again"), Chapter(4_000, 12_000, "Two"))
+        assertEquals(SleepTimer.ByChapter(4_000, listOf(4_000L, 4_000L, 12_000L)), sleepToChapterEnd(kept, 1_000))
+    }
 }
