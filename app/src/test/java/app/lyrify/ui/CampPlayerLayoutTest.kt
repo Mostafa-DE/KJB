@@ -101,6 +101,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpRect
+import app.lyrify.huddle.Invites
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsNotSelected
@@ -3709,10 +3714,13 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
         // Who moved: a Next, a Previous, a pick from the Camp queue or a seek, from the mover's face for a bubble's time.
         val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
         fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-auk" to auk)[self] }, compose.activity.resources)
-        assertEquals(CampNote("Auk skipped the track ⏭", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT)))
-        assertEquals(CampNote("Auk rewound to the last track ⏮", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.PREVIOUS)))
-        assertEquals(CampNote("Auk dropped in Paper Lantern", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", null, song = lantern)))
-        assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
+        // TalkBack hears each, as a join; the name gives way in a narrow bubble before the words, a pick's title may be cut.
+        assertEquals(CampNote("Auk skipped the track ⏭", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT)))
+        assertEquals(CampNote("Auk rewound to the last track ⏮", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.PREVIOUS)))
+        assertEquals(CampNote("Auk dropped in Paper Lantern", auk, 3_400, announce = true, name = "Auk", title = "Paper Lantern"), note(CampMoment.Moved("camp-1", "s-auk", null, song = lantern)))
+        assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
+        // A Previous that started the song again comes as a seek to its start (Camp's fold), as a drag to 0:00 does.
+        assertEquals(CampNote("Auk ran it back from the top 🔁", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 0)))
         assertEquals("past an hour, as the player's clock", "Auk jumped to 1:02:03", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 3_723_000))?.words)
         assertNull("someone this phone never knew", note(CampMoment.Moved("camp-1", "s-moss", CampAction.NEXT)))
     }
@@ -3757,6 +3765,105 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
             assertTrue("in the width: $box", box.left >= 0f && box.right <= 360f)
             // One line of labelLarge is 20 sp: a second at most, never a third.
             assertTrue("two lines at most: $box against one line's $one", box.height <= one.height + 20.5f)
+        }
+    }
+
+    @Test
+    fun whoMovedAtTwiceTheTextSizeCutsTheLongestNameNeverWhatTheyDidEitherDirection() {
+        // A 40-character name at 2x text: the name ends in "…" so the words that say what they did always show whole, a
+        // pick's up to its song; a short name stays as it is.
+        val activity = compose.activity
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        var shown by mutableStateOf<IndexedValue<CampNote>?>(null)
+        lateinit var measurer: TextMeasurer
+        lateinit var style: TextStyle
+        lateinit var density: Density
+        val long = CampFace("W".repeat(Invites.NAME_MAX), "s-long", you = false, host = false, away = false)
+        val arabic = CampFace("\u0639".repeat(Invites.NAME_MAX), "s-arabic", you = false, host = false, away = false)
+        val kit = CampFace("Kit", "s-kit", you = false, host = false, away = false)
+        fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> listOf(long, arabic, kit).firstOrNull { it.key == self } }, activity.resources)!!
+        compose.setContent {
+            Shell(2f) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    measurer = rememberTextMeasurer()
+                    style = MaterialTheme.typography.labelLarge
+                    density = LocalDensity.current
+                    Box(Modifier.width(360.dp).testTag(BAND)) {
+                        CampBand(activity.getString(R.string.camp_yours), CampSync.Live(3), activity.getString(R.string.camp_control_you), "", faces(0) + listOf(long, arabic, kit), onClose = {}, onSettings = {}, onMembers = {}, note = shown)
+                    }
+                }
+            }
+        }
+        fun bubble(note: CampNote): DpRect {
+            shown = IndexedValue((shown?.index ?: 0) + 1, note)
+            compose.waitForIdle()
+            return compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot()
+        }
+        for (rtl in listOf(false, true)) {
+            direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            val one = bubble(CampNote("Hey", kit, 3_400))
+            for (face in listOf(long, arabic)) {
+                for (moment in listOf(
+                    CampMoment.Moved("camp-1", face.key, CampAction.NEXT),
+                    CampMoment.Moved("camp-1", face.key, CampAction.PREVIOUS),
+                    CampMoment.Moved("camp-1", face.key, CampAction.SEEK, 3_723_000),
+                    CampMoment.Moved("camp-1", face.key, CampAction.SEEK, 0),
+                    CampMoment.Moved("camp-1", face.key, null, song = lantern.copy(title = "Paper Lantern (Live at the Harbour Hall, Extended Night Mix)")),
+                )) {
+                    val note = note(moment)
+                    val did = note.words.removePrefix(face.name).removeSuffix(note.title.orEmpty())
+                    for (room in listOf(280.dp, 320.dp)) {
+                        val px = with(density) { room.roundToPx() }
+                        val words = campWords(note, measurer, style, px)
+                        assertTrue("right to left $rtl, $room: $words", words.startsWith(face.name.take(1)) && "…" in words && words.endsWith(did + note.title.orEmpty()))
+                        val whole = measurer.measure(words, style, constraints = Constraints(maxWidth = px))
+                        assertTrue("right to left $rtl, $room: what they did in two lines, $words", whole.getLineForOffset(words.length - note.title.orEmpty().length - 1) <= 1)
+                        if (note.title == null) assertTrue("right to left $rtl, $room: all of it in two lines, $words", whole.lineCount <= 2)
+                    }
+                    val box = bubble(note)
+                    assertTrue("right to left $rtl: in the width, $box", box.left >= 0.dp && box.right <= 360.dp)
+                    // labelLarge's line is 20 sp, 40 at 2x: a second line at most, never a third.
+                    assertTrue("right to left $rtl: two lines at most, $box against one line's $one", box.height <= one.height + 40.5.dp)
+                }
+            }
+            assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
+        }
+    }
+
+    @Test
+    fun aMoveNeverTakesADedicationsBubbleNorItsThanksAndADedicationTakesAMovesWhichTalkBackHears() {
+        val activity = compose.activity
+        inTheAppsCamp {
+            camp(hosting)
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.mainClock.advanceTimeBy(500)
+            val thanks = hasText(activity.getString(R.string.camp_thanks)) and hasClickAction()
+            // A move's bubble speaks from its live region, as a join's does.
+            val skipped = hasContentDescription(activity.getString(R.string.camp_moved_next, "Auk"))
+            fun shows(matcher: SemanticsMatcher) = compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            fun say(moment: CampMoment, ms: Long) {
+                said(moment)
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(ms)
+            }
+            // Dedication first: a move while it shows says nothing, and it keeps its 9 s and its Thanks.
+            say(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"), 1_000)
+            assertTrue(shows(thanks))
+            say(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT), 500)
+            assertFalse(shows(skipped))
+            compose.mainClock.advanceTimeBy(7_000)
+            assertTrue("8.5 s in, the dedication with its Thanks", shows(thanks))
+            compose.mainClock.advanceTimeBy(1_500)
+            assertFalse("gone at its time", shows(thanks))
+            // Move first: it shows, and a dedication of the song it moved to takes its place for its whole time.
+            say(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT), 1_000)
+            assertTrue(shows(skipped))
+            say(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-bell"), 1_000)
+            assertFalse(shows(skipped))
+            assertTrue(shows(thanks))
+            compose.mainClock.advanceTimeBy(7_500)
+            assertTrue("8.5 s in, the dedication with its Thanks", shows(thanks))
         }
     }
 

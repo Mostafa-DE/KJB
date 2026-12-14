@@ -163,6 +163,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -444,7 +445,7 @@ fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): 
  * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
  * gold.
  */
-data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
+data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false, val name: String? = null, val title: String? = null)
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
@@ -514,6 +515,8 @@ internal fun campNote(moment: CampMoment, self: String?, clean: Boolean, social:
         is CampMoment.Closed -> null
     }
 }
+
+internal fun campWords(note: CampNote, measurer: TextMeasurer, style: TextStyle, width: Int): String = note.words
 
 /** Start a Camp's friends: those whose KJB can join ([Messages.CAMP_LEVEL], 4.4), then the others, listed apart. */
 fun campFriends(huddle: HuddleState): Pair<List<Friend>, List<Friend>> = huddle.friends.partition { it.level >= Messages.CAMP_LEVEL }

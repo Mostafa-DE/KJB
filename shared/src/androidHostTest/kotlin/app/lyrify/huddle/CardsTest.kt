@@ -1045,6 +1045,35 @@ class CardsTest {
     }
 
     @Test
+    fun `who moved never takes a full state over its 8,000 bytes: it goes first, whole, before any song, member or reaction gives way (who moved)`() {
+        // The fullest state there is (every tag, hash and name at its longest, 20 next songs, 9 members, 12 reactions, who can
+        // join), and the longest move: a pick whose song's tags are as long.
+        val long = "\uD834\uDD1E".repeat(Messages.TEXT_MAX / 2)
+        val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        val most = camp.copy(
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = "AAECAwQFBgcICQoLDA0ODw", favourite = true,
+            next = List(20) { CampSong(longest, "x".repeat(128), by = "AAECAwQFBgcICQoLDA0ODw", favourite = true) },
+            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = "AAECAwQFBgcICQoLDA0ODw", getting = true, controls = true) },
+            join = CampJoin.FREE,
+            reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${"%c".format('A' + it)}", longestReaction, Long.MAX_VALUE, self = "AAECAwQFBgcICQoLDA0ODw") },
+        )
+        val longestMove = CampMove("bW92ZS1vbmUtMTIzNDU2Nw", Long.MAX_VALUE, "AAECAwQFBgcICQoLDA0ODw", null, song = longest)
+        for (full in listOf(most, most.copy(reactions = emptyList()), most.copy(next = most.next.take(10)))) {
+            val without = Messages.encode(full)
+            assertEquals(8_000, without.size)
+            for (moved in listOf(longestMove, longestMove.copy(action = CampAction.SEEK, positionMs = Long.MAX_VALUE, song = null))) {
+                val sent = Messages.encode(full.copy(moved = moved))
+                assertEquals(8_000, sent.size)
+                // Kept whole only when the state as it is has room for it; else left out and the rest exactly as without it.
+                val read = (Messages.decode(sent) as Message.CampState).moved
+                if (read == null) assertArrayEquals(without, sent) else assertEquals(moved, read)
+            }
+        }
+        assertArrayEquals("over the size: the move goes first", Messages.encode(most), Messages.encode(most.copy(moved = longestMove)))
+        assertEquals("with room, kept whole", longestMove, (Messages.decode(Messages.encode(camp.copy(moved = longestMove))) as Message.CampState).moved)
+    }
+
+    @Test
     fun `a dedication's note is one line of 60 characters at most, without the controls that reorder or hide text, never cutting an emoji (4_5)`() {
         val note = "  this solo\nis yours ‮too " + "🎸".repeat(40)
         val sent = Message.CampSignal("m1", 1, campId, CampSignalType.ADD, song = bell, hash = hashed, dedication = CampDedication(auk, note))

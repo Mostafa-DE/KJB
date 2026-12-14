@@ -5096,7 +5096,8 @@ class CampTest {
         val told = listOf(
             listOf("s-auk", CampAction.NEXT, 0L, null),
             listOf("s-auk", CampAction.SEEK, 83_000L, null),
-            listOf("s-auk", CampAction.PREVIOUS, 0L, null),
+            // 83 s into Brass Bell, the Previous starts it again: its start, no song changed.
+            listOf("s-auk", CampAction.SEEK, 0L, null),
             listOf("s-auk", null, 0L, "Night Ferry"),
         )
         assertEquals(told, net.moved("kit"))
@@ -5126,7 +5127,7 @@ class CampTest {
     }
 
     @Test
-    fun `a member's scrub shows once, where it ended, and a skip with a seek right after it shows the seek only (who moved)`() = runTest {
+    fun `a member's scrub shows once, where it ended, and a song change shows over a seek right before or after it (who moved)`() = runTest {
         val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
         val auk = net["auk"]
         listOf(30_000L, 60_000L, 90_000L).forEach {
@@ -5139,8 +5140,111 @@ class CampTest {
         wait(700)
         auk.camp.control(CampAction.SEEK, 20_000)
         wait(3_000)
-        assertEquals(listOf("s-auk", CampAction.SEEK, 20_000L, null), net.moved("kit").drop(1).single())
+        assertEquals(listOf("s-auk", CampAction.NEXT, 0L, null), net.moved("kit").drop(1).single())
+        auk.camp.control(CampAction.SEEK, 40_000)
+        wait(700)
+        auk.camp.control(CampAction.NEXT)
+        wait(3_000)
+        assertEquals(listOf("s-auk", CampAction.NEXT, 0L, null), net.moved("kit").drop(2).single())
         assertEquals(net.moved("kit"), net.moved("wren"))
+    }
+
+    @Test
+    fun `a Previous in a song's first 3 s goes back a song and says so, one later or on the first song starts it again and says that (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val auk = net["auk"]
+        // Paper Lantern, the first song, 60 s in.
+        auk.camp.control(CampAction.PREVIOUS)
+        wait(3_000)
+        auk.camp.control(CampAction.NEXT)
+        wait(3_000)
+        auk.camp.control(CampAction.SEEK, 1_000)
+        wait(500)
+        auk.camp.control(CampAction.PREVIOUS)
+        wait(3_000)
+        assertEquals("h-lantern", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash)
+        val told = listOf(
+            listOf("s-auk", CampAction.SEEK, 0L, null),
+            listOf("s-auk", CampAction.NEXT, 0L, null),
+            listOf("s-auk", CampAction.PREVIOUS, 0L, null),
+        )
+        assertEquals(told, net.moved("kit"))
+        assertEquals(told, net.moved("wren"))
+    }
+
+    @Test
+    fun `a move a phone's first state brings as it joins, or heard while out on its own music, never shows after the join or the Rejoin (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        kit.camp.leave()
+        runCurrent()
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(600)
+        val joined = net.states("kit").size
+        assertTrue(kit.camp.join(camp(net)))
+        wait(3_000)
+        assertEquals("its first state carried it", "s-auk", net.states("kit")[joined].moved?.self)
+        assertEquals(emptyList<List<Any?>>(), net.moved("kit"))
+        kit.camp.stepOut(StepOut.OWN)
+        advanceTimeBy(200)
+        net["auk"].camp.control(CampAction.SEEK, 30_000)
+        wait(600)
+        val back = net.states("kit").size
+        kit.camp.rejoin()
+        wait(3_000)
+        assertEquals("the Rejoin's state carried it", 30_000L, net.states("kit")[back].moved?.positionMs)
+        assertEquals(emptyList<List<Any?>>(), net.moved("kit"))
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null), listOf("s-auk", CampAction.SEEK, 30_000L, null)), net.moved("wren"))
+    }
+
+    @Test
+    fun `a move still in its quiet as this phone leaves never shows after it (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        net["auk"].camp.control(CampAction.NEXT)
+        repeat(40) { if (net.states("kit").none { it.moved != null }) advanceTimeBy(50) }
+        assertTrue("Kit hears it first", net.states("kit").any { it.moved != null })
+        advanceTimeBy(100)
+        net["kit"].camp.leave()
+        wait(3_000)
+        assertEquals(emptyList<List<Any?>>(), net.moved("kit"))
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("wren"))
+    }
+
+    @Test
+    fun `a tap the host refuses names no one, and of two Nexts at once only the one that moved the Camp shows, once on each phone (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val auk = net["auk"]
+        auk.link.slowMs = 1_000
+        launch { auk.camp.control(CampAction.NEXT) }
+        runCurrent()
+        net["wren"].camp.changeRules(CampSettings(CampControl.HOST))
+        wait(3_000)
+        assertEquals(Timeline.Outcome.NOT_ALLOWED, net.from("wren", "auk").last().k?.outcome)
+        listOf("wren", "kit").forEach { assertEquals(it, emptyList<List<Any?>>(), net.moved(it)) }
+        auk.link.slowMs = 0
+        net["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE))
+        wait(3_000)
+        auk.camp.control(CampAction.NEXT)
+        net["kit"].camp.control(CampAction.NEXT)
+        wait(3_000)
+        val won = net.moved("wren").single()
+        assertEquals(CampAction.NEXT, won[1])
+        val (mover, other) = if (won[0] == "s-auk") "auk" to "kit" else "kit" to "auk"
+        assertEquals("s-$mover", won[0])
+        assertEquals(emptyList<List<Any?>>(), net.moved(mover))
+        assertEquals(listOf(won), net.moved(other))
+    }
+
+    @Test
+    fun `a skip the host lets a member have is the host's own Next to the others (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"))
+        net["kit"].camp.askSkip()
+        runCurrent()
+        net["wren"].camp.answerSkip(true)
+        wait(3_000)
+        assertEquals("h-bell", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash)
+        listOf("auk", "kit").forEach { assertEquals(it, listOf(listOf("s-wren", CampAction.NEXT, 0L, null)), net.moved(it)) }
+        assertEquals(emptyList<List<Any?>>(), net.moved("wren"))
     }
 
     @Test
