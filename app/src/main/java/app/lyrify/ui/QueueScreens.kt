@@ -1179,7 +1179,7 @@ private fun LazyListScope.songs(
  * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
  * either end it stays, the finger's offset with it.
  */
-fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Float> {
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = null, card: Float? = 0f): Pair<Int, Float> {
     var at = index
     var left = offset
     while (left > row / 2 && at < size - 1) {

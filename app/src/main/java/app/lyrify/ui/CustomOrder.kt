@@ -464,6 +464,8 @@ class SongReorder(
         drag(step, row)
     }
 
+    fun ride(dy: Float, row: Float, nanos: Long) = drag(dy, row)
+
     /** The held row moved [dy] px with the finger, or the list scrolled that far under it; each row is [row] px tall. */
     fun drag(dy: Float, row: Float) {
         val place = held ?: return
@@ -551,11 +553,22 @@ fun LazyListState.keepPlace() = requestScrollToItem(firstVisibleItemIndex, first
  * out, and the list would drop the row from under the finger; the edge scroll is at its fastest there anyway. Null when the
  * row is not laid out.
  */
-fun LazyListState.travel(key: Any, pinned: Any? = null): ClosedFloatingPointRange<Float>? {
-    val info = layoutInfo
+fun LazyListState.travel(key: Any, pinned: Any? = null): ClosedFloatingPointRange<Float>? = layoutInfo.travel(key, pinned)
+
+fun LazyListLayoutInfo.travel(key: Any, pinned: Any? = null): ClosedFloatingPointRange<Float>? {
+    val info = this
     val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return null
     val middle = row.offset + row.size / 2f
     return minOf(0f, info.roomTop(pinned) - middle)..maxOf(0f, info.viewportEndOffset - info.afterContentPadding - middle)
+}
+
+class FingerTravel {
+    val up = 0f
+    val down = 0f
+
+    fun lift(room: ClosedFloatingPointRange<Float>?) = Unit
+
+    fun follow(dy: Float) = dy
 }
 
 /** Where the room a list shows its rows in starts: under the header keyed [pinned] while shown, else at its content's start. */

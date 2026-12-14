@@ -20,6 +20,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollToNode
@@ -95,6 +97,7 @@ import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import app.lyrify.player.Switched
 import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
@@ -172,6 +175,10 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS) fun aSongHeldAtTheQueueSheetsEdgesRidesItToItsEndAndBackToItsStart() = queueEdgeScroll(page = false)
 
     @Test(timeout = TIMEOUT_MS) fun aSongHeldAtAQueuePagesEdgesRidesItToItsEndAndBackToItsStart() = queueEdgeScroll(page = true)
+
+    @Test(timeout = TIMEOUT_MS) fun aSongLiftedPartlyHiddenAtTheQueueSheetsTopRidesItToItsStart() = queuePartlyHidden(bottom = false)
+
+    @Test(timeout = TIMEOUT_MS) fun aSongLiftedPartlyHiddenAtTheQueueSheetsFootRidesItToItsEnd() = queuePartlyHidden(bottom = true)
 
     private fun queueHandleFirst(page: Boolean) {
         queue(6, page)
@@ -268,6 +275,92 @@ class ReorderHandleTest {
         // Held over its start, it rides it back up above every song.
         holdAtEdge("Lantern Moss 2.mp3", bottom = false)
         assertEquals(listOf(moved) + (before - moved), uids())
+    }
+
+    private fun queuePartlyHidden(bottom: Boolean) {
+        val songs = queue(120, page = false).items
+        // Lantern Moss 41 with 20 dp of its row past the list's edge, then Lantern Moss 61 with 40 dp.
+        for ((at, hidden) in listOf(40 to 20.dp, 60 to 40.dp)) {
+            val before = uids()
+            val title = "Lantern Moss ${at + 1}.mp3"
+            liftPartlyHidden(hasContentDescription(compose.activity.getString(R.string.queue_move, title)), { handle(title).onParent() }, QUEUE_ROW, hidden, bottom, ::uids) { handle(title).fetchSemanticsNode().boundsInRoot }
+            val moved = songs[at].uid
+            assertEquals(if (bottom) before - moved + moved else listOf(moved) + (before - moved), uids())
+        }
+    }
+
+    /**
+     * The [row] found by [at] (a node in it) scrolled to the list's top, or ([bottom]) its foot, with [hidden] of its
+     * [height] past that edge, its handle lifted there where it shows ([handle]). Taken a little away from that edge and
+     * held a second, it scrolls nothing and moves no song ([order]). Lifted again and taken toward it, it is let go as the
+     * list scrolls at its fastest, and lands where it was drawn; then held there 3 seconds and let go.
+     */
+    private fun liftPartlyHidden(at: SemanticsMatcher, row: () -> SemanticsNodeInteraction, height: Dp, hidden: Dp, bottom: Boolean, order: () -> List<Any>, handle: () -> Rect) {
+        val list = compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        list.performScrollToNode(at)
+        val room = list.fetchSemanticsNode().boundsInRoot
+        val px = with(compose.density) { hidden.toPx() }
+        val size = row().fetchSemanticsNode().size.height.toFloat()
+        fun top() = row().fetchSemanticsNode().positionInRoot.y
+        assertEquals(with(compose.density) { height.toPx() }, size, 1f)
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, if (bottom) top() + size - room.bottom - px else top() - room.top + px) }
+        compose.waitForIdle()
+        val shown = top()
+        assertEquals(if (bottom) room.bottom + px - size else room.top - px, shown, 1f)
+
+        val before = order()
+        val toward = if (bottom) 1f else -1f
+        // Where the row is drawn as it is let go.
+        fun hold(dy: Float, ms: Long): Float {
+            val from = handle().center
+            compose.mainClock.autoAdvance = false
+            compose.onRoot().performTouchInput {
+                down(from)
+                repeat(6) { moveBy(Offset(0f, dy * viewConfiguration.touchSlop / 2)) }
+            }
+            Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(ms)
+            val drawn = top()
+            compose.onRoot().performTouchInput { up() }
+            compose.mainClock.autoAdvance = true
+            settle()
+            return drawn
+        }
+        hold(-toward, 1_000)
+        assertEquals(before, order())
+        assertEquals(shown, top(), 1f)
+        // Let go mid-ride, more than a row a frame: it takes the place it was drawn over, within half a row.
+        val drawn = hold(toward, 300)
+        assertNotEquals(before, order())
+        assertEquals(drawn, top(), size / 2)
+        hold(toward, 3_000)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aQueueSongHeldAtTheFootRidesPastAutoplaysCardAndOneDraggedOverItTakesOnePlace() {
+        val own = queue(20, page = false).items
+        // Autoplay's songs after the queue's own, its card between Lantern Moss 20 and the first of them, out of view.
+        val autoplay = (1..30).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Paper Kite $it.mp3") }
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { book -> book.suggest(book.currentId!!, autoplay.map { own.last().uid to it }, Suggested.AUTOPLAY) } }
+        settle()
+        val before = uids()
+        // Held at the list's foot, Lantern Moss 2 rides past the card, coming into view as the list scrolls, to the end.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true)
+        val rode = before - before[1] + before[1]
+        assertEquals(rode, uids())
+
+        // Taken down by the card and a row, Lantern Moss 20 takes the first Autoplay song's place, no further.
+        compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .performScrollToNode(hasContentDescription(compose.activity.getString(R.string.queue_move, "Lantern Moss 20.mp3")))
+        val first = handle("Paper Kite 1.mp3").fetchSemanticsNode().positionInRoot.y
+        val from = handle("Lantern Moss 20.mp3").fetchSemanticsNode().positionInRoot.y
+        handle("Lantern Moss 20.mp3").performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(0f, (first - from) / 10)) }
+            up()
+        }
+        settle()
+        assertEquals(rode.toMutableList().apply { add(19, removeAt(18)) }, uids())
     }
 
     /** [title]'s handle dragged to the window's [bottom] edge (else its top), held there 3 seconds, then let go. */
@@ -1286,6 +1379,29 @@ class ReorderHandleTest {
 
         assertEquals(emptyList<List<SongRef>>(), moves)
         assertTrue(rows.firstVisibleItemIndex > 0 || rows.firstVisibleItemScrollOffset > 0)
+    }
+
+    @Test(timeout = TIMEOUT_MS) fun aSongLiftedPartlyHiddenAtAPlaylistsTopRidesItToItsStart() = playlistPartlyHidden(bottom = false)
+
+    @Test(timeout = TIMEOUT_MS) fun aSongLiftedPartlyHiddenAtAPlaylistsFootRidesItToItsEnd() = playlistPartlyHidden(bottom = true)
+
+    private fun playlistPartlyHidden(bottom: Boolean) {
+        val moves = mutableListOf<List<SongRef>>()
+        val songs = (1..120).map { made("%03d Shore Song %d".format(it, it), "Shore Song $it") }
+        compose.setContent { Shell { Rows(songs, moves) } }
+        fun order() = moves.lastOrNull() ?: songs.map { it.ref }
+        // Shore Song 41 with 20 dp of its row past the list's edge, then Shore Song 61 with 40 dp.
+        for ((at, hidden) in listOf(40 to 20.dp, 60 to 40.dp)) {
+            val before = order()
+            val title = "Shore Song ${at + 1}"
+            val described = "$title, Kit Calloway, 3 minutes 20 seconds"
+            liftPartlyHidden(hasContentDescription(described), { row(title) }, SONG_ROW, hidden, bottom, ::order) {
+                val shown = row(title).fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
+                compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().single { it.positionInRoot.y + it.size.height / 2f in shown }.boundsInRoot
+            }
+            val moved = songs[at].ref
+            assertEquals(if (bottom) before - moved + moved else listOf(moved) + (before - moved), order())
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)
