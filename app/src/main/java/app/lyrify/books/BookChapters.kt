@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
@@ -118,7 +119,7 @@ private fun titleOf(mark: Media3Chapter): String? {
  * The chapters of an MP4's QuickTime chapter track, the shape most m4b books have (LibriVox's among them): the text track a
  * `moov/trak/tref/chap` box names, the audio track's first, one chapter a sample, starting at its `stts` time in that
  * track's own `mdhd` timescale and lasting its duration; the sample's place from `stsz` or `stz2`, `stsc` and `stco` or
- * `co64`; its text a 16-bit length, then UTF-8, or UTF-16 after its byte order mark. As Media3 chapters, so [chaptersOf]
+ * `co64`; its text a 16-bit length, then UTF-8 or UTF-16, or a legacy 8-bit code page ([chapterText]). As Media3 chapters, so [chaptersOf]
  * orders and limits them as any other. Media3's MetadataRetriever never gives these: it reads an MP4 without sample
  * tables, and Media3 reads a chapter track only with every track's table built (a 6 h book's half million audio samples)
  * and its text as UTF-8 only. Empty for a file that is no MP4 or has no such track. Bounded for any file: at most
@@ -335,17 +336,39 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
     }
 }
 
-/** A chapter sample's text: UTF-16 after its byte order mark, else UTF-8 (its own mark dropped); up to a NUL, trimmed. */
+/**
+ * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when its first
+ * units have a NUL in one byte and not the other; else UTF-8 (its own mark dropped), and bytes that are no UTF-8 in the
+ * 8-bit code page they look like, windows-1256 when most of their letters are Arabic there, else ISO-8859-1. Never a
+ * replacement character, nor blank for text in any of them.
+ */
 private fun chapterText(bytes: ByteArray): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
+    fun nulAt(half: Int) = bytes.size >= 2 && (0 until minOf(bytes.size / 2, 4)).all { bytes[it * 2 + half].toInt() == 0 && bytes[it * 2 + 1 - half].toInt() != 0 }
     val text = when {
         marked(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
         marked(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
         marked(0xEF, 0xBB, 0xBF) -> String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
-        else -> String(bytes, Charsets.UTF_8)
+        nulAt(0) -> String(bytes, 0, bytes.size and -2, Charsets.UTF_16BE)
+        nulAt(1) -> String(bytes, 0, bytes.size and -2, Charsets.UTF_16LE)
+        else -> {
+            val until = bytes.copyOf(bytes.indexOf(0).takeIf { it >= 0 } ?: bytes.size)
+            val utf8 = CharBuffer.allocate(until.size)
+            // Not at the end of input: a character cut at MAX_TEXT_BYTES is no sign of another code page.
+            if (!Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(until), utf8, false).isError) {
+                String(utf8.array(), 0, utf8.position())
+            } else {
+                val arabic = String(until, WINDOWS_1256)
+                val letters = arabic.filter { it.code >= 0x80 }
+                if (letters.count { it in '\u0600'..'\u06FF' } * 2 > letters.length) arabic else String(until, Charsets.ISO_8859_1)
+            }
+        }
     }
     return text.substringBefore('\u0000').trim()
 }
+
+/** The Arabic 8-bit code page of older Windows tools. */
+private val WINDOWS_1256 = charset("windows-1256")
 
 private fun ByteArray.u16(at: Int): Int = (this[at].toInt() and 0xFF shl 8) or (this[at + 1].toInt() and 0xFF)
 
