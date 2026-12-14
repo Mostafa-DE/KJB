@@ -360,8 +360,8 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
  * than controls and, past it, letters, digits, marks, spaces and punctuation of one block of 256 (one script), marks
  * aside; of two such orders, the one with more Latin-1. Bytes that are no UTF-8 are that UTF-16 when every unit is
  * below U+0800 (8-bit text read so lands in Hangul or CJK), else in the 8-bit code page they look like: windows-1256
- * when they hold an Arabic word there, else windows-1252. Never a replacement character, nor blank for text in any of them. Only a title [cut] at
- * [Mp4Boxes.MAX_TEXT_BYTES] may end in part of a UTF-8 character.
+ * when they hold an Arabic word there, else windows-1252. Never a replacement character, nor blank for text in any of
+ * them. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in part of a UTF-8 character.
  */
 private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
