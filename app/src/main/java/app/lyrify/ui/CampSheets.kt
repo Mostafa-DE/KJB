@@ -872,7 +872,8 @@ internal fun CampQueueSheet(
                     // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place. A held song that
                     // comes to play keeps its handle till let go, so the finger's drag goes on (and moves nothing).
                     if (item != null && reorder != null) {
-                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
+                        // A place is the row and the gap after it, so a long drag keeps the row under the finger.
+                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx + list.layoutInfo.mainAxisItemSpacing }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
