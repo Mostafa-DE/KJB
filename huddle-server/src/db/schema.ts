@@ -1,5 +1,19 @@
 import { sql } from "drizzle-orm"
-import { bigserial, check, index, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core"
+import {
+  bigint,
+  bigserial,
+  boolean,
+  check,
+  customType,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core"
 
 export const messageKinds = ["card", "play", "profile", "now", "camp", "signal"] as const
 
@@ -83,4 +97,106 @@ export const fileRecipients = pgTable(
     ackedAt: timestamp("acked_at", { withTimezone: true }),
   },
   (table) => [primaryKey({ columns: [table.fileId, table.tokenHash] })],
+)
+
+/** Raw bytes; the `pg` driver reads and writes them as a Buffer. */
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" })
+
+/**
+ * Sync between one person's own devices (API.md, "Sync"). An account is found by the SHA-256 of its handle, which the
+ * devices derive from their recovery code; `verifier` is the SHA-256 (hex) of the 32 `auth` bytes. `seq` counts the
+ * items ever pushed, `head` is the devices' sealed head of the last push, `bytes` the sealed bytes of its items.
+ * `lineage_id` is made at create and carried by every reset, so the reset and push limits outlive one account. At most
+ * one row has `owner`. `last_pulled` moves at each completed pull by any of its devices.
+ */
+export const syncAccounts = pgTable(
+  "sync_accounts",
+  {
+    id: text("id").primaryKey(),
+    handleHash: text("handle_hash").notNull().unique(),
+    verifier: text("verifier").notNull(),
+    owner: boolean("owner").notNull().default(false),
+    lineageId: text("lineage_id").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    seq: bigint("seq", { mode: "number" }).notNull().default(0),
+    head: bytea("head"),
+    bytes: integer("bytes").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    lastPulled: timestamp("last_pulled", { withTimezone: true }).notNull(),
+  },
+  (table) => [uniqueIndex("sync_accounts_owner_idx").on(table.owner).where(sql`${table.owner}`)],
+)
+
+/**
+ * A device of a sync account: `id` is 16 random bytes the server made, sealed into the device's own `device` item;
+ * `token_hash` the SHA-256 of its token. `nonce_hash` is set only by a reset. `last_pulled` moves at each completed
+ * pull, and a device 180 days past it is deleted.
+ */
+export const syncDevices = pgTable(
+  "sync_devices",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => syncAccounts.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    nonceHash: text("nonce_hash"),
+    pulledTo: bigint("pulled_to", { mode: "number" }).notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    lastPulled: timestamp("last_pulled", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("sync_devices_account_idx").on(table.accountId), index("sync_devices_last_pulled_idx").on(table.lastPulled)],
+)
+
+/**
+ * The sealed items of a sync account, one row per item id, replaced by each push of that id. `device_id` is the pushing
+ * device's id for kind `device` only. `updated_at` is the server's write time, handed out with each pulled item.
+ */
+export const syncItems = pgTable(
+  "sync_items",
+  {
+    accountId: text("account_id")
+      .notNull()
+      .references(() => syncAccounts.id, { onDelete: "cascade" }),
+    itemId: bytea("item_id").notNull(),
+    kindCode: smallint("kind_code").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    seq: bigint("seq", { mode: "number" }).notNull(),
+    deviceId: text("device_id"),
+    blob: bytea("blob").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.itemId] }), index("sync_items_seq_idx").on(table.accountId, table.seq)],
+)
+
+/** One-time passes to create a sync account, by the SHA-256 of the pass; `account_id` made it, null for the owner script. */
+export const syncPasses = pgTable("sync_passes", {
+  passHash: text("pass_hash").primaryKey(),
+  accountId: text("account_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+})
+
+/** The handle hash and every token hash of an account a reset deleted, kept 30 days only to answer 410. */
+export const syncResets = pgTable(
+  "sync_resets",
+  {
+    hash: text("hash").primaryKey(),
+    what: text("what", { enum: ["handle", "token"] }).notNull(),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("sync_resets_reset_at_idx").on(table.resetAt), check("sync_resets_what_check", sql`${table.what} in ('handle', 'token')`)],
+)
+
+/** Exactly one row per reset, kept 30 days: both reset limits count these. `address_hash` is the SHA-256 of the address. */
+export const syncResetEvents = pgTable(
+  "sync_reset_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    lineageId: text("lineage_id").notNull(),
+    addressHash: text("address_hash").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("sync_reset_events_lineage_idx").on(table.lineageId, table.at), index("sync_reset_events_address_idx").on(table.addressHash, table.at)],
 )

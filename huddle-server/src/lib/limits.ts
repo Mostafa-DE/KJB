@@ -83,6 +83,18 @@ export const LIMITS = {
     // Wake-ups (src/lib/push.ts): per phone, counted by its token's SHA-256, and per sending address.
     tokenPushes: { limit: 120, windowMs: HOUR_MS },
     ipPushes: { limit: 600, windowMs: HOUR_MS },
+    // Sync (API.md, "Sync"): opens per address, wrong codes per handle, pushes and pushed bytes per lineage (an account
+    // and every account its resets made, so a reset starts none of them fresh), and sync's own byte windows per address
+    // and per account. One lineage rewrites at most 50 MiB a day by push and one address 200 MiB, which keeps dead
+    // tuples and WAL inside the disk budget of the sync guard below.
+    syncOpen: { limit: 20, windowMs: HOUR_MS },
+    syncOpenFailures: { limit: 10, windowMs: HOUR_MS },
+    syncPushes: { limit: 120, windowMs: MINUTE_MS },
+    syncPushBytesDay: { limit: 50 * MIB, windowMs: DAY_MS },
+    syncBytes: { limit: 64 * MIB, windowMs: HOUR_MS },
+    syncBytesDay: { limit: 200 * MIB, windowMs: DAY_MS },
+    syncPullDay: { limit: GIB, windowMs: DAY_MS },
+    syncAccountPullDay: { limit: 600 * MIB, windowMs: DAY_MS },
   },
   // Rate windows kept at once (src/lib/api.ts): those of an hour or less, and the daily quotas apart. A day's windows
   // come from new addresses and from mailboxes a file goes to (9 per create, 120 creates an hour): about 26,000 a day
@@ -133,4 +145,19 @@ export const LIMITS = {
   // A stored card, profile, play or signal counts at least this on its daily cap above: a row's hash, header and index
   // entries take a few hundred bytes whatever its data, and every real one is 1,053 bytes sealed or more.
   storedMinBytes: KIB,
+  // Sync bodies are binary and 1 MiB at most; a pull answer pages at 1 MiB of items. A push holds at most 16 items, each
+  // at most 48 KiB padded plus what sealing adds (a format byte, a 12-byte nonce and a 16-byte tag), and one sealed head.
+  syncBodyBytes: MIB,
+  syncPushItems: 16,
+  syncItemBytes: 48 * KIB + 29,
+  syncHeadBytes: 4 * KIB,
+  syncPullIds: 64,
+  syncAccountBytes: 12 * MIB,
+  syncDevices: 10,
+  // The sync guard (`HUDDLE_MAX_SYNC_MB`): with Huddle's 1 GiB guard and 256 MiB of nows, 1 GiB of WAL, about 150 MiB of
+  // catalog and sync's live bytes counted 1.5 times for dead tuples, 512 MiB keeps the 5 GB volume under 70 %. 40
+  // accounts at 12 MiB (480 MiB) never reach it.
+  syncStoreMbDefault: 512,
+  // A device 180 days past its last completed pull is deleted, and an account without devices 180 days past its own.
+  syncKeepMs: 180 * DAY_MS,
 }
