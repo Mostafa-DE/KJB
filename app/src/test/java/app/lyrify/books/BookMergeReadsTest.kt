@@ -139,6 +139,23 @@ class BookMergeReadsTest : BookMergeRows() {
     }
 
     @Test
+    fun `R4 a rename, a move up or a deletion in the finished disc played last keeps the unfinished piece's place and gives its speed`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val pieces = state(piece(cd1, played = 20, finished = true, speed = 1.25f), piece(cd2, at = cd2[0], ms = 120_000, played = 10, speed = 1.5f))
+        listOf(
+            lib(cd1 - cd1[0] + gAt(cd1[0], "Audiobooks/Lantern Road/CD1/01 renamed.mp3", 9001) + cd2),
+            lib(cd1 - cd1[0] + gAt(cd1[0], "Audiobooks/Lantern Road/01.mp3", 9001) + cd2),
+            lib(cd1 - cd1[0] + cd2),
+        ).forEach { library ->
+            val read = pieces.read(library)
+            assertRead(read, on(library.only(), cd2[0], 120_000), kind = PlaceKind.DIRECT)
+            assertEquals(Speed(1.25f), read.speed)
+            assertEquals(20L, read.playedAt)
+        }
+    }
+
+    @Test
     fun `R5 every piece finished reads Finished at the start with the speed of the one played last`() {
         val cd1 = disc(1)
         val cd2 = disc(2)
@@ -233,6 +250,19 @@ class BookMergeReadsTest : BookMergeRows() {
         val quiet = gBookOf(library, harbor[0])
         assertEquals(quiet, continueBook(library.books, state(piece(cd1, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10))))
         assertEquals(lantern, continueBook(library.books, state(piece(cd1, at = cd1[2], ms = 5_000, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10))))
+    }
+
+    @Test
+    fun `R8 on equal played times the half of a split with a playable place wins Continue over the half at a shown end, which still shows alone`() {
+        val before = (1..4).map { song("Audiobooks/Lantern Road/%02d.mp3".format(it), album = "Lantern Road", track = it, id = 100L + it, durationMs = 1_800_000) }
+        val retagged = before.take(2) + before.drop(2).map { it.copy(album = "Lantern Road II") }
+        val library = lib(retagged)
+        val first = gBookOf(library, retagged[0])
+        val second = gBookOf(library, retagged[2])
+        val pieces = state(piece(before, at = before[2], ms = 60_000, played = 10))
+        assertEquals(PlaceKind.END_SHOWN, pieces.read(library, first).kind)
+        assertEquals(second, continueBook(listOf(first, second), pieces, library))
+        assertEquals(first, continueBook(listOf(first), pieces, library))
     }
 
     @Test
@@ -434,6 +464,14 @@ class BookMergeReadsTest : BookMergeRows() {
         val bonus = song("Audiobooks/Lantern Road/Bonus.mp3", album = "Lantern Road", id = 9100, durationMs = 1_800_000)
         val read = state(piece(cd1, played = 10, finished = true), piece(cd2, played = 20, finished = true)).read(lib(cd1 + cd2 - cd2[2] + bonus))
         assertRead(read, BookPlace(), finished = true)
+    }
+
+    @Test
+    fun `G6 a finished disc's file moved up with a new id beside a disc never played is covered, so the place is that disc's start`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val library = lib(cd1 - cd1[0] + gAt(cd1[0], "Audiobooks/Lantern Road/01.mp3", 9001) + cd2)
+        assertRead(state(piece(cd1, played = 10, finished = true)).read(library), on(library.only(), cd2[0]), kind = PlaceKind.FALLBACK)
     }
 
     @Test
@@ -1081,6 +1119,14 @@ class BookMergeReadsTest : BookMergeRows() {
     }
 
     @Test
+    fun `E9 the last disc's last file moved up with a new id beside a disc never played goes by rule B to the first unheard file, the moved one`() {
+        val c2 = disc(2)
+        val up = eFile("04.mp3", 4, null, 9204)
+        val library = lib(disc(1) + c2 - c2[3] + up)
+        assertRead(state(piece(c2, at = c2[3], ms = 600_000, played = 20)).read(library), on(library.only(), up, 0), kind = PlaceKind.FALLBACK)
+    }
+
+    @Test
     fun `E10 deleted with an own file left in its disc reads that file at its start`() {
         val c1 = disc(1)
         val library = lib(c1 - c1[1] + disc(2))
@@ -1122,6 +1168,16 @@ class BookMergeReadsTest : BookMergeRows() {
         val library = lib(c1 - c1[3] + c2 + twin)
         val read = state(piece(c1, at = c1[3], ms = 600_000, played = 20), piece(c2)).read(library)
         assertRead(read, on(library.only(), c2[0], 0))
+    }
+
+    @Test
+    fun `E12 the last disc's kept file deleted with its twin in a new disc folder after it goes on by rule B to the twin's start`() {
+        val c1 = disc(1)
+        val c2 = disc(2)
+        val twin = eFile("CD3/04.mp3", 4, 3, 9304)
+        val library = lib(c1 + c2 - c2[3] + twin)
+        val read = state(piece(c1, at = c1[1], ms = 120_000, played = 10), piece(c2, at = c2[3], ms = 600_000, played = 20)).read(library)
+        assertRead(read, on(library.only(), twin, 0), kind = PlaceKind.FALLBACK)
     }
 
     @Test

@@ -141,7 +141,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             found.filter { (_, to) -> found.count { it.second == to } == 1 }.toMap()
         }
         private val follows: Map<BookEntry, Map<String, Int>> = follows()
-        private val found: Map<String, Int> = moved + follows.values.flatMap { it.toList() }
+
+        /** P3: a gone set part (D4) is the free part of this set with its title's stem and number, renamed. */
+        private val renamed: Map<String, Int> = keyed.filter { it.id == it.parts.singleOrNull() && it.id !in listed }.mapNotNull { entry ->
+            parts.indices.firstOrNull { parts[it].path !in byPart && parts[it].path.endsWith(M4B, ignoreCase = true) && numbered(parts[it].title) == numbered(entry.title) }?.let { entry.id to it }
+        }.toMap()
+        private val found: Map<String, Int> = renamed + moved + follows.values.flatMap { it.toList() }
 
         /** The entries read here: by key or a file here, by their ids alone when all their files moved from this book's folder or a disc folder in it (M6), or as a moved set (M9). */
         private val entries: List<BookEntry> = near + byIds.filter { entry -> entry.parts.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } } + follows.keys
@@ -254,14 +259,16 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
         }
 
-        /** D4: a gone `.m4b` part keyed by its path joins this P1 set by its stored title, unless a part here has its number or another set of its folder has that title. */
+        /** D4: a gone `.m4b` part keyed by its path joins this P1 set by its stored title, unless another entry holds the part with its number or another set of its folder has that title. */
         private fun setPart(entry: BookEntry): Boolean {
             entry.parts.singleOrNull()?.takeIf { it == entry.id && it.endsWith(M4B, ignoreCase = true) && it !in listed && it.substringBeforeLast('/') == root } ?: return false
-            fun numbered(title: String) = spelled(title).let { text -> PART_NUMBER.find(text)?.let { text.removeRange(it.range).filter(Char::isLetterOrDigit).lowercase(Locale.ROOT) to it.groupValues[1].trimStart('0') } }
             val (stem, number) = numbered(entry.title) ?: return false
-            fun set(of: Book) = of.parts.mapNotNull { song -> numbered(song.title)?.takeIf { it.first == stem && song.path.endsWith(M4B, ignoreCase = true) && song.path.substringBeforeLast('/') == root } }
-            return set(book).let { it.size > 1 && it.none { (_, n) -> n == number } } && (library?.books?.count { set(it).size > 1 } ?: 1) == 1
+            fun set(of: Book) = of.parts.filter { song -> numbered(song.title)?.first == stem && song.path.endsWith(M4B, ignoreCase = true) && song.path.substringBeforeLast('/') == root }
+            return set(book).let { set -> set.size > 1 && set.none { numbered(it.title)?.second == number && it.path in byPart } } && (library?.books?.count { set(it).size > 1 } ?: 1) == 1
         }
+
+        /** A title's part-free stem, its letters and digits in lower case, and its part number (P1). */
+        private fun numbered(title: String) = spelled(title).let { text -> PART_NUMBER.find(text)?.let { text.removeRange(it.range).filter(Char::isLetterOrDigit).lowercase(Locale.ROOT) to it.groupValues[1].trimStart('0') } }
 
         /**
          * M9: the entries of one 4.6.0 book whose files all moved here together, each by its ids ([moved]), or with neither ids

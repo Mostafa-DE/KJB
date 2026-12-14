@@ -188,7 +188,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     LaunchedEffect(library) { library.books.forEach(chapters::ensure) }
     val (shelved, away) = remember(library, view) { shelfOf(library.books, view) }
     val books = remember(shelved, state) { booksInOrder(shelved, state) }
-    val going = remember(shelved, state) { continueBook(shelved, state) }
+    val going = remember(shelved, state, library) { continueBook(shelved, state, library) }
     var acting by remember { mutableStateOf<Book?>(null) }
     val grid = rememberLazyGridState()
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }

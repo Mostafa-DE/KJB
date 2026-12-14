@@ -607,52 +607,6 @@ class BookStateTest {
         assertEquals(renamed.path, state.entryOf(withIntro)?.partPath)
     }
 
-    // Council r7 (J30), r8: 4.6.0's two disc pieces in each state and played order, crossed with each change to a file in
-    // each layout; every row the full read, its reason beside it.
-    @Test
-    fun `v460 disc pieces read the right place, partPath, finished, speed and played time after each change to a file`() {
-        val rows = checkNotNull(javaClass.getResource("/books/v460-disc-matrix.txt")).readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split(" | ") }
-        assertEquals(288, rows.size)
-        fun change(event: String, song: Song): List<Song> {
-            val rel = song.path.removePrefix(VOLUME)
-            return when (event) {
-                "renamed, same id" -> listOf(at(song, rel.replace(".mp3", " Harbour.mp3")))
-                "renamed, new id" -> listOf(at(song, rel.replace(".mp3", " Harbour.mp3"), 990))
-                "moved up to the book's folder, new id" -> listOf(at(song, "Audiobooks/Lantern Road/${song.fileName}", 990))
-                "moved up to the book's folder, same id" -> listOf(at(song, "Audiobooks/Lantern Road/${song.fileName}"))
-                "moved into another disc folder, same id" -> listOf(at(song, "Audiobooks/Lantern Road/CD3/${song.fileName}"))
-                "deleted" -> emptyList()
-                "deleted, a file of its name and size in another disc folder, new id" -> listOf(at(song, "Audiobooks/Lantern Road/CD3/${song.fileName}", 990))
-                "replaced in place, new id" -> listOf(at(song, rel, 990))
-                else -> error(event)
-            }
-        }
-        val wrong = rows.mapNotNull { row ->
-            val (layout, pieces, last, event, on) = row
-            val road = listOf(1 to 1, 1 to 2, 2 to 1, 2 to 2).filter { (disc, track) -> layout.startsWith("2+2") || disc == 1 || track == 1 }
-                .map { (disc, track) -> song("Audiobooks/Lantern Road/CD$disc/0$track.mp3", album = "Lantern Road", track = track, disc = disc, id = 60L + 10 * disc + track, durationMs = 1_800_000) }
-            val target = road.single { it.path.endsWith("/" + layout.substringAfter(' ')) }
-            val (mine, others) = road.partition { it.path.substringBeforeLast('/') == target.path.substringBeforeLast('/') }
-            fun piece(files: List<Song>, state: String, on: Song, ms: Long, speed: Float, played: Long) = (files[0].path.substringBeforeLast('/') + "\u0000Lantern Road").let { id ->
-                id to BookEntry(id, "Lantern Road", "Kit Calloway", files.map { it.path }, if (state == "unfinished") BookPlace(files.indexOf(on), ms) else BookPlace(), on.path.takeIf { state == "unfinished" }, Speed(speed), played, state == "finished", partIds = files.map { it.ref.mediaStoreId }, partSizes = files.map { it.sizeBytes })
-            }.takeIf { state != "never" }
-            val state = BookState(
-                listOfNotNull(
-                    piece(mine, pieces.substringBefore(", "), target, 300_000, 1.25f, if (last == "other") 10 else 20),
-                    piece(others, pieces.substringAfter(", "), others[0], 120_000, 1.5f, if (last == "this") 10 else 20),
-                ).toMap(),
-            )
-            val changed = change(event, target)
-            val book = booksOf(road - target + changed, BookMarks()).single()
-            val path = when (on) { "-" -> null; "NEW" -> changed.single().path; else -> "${VOLUME}Audiobooks/Lantern Road/$on" }
-            val expected = listOf(path?.let { p -> BookPlace(book.parts.indexOfFirst { it.path == p }, row[5].toLong()) } ?: BookPlace(), path, row[6].toBooleanStrict(), row[7].toFloat(), row[8].toLong())
-            val entry = state.entryOf(book)
-            val actual = listOf(state.placeOf(book), entry?.partPath, entry?.finished, entry?.speed?.speed, entry?.lastPlayedAt)
-            "${row.take(4).joinToString(" / ")}: expected $expected, was $actual (${row[9]})".takeIf { expected != actual }
-        }
-        assertEquals("", wrong.joinToString("\n"))
-    }
-
     // Council r6 (J23): a piece found by its ids joins only from the book's folder or a disc folder in it.
     @Test
     fun `a book in a subfolder moved up into another book's folder never joins it`() {

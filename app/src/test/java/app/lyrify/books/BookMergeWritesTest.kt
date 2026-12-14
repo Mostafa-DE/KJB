@@ -288,13 +288,26 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
-    fun `P3 a part renamed with a new id is set aside and the place goes on to the next part's start`() {
+    fun `P3 a part renamed with a new id and its title kept is that part renamed, read at its saved place`() {
         val (p1, p2, p3) = pParts()
-        // Sorts before Part 1, so the next part after the gone one is Part 3.
         val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22, title = p2.title)
         val library = lib(listOf(p1, copy, p3))
         val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20, speed = 1.5f)).read(library)
-        assertRead(read, on(library.only(), p3), kind = PlaceKind.FALLBACK)
+        assertRead(read, on(library.only(), copy, 900_000), kind = PlaceKind.DIRECT)
+        assertEquals(copy.path, read.partPath)
+        assertEquals(Speed(1.5f), read.speed)
+        assertEquals(20L, read.playedAt)
+    }
+
+    @Test
+    fun `P3 a part renamed with a new id whose number is absent from the set is set aside and the place goes on to the next part's start`() {
+        val (p1, p2, p3) = pParts()
+        // A new title too, so it is a book of its own and the set has no part 2.
+        val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22)
+        val library = lib(listOf(p1, copy, p3))
+        val book = library.bookOf(p1.path)!!
+        val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20, speed = 1.5f)).read(library, book)
+        assertRead(read, on(book, p3), kind = PlaceKind.FALLBACK)
         assertEquals(Speed(1.5f), read.speed)
         assertEquals(20L, read.playedAt)
     }
@@ -302,10 +315,12 @@ class BookMergeWritesTest : BookMergeRows() {
     @Test
     fun `P3 the next part's own place wins when that part is a readable piece`() {
         val (p1, p2, p3) = pParts()
-        val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22, title = p2.title)
+        // TEST CHANGED: P3 (r15): a free file of the set with part 2's number is that part renamed, so this case needs the number absent.
+        val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22)
         val library = lib(listOf(p1, copy, p3))
-        val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20), pSingle(p3, ms = 300_000, played = 5)).read(library)
-        assertRead(read, on(library.only(), p3, 300_000))
+        val book = library.bookOf(p1.path)!!
+        val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20), pSingle(p3, ms = 300_000, played = 5)).read(library, book)
+        assertRead(read, on(book, p3, 300_000))
     }
 
     @Test
