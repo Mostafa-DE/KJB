@@ -1,6 +1,8 @@
 package app.lyrify.books
 
 import app.lyrify.library.Library
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
@@ -8,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** What makes a book, how books group, their chapters and where a listener is in one. Made-up names only. */
 class BooksTest {
@@ -232,5 +235,158 @@ class BooksTest {
         assertEquals(0 to 1, hoursAndMinutes(30_000))
         assertEquals(0 to 0, hoursAndMinutes(0))
         assertEquals(9 to 4, hoursAndMinutes(32_640_000))
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B4: disc folders of one book are one book, disc 1 then disc 2.
+    @Test
+    fun `a book in disc folders is one book, its discs in order`() {
+        val cd1 = (1..2).map { song("Audiobooks/Lantern Road/CD1/0$it.mp3", album = "Lantern Road", track = it, disc = 1) }
+        val cd2 = (1..2).map { song("Audiobooks/Lantern Road/CD2/0$it.mp3", album = "Lantern Road", track = it, disc = 2) }
+        val books = booksOf(cd2 + cd1, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(cd1 + cd2, books.single().parts)
+    }
+
+    // Books audit B4: every way a disc folder is named, by its number; a folder named otherwise stays a book of its own.
+    @Test
+    fun `disc folders named CD 2, Disc 1, Disk 02, Part 1 or with Arabic-Indic digits are one book by disc number, named by its album`() {
+        listOf(listOf("CD 2", "CD 10"), listOf("Disc 1", "Disc 2"), listOf("Disk 1", "Disk 02"), listOf("Part 1", "part 2"), listOf("CD ١", "CD ٢"), listOf("Disc_3", "Disc-۴")).forEach { discs ->
+            val parts = discs.map { song("Audiobooks/Lantern Road/$it/Opening.mp3", album = "Lantern Road") }
+            val books = booksOf(parts.reversed(), BookMarks())
+            assertEquals(discs.toString(), listOf(parts), books.map { it.parts })
+            assertEquals("Lantern Road", books.single().title)
+            // Not a book on it names the folder of its discs.
+            assertEquals(BookMarks(notFolders = setOf("Audiobooks/Lantern Road")), BookState().notABook(books.single()).marks)
+            assertTrue(booksOf(parts, BookMarks(notFolders = setOf("Audiobooks/Lantern Road"))).isEmpty())
+        }
+        val extras = song("Audiobooks/Lantern Road/Extras/Map.mp3", album = "Lantern Road")
+        val elsewhere = song("Audiobooks/Harbour Steps/CD2/Opening.mp3", album = "Lantern Road")
+        val disc = song("Audiobooks/Lantern Road/CD1/Opening.mp3", album = "Lantern Road")
+        assertEquals(3, booksOf(listOf(disc, extras, elsewhere), BookMarks()).size)
+    }
+
+    // Books audit B5: numbered m4b parts of one album in one folder play on as one book.
+    @Test
+    fun `numbered m4b parts of one album in a book's folder are one book`() {
+        val parts = listOf("Part 1.m4b", "Part 2.m4b").map { song("Audiobooks/Lantern Keeper/$it", album = "Lantern Keeper") }
+        val books = booksOf(parts, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(parts, books.single().parts)
+    }
+
+    // Books audit B6: a part with a blank album tag stays in its folder's book.
+    @Test
+    fun `a part with no album tag in a folder of one album stays in that book`() {
+        val tagged = (1..2).map { song("Audiobooks/Lantern Keeper/0$it.mp3", album = "Lantern Keeper") }
+        val blank = song("Audiobooks/Lantern Keeper/03.mp3", album = null)
+        val books = booksOf(tagged + blank, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(tagged + blank, books.single().parts)
+    }
+
+    // Books audit B6: a folder of two albums leaves the untagged part on its own.
+    @Test
+    fun `a part with no album tag in a folder of two albums joins neither`() {
+        val keeper = song("Audiobooks/Shelf/Keeper 1.mp3", album = "Lantern Keeper")
+        val orchard = song("Audiobooks/Shelf/Orchard 1.mp3", album = "Quiet Orchard")
+        val blank = song("Audiobooks/Shelf/Notes.mp3")
+        assertEquals(listOf(listOf(keeper), listOf(blank), listOf(orchard)), booksOf(listOf(keeper, orchard, blank), BookMarks()).map { it.parts })
+    }
+
+    // Books audit B7: two untagged single-file books side by side in Audiobooks stay two books.
+    @Test
+    fun `two untagged books side by side in Audiobooks are two books`() {
+        val orchard = song("Audiobooks/Quiet Orchard.mp3", durationMs = 36_000_000)
+        val tales = song("Audiobooks/Tin Roof Tales.mp3", durationMs = 30_000_000)
+        val books = booksOf(listOf(orchard, tales), BookMarks())
+        assertEquals(listOf("Quiet Orchard", "Tin Roof Tales"), books.map { it.title })
+    }
+
+    // Books audit B7: untagged files make one book only as numbered parts of one work, and both ways are pinned.
+    @Test
+    fun `untagged files in a folder are one book only when they are numbered parts of one work`() {
+        listOf(
+            listOf("01.mp3", "02.mp3", "03.mp3"),
+            listOf("Chapter 1.mp3", "Chapter 2.mp3"),
+            listOf("01 Arrival.mp3", "02 Departure.mp3"),
+            listOf("Lantern Keeper - 1.mp3", "Lantern Keeper - 2.mp3"),
+            listOf("Chapter One.mp3", "Chapter Two.mp3"),
+            // In a book's own folder its extras stay with its parts.
+            listOf("01.mp3", "02.mp3", "Afterword.mp3"),
+        ).forEach { names ->
+            val parts = names.map { song("Audiobooks/Lantern Keeper/$it") }
+            val books = booksOf(parts.reversed(), BookMarks())
+            assertEquals(names.toString(), listOf(parts), books.map { it.parts })
+            assertEquals("Lantern Keeper", books.single().title)
+        }
+        listOf(
+            listOf("Quiet Orchard.mp3", "Tin Roof Tales.mp3"),
+            listOf("Dune 2.mp3", "Foundation 1.mp3"),
+            listOf("01.mp3", "Afterword.mp3"),
+        ).forEach { names ->
+            val parts = names.map { song("Audiobooks/Shelf/$it") }
+            assertEquals(names.toString(), names.map { it.substringBeforeLast('.') }, booksOf(parts, BookMarks()).map { it.title })
+        }
+        // In the Audiobooks folder itself, a numbered work is one book and a loose file beside it is a book of its own.
+        val dune = (1..2).map { song("Audiobooks/Dune $it.mp3") }
+        val orchard = song("Audiobooks/Quiet Orchard.mp3")
+        assertEquals(setOf(dune, listOf(orchard)), booksOf(dune + orchard, BookMarks()).map { it.parts }.toSet())
+    }
+
+    // Books audit B8: one part without a track number keeps the track order of the others.
+    @Test
+    fun `one part without a track number keeps the others in track order`() {
+        val arrival = song("Audiobooks/Folder Book/Arrival.mp3", album = "Folder Book", track = 2)
+        val departure = song("Audiobooks/Folder Book/Departure.mp3", album = "Folder Book", track = 1)
+        val notes = song("Audiobooks/Folder Book/notes.mp3", album = "Folder Book")
+        val order = partOrder(listOf(arrival, departure, notes)).map { it.fileName }
+        assertTrue(order.toString(), order.indexOf("Departure.mp3") < order.indexOf("Arrival.mp3"))
+    }
+
+    // Books audit B9: Roman numerals in untagged part names order by value.
+    @Test
+    fun `parts named with Roman numerals play in number order`() {
+        val names = listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X").map { "Part $it.mp3" }
+        val parts = names.shuffled(Random(1)).map { song("Audiobooks/Folder Book/$it", album = "Folder Book") }
+        assertEquals(names, partOrder(parts).map { it.fileName })
+    }
+
+    // Books audit B9: number words and Roman numerals after Part, Chapter, Book or Disc; plain words stay words.
+    @Test
+    fun `number words and Roman numerals order by value after Part, Chapter, Book or Disc, and plain words are never numbers`() {
+        val words = listOf("One", "Two", "Three", "Nine", "Ten", "Eleven", "Seventeen", "Twenty").map { "Chapter $it.mp3" }
+        assertEquals(words, partOrder(words.shuffled(Random(2)).map { song("Audiobooks/Folder Book/$it", album = "Folder Book") }).map { it.fileName })
+        assertTrue(naturalCompare("Book xix", "Book XX") < 0)
+        assertTrue(naturalCompare("Part XXXIX", "Part XL") < 0)
+        // "I Am" and "Mix" are words: by letters, after "Harbour", as they always were.
+        assertTrue(naturalCompare("Harbour.mp3", "I Am Here.mp3") < 0)
+        assertTrue(naturalCompare("Lark.mp3", "Mix.mp3") < 0)
+        assertTrue(naturalCompare("Part Ten.mp3", "Part Mix.mp3") < 0)
+        assertTrue(naturalCompare("Book Ivy.mp3", "Book Two.mp3") > 0)
+    }
+
+    // Books audit B3: the marks follow a file or a folder that moved or was renamed, and never to two files at once.
+    @Test
+    fun `Mark as book and Not a book follow a file and a folder that moved or were renamed`() {
+        val talk = song("Music/Talks/Quiet Orchard.mp3", id = 31)
+        val spoken = song("Audiobooks/Tin Roof Tales.mp3", id = 32)
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Lantern Keeper", id = 40L + it) }
+        val marks = BookState().markSongs(listOf(talk.path), on = true).markSongs(listOf(spoken.path), on = false)
+            .markFolder("Music/Rips", rips.map { it.path }, on = true).withFiles(listOf(talk, spoken) + rips).marks
+        fun moved(song: Song, to: String, id: Long? = song.ref.mediaStoreId) = song.copy(ref = SongRef(VOLUME + to, id), folder = to.substringBeforeLast('/') + "/")
+        // Moved to another folder, renamed in place, and a folder renamed: the same ids.
+        val renamed = listOf(moved(talk, "Music/Saved/Quiet Orchard.mp3"), moved(spoken, "Audiobooks/Tin Roof Tales (2019).mp3")) + rips.map { moved(it, "Music/Rips 2/${it.fileName}") }
+        assertEquals(listOf("Lantern Keeper", "Quiet Orchard"), Library.of(renamed, Settings(), marks).books.map { it.title })
+        // New ids, as a file copied back has: by its name and size.
+        val copied = listOf(moved(talk, "Music/Saved/Quiet Orchard.mp3", id = 131), moved(spoken, "Audiobooks/Old/Tin Roof Tales.mp3", id = 132))
+        assertEquals(listOf("Quiet Orchard"), Library.of(copied, Settings(), marks).books.map { it.title })
+        // Two files it could be: neither.
+        val twice = copied + moved(talk, "Music/Old/Quiet Orchard.mp3", id = 133)
+        assertTrue(Library.of(twice, Settings(), marks).books.isEmpty())
+        // A mark of the new path's own wins.
+        val own = marks.copy(notSongs = marks.notSongs + copied[0].path)
+        assertTrue(Library.of(copied, Settings(), own).books.isEmpty())
     }
 }

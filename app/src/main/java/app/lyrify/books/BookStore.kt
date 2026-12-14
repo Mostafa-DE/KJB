@@ -188,6 +188,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /** The folder menu's book row on [folder] and its own songs ([ownPaths]): "Not a book" when it [holdsBook], else "Mark as book". */
     fun toggledFolder(folder: String, ownPaths: Collection<String>, holdsBook: Boolean): BookState = markFolder(folder, ownPaths, on = !holdsBook)
 
+    @Suppress("UNUSED_PARAMETER")
+    fun withFiles(songs: Collection<Song>): BookState = this
+
     /**
      * [book]'s entry changed (made when new, with its title, author and parts as they are now), within the caps, under its
      * id alone, the others it was kept under ([keysOf]) gone. Its place is kept as it reads now ([placeOf]), as the parts

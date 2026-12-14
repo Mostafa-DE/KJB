@@ -24,6 +24,8 @@ import app.lyrify.books.BookEntry
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.Books460
+import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
 import app.lyrify.books.folderBookId
 import app.lyrify.data.LedgerEntry
@@ -443,6 +445,17 @@ class BackupRestoreTest {
             ),
             RestorePlan.mergeBooks(now, restored).marks,
         )
+    }
+
+    // Books audit B3-B7, hub: a backup made on 4.6.0, restored, under today's grouping.
+    @Test
+    fun `a backup from v460 restores every book's place, speed, finished and marks under today's grouping`() {
+        val bytes = BackupFixtures.zip(BackupSnapshot(books = BooksJson.decode(Books460.json)), Books460.then)
+        val stores = MemoryStores()
+
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), Books460.library).apply(setOf(Section.BOOKS), stores, newId) }
+
+        Books460.assertKept(stores.books)
     }
 
     @Test

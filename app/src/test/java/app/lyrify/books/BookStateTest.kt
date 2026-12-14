@@ -2,6 +2,8 @@ package app.lyrify.books
 
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.Speed
 import app.lyrify.settings.LibrarySettings
@@ -259,5 +261,56 @@ class BookStateTest {
         val second = shelf(two, hidden = listOf(two[0])).books.single()
         assertEquals(emptyList<Chapter>(), bookChapters(second, state))
         assertNull(state.entryOf(second)?.chaptersStamp)
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B3: a book whose file or folder moved keeps its place and speed.
+    @Test
+    fun `a book moved to another folder keeps its place and its speed`() {
+        val before = booksOf(listOf(song("Download/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
+        val after = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
+        val state = BookState().withPlace(before, BookPlace(0, 7_800_000), now = 1).withSpeed(before, Speed(1.5f))
+        assertEquals(BookPlace(0, 7_800_000), state.placeOf(after))
+        assertEquals(Speed(1.5f), state.speedOf(after))
+
+        val tales = { folder: String -> booksOf((1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof Tales", durationMs = 600_000, id = 80L + it) }, BookMarks()).single() }
+        val played = BookState().withPlace(tales("Tin Roof Tales"), BookPlace(2, 90_000), now = 1)
+        assertEquals(BookPlace(2, 90_000), played.placeOf(tales("Tin Roof Tales (2019)")))
+    }
+
+    // Books audit B3: by name and size when the ids changed; never when a copy or a second entry could be it.
+    @Test
+    fun `a moved book with new ids is found by its files' names and sizes, never when a copy or another entry could be it`() {
+        val before = song("Download/Quiet Orchard.m4b", durationMs = 36_000_000, id = 5)
+        fun at(song: Song, path: String, id: Long) = song.copy(ref = SongRef(VOLUME + path, id), folder = path.substringBeforeLast('/') + "/")
+        fun book(vararg songs: Song) = booksOf(songs.toList(), BookMarks())
+        val state = BookState().withPlace(book(before).single(), BookPlace(0, 600_000), now = 1).withSpeed(book(before).single(), Speed(1.5f))
+        val after = at(before, "Audiobooks/Quiet Orchard.m4b", 900)
+        assertEquals(BookPlace(0, 600_000), state.placeOf(book(after).single()))
+        assertEquals(Speed(1.5f), state.speedOf(book(after).single()))
+        // Its next change keeps it under the new id alone.
+        assertEquals(setOf(after.path), state.withSpeed(book(after).single(), Speed(2f)).books.keys)
+        // A copy beside the book: the book keeps its own, the copy starts fresh; two copies with the book gone: neither.
+        val copy = at(before, "Backup/Quiet Orchard.m4b", 901)
+        assertEquals(listOf(BookPlace(0, 600_000), BookPlace()), listOf(before, copy).map { song -> state.placeOf(book(before, copy).single { song in it.parts }) })
+        assertEquals(listOf(BookPlace(), BookPlace()), book(after, copy).map(state::placeOf))
+        // Another size is another file.
+        assertEquals(BookPlace(), state.placeOf(book(after.copy(sizeBytes = 4_000_001)).single()))
+        // Two entries it could be: neither.
+        val twice = state.withPlace(book(at(before, "Old/Quiet Orchard.m4b", 6)).single(), BookPlace(0, 9_000), now = 2)
+        assertEquals(BookPlace(), twice.placeOf(book(after).single()))
+    }
+
+    // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
+    @Test
+    fun `books json from v460 keeps every place, speed, finished and mark under today's grouping, and keeps the entries no book maps to`() {
+        val kept = BooksJson.decode(Books460.json)!!
+        assertEquals(13, kept.books.size)
+        Books460.assertKept(kept)
+        // Each book's next change keeps what it read, and the entries it does not use stay.
+        val changed = booksOf(Books460.library, kept.marks).fold(kept) { state, book -> state.withSpeed(book, state.speedOf(book)) }
+        Books460.assertKept(changed)
+        assertTrue(Books460.gone in changed.books && "odd" in changed.books)
     }
 }
