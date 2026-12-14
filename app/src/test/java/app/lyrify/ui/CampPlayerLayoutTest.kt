@@ -3817,8 +3817,9 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     for (room in listOf(280.dp, 320.dp)) {
                         val px = with(density) { room.roundToPx() }
                         val words = campWords(note, measurer, style, px)
-                        assertTrue("right to left $rtl, $room: $words", words.startsWith(face.name.take(1)) && "…" in words && words.endsWith(did + note.title.orEmpty()))
                         val whole = measurer.measure(words, style, constraints = Constraints(maxWidth = px))
+                        // Cut only when the whole name leaves no room for what they did.
+                        assertTrue("right to left $rtl, $room: $words", words.startsWith(face.name.take(1)) && words.endsWith(did + note.title.orEmpty()) && (words == note.words || "…" in words))
                         assertTrue("right to left $rtl, $room: what they did in two lines, $words", whole.getLineForOffset(words.length - note.title.orEmpty().length - 1) <= 1)
                         if (note.title == null) assertTrue("right to left $rtl, $room: all of it in two lines, $words", whole.lineCount <= 2)
                     }
@@ -3827,6 +3828,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     assertTrue("right to left $rtl: two lines at most, $box against two lines' $two", box.bottom - box.top <= two.bottom - two.top + 0.5.dp)
                 }
             }
+            assertTrue("40 W's give way at 280 dp", "…" in campWords(note(CampMoment.Moved("camp-1", long.key, CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
         }
     }
