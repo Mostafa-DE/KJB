@@ -4508,9 +4508,10 @@ class Camp(
                         // it if it does (Q14): one listed ahead of it, or one named on a list from before its host put the
                         // listening ones first. Both host if that one's states miss it till then (the stated cost); a late
                         // listener is never a fallback, so one ahead stopping with the host leaves no host (R20's residual).
+                        // One listed as no one can never host, so the first with a self counts.
                         quiet >= HAND_OVER_MS && self != null && v.state != null && v.state.members.let { members ->
-                            val first = members.firstOrNull()?.self == self
-                            val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.state == CampMemberState.STEPPED_OUT }?.self == self
+                            val first = members.firstOrNull { it.self != null }?.self == self
+                            val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.self != null && it.state == CampMemberState.STEPPED_OUT }?.self == self
                             first && !defers || defers && quiet >= HAND_OVER_MS + DEFER_MS
                         } -> take = true
                         (quiet >= WAITING_MS || pastWake(v.timeline, serverNow())) && !v.waiting -> _view.update { it.copy(waiting = true) }

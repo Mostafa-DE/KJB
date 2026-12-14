@@ -383,7 +383,7 @@ fun campCard(view: CampView, now: Long, huddle: HuddleState): CampCard? = when (
 
 /** Leave's "Hand the Camp to:": the members who are your friends, as the state lists them, listening first (the first is picked). */
 fun campHeirs(view: CampView, huddle: HuddleState): List<Friend> =
-    view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.firstOrNull { it.self != null && it.self == member.self } }
+    view.state?.members.orEmpty().mapNotNull { member -> huddle.friends.singleOrNull { it.self != null && it.self == member.self } }
 
 /**
  * Who a one-song Add can be dedicated to (4.5, design 2.3), by their self: everyone in [view]'s Camp but you, the host
@@ -434,7 +434,7 @@ fun campAdder(playing: Message.CampState, view: CampView, huddle: HuddleState): 
     val song = playing.song ?: return null
     val row = campQueueRow(CampSong(song, playing.hash.orEmpty(), playing.by), view, huddle, now = true, local = null)
     if (!row.you && row.by == null) return null
-    val key = huddle.friends.firstOrNull { it.self == playing.by }?.id ?: playing.by.orEmpty()
+    val key = huddle.friends.singleOrNull { it.self != null && it.self == playing.by }?.id ?: playing.by.orEmpty()
     return CampFace(row.by ?: huddle.name.orEmpty(), key, row.you, host = false, away = false)
 }
 
