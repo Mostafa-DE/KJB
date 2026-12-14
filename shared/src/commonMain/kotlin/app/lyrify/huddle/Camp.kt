@@ -5053,7 +5053,11 @@ class Camp(
         const val ASK_TRIES: Int = 3
         const val REQUESTS_MAX: Int = 3
 
-        /** A friend request a host held after a freeze kept and has not passed on by this long after is asked again (F-26). */
+        /**
+         * A friend request a host held after a freeze kept and has not passed on by this long after is asked again (F-26).
+         * The host's last pass can land about 121 s after the kept ack (WAITING_MS 45 s, 2 x ASK_HEARD_MS, a 15 s answer), so
+         * a re-ask may cross it; that only means a second MEET, which `met()` shows once (K8).
+         */
         const val KEPT_WAIT_MS: Long = 120_000
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
