@@ -3223,7 +3223,9 @@ class Camp(
                 _view.update { it.copy(suggestAnswer = answer) }
             }
             arrivedCues(state.cues, own).forEach { _moments.tryEmit(momentOf(v, it, serverNow)) }
-            state.moved?.let { heardMove(state.campId, it, own) }
+            // Only while listening: one a join's first state carries, or one heard while out on its own music, is seen, never
+            // shown, so the state that still carries it after the join or the Rejoin says nothing either.
+            state.moved?.let { move -> if (v.phase == CampPhase.LISTENING) heardMove(state.campId, move, own) else firstSeen(move.id) }
             arrived(state.reactions, own)
         }
         floats.forEach(_reactions::tryEmit)
@@ -3293,14 +3295,16 @@ class Camp(
 
     /**
      * [move] in the Camp [campId] as this phone hears it (who moved), none of its [own], one seen before or past
-     * [REACT_STALE_MS]: shown once its mover made no other for [MOVE_QUIET_MS], so a scrub shows where it ended and a skip
-     * then a seek the seek; another mover's shows the one waiting at once. Under [lock].
+     * [REACT_STALE_MS]: shown once its mover made no other for [MOVE_QUIET_MS], so a scrub shows where it ended, and a song
+     * change (a Next, a Previous or a pick) over a seek either side of it; another mover's shows the one waiting at once.
+     * Under [lock].
      */
     private fun heardMove(campId: String, move: CampMove, own: String?) {
         val serverNow = serverNow() ?: return
         if (move.self == own || !firstSeen(move.id) || abs(serverNow - move.at) > REACT_STALE_MS) return
         val moment = CampMoment.Moved(campId, move.self, move.action, move.positionMs, move.song)
         showing?.let { (waiting, timer) ->
+            if (waiting.self == move.self && waiting.action != CampAction.SEEK && move.action == CampAction.SEEK) return
             timer.cancel()
             if (waiting.self != move.self) _moments.tryEmit(waiting)
         }
@@ -3889,7 +3893,9 @@ class Camp(
             val picked = (command as? Timeline.Command.Pick)?.let { pick -> folded.entries.firstOrNull { it.id == pick.id }?.card }
             val campId = _view.value.campId
             if (took != null && mover != null && campId != null && (action != null || picked != null)) {
-                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, action, if (action == CampAction.SEEK) took.targetMs else 0, picked)
+                // A Previous that starts the same song again (past its first 3 s, or on the first song) changed no song: its start.
+                val restart = action == CampAction.PREVIOUS && took.target?.entryId == took.base?.entryId
+                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, if (restart) CampAction.SEEK else action, if (action == CampAction.SEEK) took.targetMs else 0, picked)
                 lastMove = move
                 heardMove(campId, move, line.host)
             }
@@ -4714,6 +4720,9 @@ class Camp(
         hashing?.cancel()
         hashing = null
         hashesBy = null
+        lastMove = null
+        showing?.second?.cancel()
+        showing = null
         reading?.cancel()
         reading = null
         feeding?.cancel()
@@ -4776,9 +4785,6 @@ class Camp(
         enteredAt = null
         goneSeen.clear()
         gone = emptyList()
-        lastMove = null
-        showing?.second?.cancel()
-        showing = null
         dedicatedFor = null
         suggesting = null
         suggestAnsweredAt = LONG_AGO

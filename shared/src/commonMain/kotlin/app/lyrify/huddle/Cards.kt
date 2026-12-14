@@ -552,9 +552,10 @@ object Messages {
             message is Message.CampSignal && message.songs.isNotEmpty() -> CAMP_ADD_SIZE
             else -> SIZES.first()
         } + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
-        // A full state leaves its reactions and cues out first, then its next songs' notes (each still naming who it is for),
-        // before it cuts a song's tags; never the playing song's note nor the gone list.
+        // A full state leaves who moved out first, then its reactions and cues, then its next songs' notes (each still naming
+        // who it is for), before it cuts a song's tags; never the playing song's note nor the gone list.
         if (message is Message.CampState && plain.size >= room) {
+            if (message.moved != null) return encode(message.copy(moved = null))
             if (message.reactions.isNotEmpty() || message.cues.isNotEmpty()) return encode(message.copy(reactions = emptyList(), cues = emptyList()))
             if (message.next.any { it.dedication?.note != null }) return encode(message.copy(next = message.next.map { it.copy(dedication = it.dedication?.copy(note = null)) }))
         }
