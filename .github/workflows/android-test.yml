@@ -86,17 +86,47 @@ jobs:
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+      - name: Gradle warm-up
+        # Configuration-time resolution only (plugins, markers, buildscript classpath); a disabled repo lasts one build.
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          read -ra tasks <<< "$TASKS"
+          for try in 1 2 3; do
+            ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
+              --init-script .github/gradle/test-forks.init.gradle.kts \
+              -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+              --dry-run --no-configuration-cache "${tasks[@]}" && break
+            echo "::warning::Gradle warm-up try $try failed"
+            test "$try" -lt 3
+            sleep 30
+          done
       - name: Gradle
         id: gradle
         env:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
-          # Repository retries on resets, timeouts, 5xx, 408 and 429 (never a 404): 5 tries, 2 s backoff doubling.
+          # Retried: resets, timeouts, 5xx, 408, 429 (5 tries, 2 s backoff doubling). A 404 is a miss; DNS and TLS disable the repo.
           ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
             --init-script .github/gradle/test-forks.init.gradle.kts \
             -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
-            -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 "${tasks[@]}"
+            "${tasks[@]}"
+      - name: Network probe
+        # Failure only: curl exit 6 is DNS, 7 connect, 28 timeout, 35 or 60 TLS (Google answers 404 for this POM).
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          kv=$(sed -n 's/^kotlin = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          pom="org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$kv/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$kv.pom"
+          for base in https://dl.google.com/dl/android/maven2 https://repo.maven.apache.org/maven2 \
+            https://plugins.gradle.org/m2 https://maven-central.storage-download.googleapis.com/maven2; do
+            host=${base#https://}; host=${host%%/*}
+            timeout 5 getent hosts "$host" || echo "$host: getent exit $?"
+            rc=0; out=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code} %{time_total}s' "$base/$pom") || rc=$?
+            echo "$host: $out curl exit $rc"
+          done
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           env.ON_MAIN_PUSH == 'true' && matrix.part == 'app' && steps.gradle.outcome == 'success' &&
