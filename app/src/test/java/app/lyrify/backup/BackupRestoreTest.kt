@@ -24,6 +24,7 @@ import app.lyrify.books.BookEntry
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
 import app.lyrify.books.folderBookId
 import app.lyrify.data.LedgerEntry
@@ -424,6 +425,21 @@ class BackupRestoreTest {
         assertEquals(phone.copy(lastPlayedAt = T0 + 9), merged(phone.copy(lastPlayedAt = T0 + 9), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 7), merged(phone.copy(lastPlayedAt = T0 + 7), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 2), merged(phone.copy(lastPlayedAt = T0 + 2), backup.copy(lastPlayedAt = null)))
+    }
+
+    // Books audit round 2: the count of chapters not shown goes with the chapters and stamp it was counted with, the phone's.
+    @Test
+    fun `of a book on both, the phone's count of chapters not shown stays with its chapters`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = T0 + 9)
+        val phone = backup.copy(lastPlayedAt = T0 + 2, chapters = listOf(Chapter(0, 36_000_000, "The Whole Archive")), chaptersStamp = "300000000:9", chaptersLeftOut = 40)
+        fun merged(phone: BookEntry, backup: BookEntry) = RestorePlan.mergeBooks(BookState(mapOf(phone.id to phone)), BookState(mapOf(backup.id to backup))).books.getValue(archive.path)
+
+        // A v4.6.0 backup, or one made before the book was read: neither has a count.
+        assertEquals(40, merged(phone, backup).chaptersLeftOut)
+        assertEquals(40, merged(phone, BooksJson.decode(BooksJson.encode(BookState(mapOf(backup.id to backup))))!!.books.getValue(archive.path)).chaptersLeftOut)
+        // One a backup brought never pairs with the phone's chapters.
+        assertEquals(40, merged(phone, backup.copy(chaptersLeftOut = 7)).chaptersLeftOut)
+        assertEquals(0, merged(phone.copy(chaptersLeftOut = 0), backup.copy(chaptersLeftOut = 7)).chaptersLeftOut)
     }
 
     @Test

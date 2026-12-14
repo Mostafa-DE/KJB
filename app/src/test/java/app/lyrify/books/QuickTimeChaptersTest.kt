@@ -1,6 +1,7 @@
 package app.lyrify.books
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +23,7 @@ class QuickTimeChaptersTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun read(file: File): List<Media3Chapter> = Files.newByteChannel(file.toPath()).use(::quickTimeChapters)
+    private fun read(file: File): List<Media3Chapter> = Files.newByteChannel(file.toPath()).use { quickTimeChapters(it).chapters }
 
     private fun read(bytes: ByteArray): List<Media3Chapter> = read(folder.newFile().apply { writeBytes(bytes) })
 
@@ -201,9 +202,9 @@ class QuickTimeChaptersTest {
     fun `a read that gives no bytes ends the read at once, and one that gives a byte at a time reads the whole book`() {
         val file = folder.newFile().apply { writeBytes(book(listOf(sample("Lantern One"), sample("Lantern Two")))) }
         // A channel may give 0 bytes a read; one that never gives more is not asked again and again.
-        val stalled = Files.newByteChannel(file.toPath()).use { Trickle(it, most = 0).run { quickTimeChapters(this) to reads } }
+        val stalled = Files.newByteChannel(file.toPath()).use { Trickle(it, most = 0).run { quickTimeChapters(this).chapters to reads } }
         assertEquals(emptyList<Media3Chapter>() to 1, stalled)
-        val trickled = Files.newByteChannel(file.toPath()).use { quickTimeChapters(Trickle(it, most = 1)) }
+        val trickled = Files.newByteChannel(file.toPath()).use { quickTimeChapters(Trickle(it, most = 1)).chapters }
         assertEquals(listOf("Lantern One", "Lantern Two"), trickled.map { it.title?.value })
     }
 
@@ -222,6 +223,138 @@ class QuickTimeChaptersTest {
             file.writeBytes(bytes)
             assertTrue(read(file).size <= 6)
         }
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B13: a title in UTF-16 without a byte order mark is read as text, not blanked at its first NUL.
+    @Test
+    fun `a UTF-16 title without a byte order mark reads as its text`() {
+        val samples = listOf(text("Chapter One".toByteArray(Charsets.UTF_16BE)), text("Chapter Two".toByteArray(Charsets.UTF_16LE)))
+        assertEquals(listOf("Chapter One", "Chapter Two"), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit B13: a title in a legacy 8-bit code page reads as its text: windows-1256 when it looks Arabic, else ISO-8859-1.
+    @Test
+    fun `an Arabic title in a legacy code page never shows replacement characters`() {
+        val samples = listOf(text("الفصل الأول".toByteArray(charset("windows-1256"))), text("Café à minuit".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals(listOf("الفصل الأول", "Café à minuit"), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit B14: the movie's own length, for a book whose MediaStore length is short.
+    @Test
+    fun `the movie's length is read from its mvhd, none when it says none`() {
+        val bytes = book(listOf(sample("Lantern One")))
+        assertNull(Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        patch(bytes, "mvhd", 12, 1_000)
+        patch(bytes, "mvhd", 16, 7_200_000)
+        assertEquals(7_200_000L, Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        patch(bytes, "mvhd", 16, 0xFFFF_FFFFL)
+        assertNull(Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        val wide = box("moov", full("mvhd", 1, u64(0), u64(0), u32(600), u64(600L * 40 * 3_600), ByteArray(80)))
+        assertEquals(40 * 3_600_000L, Files.newByteChannel(folder.newFile().apply { writeBytes(wide) }.toPath()).use { quickTimeChapters(it).durationMs })
+    }
+
+    // Books audit U11: a chapter track read only to the cap says how many samples it holds in all.
+    @Test
+    fun `a chapter track past the cap says how many chapters it holds`() {
+        val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
+        val file = folder.newFile().apply { writeBytes(book(many, ticks = List(many.size) { TIMESCALE })) }
+        val read = Files.newByteChannel(file.toPath()).use(::quickTimeChapters)
+        assertEquals(BookState.MAX_CHAPTERS, read.chapters.size)
+        assertEquals(BookState.MAX_CHAPTERS + 50L, read.count)
+    }
+
+    // Books audit round 2: 8-bit titles are windows-1252 unless they hold an Arabic word in windows-1256.
+    @Test
+    fun `a legacy 8-bit title reads as windows-1252, and as windows-1256 only when it holds an Arabic word`() {
+        val western = listOf("Señor", "Größe", "São Paulo", "niño", "À la carte", "Café", "Café à minuit", "“Intro” – part 1")
+        val arabic = listOf("مقدمة الكتاب", "Chapter 1 مقدمة")
+        val samples = western.map { text(it.toByteArray(charset("windows-1252"))) } + arabic.map { text(it.toByteArray(charset("windows-1256"))) }
+        assertEquals(western + arabic, read(book(samples)).map { it.title?.value })
+    }
+
+    @Test
+    fun `ASCII and well-formed UTF-8 titles read as they are, up to a NUL`() {
+        val titles = listOf("Chapter 1", "Señor Größe São Paulo", "الفصل الأول", "Chapter\u0000junk")
+        assertEquals(titles.map { it.substringBefore('\u0000') }, read(book(titles.map { text(it.toByteArray()) })).map { it.title?.value })
+    }
+
+    // Books audit round 2: only a title cut at the read limit may end in part of a UTF-8 character.
+    @Test
+    fun `a Latin-1 title ending past ASCII is whole, and UTF-8 cut at the read limit is still UTF-8`() {
+        val titles = listOf("Café", "Två", "É", "ß")
+        val cut = "a" + "ب".repeat(600)
+        val samples = titles.map { text(it.toByteArray(Charsets.ISO_8859_1)) } + text(cut.toByteArray())
+        assertEquals(titles + cut.take(512), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 2: UTF-16 without a byte order mark in any script, not only one that starts with Latin letters.
+    @Test
+    fun `an Arabic or Cyrillic UTF-16 title without a byte order mark reads as its text`() {
+        val titles = listOf("مقدمة", "Предисловие")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) } + text("1. مقدمة".toByteArray(Charsets.UTF_16BE))
+        assertEquals(titles.flatMap { listOf(it, it) } + "1. مقدمة", read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 5: UTF-16 without a byte order mark with Latin-1 letters, and little-endian titles of one repeated letter.
+    @Test
+    fun `an accented or repeated-letter UTF-16 title without a byte order mark reads as its text in either byte order`() {
+        val titles = listOf("Größe", "Capítulo 1", "Café à minuit", "II", "III", "XX")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) }
+        assertEquals(titles.flatMap { listOf(it, it) }, read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 6: BOM-less UTF-16 whose bytes are no UTF-8 reads as UTF-16 in the scripts below U+0800, and
+    // windows-1256 words stay Arabic, "بابا" among them (C8 C7 C8 C7, big-endian one block of Hangul).
+    @Test
+    fun `a UTF-16 title without a byte order mark that is no UTF-8 reads as its text, and windows-1256 words stay Arabic`() {
+        val titles = listOf("Über", "Été", "Ángel", "کتاب", "گل", "Ελλάδα", "שלום")
+        val arabic = listOf("كتاب", "باب", "Chapter 1 كتاب", "بابا")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) } +
+            arabic.map { text(it.toByteArray(charset("windows-1256"))) }
+        assertEquals(titles.flatMap { listOf(it, it) } + arabic, read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 3: a line break, or bytes after a NUL, never make a UTF-8 title into UTF-16.
+    @Test
+    fun `common titles ending in a line break, or in a NUL and junk, read as they are`() {
+        val titles = (1..60).map { "Chapter $it" } + (1..20).map { "Part $it" } + (1..40).map { "%02d".format(it) } + (1..40).map { "$it" } + listOf(
+            "Prologue", "Epilogue", "Introduction", "Preface", "Foreword", "Afterword", "Credits", "Opening Credits", "End Credits", "Acknowledgments",
+            "Dedication", "Interlude", "Appendix", "Contents", "Title", "Intro", "Outro", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+            "Nine", "Ten", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+            "Chapter One", "Chapter Two", "Chapter Three", "The Boy Who Lived", "The Vanishing Glass", "Kapitel 1", "Capítulo 1", "الفصل 1", "فصل ١",
+        )
+        for (tail in listOf("\r", "\n", "\r\n", "\u000B", "\u0000junk", "\u0000\u0000\u0012\u0034")) {
+            assertEquals("tail ${tail.map { it.code }}", titles, read(book(titles.map { text((it + tail).toByteArray()) })).map { it.title?.value })
+        }
+    }
+
+    @Test
+    fun `a line break inside a title is a space, and a short title with one stays text`() {
+        val samples = listOf("Part\n", "AB\nC", "é\n", "AB\r\nC", "AA\u0000\u0000AA").map { text(it.toByteArray()) }
+        assertEquals(listOf("Part", "AB C", "é", "AB C", "AA"), read(book(samples)).map { it.title?.value })
+    }
+
+    @Test
+    fun `an Arabic title with harakat reads in UTF-16 without a mark and in windows-1256`() {
+        val title = "مُقَدِّمَة"
+        val samples = listOf(Charsets.UTF_16BE, Charsets.UTF_16LE, charset("windows-1256")).map { text(title.toByteArray(it)) }
+        assertEquals(List(3) { title }, read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit round 4: an Arabic word in windows-1256 made only of letters from 0xC0..0xDF is still Arabic.
+    @Test
+    fun `an Arabic word of letters from 0xC0 to 0xDF in windows-1256 reads as Arabic`() {
+        val titles = listOf("كتاب", "باب", "Chapter 1 كتاب")
+        assertEquals(titles, read(book(titles.map { text(it.toByteArray(charset("windows-1256"))) })).map { it.title?.value })
+    }
+
+    // This records a known limit, not the wanted result: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.
+    @Test
+    fun `records a known limit, not the goal, three accented capitals in a row reading as Arabic`() {
+        val titles = listOf("CANCIÓN ÁÉÍ", "ÞÁÍÐ")
+        assertEquals(listOf("CANCIسN ءةح", "قءحذ"), read(book(titles.map { text(it.toByteArray(charset("windows-1252"))) })).map { it.title?.value })
     }
 }
 

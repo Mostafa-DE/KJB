@@ -122,6 +122,13 @@ class BackupBundleTest {
         assertNull(contents(zip(BackupFixtures.snapshot.copy(books = null))).books)
     }
 
+    // Books audit round 2: the count of chapters not shown stays on the phone, as the chapters it was counted with do.
+    @Test
+    fun `a book's count of chapters not shown is not backed up`() {
+        val books = BackupFixtures.books.copy(books = BackupFixtures.books.books.mapValues { it.value.copy(chaptersLeftOut = 40) })
+        assertEquals(BackupFixtures.booksKept, contents(zip(BackupFixtures.snapshot.copy(books = books))).books)
+    }
+
     @Test
     fun `hidden songs and books in one backup both come back, and the songs name the files of each, in format 2`() {
         // A song only Hidden songs names, beside the books, which name their own files.
