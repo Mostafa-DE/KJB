@@ -558,11 +558,9 @@ fun EdgeScroll(state: LazyListState, held: () -> Any?, offset: () -> Float, pinn
             return if (dy < 0f && state.canScrollBackward || dy > 0f && state.canScrollForward) dy else 0f
         }
         fun row(info: LazyListLayoutInfo) = info.visibleItemsInfo.firstOrNull { it.key == key }
-        var seen: Pair<Any?, Float>? = null
         while (true) {
-            // No frames while the finger is still and the row out of the edges or at the list's end, so the app idles. A
-            // move wakes it, judged on the next frame's layout: the one read at the move may not show the row's new place.
-            seen = snapshotFlow { holder() to shift() }.first { it != seen }
+            // No frames till the row is in an edge the list can scroll toward, so a held row elsewhere lets the app idle.
+            snapshotFlow { holder() != key || state.layoutInfo.let { info -> row(info)?.let { step(info, it, 1f) } ?: 0f } != 0f }.first { it }
             if (holder() != key) return@LaunchedEffect
             var last = withFrameNanos { it }
             while (true) {
