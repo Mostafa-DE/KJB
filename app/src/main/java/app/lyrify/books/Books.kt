@@ -255,7 +255,7 @@ private fun discNumber(song: Song): Int? =
     DISC_FOLDER.matchEntire(folderKey(song).substringAfterLast('/'))?.groupValues?.get(1)?.take(9)?.fold(0) { number, digit -> number * 10 + digit.digitToInt() }
 
 /** A disc's folder by its name: "CD1", "CD 2", "Disc 1", "Disk 02", "Part 1", in any case and any digits ("CD ١"). */
-private val DISC_FOLDER = Regex("""(?:cd|disc|disk|part)[\s._-]*(\p{Nd}+)""", RegexOption.IGNORE_CASE)
+val DISC_FOLDER = Regex("""(?:cd|disc|disk|part)[\s._-]*(\p{Nd}+)""", RegexOption.IGNORE_CASE)
 
 /** A part's number in its title, after Part, Pt, CD, Disc, Disk or Chapter ([spelled] first: "Part Two" is "Part 2"). */
 private val PART_NUMBER = Regex("""\b(?:part|pt|cd|disc|disk|chapter)[\s._-]*(\d+)\b""", RegexOption.IGNORE_CASE)

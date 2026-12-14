@@ -103,12 +103,14 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * a book it was grouped in before. Those wholly inside it merge into it with its own: the one played last gives the
      * speed; it is finished when every one of them was and they hold all its first [MAX_PARTS] files (a file none held
      * was never played), at its start as any finished book; else at the place of the unfinished one played last, or the
-     * start of the first part none holds. A file of one gone from its path and found by its id in the book among the files
-     * no entry holds ([FindBy.ID_HINT]) is held, its place with it; one found by its id alone joins when all its files
-     * moved within the book's folder. While a file of one is found nowhere, a new file may be it, so it stays finished.
-     * Its own entry alone reads as it is, unless it is finished and the book has a new file. Without one of its own, a
-     * piece with a file gone or in another book is kept too, its finished with it; one whose place is on a file outside
-     * the book gives none: the book starts fresh, at its speed and finished when it was; it stays for those books.
+     * start of the first part none holds. A file of one gone from its path and found in the book among the files no entry
+     * holds, by its id, or by its name and size when only one is free ([SongResolver.MOVED]), is held, its place with it;
+     * one found by its id alone joins when all its files moved from the book's folder or a disc folder in it. While a file
+     * of one is found nowhere, a new file may be it, so it stays finished. Its own entry alone reads as it is, unless it
+     * is finished and the book has a new file. Without one of its own, a piece with a file gone or in another book is kept
+     * too, its finished with it. One whose place is on a file outside the book gives the place of the unfinished one in it
+     * played last, else 4.6.0's: the first file in its folders after those it passed, at its start when one of its own, at
+     * the same second when new to the book; else the book's start. It stays for those books.
      */
     private fun found(book: Book): Pair<BookEntry, List<String>>? {
         val paths = book.parts.map { it.path }
@@ -119,11 +121,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val entries = own + near + renamed
         val gone = entries.flatMap { ours -> ours.parts.mapIndexedNotNull { i, path -> SongClue(path, ours.partIds.getOrNull(i), sizeBytes = ours.partSizes.getOrNull(i)).takeIf { path !in files } } }.distinctBy { it.path }
         val free = if (gone.isEmpty()) emptyList() else entries.flatMapTo(HashSet()) { it.parts }.let { holds -> book.parts.filter { it.path !in holds } }
-        // By its id only: a name and size match is the same name, so always in another folder, maybe another disc's file.
-        val moved = SongResolver(free).let { songs -> gone.associate { it.path to songs.find(it, setOf(FindBy.ID_HINT))?.path } }
-        // Found by an id alone only when every file of it moved within this book's folder, so a book moved into another's folder never joins it.
-        val pieces = near + paths.reduce { a, b -> a.commonPrefixWith(b) }.substringBeforeLast('/').let { root ->
-            renamed.filter { found -> found.parts.all { path -> moved[path] != null && path.startsWith("$root/") } }
+        // By its id; by its name and size, always in another folder, only when one file is free, so never another disc's file.
+        val moved = SongResolver(free).let { songs -> gone.associate { it.path to songs.find(it, if (free.size == 1) SongResolver.MOVED else setOf(FindBy.ID_HINT))?.path } }
+        // Found by an id alone only when every file of it moved from the book's folder or a disc folder in it, so another book never joins it.
+        val pieces = near + renamed.filter { found ->
+            paths.reduce { a, b -> a.commonPrefixWith(b) }.substringBeforeLast('/').let { root ->
+                found.parts.all { path -> moved[path] != null && path.substringBeforeLast('/').let { dir -> dir == root || dir.substringBeforeLast('/') == root && DISC_FOLDER.matches(dir.substringAfterLast('/')) } }
+            }
         }
         val (whole, split) = pieces.partition { piece -> piece.parts.all { it in files || moved[it] != null } }
         val kept = if (own.isEmpty()) whole + split else own + whole
@@ -131,11 +135,23 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val held = kept.filter { it.finished }.flatMapTo(HashSet()) { done -> done.parts.map { moved[it] ?: it } }
         val fresh = paths.take(MAX_PARTS).filter { it !in held }
         val finished = kept.all { it.finished } && (fresh.isEmpty() || kept.any { piece -> piece.parts.any { it !in files && moved[it] == null } })
-        val from = if (finished) entry else kept.filter { !it.finished && it.lastPlayedAt != null }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
-        val pointed = from?.let { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }?.let { moved[it] ?: it } ?: fresh.firstOrNull()
+        fun pointedOf(piece: BookEntry) = (piece.partPath ?: piece.parts.getOrNull(piece.place.partIndex))?.let { moved[it] ?: it }
+        val from = if (finished) entry else kept.filter { !it.finished && it.lastPlayedAt != null }.sortedByDescending { it.lastPlayedAt }
+            .let { played -> played.firstOrNull { it !in split || pointedOf(it) in files } ?: played.firstOrNull() }
+        val pointed = from?.let(::pointedOf) ?: fresh.firstOrNull()
         val read = when {
             kept == own && finished == entry.finished && entry.partPath?.let(moved::get) == null -> entry
-            from in split && pointed !in files -> entry.copy(place = BookPlace(), partPath = null, lastPlayedAt = null, finished = finished)
+            from != null && from in split && pointed !in files -> {
+                // 4.6.0's rule in the piece's folders: the first file after those it passed is its next part, at its start, or the kept one renamed, at the same second.
+                val passed = from.parts.take((from.partPath?.let(from.parts::indexOf) ?: from.place.partIndex) + 1)
+                val folders = from.parts.map { it.substringBeforeLast('/') }
+                val next = book.parts.withIndex().firstOrNull { (i, part) -> i > paths.indexOfLast(passed::contains) && part.path.substringBeforeLast('/') in folders }
+                when {
+                    next != null && next.value.path in from.parts -> entry.copy(place = BookPlace(next.index, 0), partPath = next.value.path, finished = finished)
+                    next != null && next.value in free -> entry.copy(place = from.place.copy(partIndex = next.index), partPath = next.value.path, finished = finished)
+                    else -> entry.copy(place = BookPlace(), partPath = null, finished = finished)
+                }
+            }
             finished -> entry.copy(place = BookPlace(), partPath = null, finished = true)
             else -> entry.copy(place = from?.place ?: BookPlace(), partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
         }
