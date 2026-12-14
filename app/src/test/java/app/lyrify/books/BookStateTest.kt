@@ -452,10 +452,14 @@ class BookStateTest {
         // Renamed in place, the same id.
         val renamed = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/202 Harbour.mp3"), BookMarks()).single()
         assertEquals(true, state.entryOf(renamed)?.finished)
-        // Moved out of its disc folder into the book's folder, with a new id: by its name and size.
+        // Moved out of its disc folder into the book's folder, with a new id: by its name and size, the one file no entry holds.
         val moved = booksOf(road - road[1] + at(road[1], "Audiobooks/Lantern Road/102.mp3", 160), BookMarks()).single()
         assertEquals(4, moved.parts.size)
         assertEquals(true, state.entryOf(moved)?.finished)
+        assertEquals(BookPlace(), state.placeOf(moved))
+        val at102 = BookState().withPlace(booksOf(road, BookMarks()).single(), BookPlace(1, 30_000), now = 1)
+        assertEquals(BookPlace(moved.parts.indexOfFirst { it.path.endsWith("Lantern Road/102.mp3") }, 30_000), at102.placeOf(moved))
+        assertEquals(false, at102.entryOf(moved)?.finished)
         // One file gone and a new one in: it may be that file, so it stays finished.
         val unsure = booksOf(road.take(3) + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
         assertEquals(true, state.entryOf(unsure)?.finished)
@@ -518,9 +522,11 @@ class BookStateTest {
         assertEquals(2, up.parts.size)
         assertEquals(true, state.entryOf(up)?.finished)
         // Into another book's folder: never joins it.
-        val away = Library.of(songs - disc1 + at(disc1, "Audiobooks/Lantern Road/01.mp3"), Settings()).bookOf("${VOLUME}Audiobooks/Lantern Road/01.mp3")!!
-        assertEquals(listOf("${VOLUME}Audiobooks/Lantern Road/01.mp3"), away.parts.map { it.path })
-        assertNull(state.entryOf(away))
+        val away = Library.of(songs - disc1 + at(disc1, "Audiobooks/Lantern Road/01.mp3").copy(album = "Lantern Road"), Settings()).bookOf(Books460.road[0].path)!!
+        assertEquals(5, away.parts.size)
+        assertEquals(BookPlace(away.parts.indexOfFirst { it.path == Books460.road[3].path }, 420_000), state.placeOf(away))
+        assertEquals(false, state.entryOf(away)?.finished)
+        assertEquals(1.5f, state.entryOf(away)?.speed?.speed)
     }
 
     // Council r5 (J18): a file rewritten under a new name and id is no other disc's file of its old name.
@@ -532,22 +538,51 @@ class BookStateTest {
             mapOf(cd1 to BookEntry(cd1, "Lantern Road", "Kit Calloway", road.take(2).map { it.path }, BookPlace(0, 60_000), road[0].path, lastPlayedAt = 1, partIds = listOf(71L, 72L), partSizes = road.take(2).map { it.sizeBytes })),
         )
         val book = booksOf(listOf(at(road[0], "Audiobooks/Lantern Road/CD1/01 Harbour.mp3", 170)) + road.drop(1), BookMarks()).single()
-        assertEquals(0, state.placeOf(book).partIndex)
+        assertEquals(BookPlace(0, 60_000), state.placeOf(book))
         assertEquals(false, state.entryOf(book)?.finished)
+        assertEquals(1L, state.entryOf(book)?.lastPlayedAt)
     }
 
-    // Council r5 (J19): a split piece's place on a file outside the book is no place in it.
+    // Council r5 (J19), r6 (J21, J22): a split piece's place on a file outside the book is no place in it: the place of
+    // another piece in it, else the start; the book stays played.
     @Test
     fun `a split piece played last whose place is on another book's file gives this book no place`() {
         val bee = (1..2).map { song("Audiobooks/Bee/0$it.mp3", album = "Bee", track = it) }
         val wasp = song("Audiobooks/Wasp/01.mp3", album = "Wasp")
-        val state = BookState(
-            mapOf(
-                "p1" to BookEntry("p1", "Bee", parts = listOf(bee[0].path), place = BookPlace(0, 5_000), partPath = bee[0].path, lastPlayedAt = 1),
-                "p2" to BookEntry("p2", "Bee", parts = listOf(bee[1].path, wasp.path), place = BookPlace(1, 90_000), partPath = wasp.path, lastPlayedAt = 2),
-            ),
-        )
-        assertEquals(BookPlace(), state.placeOf(booksOf(bee, BookMarks()).single()))
+        val p2 = BookEntry("p2", "Bee", parts = listOf(bee[1].path, wasp.path), place = BookPlace(1, 90_000), partPath = wasp.path, lastPlayedAt = 2)
+        val book = booksOf(bee, BookMarks()).single()
+        val both = BookState(mapOf("p1" to BookEntry("p1", "Bee", parts = listOf(bee[0].path), place = BookPlace(0, 5_000), partPath = bee[0].path, lastPlayedAt = 1), "p2" to p2))
+        assertEquals(BookPlace(0, 5_000), both.placeOf(book))
+        val alone = BookState(mapOf("p2" to p2))
+        assertEquals(BookPlace(), alone.placeOf(book))
+        assertEquals(2L, alone.entryOf(book)?.lastPlayedAt)
+    }
+
+    // Council r6 (J20, J21): a 4.6.0 piece's file moved or renamed with a new id keeps its place, as 4.6.0 kept it.
+    @Test
+    fun `a v460 piece keeps its place when the file it was in is moved up or renamed with a new id`() {
+        val songs = Books460.library.mapIndexed { i, song -> song.copy(ref = song.ref.copy(mediaStoreId = 900L + i)) }
+        val state = BooksJson.decode(Books460.json)!!.settled(Library.of(songs, Settings()))
+        val cd2 = songs.single { it.path == Books460.road[3].path }
+        listOf("Audiobooks/Lantern Road/02.mp3", "Audiobooks/Lantern Road/CD2/02 Harbour.mp3").forEach { path ->
+            val road = Library.of(songs - cd2 + at(cd2, path, 990), Settings()).bookOf(Books460.road[0].path)!!
+            assertEquals(path, BookPlace(road.parts.indexOfFirst { it.path == VOLUME + path }, 420_000), state.placeOf(road))
+            assertEquals(path, 1.5f, state.entryOf(road)?.speed?.speed)
+            assertEquals(path, false, state.entryOf(road)?.finished)
+            assertTrue(path, state.entryOf(road)?.lastPlayedAt != null)
+        }
+    }
+
+    // Council r6 (J23): a piece found by its ids joins only from the book's folder or a disc folder in it.
+    @Test
+    fun `a book in a subfolder moved up into another book's folder never joins it`() {
+        val shelf = (1..2).map { song("Audiobooks/Shelf/0$it.mp3", album = null, track = it, id = 40L + it, durationMs = 20_000_000) }
+        val y = (1..2).map { song("Audiobooks/Shelf/Y/y$it.mp3", album = null, track = it, id = 50L + it, durationMs = 20_000_000) }
+        val state = BookState().withPlace(booksOf(shelf, BookMarks()).single(), BookPlace(0, 5_000), now = 1)
+            .withPlace(booksOf(y, BookMarks()).single(), BookPlace(1, 70_000), now = 2)
+        val moved = booksOf(shelf + y.map { at(it, "Audiobooks/Shelf/${it.fileName}") }, BookMarks()).single()
+        assertEquals(4, moved.parts.size)
+        assertEquals(BookPlace(0, 5_000), state.placeOf(moved))
     }
 
     // Council r4 (J16): by name and size only among files no entry holds, so another disc's file of that name never stands in.
