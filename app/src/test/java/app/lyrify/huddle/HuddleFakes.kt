@@ -156,8 +156,7 @@ class FakeServer : HuddleServer {
         val newer = { boxes.associateWith { box -> this.boxes[box].orEmpty().filter { it.seq > (after[box] ?: 0) } }.filterValues { it.isNotEmpty() } }
         if (waitMs > 0) withTimeoutOrNull(waitMs) { landed.first { newer().isNotEmpty() } }
         val read = newer()
-        // Plays go as they are read.
-        read.values.flatten().filter { kinds[it.seq] == Kind.PLAY }.forEach { once -> this.boxes.values.forEach { box -> box.removeAll { it.seq == once.seq } } }
+        // As the server answers a KJB that acks plays: each stays until the ack (D12).
         delay(answerDelay)
         return read
     }

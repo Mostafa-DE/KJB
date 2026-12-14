@@ -145,7 +145,7 @@ class HuddleClient(
     override suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
         val began = ticks()
         val read = LinkedHashMap<String, MutableList<Posted>>()
-        // The server lets plays go as it hands them out: once a page came, what was read is kept, and the next sync asks again.
+        // Once a page came, what was read is kept, and the next sync asks again: the server keeps a play until its ack (D12).
         var answered = false
         // Held on the server only by the first call, and only when one call asks every box.
         var wait = if (boxes.distinct().size <= MAX_IDS) waitMs else 0
@@ -156,7 +156,8 @@ class HuddleClient(
             repeat(MAX_PAGES) {
                 if (asking.isEmpty()) return@repeat
                 val ask = JsonArray(asking.map { (box, after) -> JsonObject(buildMap { put(MAILBOX, JsonPrimitive(box)); after?.let { put(AFTER, JsonPrimitive(it)) } }) })
-                val json = call("messages/inbox", JsonObject(buildMap { put(MAILBOXES, ask); if (wait > 0) put(WAIT, JsonPrimitive(wait)) }).toString(), waitMs = wait)?.takeIf { it.code == OK }?.json
+                // It acks plays once Huddle kept them, so no page's after lets one go (D12).
+                val json = call("messages/inbox", JsonObject(buildMap { put(MAILBOXES, ask); put(ACKS, JsonArray(listOf(JsonPrimitive(PLAYS)))); if (wait > 0) put(WAIT, JsonPrimitive(wait)) }).toString(), waitMs = wait)?.takeIf { it.code == OK }?.json
                 wait = 0
                 val pages = json?.get(MAILBOXES) as? JsonArray ?: return read.takeIf { answered }
                 answered = true
@@ -417,6 +418,7 @@ class HuddleClient(
         private const val AFTER = "after"
         private const val MORE = "more"
         private const val ACKS = "acks"
+        private const val PLAYS = "plays"
         private const val UP_TO = "upTo"
         private const val WAIT = "wait"
         private const val NOW = "now"
