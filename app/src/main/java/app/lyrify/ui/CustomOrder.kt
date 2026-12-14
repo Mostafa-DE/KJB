@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +86,7 @@ import app.lyrify.stats.SongPlays
 import app.lyrify.settings.SortSongs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -537,6 +540,8 @@ fun LazyListState.keepPlace() = requestScrollToItem(firstVisibleItemIndex, first
 fun EdgeScroll(state: LazyListState, held: () -> Any?, offset: () -> Float, pinned: Any? = null, drag: (dy: Float, row: Float) -> Unit) {
     val density = LocalDensity.current
     val key = held()
+    // Where the row was lifted, from the layout before the drag moved it: read once, not observed (edgeStep's lifted).
+    val lifted = remember(state, key) { Snapshot.withoutReadObservation { key?.let { up -> state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == up }?.offset?.toFloat() } } }
     val holder by rememberUpdatedState(held)
     val shift by rememberUpdatedState(offset)
     val moved by rememberUpdatedState(drag)
@@ -544,34 +549,38 @@ fun EdgeScroll(state: LazyListState, held: () -> Any?, offset: () -> Float, pinn
         if (key == null) return@LaunchedEffect
         val edge = with(density) { SCROLL_EDGE.toPx() }
         val fastest = with(density) { SCROLL_FASTEST.toPx() }
-        var last = withFrameNanos { it }
-        // The first row shown, grabbed to move it down a place, must not send the list flying up (edgeStep's lifted).
-        var lifted: Float? = null
-        var found = false
+        var from = lifted
+        // This layout's step for the held row, at most [most] px; zero out of the edges or at the list's end that way.
+        fun step(info: LazyListLayoutInfo, row: LazyListItemInfo, most: Float): Float {
+            val top = (pinned?.let { header -> info.visibleItemsInfo.firstOrNull { it.key == header } }?.let { it.offset + it.size } ?: 0).toFloat()
+            if (edgeStep(info, row, shift(), edge, 1f, top) == 0f) from = null
+            val dy = edgeStep(info, row, shift(), edge, most, top, from)
+            return if (dy < 0f && state.canScrollBackward || dy > 0f && state.canScrollForward) dy else 0f
+        }
+        fun row(info: LazyListLayoutInfo) = info.visibleItemsInfo.firstOrNull { it.key == key }
         while (true) {
-            val now = withFrameNanos { it }
-            // Read at once, not at the next composition: a frame after the row is let go would scroll the list on.
-            if (holder() != key) break
-            val seconds = (now - last) / 1_000_000_000f
-            last = now
-            val info = state.layoutInfo
-            val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
-            val top = pinned?.let { header -> info.visibleItemsInfo.firstOrNull { it.key == header } }?.let { it.offset + it.size } ?: 0
-            if (!found) {
-                found = true
-                lifted = row.offset + shift()
+            // No frames till the row is in an edge the list can scroll toward, so a held row elsewhere lets the app idle.
+            snapshotFlow { holder() != key || state.layoutInfo.let { info -> row(info)?.let { step(info, it, 1f) } ?: 0f } != 0f }.first { it }
+            if (holder() != key) return@LaunchedEffect
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                // Read at once, not at the next composition: a frame after the row is let go would scroll the list on.
+                if (holder() != key) return@LaunchedEffect
+                val info = state.layoutInfo
+                val row = row(info) ?: break
+                val dy = step(info, row, fastest * (now - last) / 1_000_000_000f)
+                last = now
+                if (dy == 0f) break
+                val scrolled = try {
+                    state.scrollBy(dy)
+                } catch (e: CancellationException) {
+                    // A move's keepPlace stops a scroll under way; the loop goes on unless it is the one stopped.
+                    coroutineContext.ensureActive()
+                    0f
+                }
+                if (scrolled != 0f) moved(scrolled, (row.size + info.mainAxisItemSpacing).toFloat())
             }
-            if (edgeStep(info, row, shift(), edge, 1f, top.toFloat()) == 0f) lifted = null
-            val step = edgeStep(info, row, shift(), edge, fastest * seconds, top.toFloat(), lifted)
-            if (step == 0f) continue
-            val scrolled = try {
-                state.scrollBy(step)
-            } catch (e: CancellationException) {
-                // A move's keepPlace stops a scroll under way; the loop goes on unless it is the one stopped.
-                coroutineContext.ensureActive()
-                0f
-            }
-            if (scrolled != 0f) moved(scrolled, (row.size + info.mainAxisItemSpacing).toFloat())
         }
     }
 }
