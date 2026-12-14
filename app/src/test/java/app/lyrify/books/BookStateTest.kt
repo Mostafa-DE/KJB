@@ -607,85 +607,48 @@ class BookStateTest {
         assertEquals(renamed.path, state.entryOf(withIntro)?.partPath)
     }
 
-    // Council r7 (J30): each state of 4.6.0's two disc pieces crossed with each change to a file; every row the full read.
+    // Council r7 (J30), r8: 4.6.0's two disc pieces in each state and played order, crossed with each change to a file in
+    // each layout; every row the full read, its reason beside it.
     @Test
     fun `v460 disc pieces read the right place, partPath, finished, speed and played time after each change to a file`() {
-        val road = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc, id = 60L + 10 * disc + it, durationMs = 1_800_000) } }
-        fun piece(disc: Int, played: Long, speed: Float, at: Song? = null, ms: Long = 0) = "${VOLUME}Audiobooks/Lantern Road/CD$disc\u0000Lantern Road".let { id ->
-            val files = road.filter { "/CD$disc/" in it.path }
-            id to BookEntry(id, "Lantern Road", "Kit Calloway", files.map { it.path }, BookPlace(files.indexOf(at).coerceAtLeast(0), ms), at?.path, Speed(speed), played, at == null, partIds = files.map { it.ref.mediaStoreId }, partSizes = files.map { it.sizeBytes })
+        val rows = checkNotNull(javaClass.getResource("/books/v460-disc-matrix.txt")).readText().lines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split(" | ") }
+        assertEquals(288, rows.size)
+        fun change(event: String, song: Song): List<Song> {
+            val rel = song.path.removePrefix(VOLUME)
+            return when (event) {
+                "renamed, same id" -> listOf(at(song, rel.replace(".mp3", " Harbour.mp3")))
+                "renamed, new id" -> listOf(at(song, rel.replace(".mp3", " Harbour.mp3"), 990))
+                "moved up to the book's folder, new id" -> listOf(at(song, "Audiobooks/Lantern Road/${song.fileName}", 990))
+                "moved up to the book's folder, same id" -> listOf(at(song, "Audiobooks/Lantern Road/${song.fileName}"))
+                "moved into another disc folder, same id" -> listOf(at(song, "Audiobooks/Lantern Road/CD3/${song.fileName}"))
+                "deleted" -> emptyList()
+                "deleted, a file of its name and size in another disc folder, new id" -> listOf(at(song, "Audiobooks/Lantern Road/CD3/${song.fileName}", 990))
+                "replaced in place, new id" -> listOf(at(song, rel, 990))
+                else -> error(event)
+            }
         }
-        val states = mapOf(
-            "A: CD1 finished, CD2 played last on its 02" to (mapOf(piece(1, 10, 1.25f), piece(2, 20, 1.5f, road[3], 420_000)) to road[3]),
-            "B: CD1 played earlier on its 01, CD2 played last on its 02" to (mapOf(piece(1, 10, 1.25f, road[0], 60_000), piece(2, 20, 1.5f, road[3], 420_000)) to road[3]),
-            "C: CD1 played on its 01, CD2 never played" to (mapOf(piece(1, 10, 1.25f, road[0], 60_000)) to road[0]),
-            "D: both discs finished" to (mapOf(piece(1, 10, 1.25f), piece(2, 20, 1.5f)) to road[3]),
-            "E: B, the change to CD1's 01, played earlier" to (mapOf(piece(1, 10, 1.25f, road[0], 60_000), piece(2, 20, 1.5f, road[3], 420_000)) to road[0]),
-            "F: C, the change to CD2's 01, never played" to (mapOf(piece(1, 10, 1.25f, road[0], 60_000)) to road[2]),
-        )
-        fun rel(song: Song) = song.path.removePrefix(VOLUME)
-        val same = "renamed, same id"
-        val renamedNew = "renamed, new id"
-        val upNew = "moved up to the book's folder, new id"
-        val upSame = "moved up to the book's folder, same id"
-        val disc3 = "moved into another disc folder, same id"
-        val deleted = "deleted"
-        val replaced = "replaced in place, new id"
-        val events: Map<String, (Song) -> Song?> = mapOf(
-            same to { song -> at(song, rel(song).replace(".mp3", " Harbour.mp3")) },
-            renamedNew to { song -> at(song, rel(song).replace(".mp3", " Harbour.mp3"), 990) },
-            upNew to { song -> at(song, "Audiobooks/Lantern Road/${song.fileName}", 990) },
-            upSame to { song -> at(song, "Audiobooks/Lantern Road/${song.fileName}") },
-            disc3 to { song -> at(song, "Audiobooks/Lantern Road/CD3/${song.fileName}") },
-            deleted to { _ -> null },
-            replaced to { song -> at(song, rel(song), 990) },
-        )
-        // (state, event) to (the file the place is on, NEW for the changed file, null for the start), ms, finished, speed, played, why.
-        val new = "NEW"
-        data class Row(val state: String, val event: String, val at: String?, val ms: Long, val finished: Boolean, val speed: Float, val played: Long, val why: String)
-        val a = states.keys.elementAt(0)
-        val b = states.keys.elementAt(1)
-        val c = states.keys.elementAt(2)
-        val rows = listOf(
-            Row(a, same, new, 420_000, false, 1.5f, 20, "its id follows the rename"),
-            Row(a, renamedNew, new, 420_000, false, 1.5f, 20, "4.6.0's rule: the first file not passed in its folder is new to it, the kept one renamed"),
-            Row(a, upNew, new, 420_000, false, 1.5f, 20, "name and size: the one free file, in the book's folder (J20)"),
-            Row(a, upSame, new, 420_000, false, 1.5f, 20, "its id"),
-            Row(a, disc3, new, 420_000, false, 1.5f, 20, "its id"),
-            Row(a, deleted, null, 0, false, 1.5f, 20, "nothing after it in its folder and no other place: the start, still played (J22); 4.6.0 went to the disc's end"),
-            Row(a, replaced, rel(road[3]), 420_000, false, 1.5f, 20, "its path"),
-            Row(b, same, new, 420_000, false, 1.5f, 20, "its id follows the rename"),
-            Row(b, renamedNew, new, 420_000, false, 1.5f, 20, "CD2, played last, gives a place by 4.6.0's rule before CD1's older one (J26)"),
-            Row(b, upNew, new, 420_000, false, 1.5f, 20, "name and size, the one free file in the book's folder"),
-            Row(b, upSame, new, 420_000, false, 1.5f, 20, "its id"),
-            Row(b, disc3, new, 420_000, false, 1.5f, 20, "its id"),
-            Row(b, deleted, rel(road[0]), 60_000, false, 1.5f, 20, "CD2 gives no place: CD1's, played before (J21a); speed and time of the one played last"),
-            Row(b, replaced, rel(road[3]), 420_000, false, 1.5f, 20, "its path"),
-            Row(c, same, new, 60_000, false, 1.25f, 10, "its id follows the rename"),
-            Row(c, renamedNew, new, 60_000, false, 1.25f, 10, "4.6.0's rule in CD1: the renamed file, never CD2's 01.mp3 (J18)"),
-            Row(c, upNew, rel(road[1]), 0, false, 1.25f, 10, "three free files, so no name and size; 4.6.0's rule in CD1: its next part, at its start"),
-            Row(c, upSame, new, 60_000, false, 1.25f, 10, "its id"),
-            Row(c, disc3, new, 60_000, false, 1.25f, 10, "its id"),
-            Row(c, deleted, rel(road[1]), 0, false, 1.25f, 10, "4.6.0's rule in CD1: its next part, at its start"),
-            Row(c, replaced, rel(road[0]), 60_000, false, 1.25f, 10, "its path"),
-        ) + events.keys.flatMap { event ->
-            listOf(
-                Row(states.keys.elementAt(3), event, null, 0, true, 1.5f, 20, "finished: every file left was, and a file found nowhere may be the new one"),
-                Row(states.keys.elementAt(4), event, rel(road[3]), 420_000, false, 1.5f, 20, "CD2, played last, keeps its place"),
-                Row(states.keys.elementAt(5), event, rel(road[0]), 60_000, false, 1.25f, 10, "the place is on CD1, untouched"),
-            )
-        }
-        assertEquals(42, rows.size)
         val wrong = rows.mapNotNull { row ->
-            val (entries, target) = states.getValue(row.state)
-            val changed = events.getValue(row.event)(target)
-            val book = booksOf(road - target + listOfNotNull(changed), BookMarks()).single()
-            val state = BookState(entries)
-            val path = when (row.at) { null -> null; new -> changed!!.path; else -> VOLUME + row.at }
-            val expected = listOf(path?.let { p -> BookPlace(book.parts.indexOfFirst { it.path == p }, row.ms) } ?: BookPlace(), path, row.finished, row.speed, row.played)
+            val (layout, pieces, last, event, on) = row
+            val road = listOf(1 to 1, 1 to 2, 2 to 1, 2 to 2).filter { (disc, track) -> layout.startsWith("2+2") || disc == 1 || track == 1 }
+                .map { (disc, track) -> song("Audiobooks/Lantern Road/CD$disc/0$track.mp3", album = "Lantern Road", track = track, disc = disc, id = 60L + 10 * disc + track, durationMs = 1_800_000) }
+            val target = road.single { it.path.endsWith("/" + layout.substringAfter(' ')) }
+            val (mine, others) = road.partition { it.path.substringBeforeLast('/') == target.path.substringBeforeLast('/') }
+            fun piece(files: List<Song>, state: String, on: Song, ms: Long, speed: Float, played: Long) = (files[0].path.substringBeforeLast('/') + "\u0000Lantern Road").let { id ->
+                id to BookEntry(id, "Lantern Road", "Kit Calloway", files.map { it.path }, if (state == "unfinished") BookPlace(files.indexOf(on), ms) else BookPlace(), on.path.takeIf { state == "unfinished" }, Speed(speed), played, state == "finished", partIds = files.map { it.ref.mediaStoreId }, partSizes = files.map { it.sizeBytes })
+            }.takeIf { state != "never" }
+            val state = BookState(
+                listOfNotNull(
+                    piece(mine, pieces.substringBefore(", "), target, 300_000, 1.25f, if (last == "other") 10 else 20),
+                    piece(others, pieces.substringAfter(", "), others[0], 120_000, 1.5f, if (last == "this") 10 else 20),
+                ).toMap(),
+            )
+            val changed = change(event, target)
+            val book = booksOf(road - target + changed, BookMarks()).single()
+            val path = when (on) { "-" -> null; "NEW" -> changed.single().path; else -> "${VOLUME}Audiobooks/Lantern Road/$on" }
+            val expected = listOf(path?.let { p -> BookPlace(book.parts.indexOfFirst { it.path == p }, row[5].toLong()) } ?: BookPlace(), path, row[6].toBooleanStrict(), row[7].toFloat(), row[8].toLong())
             val entry = state.entryOf(book)
             val actual = listOf(state.placeOf(book), entry?.partPath, entry?.finished, entry?.speed?.speed, entry?.lastPlayedAt)
-            "${row.state} / ${row.event}: expected $expected, was $actual (${row.why})".takeIf { expected != actual }
+            "${row.take(4).joinToString(" / ")}: expected $expected, was $actual (${row[9]})".takeIf { expected != actual }
         }
         assertEquals("", wrong.joinToString("\n"))
     }
