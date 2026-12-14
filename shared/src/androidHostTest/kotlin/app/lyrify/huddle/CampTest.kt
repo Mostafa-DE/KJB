@@ -5102,9 +5102,13 @@ class CampTest {
         assertEquals(told, net.moved("kit"))
         assertEquals("the host hears its members' moves", told, net.moved("wren"))
         assertEquals("your own shows nothing", emptyList<List<Any?>>(), net.moved("auk"))
+        // Night Ferry, picked, is the last song: a Next there moves nothing (LAST) and names no one; the host's seek does.
         net["wren"].camp.control(CampAction.NEXT)
         wait(3_000)
-        listOf("auk", "kit").forEach { assertEquals(it, listOf("s-wren", CampAction.NEXT, 0L, null), net.moved(it).last()) }
+        net["wren"].camp.control(CampAction.SEEK, 30_000)
+        wait(3_000)
+        assertEquals(listOf(listOf("s-wren", CampAction.SEEK, 30_000L, null)), net.moved("auk"))
+        assertEquals(told + listOf(listOf("s-wren", CampAction.SEEK, 30_000L, null)), net.moved("kit"))
         assertEquals(told, net.moved("wren"))
         assertTrue(net["rook"].moments.isEmpty())
     }
