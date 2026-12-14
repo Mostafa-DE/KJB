@@ -444,6 +444,23 @@ class BookStateTest {
         assertEquals(BookPlace(book.parts.indexOf(notes), 0), state.placeOf(book))
     }
 
+    // Council r4 (J12): a file of a finished book renamed or moved within it is no new file, and a file it cannot tell keeps it finished.
+    @Test
+    fun `a finished book stays finished when a file of it is renamed or moved within it`() {
+        val road = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/${disc}0$it.mp3", album = "Lantern Road", track = it, disc = disc, id = 60L + 10 * disc + it) } }
+        val state = BookState().markFinished(booksOf(road, BookMarks()).single())
+        // Renamed in place, the same id.
+        val renamed = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/202 Harbour.mp3"), BookMarks()).single()
+        assertEquals(true, state.entryOf(renamed)?.finished)
+        // Moved out of its disc folder into the book's folder, with a new id: by its name and size.
+        val moved = booksOf(road - road[1] + at(road[1], "Audiobooks/Lantern Road/102.mp3", 160), BookMarks()).single()
+        assertEquals(4, moved.parts.size)
+        assertEquals(true, state.entryOf(moved)?.finished)
+        // One file gone and a new one in: it may be that file, so it stays finished.
+        val unsure = booksOf(road.take(3) + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
+        assertEquals(true, state.entryOf(unsure)?.finished)
+    }
+
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
     @Test
     fun `books json from v460 keeps every place, speed, finished and mark under today's grouping, and keeps the entries no book maps to`() {
