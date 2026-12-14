@@ -643,10 +643,12 @@ class CampDriver(
     }
 
     /**
-     * Back from a suspension, told next to [Camp.resumed] (F-26): a hold starts over, as time suspended is not held (F-25).
+     * Back from a suspension (F-26), told next to [Camp.resumed] or seen by [run] itself: a hold starts over and its cap's
+     * latch lets go, as time suspended is not held (F-25).
      */
     fun resumed() {
         heldSince = null
+        latched = false
     }
 
     /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
@@ -664,7 +666,10 @@ class CampDriver(
                 capped()
                 // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
                 // song is found here, or the player moved.
+                val waited = bootMs()
                 withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
+                // Woken this late, it was suspended in the wait (F-26): a resume, whether the platform's [resumed] came first or not.
+                if (camp.resumeGapMs?.let { bootMs() - waited - moves.wakeMs >= it } == true) resumed()
             }
         } finally {
             port.end(turns.letGo())

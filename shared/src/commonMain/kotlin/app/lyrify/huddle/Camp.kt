@@ -1548,7 +1548,7 @@ class Camp(
      * On iPhone, how far either clock may move past a tick's wait before the process counts as frozen ([resumed], state
      * table F-26); null on Android, whose Camp process is never frozen.
      */
-    private val resumeGapMs: Long? = null,
+    internal val resumeGapMs: Long? = null,
     /** The platform drops the socket it had before a freeze ([resumed], F-10), so the gate never opens on its old buffer. */
     private val dropSocket: () -> Unit = {},
 ) : HuddleFeatures {
@@ -1707,6 +1707,7 @@ class Camp(
         set(value) {
             field = value
             relays.keys.retainAll { (from, to) -> value.any { it.friendId == from } && value.any { it.self == to } }
+            keptAsks.keys.retainAll { (from, to) -> value.any { it.friendId == from } && value.any { it.self == to } }
         }
     // Each change of who has an invite lists them for the host's Invite a friend ([CampView.invitedFriends], cj1).
     private var invited: Set<String> = emptySet()
@@ -1909,14 +1910,16 @@ class Camp(
      * Friend requests (F2): this member's own on their way to its host ([MeetAsk]), by the member asked; those being taken
      * back now ([endRequest]); ones to this phone whose sender was not on its members' list yet, looked at once more
      * with the next state; and the newest from each member on its stop list, out of sight till this phone asks them too.
-     * A host's relays, by sender (friend id) and the member asked, with their code's SHA-256: one per pair while both are
-     * in its Camp ([joined]). Under [lock].
+     * A host's relays, by sender (friend id) and the member asked, with their code's SHA-256, and the asks it keeps while
+     * its gate holds after a freeze, passed on once the gate clears (F-26): one per pair while both are in its Camp
+     * ([joined]). Under [lock].
      */
     private val asks = HashMap<String, MeetAsk>()
     private val ending = HashSet<String>()
     private val early = HashMap<String, Message.CampSignal>()
     private val stopped = HashMap<String, Message.CampSignal>()
     private val relays = HashMap<Pair<String, String>, ByteString>()
+    private val keptAsks = HashMap<Pair<String, String>, Pair<Friend, Message.CampSignal>>()
 
     init {
         // Friend requests live for one stay (F2, R-LIFE): those left from a KJB before end at its start, and any way out of
@@ -2345,10 +2348,29 @@ class Camp(
         playOn(rest, keepIn)
         log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        if (tell) told.forEach { friend ->
-            // A post frozen till a member could have taken over: an END after it would end that member's Camp (F-26).
-            if (resumeGapMs != null && lock.withLock { bootMs() - lastSentBoot >= WAITING_MS }) return
-            link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
+        if (!tell) return
+        // Out of the live loop, its own beat keeps the gap check's baseline while no gap shows: a post frozen till a member could
+        // have taken over stops the rest, as an END would end that member's Camp, and slow posts do not (F-26).
+        val beat = resumeGapMs?.let { gap ->
+            scope.launch {
+                while (true) {
+                    delay(TICK_MS)
+                    lock.withLock {
+                        if (!frozen(gap)) {
+                            checkedTicks = nowMs()
+                            checkedBoot = bootMs()
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            told.forEach { friend ->
+                if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return
+                link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
+            }
+        } finally {
+            beat?.cancel()
         }
     }
 
@@ -3017,6 +3039,9 @@ class Camp(
      * with no new gap while its gate is closed, nothing more.
      */
     suspend fun resumed() = gapCheck(thawed = true)
+
+    /** Either clock moved [gap] past a tick's wait since the gap check's baseline, as [gapCheck] reads them (F-26). Under [lock]. */
+    private fun frozen(gap: Long): Boolean = nowMs() - checkedTicks - TICK_MS >= gap || bootMs() - checkedBoot >= gap
 
     /**
      * F-26's gap check, first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
@@ -3796,6 +3821,7 @@ class Camp(
             CampSignalType.BRING -> {
                 val who = signal.who ?: return
                 if (friend.level < Messages.BRING_LEVEL) return
+                gapCheck()
                 val again = lock.withLock {
                     val v = _view.value
                     // A host its gate holds after a freeze takes no ask (F-26): one lost costs nothing.
@@ -3830,8 +3856,14 @@ class Camp(
                 val who = signal.who ?: return
                 val code = signal.code ?: return
                 val from = friend.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
-                // Not while a gate holds this host after a freeze (F-26): the member asks again.
-                val target = lock.withLock { joined.firstOrNull { it.self == who }.takeIf { gate?.holds != true } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
+                gapCheck()
+                // A host its gate holds after a freeze keeps the ask, acked so the member stops asking before its tries run out,
+                // and passes it on once the gate clears ([tick], F-26).
+                if (lock.withLock { (gate?.holds == true).also { held -> if (held) keptAsks[friend.id to who] = friend to signal } }) {
+                    link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, code = code) }
+                    return
+                }
+                val target = lock.withLock { joined.firstOrNull { it.self == who } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
                 val hash = code.encodeUtf8().sha256()
                 if (lock.withLock { relays[friend.id to who] } != hash) {
                     if (link.post(target.friendId) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.MEET, who = from, code = code) } != PostAnswer.POSTED) return
@@ -4456,6 +4488,7 @@ class Camp(
                             delay(wait)
                             // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
                             val again = posting.withLock {
+                                gapCheck()
                                 val go = lock.withLock {
                                     generation == gen && _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } && gate?.holds != true &&
                                         resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
@@ -4478,11 +4511,10 @@ class Camp(
         }
         if (ended) posts.joinAll()
         if (out.isEmpty()) return
-        // Frozen in those posts, a gate that holds now keeps the ENDs in (F-26).
-        gapCheck()
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
+        // Frozen in those posts or in an END before, a gate that holds now keeps the rest in (F-26).
         out.forEach { friend ->
-            if (resumeGapMs != null && lock.withLock { bootMs() - lastSentBoot >= WAITING_MS }) return
+            gapCheck()
+            if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
             link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) }
         }
     }
@@ -4560,6 +4592,7 @@ class Camp(
         var empty = false
         var lost = false
         var members = false
+        var kept = emptyList<Pair<Friend, Message.CampSignal>>()
         var here: Message.CampSignal? = null
         var rejoin: Message.CampSignal? = null
         var joinAgain: Message.CampSignal? = null
@@ -4594,7 +4627,11 @@ class Camp(
                     val started = v.ownQueue && v.away == null && starting?.startMs?.let { at -> serverNow()?.let { it >= at + CampFollower.SETTLE_MS } } == true
                     // Back from a freeze (F-26): no late invite came, so it hosts on; or no sync answered and it is long gone.
                     gate?.let { gate ->
-                        if (gate.until?.let { boot >= it } == true) this.gate = null
+                        if (gate.until?.let { boot >= it } == true) {
+                            this.gate = null
+                            kept = keptAsks.values.toList()
+                            keptAsks.clear()
+                        }
                         lost = gate.holds && gate.until == null && boot - gate.since >= WAITING_MS && boot - lastSentBoot >= GONE_MS
                     }
                     beat = now - lastSent >= HEARTBEAT_MS || started
@@ -4701,6 +4738,7 @@ class Camp(
                 _said.tryEmit(CampSaid.EndedEmpty)
             }
         }
+        kept.forEach { (friend, signal) -> scope.launch { hostHeard(friend, signal) } }
         gaveUp.forEach { who -> scope.launch { if (endRequest(who) !is Cancelled.Joined) _said.tryEmit(CampSaid.NoAnswer) } }
         (listOfNotNull(here, rejoin, joinAgain) + meetAsks).forEach { signal ->
             val answer = link.post(hostId!!) { id, at -> signal.copy(id = id, at = at) }
