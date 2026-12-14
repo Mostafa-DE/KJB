@@ -259,11 +259,12 @@ fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookSt
 
 /**
  * "End of chapter" in a single file of [chapters] at [positionMs]: stop at the end of the chapter playing, never past the
- * next chapter's start (chapters kept before [chaptersOf] said so may end later); null without chapters.
+ * next later chapter's start (chapters kept before [chaptersOf] said so may end later); null without chapters.
  */
 fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByChapter? {
     if (chapters.isEmpty()) return null
-    val ends = chapters.mapIndexed { at, chapter -> chapters.getOrNull(at + 1)?.startMs?.takeIf { it > chapter.startMs }?.coerceAtMost(chapter.endMs) ?: chapter.endMs }
+    val starts = chapters.map { it.startMs }.distinct()
+    val ends = chapters.map { chapter -> starts.getOrNull(starts.binarySearch(chapter.startMs) + 1)?.coerceAtMost(chapter.endMs) ?: chapter.endMs }
     return SleepTimer.ByChapter(ends[chapterAt(chapters, positionMs).coerceAtLeast(0)], ends)
 }
 
