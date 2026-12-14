@@ -629,7 +629,7 @@ internal fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     val context = LocalContext.current
     val state by remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle()
     val path = ui.path()
-    return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path)) }
+    return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path), ui.library) }
 }
 
 /** The player's "Bookmarks": what plays has ([rememberPlayingMarks]), each playing from its spot. */
@@ -681,6 +681,8 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
     val scope = LocalLifecycleOwner.current.lifecycleScope
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     marks.forEach { at ->
+        // Changed and removed where it is kept, as a book's list may show it on another part (SongMark.stored).
+        val kept = at.stored ?: at
         key(at.mark.id) {
             BookmarkRow(
                 at.mark,
@@ -688,10 +690,10 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
                 onPlay = { onPlay(at) },
                 onEdit = { editing = at.mark.id },
                 onRemove = {
-                    PlayerExtras.of(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
+                    PlayerExtras.of(context).change { it.withoutBookmark(kept.song.path, kept.mark.id) }
                     scope.launch {
                         val undo = toasts.show(Toast(resources.getString(R.string.bookmark_removed), R.drawable.ic_bookmark, action = resources.getString(R.string.player_undo)))
-                        if (undo) PlayerExtras.of(context).change { state -> state.withBookmark(at.song, at.mark.positionMs, at.mark.note, at.mark.addedAt)?.first ?: state }
+                        if (undo) PlayerExtras.of(context).change { state -> state.withBookmark(kept.song, kept.mark.positionMs, kept.mark.note, kept.mark.addedAt)?.first ?: state }
                     }
                 },
             )
@@ -700,7 +702,7 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
     marks.firstOrNull { it.mark.id == editing }?.let { at ->
         BookmarkNoteDialog(at.mark, onDismiss = { editing = null }) { note ->
             editing = null
-            PlayerExtras.of(context).change { it.withNote(at.song.path, at.mark.id, note) }
+            PlayerExtras.of(context).change { it.withNote((at.stored ?: at).song.path, at.mark.id, note) }
         }
     }
 }

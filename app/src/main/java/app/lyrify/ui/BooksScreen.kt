@@ -367,7 +367,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
     // Remove's toast and its Undo outlive the sheet and the book page.
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
+    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, rememberLibraryUi()?.library)
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     var readAlong by remember { mutableStateOf(false) }
     if (readAlong && members != null && view != null) {

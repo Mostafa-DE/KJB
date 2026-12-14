@@ -55,7 +55,8 @@ fun bookmarkGroups(state: SongState, library: Library): List<BookmarkGroup> {
     return state.bookmarks.keys
         .map { path -> library.bookOf(path) to path }
         .distinctBy { (book, path) -> book?.id ?: path }
-        .map { (book, path) -> BookmarkGroup(book?.id ?: path, book, if (book == null) library.resolver.find(SongRef(path, state.ids[path])) else null, state.marksOf(path, book)) }
+        // Each bookmark where it is kept, as in 4.6.0: a book's view of one kept elsewhere is its sheet's only (MK4, MK6).
+        .map { (book, path) -> BookmarkGroup(book?.id ?: path, book, if (book == null) library.resolver.find(SongRef(path, state.ids[path])) else null, state.marksOf(path, book).filter { it.stored == null }) }
         .sortedWith(compareByDescending(newest) { group -> group.marks.map(SongMark::mark).maxWith(newest) })
 }
 

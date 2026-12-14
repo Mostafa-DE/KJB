@@ -989,8 +989,10 @@ class BookMergeReadsTest : BookMergeRows() {
     fun `M10 a carried path never blocks a later move of the whole book`() {
         val c1 = disc(1)
         val c2 = disc(2)
+        val full = lib(c1 + c2)
         val before = lib(c1 + c2 - c2[3])
         val written = state(piece(c1, at = c1[2], ms = 600_000, played = 10), piece(c2, at = c2[1], ms = 300_000, played = 20))
+            .withSpeed(full.only(), Speed(1.25f), now = 50, library = full)
             .withSpeed(before.only(), Speed(1.5f), now = 100, library = before)
         assertTrue(c2[3].path in written.books.getValue(before.only().id).carried)
         val n1 = disc(1, book = "Lantern Road (2019)", album = "Lantern Road")

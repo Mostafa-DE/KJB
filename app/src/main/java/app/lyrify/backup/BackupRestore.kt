@@ -465,6 +465,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * Null when none of its files is here.
      */
     private fun matched(entry: BookEntry): BookEntry? {
+        // An entry this version wrote names its book and paths as they are, carried ones too: kept as written.
+        if (entry.writtenAt != null || entry.carried.isNotEmpty() || entry.supersedes.isNotEmpty()) return entry.copy(partIds = emptyList(), partSizes = emptyList())
         val parts = entry.parts.mapNotNull { found[it]?.path }
         val first = parts.firstOrNull() ?: return null
         val id = folderBookAlbum(entry.id)?.let { album -> folderBookId(first.substringBeforeLast('/'), album) } ?: first

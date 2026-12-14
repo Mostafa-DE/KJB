@@ -37,8 +37,11 @@ data class Speed(val speed: Float = 1f, val keepPitch: Boolean = true, val semit
  */
 data class Bookmark(val id: Long, val positionMs: Long, val note: String, val addedAt: Long = 0)
 
-/** A bookmark with the song it is in: a list of a book's bookmarks holds several parts. */
-data class SongMark(val song: SongRef, val mark: Bookmark)
+/**
+ * A bookmark with the song it is in: a list of a book's bookmarks holds several parts. A book's list may show a bookmark
+ * elsewhere than it is kept (its file gone or found as another part): then [stored] is it as kept, to change or remove.
+ */
+data class SongMark(val song: SongRef, val mark: Bookmark, val stored: SongMark? = null)
 
 /** "Repeat a part": the part of the song at [path] from [startMs] (A) to [endMs] (B), in whole seconds, that loops. */
 data class AbPart(val path: String, val startMs: Long, val endMs: Long)
@@ -118,9 +121,10 @@ data class SongState(
 
     /**
      * After a library read: each song kept here found again by [find] (its path, then its id hint, as queues and
-     * Favourites do). A song at a new path takes its state there; a song no longer on the phone leaves.
+     * Favourites do). A song at a new path takes its state there; a song no longer on the phone leaves. The bookmarks of
+     * a path that [stays] stay on it as they are, with its id hint, found elsewhere or gone.
      */
-    fun refresh(find: (SongRef) -> SongRef?): SongState {
+    fun refresh(stays: (String) -> Boolean = { false }, find: (SongRef) -> SongRef?): SongState {
         val kept = (places.keys + speeds.keys + bookmarks.keys + listOfNotNull(part?.path)).distinct()
         val now = kept.associateWith { path -> find(SongRef(path, ids[path])) }
         if (now.all { (path, found) -> found?.path == path && found.mediaStoreId == ids[path] }) return this
@@ -134,13 +138,14 @@ data class SongState(
                 if (at !in this) put(at, value)
             }
         }
+        val staying = bookmarks.keys.filterTo(HashSet(), stays)
         val marks = buildMap<String, List<Bookmark>> {
             bookmarks.forEach { (path, list) ->
-                val at = to(path) ?: return@forEach
+                val at = path.takeIf { it in staying } ?: to(path) ?: return@forEach
                 put(at, (get(at).orEmpty() + list).distinctBy(Bookmark::id).sortedWith(compareBy(Bookmark::positionMs, Bookmark::id)))
             }
         }
-        val hints = now.values.filterNotNull().mapNotNull { found -> found.mediaStoreId?.let { found.path to it } }.toMap()
+        val hints = ids.filterKeys { it in staying } + now.values.filterNotNull().mapNotNull { found -> found.mediaStoreId?.let { found.path to it } }
         val moved = copy(places = moved(places), speeds = moved(speeds), bookmarks = marks, part = part?.let { p -> to(p.path)?.let { p.copy(path = it) } })
         return moved.copy(ids = hints.filterKeys(moved::keeps))
     }

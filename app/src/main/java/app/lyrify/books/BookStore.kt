@@ -114,6 +114,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     private fun folderOf(id: String): Pair<String, String>? =
         folderBookAlbum(id)?.let { album -> folderBookId("", album).takeIf(id::endsWith)?.let { id.removeSuffix(it) to album } }
 
+    /** The folder a folder entry's 4.6.0 book sat in: the parent of its folder when that is a disc folder (M9). */
+    private fun bookDirOf(entry: BookEntry): String =
+        checkNotNull(folderOf(entry.id)).first.let { dir -> if (DISC_FOLDER.matches(dir.substringAfterLast('/'))) dir.substringBeforeLast('/') else dir }
+
     /** The folder [book]'s disc folders and loose files sit in. */
     private fun rootOf(book: Book): String = folderOf(book.id)?.first ?: book.parts.first().path.substringBeforeLast('/')
 
@@ -140,7 +144,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val found = SongResolver(free).let { songs -> gone.mapNotNull { clue -> songs.find(clue, by)?.let { checkNotNull(clue.path) to index.getValue(it.path) } } }
             found.filter { (_, to) -> found.count { it.second == to } == 1 }.toMap()
         }
-        private val follows: Map<BookEntry, Map<String, Int>> = follows()
+        val follows: Map<BookEntry, Map<String, Int>> = follows()
 
         /** P3: a gone set part (D4) is the free part of this set with its title's stem and number, renamed. */
         private val renamed: Map<String, Int> = keyed.filter { it.id == it.parts.singleOrNull() && it.id !in listed }.mapNotNull { entry ->
@@ -275,11 +279,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         private fun follows(): Map<BookEntry, Map<String, Int>> {
             val library = library ?: return emptyMap()
             val mounted = library.all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
-            fun bookDir(entry: BookEntry) = checkNotNull(folderOf(entry.id)).first.let { dir -> if (DISC_FOLDER.matches(dir.substringAfterLast('/'))) dir.substringBeforeLast('/') else dir }
             val away = books.values.filter { entry -> entry !in near && folderOf(entry.id) != null && entry.parts.isNotEmpty() && entry.parts.none(listed::contains) }
-            return away.groupBy { bookDir(it) to folderOf(it.id)?.second }.values.mapNotNull { set ->
+            return away.groupBy { bookDirOf(it) to folderOf(it.id)?.second }.values.mapNotNull { set ->
                 set.associateWith { entry ->
-                    val rest = entry.parts.filter { it !in entry.carried }.map { it to it.removePrefix(bookDir(entry) + "/") }
+                    val rest = entry.parts.filter { it !in entry.carried }.map { it to it.removePrefix(bookDirOf(entry) + "/") }
                     val named = entry.partIds.isEmpty() && entry.partSizes.isEmpty() && library.books.count { other ->
                         other.title.take(MAX_TITLE) == entry.title && other.author?.take(MAX_TITLE) == entry.author && other.parts.map { it.path }.containsAll(rest.map { "${rootOf(other)}/${it.second}" })
                     } == 1
@@ -374,7 +377,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * follows a move later. An entry no book reads ([entryOf]) goes to the one book its files moved to: the book of only its
      * files found by id or by name and size ([SongResolver.MOVED]), and no file of another entry; one with neither, as
      * 4.6.0 wrote it, to the one book of its title, author and file names. Never while a volume it was on is not mounted, as
-     * a copy elsewhere is no move. A book two entries would go to takes none. Else it stays as it is.
+     * a copy elsewhere is no move. A book two entries would go to takes none. The pieces of a book that moved together go
+     * as a set, as its read follows them (M9). Else it stays as it is. Never a place, finished, speed or write time.
      */
     fun settled(library: Library): BookState {
         fun songsOf(entry: BookEntry, by: Set<FindBy>) =
@@ -400,12 +404,23 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
             book?.takeIf { entryOf(it) == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } }?.let { it to entry }
         }
-        val moved = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
+        val alone = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
             val entry = entries.singleOrNull() ?: return@mapNotNull null
-            val songs = now.getValue(entry).takeIf { found -> found.any { it != null } } ?: entry.parts.map { path -> book.parts.firstOrNull { it.fileName == path.substringAfterLast('/') } }
+            Triple(entry, book.id, now.getValue(entry).takeIf { found -> found.any { it != null } } ?: entry.parts.map { path -> book.parts.firstOrNull { it.fileName == path.substringAfterLast('/') } })
+        }
+        // Only into a book of the set's own files, each entry under its own folder there; carried paths stay as they are (M10).
+        val sets = if (orphans.isEmpty()) emptyList() else library.books.flatMap { book ->
+            Reading(book, library).follows.takeIf { set ->
+                set.keys.all { entry -> entry in orphans && alone.none { it.first == entry } } && set.values.flatMapTo(HashSet()) { it.values }.size == book.parts.size
+            }.orEmpty().map { (entry, found) ->
+                val (dir, album) = checkNotNull(folderOf(entry.id))
+                Triple(entry, folderBookId(rootOf(book) + dir.removePrefix(bookDirOf(entry)), album), entry.parts.map { path -> found[path]?.let(book.parts::get) })
+            }
+        }.filter { (entry, id) -> id == entry.id || id !in noted }
+        val moved = (alone + sets).map { (entry, id, songs) ->
             val parts = songs.zip(entry.parts) { song, path -> song?.path ?: path }
             entry.id to entry.copy(
-                id = book.id,
+                id = id,
                 parts = parts,
                 partIds = songs.mapIndexed { i, song -> song?.ref?.mediaStoreId ?: entry.partIds.getOrNull(i) }.takeIf { ids -> ids.any { it != null } }.orEmpty(),
                 partSizes = songs.mapIndexed { i, song -> song?.sizeBytes ?: entry.partSizes.getOrNull(i) }.takeIf { sizes -> sizes.all { it != null } }?.filterNotNull().orEmpty(),
@@ -642,6 +657,9 @@ object BooksJson {
             put(FINISHED_KEY, JsonPrimitive(entry.finished))
             entry.chapters?.let { chapters -> put(CHAPTERS_KEY, JsonArray(chapters.map(::chapter))) }
             entry.chaptersStamp?.let { put(CHAPTERS_STAMP_KEY, JsonPrimitive(it)) }
+            entry.writtenAt?.let { put(WRITTEN_AT_KEY, JsonPrimitive(it)) }
+            if (entry.carried.isNotEmpty()) put(CARRIED_KEY, strings(entry.carried))
+            if (entry.supersedes.isNotEmpty()) put(SUPERSEDES_KEY, strings(entry.supersedes))
         },
     )
 
@@ -651,10 +669,16 @@ object BooksJson {
         val id = stored[ID_KEY]?.text()?.takeIf(String::isNotEmpty) ?: return null
         val title = stored[TITLE_KEY]?.text() ?: return null
         val chapters = (stored[CHAPTERS_KEY] as? JsonArray)?.mapNotNull { chapter(it) ?: null.also { onDropped() } }
-        val parts = (stored[PARTS_KEY] as? JsonArray).orEmpty().mapNotNull { it.text()?.takeIf(String::isNotEmpty) }.take(BookState.MAX_PARTS)
+        fun texts(key: String) = (stored[key] as? JsonArray).orEmpty().mapNotNull { it.text()?.takeIf(String::isNotEmpty) }
+        val carried = texts(CARRIED_KEY).toSet()
+        val all = texts(PARTS_KEY)
+        // Carried paths ride on top of the first MAX_PARTS (W14).
+        val own = all.indices.filter { all[it] !in carried }.take(BookState.MAX_PARTS).toSet()
+        val kept = all.indices.filter { it in own || all[it] in carried }
+        val parts = kept.map(all::get)
         // One id or size per part, or none: a list that does not line up with the parts names no part.
-        val ids = (stored[PART_IDS_KEY] as? JsonArray).orEmpty().map { it.number()?.longOrNull }.takeIf { it.size == parts.size }.orEmpty()
-        val sizes = (stored[PART_SIZES_KEY] as? JsonArray).orEmpty().mapNotNull { it.number()?.longOrNull }.takeIf { it.size == parts.size }.orEmpty()
+        val ids = (stored[PART_IDS_KEY] as? JsonArray).orEmpty().map { it.number()?.longOrNull }.takeIf { it.size == all.size }?.let { ids -> kept.map(ids::get) }.orEmpty()
+        val sizes = (stored[PART_SIZES_KEY] as? JsonArray).orEmpty().mapNotNull { it.number()?.longOrNull }.takeIf { it.size == all.size }?.let { sizes -> kept.map(sizes::get) }.orEmpty()
         return BookEntry(
             id = id,
             title = title.take(BookState.MAX_TITLE),
@@ -669,6 +693,9 @@ object BooksJson {
             chaptersStamp = stored[CHAPTERS_STAMP_KEY]?.text(),
             partIds = ids,
             partSizes = sizes,
+            writtenAt = stored[WRITTEN_AT_KEY]?.number()?.longOrNull,
+            carried = carried,
+            supersedes = texts(SUPERSEDES_KEY).toSet(),
         )
     }
 
@@ -746,6 +773,9 @@ object BooksJson {
     private const val FINISHED_KEY: String = "finished"
     private const val CHAPTERS_KEY: String = "chapters"
     private const val CHAPTERS_STAMP_KEY: String = "chaptersStamp"
+    private const val WRITTEN_AT_KEY: String = "writtenAt"
+    private const val CARRIED_KEY: String = "carried"
+    private const val SUPERSEDES_KEY: String = "supersedes"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }
