@@ -3,6 +3,8 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
+        // Google's copy of Maven Central, asked only after a 404: Central answers some CI runners 404 for files it has.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
     }
 }
 
@@ -11,6 +13,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
     }
 }
 
