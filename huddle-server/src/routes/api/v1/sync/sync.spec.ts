@@ -311,6 +311,7 @@ describe("POST /api/v1/sync/pull", () => {
     const device = await join(account)
     const library = item(400)
     const own = item(256, DEVICE_KIND)
+    advanceClock(0)
     const firstAt = Date.now()
     await push(device.token, 0, pushBody([library, own]))
     advanceClock(5 * 60 * 1000)
