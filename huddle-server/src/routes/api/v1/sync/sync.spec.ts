@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { DEVICE_KIND, deleteIdleSync } from "@/data-access/sync"
+import { DEVICE_KIND, deleteIdleSync, pullAnswer, syncStoreIsFull } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
@@ -130,11 +130,29 @@ describe("POST /api/v1/sync/open", () => {
     expect(await db.$count(syncDevices)).toBe(LIMITS.syncDevices)
     for (const device of devices) expect((await pull(device.token)).next).toBe(LIMITS.syncDevices)
   })
+
+  it("names a device's latest device item when it pushed more than one", async () => {
+    const account = await seedAccount()
+    const devices = []
+    for (let i = 0; i < LIMITS.syncDevices; i++) devices.push(await join(account))
+    const older = item(256, DEVICE_KIND)
+    const newer = item(256, DEVICE_KIND)
+    await push(devices[0].token, 0, pushBody([older]))
+    await push(devices[0].token, 1, pushBody([newer]))
+    await db.update(syncDevices).set({ lastPulled: new Date(Date.now() - DAY_MS) }).where(eq(syncDevices.id, devices[0].device))
+
+    const refused = await call(handleSyncOpen, { handle: account.handle, auth: account.auth })
+
+    expect(refused.body.devices[0]).toMatchObject({
+      id: devices[0].device,
+      item: { id: newer.id.toString("base64url"), keyVersion: 1, data: newer.sealed.toString("base64url") },
+    })
+  })
 })
 
 describe("POST /api/v1/sync/push", () => {
-  it("takes the draft's body vector and stores its item as sent", async () => {
-    const account = await seedAccount()
+  it("takes the draft's body vector (the helper's bytes checked against the draft) and stores its item as sent", async () => {
+    const account = await seedAccount({ keyVersion: 2 })
     const device = await join(account)
     const vector = { id: Buffer.from("3e5a1d7b5e34794a9d3068b7b4dd484e", "hex"), kind: 0x05, keyVersion: 2, sealed: Buffer.from("deadbeef", "hex") }
     const head = randomBytes(90)
@@ -180,6 +198,35 @@ describe("POST /api/v1/sync/push", () => {
 
     expect(refused.status).toBe(status)
     expect(await db.$count(syncItems)).toBe(0)
+  })
+
+  it("refuses a nonzero replaces with 400, storing nothing, so v2 can give it meaning", async () => {
+    const device = await join(await seedAccount())
+    const body = pushBody([item(300)])
+    body[4 + 21 + 15] = 1
+
+    expect(await push(device.token, 0, body)).toEqual({ status: 400, body: { error: "bad_request" } })
+    expect(await db.$count(syncItems)).toBe(0)
+  })
+
+  it("refuses an item at another key version than the account's with 409 key_changed, storing nothing", async () => {
+    const device = await join(await seedAccount())
+
+    const pushed = await push(device.token, 0, pushBody([item(300), { ...item(300), keyVersion: 2 }]))
+
+    expect(pushed).toEqual({ status: 409, body: { error: "key_changed" } })
+    expect(await db.$count(syncItems)).toBe(0)
+  })
+
+  it("refuses a key version past 2^31-1 with 400, and logs nothing", async () => {
+    const device = await join(await seedAccount())
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const pushed = await push(device.token, 0, pushBody([{ ...item(300), keyVersion: 2 ** 31 }]))
+
+    expect(pushed).toEqual({ status: 400, body: { error: "bad_request" } })
+    expect(logged).not.toHaveBeenCalled()
+    logged.mockRestore()
   })
 
   it("refuses a body that is not application/octet-stream, and a seq header that is no seq", async () => {
@@ -305,6 +352,23 @@ describe("POST /api/v1/sync/push", () => {
     expect(logged).toHaveBeenCalledWith(expect.stringMatching(/^huddle: sync guard full: \d+ MiB of 0 MiB$/))
     logged.mockRestore()
   })
+
+  it("logs the full guard at each 5-minute check, even when a push measured it a minute before", async () => {
+    const device = await join(await seedAccount())
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.stubEnv("HUDDLE_MAX_SYNC_MB", "0")
+    advanceClock(LIMITS.storeCheckMs)
+    expect((await push(device.token, 0, pushBody([item(300)]))).status).toBe(507)
+    logged.mockClear()
+    advanceClock(60_000)
+
+    // What src/server.ts runs every 5 minutes.
+    const full = await syncStoreIsFull(true)
+
+    expect(full).toBe(true)
+    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^huddle: sync guard full: \d+ MiB of 0 MiB$/))
+    logged.mockRestore()
+  })
 })
 
 describe("POST /api/v1/sync/pull", () => {
@@ -348,12 +412,36 @@ describe("POST /api/v1/sync/pull", () => {
     const second = await pull(device.token, first.next)
 
     expect(first.more).toBe(true)
-    expect(first.items.reduce((sum, entry) => sum + 57 + entry.sealed.length, 0)).toBeLessThanOrEqual(LIMITS.syncBodyBytes)
+    expect(first.bytes).toBeLessThanOrEqual(LIMITS.syncBodyBytes)
     expect(first.next).toBe(first.items.at(-1)?.seq)
     expect(second.more).toBe(false)
     expect(second.next).toBe(32)
     expect(second.head).toEqual(head)
     expect([...first.items, ...second.items].map((entry) => entry.seq)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1))
+  })
+
+  // 21 full items and a filler, then a small item right at the edge: with the 13-byte top, the head's 4-byte length and
+  // a 4 KiB head, the small item ends the page exactly at 1 MiB, or with one filler byte more it waits for the next.
+  it.each([
+    ["fits to the byte", 10_051, 23, MIB],
+    ["is one byte over and waits", 10_052, 22, MIB - 357 + 1],
+  ] as const)("counts the top and a 4 KiB head in a page's 1 MiB: a small item at the edge %s", async (_, filler, count, bytes) => {
+    const device = await join(await seedAccount())
+    await push(device.token, 0, pushBody(Array.from({ length: 16 }, () => item(FULL_ITEM_BYTES))))
+    const rest = [...Array.from({ length: 5 }, () => item(FULL_ITEM_BYTES)), item(filler), item(300), item(300)]
+    await push(device.token, 16, pushBody(rest, randomBytes(LIMITS.syncHeadBytes)))
+
+    const first = await pull(device.token)
+    const second = await pull(device.token, first.next)
+
+    expect(first).toMatchObject({ more: true, bytes })
+    expect(first.items).toHaveLength(count)
+    expect(second.more).toBe(false)
+    expect([...first.items, ...second.items].map((entry) => entry.seq)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1))
+  })
+
+  it("answers 401 signed_out when the account went after the token was checked", async () => {
+    await expect(pullAnswer(randomBytes(16).toString("base64url"), { after: 0 })).rejects.toMatchObject({ status: 401, code: "signed_out" })
   })
 
   it("answers an account with nothing pushed yet: seq 0, no items, an empty head", async () => {

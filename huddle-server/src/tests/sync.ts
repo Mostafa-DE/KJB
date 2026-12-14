@@ -14,7 +14,7 @@ export const FULL_ITEM_BYTES = 48 * 1024 + 29
  * A sync account inserted as create (Y1b) will leave it: answers its row with the handle and `auth` that open it, both
  * base64url.
  */
-export async function seedAccount({ owner = false } = {}) {
+export async function seedAccount({ owner = false, keyVersion = 1 } = {}) {
   const handle = randomBytes(16).toString("base64url")
   const auth = randomBytes(32)
   const now = new Date()
@@ -26,7 +26,7 @@ export async function seedAccount({ owner = false } = {}) {
       verifier: createHash("sha256").update(auth).digest("hex"),
       owner,
       lineageId: randomBytes(16).toString("base64url"),
-      keyVersion: 1,
+      keyVersion,
       createdAt: now,
       lastPulled: now,
     })
@@ -78,7 +78,7 @@ export async function push(token: string, pulledTo: number, body: Buffer, { ip =
 
 export type PulledItem = Item & { seq: number; updatedAt: number; device: Buffer }
 
-/** Reads a pull answer: next seq, more flag, count, each item with its seq, write time and device, then the head. */
+/** Reads a pull answer: next seq, more flag, count, each item with its seq, write time and device, then the head; and its length. */
 export function readPullAnswer(answer: Buffer) {
   let at = 13
   const items: PulledItem[] = []
@@ -97,7 +97,7 @@ export function readPullAnswer(answer: Buffer) {
   }
   const headLength = answer.readUInt32BE(at)
   expect(at + 4 + headLength).toBe(answer.length)
-  return { next: Number(answer.readBigUInt64BE(0)), more: answer[8] === 1, items, head: answer.subarray(at + 4) }
+  return { next: Number(answer.readBigUInt64BE(0)), more: answer[8] === 1, items, head: answer.subarray(at + 4), bytes: answer.length }
 }
 
 /** Posts a JSON call to a sync route answering binary, and reads the answer, or the error. */

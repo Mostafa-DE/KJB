@@ -205,7 +205,8 @@ let syncMeasure: Promise<boolean> | undefined
  * before the volume fills. Measured like `storeIsFull`, at most every 5 minutes; each measure that finds it full logs
  * an error line, which Railway's log view shows.
  */
-export async function syncStoreIsFull() {
+export async function syncStoreIsFull(fresh = false) {
+  void fresh
   const now = Date.now()
   if (now >= lastSyncCheck.at && now - lastSyncCheck.at < LIMITS.storeCheckMs) return lastSyncCheck.full
 

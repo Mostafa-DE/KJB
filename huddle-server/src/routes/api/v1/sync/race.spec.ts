@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
+import { eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
+import { deleteIdleSync } from "@/data-access/sync"
 import { db } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
@@ -68,5 +71,41 @@ describe.skipIf(notOnRealPostgres)("pull snapshot: a push committing in the midd
 
     expect(answer).toMatchObject({ next: 1, head: head(1) })
     expect(answer.items.map((entry) => [entry.seq, entry.sealed])).toEqual([[1, kept.sealed]])
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("retention: a join while the cleanup runs", () => {
+  it("keeps a device-less account 180 days idle when a device joins it while the cleanup waits on it", async () => {
+    const account = await seedAccount()
+    await db
+      .update(syncAccounts)
+      .set({ lastPulled: new Date(Date.now() - LIMITS.syncKeepMs - 24 * 60 * 60 * 1000) })
+      .where(eq(syncAccounts.id, account.id))
+    // A join holding the account's row lock, its device row written but not yet committed.
+    const joining = await db.$client.connect()
+    await joining.query("begin")
+    await joining.query("select id from sync_accounts where id = $1 for update", [account.id])
+    await joining.query("insert into sync_devices (id, account_id, token_hash, created_at, last_pulled) values ($1, $2, $3, now(), now())", [
+      randomBytes(16).toString("base64url"),
+      account.id,
+      randomBytes(32).toString("hex"),
+    ])
+
+    let settled = false
+    const cleaning = deleteIdleSync(new Date()).finally(() => {
+      settled = true
+    })
+    for (let waited = 0; !settled; waited += 10) {
+      const { rows } = await db.$client.query("select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock'")
+      if (rows[0].waiting > 0) break
+      if (waited > 5000) throw new Error("the cleanup never reached the account")
+      await sleep(10)
+    }
+    await joining.query("commit")
+    joining.release()
+    await cleaning
+
+    expect(await db.$count(syncAccounts, eq(syncAccounts.id, account.id))).toBe(1)
+    expect(await db.$count(syncDevices, eq(syncDevices.accountId, account.id))).toBe(1)
   })
 })
