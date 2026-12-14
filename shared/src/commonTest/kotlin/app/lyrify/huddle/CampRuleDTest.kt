@@ -22,9 +22,11 @@ class CampRuleDTest {
         val kit = sim.follows.getValue("kit")
         assertTrue(kit.playing)
         val at = kit.positionMs
+        val before = sim.net.sent.size
         sim.net.freeze("kit")
         wait(60_000)
         assertEquals(at, kit.positionMs, "its player stood while its process was frozen")
+        assertTrue(sim.net.sent.drop(before).none { it.from == "kit" }, "its turns in the freeze sent nothing")
     }
 
     @Test
@@ -68,7 +70,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a phone back from a suspension that is not told it resumed counts the freeze toward its cap`() = runTest {
+    fun `a phone back from a suspension whose first turn back comes before it is told it resumed starts its hold over all the same`() = runTest {
         val sim = camped(iphones = setOf("kit"))
         val kit = sim.drivers.getValue("kit")
         sim.follows.getValue("kit").pause()
@@ -80,7 +82,56 @@ class CampRuleDTest {
         wait(10 * 60_000)
         sim.net.thaw("kit", awakeMs = 0)
         wait(5_000)
-        assertFalse(kit.held, "18 minutes on its boot clock since its hold began")
-        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase, "its turn saw the resume itself")
+        assertTrue(kit.held)
+        sim["kit"].camp.resumed()
+        kit.resumed()
+        wait(CampDriver.HOLD_CAP_MS - 2 * 60_000)
+        assertTrue(kit.held)
+        wait(2 * 60_000)
+        assertFalse(kit.held, "the cap, a full one from the resume")
+    }
+
+    @Test
+    fun `a phone told it resumed starts its hold over even from a suspension too short for its own check`() = runTest {
+        val sim = camped(iphones = setOf("kit"))
+        val kit = sim.drivers.getValue("kit")
+        sim.follows.getValue("kit").pause()
+        sim.stirred.getValue("kit").value++
+        wait(2_000)
+        kit.front(false)
+        wait(14 * 60_000 + 58_000)
+        sim.net.freeze("kit")
+        wait(3_000)
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        kit.resumed()
+        wait(10_000)
+        assertTrue(kit.held, "its hold started over at the resume")
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a host back from a suspension starts its hold over once resumed and caps a full cap later`() = runTest {
+        val sim = camped(iphones = setOf("wren"))
+        val wren = sim.drivers.getValue("wren")
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        wren.front(false)
+        wait(14 * 60_000 + 50_000)
+        assertTrue(wren.held)
+        sim.net.freeze("wren")
+        wait(20_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wren.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertTrue(wren.held, "time suspended is not time held")
+        wait(CampDriver.HOLD_CAP_MS - 2 * 60_000)
+        assertTrue(wren.held)
+        wait(2 * 60_000)
+        assertFalse(wren.held, "the cap, a full one from the resume")
     }
 }

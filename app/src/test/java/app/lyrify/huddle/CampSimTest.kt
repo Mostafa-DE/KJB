@@ -2857,8 +2857,8 @@ class CampSimTest {
             "turns.applied(",
             "withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }",
         )
-        val driver = File("../shared/src/commonMain/kotlin/app/lyrify/player/CampPart.kt").readText().substringAfter("suspend fun run(stirred: StateFlow<Long>)")
-        val copy = File("src/test/java/app/lyrify/huddle/CampSimTest.kt").readText().substringAfter("                            while (true) {")
+        val driver = File("../shared/src/commonMain/kotlin/app/lyrify/player/CampPart.kt").readText().substringAfter("suspend fun run(stirred: StateFlow<Long>)").substringBefore("        } finally {")
+        val copy = File("src/test/java/app/lyrify/huddle/CampSimTest.kt").readText().substringAfter("                            while (true) {").substringBefore("                        } finally {")
         for ((name, source) in listOf("CampDriver" to driver, "the copy" to copy)) {
             val at = calls.map { source.indexOf(it) }
             assertTrue("$name: $at", at.all { it >= 0 } && at == at.sorted())

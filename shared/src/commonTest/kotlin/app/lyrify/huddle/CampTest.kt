@@ -7309,6 +7309,34 @@ class CampTest {
     }
 
     @Test
+    fun `a host back from a freeze runs the gap check before a state's resend that comes before its first tick T-A11-23`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("wren"))
+        val host = net["wren"]
+        net.freeze("wren")
+        wait(70_000)
+        // Sent while frozen, it gets no answer at once, and its resend is due just after the thaw.
+        host.camp.changed(player = false)
+        wait(499)
+        net.thaw("wren")
+        assertEquals(emptyList(), host.link.thawCalls, "no tick since the thaw")
+        val before = net.sent.size
+        wait(2_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" && it.message is Message.CampState }, "not sent again while its gate holds")
+    }
+
+    @Test
+    fun `a host whose End's posts are slow but never frozen still sends every END T-A11-23`() = runTest {
+        val net = camped(iphones = setOf("wren"))
+        val host = net["wren"]
+        assertTrue(host.camp.invite("f-rook"))
+        runCurrent()
+        listOf("f-kit", "f-auk", "f-rook").forEach { host.link.slowTo[it] = 15_000 }
+        launch { host.camp.end() }
+        wait(90_000)
+        assertEquals(setOf("kit", "auk", "rook"), net.signals(CampSignalType.END).filter { it.from == "wren" }.map { it.to }.toSet(), "slow posts are no freeze")
+    }
+
+    @Test
     fun `a host frozen inside its End's first END posts no END after it once back T-A11-23`() = runTest {
         val net = camped(listOf("kit"), iphones = setOf("wren"))
         val host = net["wren"]
@@ -7376,19 +7404,53 @@ class CampTest {
     }
 
     @Test
-    fun `a host whose gate holds after a freeze passes on no friend request and acks none T-A11-24`() = runTest {
+    fun `a host whose gate holds after a freeze keeps a friend request and passes it on once its gate clears past the member's last try T-A11-24`() = runTest {
+        val net = meeting(iphones = setOf("wren"))
+        val host = net["wren"]
+        val kit = net["kit"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        assertTrue(kit.camp.addFriend("s-auk"))
+        runCurrent()
+        wait(50_000)
+        net.thaw("wren")
+        wait(2_000)
+        assertTrue(net.signals(CampSignalType.MEET).none { it.from == "wren" }, "not passed on while its gate holds")
+        wait(100_000)
+        assertEquals(listOf("auk"), net.signals(CampSignalType.MEET).filter { it.from == "wren" }.map { it.to }, "passed on once its gate cleared")
+        assertEquals(emptyList(), kit.said.filterIsInstance<CampSaid.NoAnswer>(), "the request did not end unanswered")
+    }
+
+    @Test
+    fun `a host back from a freeze runs the gap check before a friend request it hears before its first tick T-A11-24`() = runTest {
         val net = meeting(iphones = setOf("wren"))
         val host = net["wren"]
         host.camp.changed(player = false)
         wait(1_000)
         net.freeze("wren")
-        assertTrue(net["kit"].camp.addFriend("s-auk"))
-        runCurrent()
         wait(50_000)
-        val before = net.sent.size
         net.thaw("wren")
+        assertEquals(emptyList(), host.link.thawCalls, "no tick since the thaw")
+        host.camp.received(net.friend("wren", "kit"), Message.CampSignal("ask-auk", 1, host.view.campId, CampSignalType.MEET_ASK, who = "s-auk", code = "iv-s-kit.1"))
         wait(2_000)
-        assertTrue(net.sent.drop(before).none { it.from == "wren" && (it.message as? Message.CampSignal)?.type in setOf(CampSignalType.MEET, CampSignalType.HEARD) }, "nothing passed on or acked while its gate held")
+        assertTrue(net.signals(CampSignalType.MEET).none { it.from == "wren" }, "not passed on while its gate holds")
+    }
+
+    @Test
+    fun `a host back from a freeze runs the gap check before a member's ask to invite it hears before its first tick T-A11-24`() = runTest {
+        val net = bringing(iphones = setOf("wren"))
+        val host = net["wren"]
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(50_000)
+        net.thaw("wren")
+        assertEquals(emptyList(), host.link.thawCalls, "no tick since the thaw")
+        val before = net.sent.size
+        host.camp.received(net.friend("wren", "kit"), Message.CampSignal("bring-auk", 1, camp(net), CampSignalType.BRING, who = "s-auk"))
+        wait(2_000)
+        assertTrue(net.sent.drop(before).none { it.from == "wren" && (it.message as? Message.CampSignal)?.type == CampSignalType.HEARD }, "no ack while its gate holds")
     }
 
     @Test
