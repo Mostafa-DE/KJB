@@ -333,7 +333,7 @@ fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {
     }
     return listOf(host) + view.state?.members.orEmpty().map { member ->
         val you = member.self != null && member.self == huddle.self
-        val friend = huddle.friends.firstOrNull { it.self != null && it.self == member.self }
+        val friend = huddle.friends.singleOrNull { it.self != null && it.self == member.self }
         CampFace(friend?.shownName ?: member.name, friend?.id ?: member.self ?: member.name, you, host = false, away = if (you) view.away != null else member.state == CampMemberState.STEPPED_OUT, getting = !you && member.getting, controls = onlyHost && member.controls, canControl = hosting && onlyHost && friend != null, drink = member.drink, lost = member.lost, meet = campMeet(view, huddle, member), oldSocial = hosting && friend != null && friend.level < Messages.SOCIAL_LEVEL)
     }
 }
