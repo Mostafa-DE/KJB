@@ -85,7 +85,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a send's cards say who added each song and whether it is their favourite, next and once it plays (18_26 item 1)`() {
+    fun `a send's cards say who added each song and whether it is their favourite, next and once it plays`() {
         val added = camp().does(Command.Add(listOf(Entry(0, FERN, "h-f", by = KIT, favourite = true)), next = true), 5_000)
         assertEquals(CampSong(FERN, "h-f", KIT, favourite = true), added.wire(5_000).state.next.first())
         val playing = added.wire(SONG_MS + 500).state
@@ -93,7 +93,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `one send lists every read song to come, so a phone that takes no other walks it across four songs to Ember (18_23 item 7, council r7 Grok P2)`() {
+    fun `one send lists every read song to come, so a phone that takes no other walks it across four songs to Ember`() {
         assertEquals(Triple("h-5", 2_000L, 79_000L), read(camp().wire(1_000).state, 81_000))
     }
 
@@ -290,7 +290,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `run out on a song removed, Previous plays the last song still in the Camp again and Next is LAST, never GONE (17_3 nit 12, 18_21 item 4, council r5 Opus F4)`() {
+    fun `run out on a song removed, Previous plays the last song still in the Camp again and Next is LAST, never GONE`() {
         // Ember playing is removed: the Camp runs out pinned on the removed Ember's end.
         val out = camp().rebased(81_000).remove(5, 81_000).sent()
         assertEquals(Mode.RAN_OUT, out.mode)
@@ -305,7 +305,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a song of unknown length stands, never walks, the send stays on it and a phone reads it there (18_22 item 7, council r6 Grok P3)`() {
+    fun `a song of unknown length stands, never walks, the send stays on it and a phone reads it there`() {
         val unknown = Timeline.started(ROOK, songs.map { it.copy(card = if (it.id == 1L) it.card.copy(durationMs = 0) else it.card, hash = "h-${it.id}") }, playing = 0, positionMs = 1_000, serverNow = 0)
         val later = unknown.rebased(60_000)
         assertEquals(Mode.PLAYING, later.mode)
@@ -314,7 +314,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a song of unknown length playing takes a length sent for it and walks on at its end, and a seek or pick of one goes anywhere past 0 (18_23 item 6, council r7 Opus F2)`() {
+    fun `a song of unknown length playing takes a length sent for it and walks on at its end, and a seek or pick of one goes anywhere past 0`() {
         val unknown = Timeline.started(ROOK, songs.map { it.copy(card = if (it.id <= 2L) it.card.copy(durationMs = 0) else it.card, hash = "h-${it.id}") }, playing = 0, positionMs = 1_000, serverNow = 0)
         val known = unknown.does(Command.Length(1, 30_000), 5_000)
         assertEquals(Place(2, 2, 0, 29_000, from = Start(1, 1)), known.rebased(29_100).current)
@@ -347,7 +347,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a pick's place is held to its song's bar by the length known at fold, as a seek's is (18_20 item 9, checker seed 13327)`() {
+    fun `a pick's place is held to its song's bar by the length known at fold, as a seek's is`() {
         // Driftwood turns out 5 s long before Rook's pick at 15 s folds: it starts 1 ms before its end, and the record says so.
         val short = camp().does(Command.Length(4, 5_000), 1_000).pick(4, 5_000, positionMs = 15_000)
         assertEquals(Place(4, 2, 4_999, 5_450), short.pending)
@@ -382,7 +382,7 @@ class TimelineTest {
     // Play, End
 
     @Test
-    fun `run out the Camp waits silent, the host's Play being no command, till an add or a pick (18_15, 18_16 item 5)`() {
+    fun `run out the Camp waits silent, the host's Play being no command, till an add or a pick`() {
         val later = ranOut.rebased(20 * SONG_MS)
         assertEquals(Mode.RAN_OUT, later.mode)
         assertNull(later.pending)
@@ -525,7 +525,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `from run out, a Next from the run-out face goes one song on to the first song added, ALREADY_THERE while the room walks there or plays it (18_23 item 4, council r7 Opus F5)`() {
+    fun `from run out, a Next from the run-out face goes one song on to the first song added, ALREADY_THERE while the room walks there or plays it`() {
         val added = ranOut.does(Command.Add(listOf(Entry(0, FERN, "h-f"), Entry(0, GORSE, "h-g")), next = false), 10 * SONG_MS)
         for (at in listOf(10 * SONG_MS + 100, 10 * SONG_MS + 1_000)) {
             val next = added.tap(CampAction.NEXT, at, KIT, c = Start(5, 5), positionMs = SONG_MS)
@@ -541,7 +541,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `from run out an unread song added or played now is held, silent till it is read, and a second add leaves that hold (18_19 item 4, council r3 Grok P2)`() {
+    fun `from run out an unread song added or played now is held, silent till it is read, and a second add leaves that hold`() {
         val added = ranOut.does(Command.Add(listOf(Entry(0, GORSE)), next = true), 10 * SONG_MS)
         assertEquals(Mode.RAN_OUT, added.mode)
         assertEquals(Place(6, 6, 0, 10 * SONG_MS), added.held)
@@ -615,7 +615,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing the song playing while a picked song waits in the held slot lists no next songs till the waiting song starts, so no phone walks on alone (18_16 item 4, council F3)`() {
+    fun `removing the song playing while a picked song waits in the held slot lists no next songs till the waiting song starts, so no phone walks on alone`() {
         val removed = camp(cold = setOf(4)).pick(4, 5_000).remove(1, 5_100)
         assertEquals(Place(4, 2, 0, 5_000), removed.held)
         for (t in listOf(5_100L, 25_000L)) {
@@ -644,7 +644,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing the song playing while a seek of it is stamped drops the seek and is the remover's move on, so its chained Next goes on from it (council F7)`() {
+    fun `removing the song playing while a seek of it is stamped drops the seek and is the remover's move on, so its chained Next goes on from it`() {
         val seeked = camp().tap(CampAction.SEEK, 5_000, positionMs = 8_000)
         val removed = seeked.does(Command.Remove(Tapped(WREN, 1), null, 1, Start(1, 1)), 5_100)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), removed.outcomes)
@@ -802,7 +802,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a later song's hash behind a song of no known length, or behind a start still to come, waits HASH_BATCH_MS (14_4, tl2a Grok r2)`() {
+    fun `a later song's hash behind a song of no known length, or behind a start still to come, waits HASH_BATCH_MS`() {
         val unknown = Timeline.started(ROOK, listOf(songs[0].copy(card = songs[0].card.copy(durationMs = 0), hash = "h-1"), songs[1].copy(hash = "h-2")) + songs.drop(2), playing = 0, positionMs = 1_000, serverNow = 0)
         assertEquals(Timeline.HASH_BATCH_MS, unknown.does(Command.Hashed(3, "h-3"), 30_000).sendWithin(unknown, 30_000, TEMPLATE))
         val starting = camp(cold = setOf(4)).tap(CampAction.NEXT, 5_000)
@@ -847,7 +847,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `the song playing that cannot be read ends now as a remove of it does, a seek of it dropped, the song after it stamped or held (18_20 item 6, council r4 Grok P2)`() {
+    fun `the song playing that cannot be read ends now as a remove of it does, a seek of it dropped, the song after it stamped or held`() {
         val seeked = camp().tap(CampAction.SEEK, 5_000, positionMs = 12_000).does(Command.Unreadable(1), 5_100)
         assertEquals(Place(2, 2, 0, 5_550), seeked.pending)
         assertTrue(seeked.entries.first().gone)
@@ -879,7 +879,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a remove that sends a waiting move on is a move to where it landed, so its phone's Next chained on it goes one song past the retarget (18_19 item 3, council r3 Grok P1)`() {
+    fun `a remove that sends a waiting move on is a move to where it landed, so its phone's Next chained on it goes one song past the retarget`() {
         val stamped = camp().tap(CampAction.NEXT, 5_000).remove(2, 5_100)
         assertEquals(Start(3, 3), stamped.taps.last().target)
         val next = stamped.tap(CampAction.NEXT, 5_200, a = 2)
@@ -897,7 +897,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing the song a stamped walk goes to from a face showing it, no other move held, is a move to where the walk landed, so a Next chained on it goes one past, and from the queue list it is no move (18_23 item 3, 18_24 item 1)`() {
+    fun `removing the song a stamped walk goes to from a face showing it, no other move held, is a move to where the walk landed, so a Next chained on it goes one past, and from the queue list it is no move`() {
         // Alder ends while Birch is read late: a walk to Birch stamped; Birch removed sends it on to Cedar.
         val walk = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 21_000)
         val removed = walk.remove(2, 21_100, c = Start(2, 2))
@@ -959,7 +959,7 @@ class TimelineTest {
     // Taps (17.3, 18.2-18.5): 16.5's tests as 18.7 rewrites them, and 18.7's and 18.10's
 
     @Test
-    fun `two phones' taps on one start act once, two Nexts skip once, two Previous mid-song restart once, in a boundary wait the ended song restarts once (P1)`() {
+    fun `two phones' taps on one start act once, two Nexts skip once, two Previous mid-song restart once, in a boundary wait the ended song restarts once`() {
         val next = camp().tap(CampAction.NEXT, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), next.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), next.pending)
@@ -985,7 +985,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a member's taps chained by a compose as on a phone alone, a double Next skips two, a mid-song double Previous restarts then goes back, Next then Previous returns from 0 (P2, 18_2)`() {
+    fun `a member's taps chained by a compose as on a phone alone, a double Next skips two, a mid-song double Previous restarts then goes back, Next then Previous returns from 0`() {
         val twice = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), twice.outcomes)
         assertEquals(Place(3, 3, 0, 5_550), twice.pending)
@@ -1006,7 +1006,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `two lyric-line seeks 300 ms apart both land, one phone's or two phones', and a seek under 3 s applies (P3, 18_7)`() {
+    fun `two lyric-line seeks 300 ms apart both land, one phone's or two phones', and a seek under 3 s applies`() {
         val chained = camp().tap(CampAction.SEEK, 5_000, WREN, positionMs = 8_000).tap(CampAction.SEEK, 5_300, WREN, c = Start(1, 1), positionMs = 9_000, o = 0, a = 1)
         assertEquals(listOf(Outcome.APPLIED, Outcome.APPLIED), chained.outcomes)
         assertEquals(Place(1, 1, 9_000, 5_750), chained.pending)
@@ -1034,7 +1034,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `removing the song playing and another phone's Next play the song after it in both arrival orders, a Next whose c was removed is GONE (P5, 18_7, 18_10)`() {
+    fun `removing the song playing and another phone's Next play the song after it in both arrival orders, a Next whose c was removed is GONE`() {
         val removeFirst = camp().remove(1, 5_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.APPLIED, Outcome.GONE), removeFirst.outcomes)
         assertEquals(Place(2, 2, 0, 5_450), removeFirst.pending)
@@ -1081,7 +1081,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a DUPLICATE of a pick carries the pick's place, so a Previous chained on it restarts the picked song, and a retarget sends both on from 0 (18_2, 18_9, council r4 Opus F2)`() {
+    fun `a DUPLICATE of a pick carries the pick's place, so a Previous chained on it restarts the picked song, and a retarget sends both on from 0`() {
         // Rook picks Driftwood at 15 s; Wren's Next from Alder is its duplicate, at Driftwood's 15 s, and Wren's Previous from there restarts Driftwood.
         val picked = camp().pick(4, 5_000, positionMs = 15_000).tap(CampAction.NEXT, 5_100, WREN, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.APPLIED, Outcome.DUPLICATE), picked.outcomes)
@@ -1106,7 +1106,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `k gives a phone's latest folded tap, HELD while a move of that phone is held, so a scrub chained on a held Next keeps the hold and the next Next chains on it (18_18 items 1 and 2, council r2 Opus P1 and P2)`() {
+    fun `k gives a phone's latest folded tap, HELD while a move of that phone is held, so a scrub chained on a held Next keeps the hold and the next Next chains on it`() {
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0)
         val scrubbed = held.tap(CampAction.SEEK, 5_100, WREN, c = Start(2, 2), positionMs = 8_000, o = 0, a = 1).sent()
         assertEquals(listOf(Outcome.HELD, Outcome.APPLIED), scrubbed.outcomes)
@@ -1157,7 +1157,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a refused tap resolves its base from its tap before it first, and is logged there (18_21 item 1, council r5 Grok P1)`() {
+    fun `a refused tap resolves its base from its tap before it first, and is logged there`() {
         // Wren's Next onto Ember, stamped; then Wren's Previous, refused, made before the answer: its base is Ember#5 from 0, where its Next went, not the send's Driftwood.
         val refused = camp().rebased(60_000).tap(CampAction.NEXT, 60_000, WREN, c = Start(4, 4), o = 0)
             .tap(CampAction.PREVIOUS, 60_100, WREN, c = Start(4, 4), positionMs = 1_100, o = 0, a = 1, allowed = false)
@@ -1173,7 +1173,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a chained tap is at its own place when its face shows the base start, else at its tap before's, and a scrub that did nothing records its drag (18_21 item 2, council r5 Opus F1, Grok P3)`() {
+    fun `a chained tap is at its own place when its face shows the base start, else at its tap before's, and a scrub that did nothing records its drag`() {
         // Kit's Next 2.6 s into Ember is LAST; its Previous made at 3.4 s, before the answer, restarts Ember as on a phone alone.
         val straddle = camp().rebased(81_600).tap(CampAction.NEXT, 81_600, KIT, c = Start(5, 5), o = 0)
             .tap(CampAction.PREVIOUS, 82_400, KIT, c = Start(5, 5), positionMs = 3_400, o = 0, a = 1)
@@ -1189,7 +1189,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a scrub applied on a start still to come rides it whatever stamped it, another phone's move or a walk, and a walk a remove calls off leaves it GONE, never LAST (18_25 item 3, council r8 Opus F2)`() {
+    fun `a scrub applied on a start still to come rides it whatever stamped it, another phone's move or a walk, and a walk a remove calls off leaves it GONE, never LAST`() {
         // Kit's Next stamped Birch; Wren scrubs Birch; Rook removes Birch and Kit's move goes on to Cedar: so does Wren's scrub, from 0.
         val moved = camp().tap(CampAction.NEXT, 5_000, KIT).tap(CampAction.SEEK, 5_100, WREN, c = Start(2, 2), positionMs = 5_000).remove(2, 5_200, c = Start(2, 2))
         assertEquals(Start(3, 3) to 0L, moved.taps.first { it.by.phone == WREN }.let { it.target to it.targetMs })
@@ -1202,7 +1202,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a Next that found a late walk already there rides the walk on when a remove retargets it, so a fast double Next ends on Driftwood as across a move (18_26 item 2, council r9 Opus F2)`() {
+    fun `a Next that found a late walk already there rides the walk on when a remove retargets it, so a fast double Next ends on Driftwood as across a move`() {
         // Birch read in Alder's last moments stamps a walk to it; Kit's Next from Alder finds it there; Rook removes Birch and the walk goes on to Cedar.
         val there = camp(cold = setOf(2)).does(Command.Hashed(2, "h-2"), 18_500).tap(CampAction.NEXT, 18_600, KIT, positionMs = 18_600, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.ALREADY_THERE), there.outcomes)
@@ -1214,7 +1214,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a scrub applied on its phone's held move rides that move, on through a retarget or a remove and dropped with a replace (18_23 item 1, council r7 Opus F1)`() {
+    fun `a scrub applied on its phone's held move rides that move, on through a retarget or a remove and dropped with a replace`() {
         // Wren's Next onto cold Birch is held and Wren scrubs Birch to 8 s; Birch fails, or Rook removes it, and the move goes on to Cedar: Wren's Next chained on
         // the scrub goes on from Cedar to Driftwood, as one chained on the Next would.
         val scrubbed = camp(cold = setOf(2)).tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_100, WREN, c = Start(2, 0), positionMs = 8_000, o = 0, a = 1)
@@ -1232,7 +1232,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a SEEK chained on a move that went to another song than the one dragged is NOT_NAMED, on that move's start at its drag (18_22 item 1, council r6 Opus F1)`() {
+    fun `a SEEK chained on a move that went to another song than the one dragged is NOT_NAMED, on that move's start at its drag`() {
         // Wren's Next onto cold Birch is held, Birch cannot be read and the move goes on to Cedar; Wren drags its guessed Birch's bar: Cedar never jumps.
         val retargeted = camp(cold = setOf(2)).tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).does(Command.Unreadable(2), 2_000)
         val scrub = retargeted.tap(CampAction.SEEK, 2_100, WREN, c = Start(2, 0), positionMs = 5_000, o = 0, a = 1)
@@ -1248,7 +1248,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a chained tap's face is its guess, an entry with no start number, so a Previous 3_5 s into a skipped-to song restarts it (18_21 item 6, council r5 Opus F1)`() {
+    fun `a chained tap's face is its guess, an entry with no start number, so a Previous 3_5 s into a skipped-to song restarts it`() {
         // Kit's Next onto Ember, not sent yet; its Previous 3.5 s into the Ember its screen guesses, chained on it: Ember again, never back to Driftwood.
         val skipped = camp().rebased(60_000).tap(CampAction.NEXT, 60_000, KIT, c = Start(4, 4), o = 0)
         val back = skipped.tap(CampAction.PREVIOUS, 63_500, KIT, c = Start(5, 0), positionMs = 3_500, o = 0, a = 1)
@@ -1258,7 +1258,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a tap chained on one that did nothing goes on from the start the room names while a walk from that tap's base brought it there, else CHAIN, never back (18_16 item 1, council F1)`() {
+    fun `a tap chained on one that did nothing goes on from the start the room names while a walk from that tap's base brought it there, else CHAIN, never back`() {
         // A fast double Next in Alder's last moment, both arriving as Birch starts: two skips, as on a phone alone.
         val walked = camp().rebased(19_100).tap(CampAction.NEXT, 19_100, KIT, c = Start(1, 1), positionMs = 18_800, o = 0)
         val double = walked.tap(CampAction.NEXT, 19_100, KIT, c = Start(1, 1), positionMs = 18_950, o = 0, a = 1)
@@ -1292,7 +1292,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a tap chained on one that did nothing while that phone's own move is named goes on from that move, what its face shows (18_19 item 1, council r3 Opus F1)`() {
+    fun `a tap chained on one that did nothing while that phone's own move is named goes on from that move, what its face shows`() {
         // Rook picks Ember, not read yet; its Next from there is LAST; its Previous goes back from Ember to Driftwood, as on a phone alone.
         val host = camp(cold = setOf(5)).pick(5, 5_000).tap(CampAction.NEXT, 5_100, a = 1).tap(CampAction.PREVIOUS, 5_200, a = 2)
         assertEquals(listOf(Outcome.REPLACED, Outcome.LAST, Outcome.APPLIED), host.outcomes)
@@ -1312,7 +1312,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a tap chained on one with no record goes on from its phone's own move the room names, else CHAIN, and the late tap is dropped with no new record (18_20 items 4 and 5, council r4 Opus)`() {
+    fun `a tap chained on one with no record goes on from its phone's own move the room names, else CHAIN, and the late tap is dropped with no new record`() {
         // Kit's Next onto Birch, not read yet, is held; its second Next is lost on the way, so its third, chained on that one, goes on from Birch to Cedar, the hold replaced.
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0)
         val third = held.does(Command.Tap(Tapped(KIT, 3), 2, CampAction.NEXT, 0, Start(1, 1), 5_000), 5_200)
@@ -1328,7 +1328,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `the duplicate check runs before any staleness check, and a chained tap is stale too once the room left its base, so it never pulls the room back (18_16 items 1 and 2, Grok review)`() {
+    fun `the duplicate check runs before any staleness check, and a chained tap is stale too once the room left its base, so it never pulls the room back`() {
         // Below the log's start yet covered by a move still in the log: DUPLICATE, never STALE.
         val log = camp().tap(CampAction.NEXT, 1_000, WREN, c = Start(1, 1), o = 0).tap(CampAction.SEEK, 1_500, positionMs = 2_000).tap(CampAction.SEEK, 1_600, positionMs = 3_000).sent()
         val pruned = log.does(Command.Unshuffle, 62_000)
@@ -1400,7 +1400,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it once the room left its base is dropped (CHAIN), and a move held before control was turned off still runs (18_11, 18_16, 18_20 item 1)`() {
+    fun `a NOT_ALLOWED tap is no P1 winner, a tap chained on it once the room left its base is dropped (CHAIN), and a move held before control was turned off still runs`() {
         val other = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0, allowed = false).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0)
         assertEquals(listOf(Outcome.NOT_ALLOWED, Outcome.APPLIED), other.outcomes)
         assertEquals(Place(2, 2, 0, 5_550), other.pending)
@@ -1415,7 +1415,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `the host's Skip answer is a duplicate of another phone's move from the asked start not shown yet, else its Next from the start the room sends, from its beginning, and STALE once the room names a later start (18_11, 18_16 item 3, 18_18 item 4)`() {
+    fun `the host's Skip answer is a duplicate of another phone's move from the asked start not shown yet, else its Next from the start the room sends, from its beginning, and STALE once the room names a later start`() {
         fun Timeline.skip(asked: Start, serverNow: Long) = does(Command.Skip(by(), null, asked), serverNow)
         val alone = camp().skip(Start(1, 1), 5_000)
         assertEquals(listOf(Outcome.APPLIED), alone.outcomes)
@@ -1441,7 +1441,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a Skip that duplicates another phone's move follows its retarget, so the host's Next chained on it goes one song past the retarget (18_18 item 4, council r2 Grok P2)`() {
+    fun `a Skip that duplicates another phone's move follows its retarget, so the host's Next chained on it goes one song past the retarget`() {
         val skipped = camp().tap(CampAction.NEXT, 5_000, WREN, c = Start(1, 1), o = 0).does(Command.Skip(Tapped(ROOK, 1), null, Start(1, 1)), 5_100)
         // Kit removes Birch, the start waiting: Wren's move, and the Skip with it, go on to Cedar (18.9).
         val retargeted = skipped.does(Command.Remove(Tapped(KIT, 1), null, 2, Start(2, 2)), 5_200)
@@ -1510,7 +1510,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a move still held is never shown, so the log keeps it past LOG_MS and another phone's same move stays its duplicate (council r3 Grok, the pruned mutant)`() {
+    fun `a move still held is never shown, so the log keeps it past LOG_MS and another phone's same move stays its duplicate`() {
         val held = camp(cold = setOf(2)).tap(CampAction.NEXT, 5_000, KIT, c = Start(1, 1), o = 0).tap(CampAction.NEXT, 5_100, KIT, c = Start(1, 1), o = 0).sent()
         val pruned = held.does(Command.Unshuffle, 70_000)
         assertEquals(listOf(Tapped(KIT, 1), Tapped(KIT, 2)), pruned.taps.map { it.by })
@@ -1520,7 +1520,7 @@ class TimelineTest {
     }
 
     @Test
-    fun `a resend of a tap the log already dropped is answered as folded, never applied again (18_2, council F8)`() {
+    fun `a resend of a tap the log already dropped is answered as folded, never applied again`() {
         val seeks = camp().does(Command.Length(1, 200_000), 1_000).tap(CampAction.SEEK, 5_000, KIT, c = Start(1, 1), positionMs = 2_000, o = 0)
             .tap(CampAction.SEEK, 5_100, KIT, c = Start(1, 1), positionMs = 3_000, o = 0).sent()
         val pruned = seeks.does(Command.Unshuffle, 70_000)

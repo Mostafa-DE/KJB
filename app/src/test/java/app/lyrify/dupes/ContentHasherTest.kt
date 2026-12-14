@@ -92,7 +92,7 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `a full hash stops at the next 64 KB read once its coroutine is cancelled, not at the end of the audio (tl2b council 4 Grok P3, Opus P3-B, council 5 Grok P3)`() = runTest {
+    fun `a full hash stops at the next 64 KB read once its coroutine is cancelled, not at the end of the audio`() = runTest {
         val file = audio("a.mp3", TagFixtures.mp3(audio = TagFixtures.mp3Audio(frames = 2_000)))
         val path = File(file.path).toPath()
         var reads = 0
@@ -122,7 +122,7 @@ class ContentHasherTest {
     }
 
     @Test
-    fun `a song whose file name holds a backslash keys by its audio (A6b council r1, Opus P2-1)`() = runTest {
+    fun `a song whose file name holds a backslash keys by its audio`() = runTest {
         val file = audio("AC\\DC - Thunder.mp3", TagFixtures.edges().getValue("id3.mp3"))
         assertEquals("audio:MP3:f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12", ContentHasher().full(file))
         assertEquals(ContentHasher.Slice("audio:MP3:12004e5102a20abe26fbc8667b8fcfda945383a232baf7668585e97c4d758f8d", false), ContentHasher(sliceBytes = 1_000).partial(file))

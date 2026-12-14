@@ -124,7 +124,7 @@ class EqualizerTest {
     }
 
     @Test
-    fun `a gapless join in the same format goes on with the bands and the limiter where they were, so the wave has no step there (Opus P2-2)`() {
+    fun `a gapless join in the same format goes on with the bands and the limiter where they were, so the wave has no step there`() {
         // The sink flushes the chain at each song's first buffer, gapless joins included: the bands started again from
         // silence and the limiter from no reduction, a click at each join while a band or the pre-amp boosts.
         val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
@@ -140,7 +140,7 @@ class EqualizerTest {
     }
 
     @Test
-    fun `a seek inside the song starts the bands and the limiter again, as a new stream, never with the reduction from before it (Grok review, c9fix)`() {
+    fun `a seek inside the song starts the bands and the limiter again, as a new stream, never with the reduction from before it`() {
         // Kept across a seek, the limiter's reduction for a loud passage turned the music after the seek down for its release.
         val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
         val seek = 24 * 1_024 * 2
@@ -212,7 +212,7 @@ class EqualizerTest {
     }
 
     @Test
-    fun `a Next within a song's first 100 ms starts the bands and the limiter again, and a gapless join from as short a song goes on with them (sync441 r2)`() {
+    fun `a Next within a song's first 100 ms starts the bands and the limiter again, and a gapless join from as short a song goes on with them`() {
         // Grok r2: the Next's flush at 0 read as where the song reached, and the next song's flush, no frame between, as a join.
         val sine = Signals.sine(40.0, 0.5f, seconds = 1.0)
         val song = StreamMetadata.Builder().setPeriodUid("this song").build()

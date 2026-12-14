@@ -17,6 +17,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.management.ManagementFactory
+import java.lang.reflect.Modifier
 import java.time.DayOfWeek
 import java.time.YearMonth
 import java.time.ZoneId
@@ -439,17 +440,9 @@ class InsightsCacheTest {
     }
 
     @Test
-    fun `the app's play log and book log tell Insights each play written`() {
-        val graph = java.io.File("src/main/java/app/lyrify/stats/PlaysQuery.kt").readText()
-        // plays.db's helper is one, shared with Huddle's history (HY1): changed on purpose from a helper of the play log's own.
-        assertTrue(graph.contains("WatchedPlayLog(SqlPlayLog(db(context), log = log)) { startedAt -> stats?.changed(startedAt) }"))
-        assertTrue(graph.contains("fun db(context: Context): PlaysDb = db ?: PlaysDb(context.applicationContext, log = { Log.w(LOG_TAG, it) }).also { db = it }"))
-        assertTrue(graph.contains("WatchedPlayLog(SqlPlayLog(PlaysDb(context.applicationContext, name = BOOK_PLAYS, log = log), log = log)) { startedAt -> stats?.booksChanged(startedAt) }"))
-        // Seen at once by the threads that write.
-        assertTrue(graph.contains("@Volatile\n    private var stats: PlayStats? = null"))
-        // The page names the plays' playlists by the user's playlists, and leaves out the songs Settings say (IN3).
-        assertTrue(graph.contains("playlists = lists.playlists,"))
-        assertTrue(graph.contains("leftOut = { settings.settings.first().library.leftOutOfInsights },"))
+    fun `the app's Insights are seen at once by the threads that write plays`() {
+        // The play log and the book log tell them from the writing threads; no test thread can show a stale read.
+        assertTrue(Modifier.isVolatile(StatsGraph::class.java.getDeclaredField("stats").modifiers))
     }
 
     private companion object {

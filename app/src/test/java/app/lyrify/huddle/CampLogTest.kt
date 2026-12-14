@@ -629,6 +629,18 @@ class CampLogTest {
     }
 
     @Test
+    fun `a reaction under a self that two friends hold is kept from no friend`() = runTest {
+        val watched = watched()
+        watched.huddle.value = you.copy(friends = you.friends.map { if (it == rook) it.copy(self = kit.self) else it })
+        watched.views.value = listening()
+        runCurrent()
+        after(5_000)
+        watched.reactions.emit(CampReaction("r1", "❤️", 99, kit.self))
+        runCurrent()
+        assertEquals(listOf(null), watched.log.campHistorySince(0)?.reactions?.map { it.friend })
+    }
+
+    @Test
     fun `a Camp a crash left going ends at its last look as the watch starts, before any new Camp`() = runTest {
         val log = log()
         log.keepCamp(CampVisit("c-old", T0 - HOUR, hosted = true, endedAt = null, lastSeen = T0 - HOUR + 60_000))
