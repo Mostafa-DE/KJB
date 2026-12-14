@@ -305,6 +305,17 @@ class QuickTimeChaptersTest {
         assertEquals(titles.flatMap { listOf(it, it) }, read(book(samples)).map { it.title?.value })
     }
 
+    // Books audit round 6: BOM-less UTF-16 whose bytes are no UTF-8 reads as UTF-16 in the scripts below U+0800, and
+    // windows-1256 words stay Arabic, "بابا" among them (C8 C7 C8 C7, big-endian one block of Hangul).
+    @Test
+    fun `a UTF-16 title without a byte order mark that is no UTF-8 reads as its text, and windows-1256 words stay Arabic`() {
+        val titles = listOf("Über", "Été", "Ángel", "کتاب", "گل", "Ελλάδα", "שלום")
+        val arabic = listOf("كتاب", "باب", "Chapter 1 كتاب", "بابا")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) } +
+            arabic.map { text(it.toByteArray(charset("windows-1256"))) }
+        assertEquals(titles.flatMap { listOf(it, it) } + arabic, read(book(samples)).map { it.title?.value })
+    }
+
     // Books audit round 3: a line break, or bytes after a NUL, never make a UTF-8 title into UTF-16.
     @Test
     fun `common titles ending in a line break, or in a NUL and junk, read as they are`() {
