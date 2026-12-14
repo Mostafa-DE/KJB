@@ -525,8 +525,9 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * [ChapterReader] on its own thread: an MP4's QuickTime chapter track ([quickTimeChapters]), else what Media3's
  * MetadataRetriever reads (an MP4's Nero chpl, ID3 CHAP, Ogg comments). An m4b with both has its QuickTime chapters,
  * even when its chpl says otherwise: they are the ones Apple's players show and its tools write, with no 255-byte titles,
- * and a chpl is most often a copy written beside them. In the file's own length when it states one, as the player
- * plays it: MediaStore's [durationMs] can be short, and would leave the last chapters out.
+ * and a chpl is most often a copy written beside them. In the longer of the file's own length and MediaStore's
+ * [durationMs], as either can be short and would leave the last chapters out; an mvhd over ten times MediaStore's is
+ * broken, and left out.
  */
 @OptIn(UnstableApi::class)
 class Media3Chapters(private val context: Context, private val log: (String) -> Unit = {}) : ChapterReader {
@@ -536,7 +537,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
             if (mp4.chapters.isEmpty()) {
                 ReadChapters(media3Chapters(path, durationMs))
             } else {
-                ReadChapters(chaptersOf(mp4.chapters, maxOf(mp4.durationMs ?: 0, durationMs)), (mp4.count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+                ReadChapters(chaptersOf(mp4.chapters, maxOf(mp4.durationMs?.takeIf { durationMs <= 0 || it <= 10 * durationMs } ?: 0, durationMs)), (mp4.count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
             }
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
