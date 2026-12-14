@@ -5037,6 +5037,9 @@ class Camp(
         const val ASK_TRIES: Int = 3
         const val REQUESTS_MAX: Int = 3
 
+        /** A friend request a host held after a freeze kept and has not passed on by this long after is asked again (F-26). */
+        const val KEPT_WAIT_MS: Long = 120_000
+
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000
         private const val JOIN_AGAIN_MS: Long = 5_000

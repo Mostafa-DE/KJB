@@ -59,6 +59,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     /** The next posts to each friend (by id) whose answer, once made, is null: the friend's key read no more (Huddle.post). */
     val nullAnswers = HashMap<String, Int>()
 
+    /** The next Camp signals to each friend (by id) that reach it with their answer lost: NO_ANSWER all the same. */
+    val answersLost = HashMap<String, Int>()
+
     /** The phone's process frozen ([Net.freeze]): what comes for it waits in [mailbox], which only a sync that answers reads. */
     val frozen = MutableStateFlow(false)
     val mailbox = mutableListOf<suspend () -> Unit>()
@@ -109,6 +112,10 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
             return PostAnswer.NO_ANSWER
         }
         deliver(friendId, wake, message)
+        if (message is Message.CampSignal && (answersLost[friendId] ?: 0) > 0) {
+            answersLost[friendId] = answersLost.getValue(friendId) - 1
+            return PostAnswer.NO_ANSWER
+        }
         return PostAnswer.POSTED
     }
 

@@ -7309,6 +7309,23 @@ class CampTest {
     }
 
     @Test
+    fun `a host frozen while a state waits behind a post in flight sends it after the thaw only past the gap check T-A11-23`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("wren"))
+        val host = net["wren"]
+        host.link.slowTo["f-kit"] = 20_000
+        host.camp.changed(player = false)
+        wait(1_000)
+        host.camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        wait(60_000)
+        val before = net.sent.size
+        net.thaw("wren")
+        wait(25_000)
+        assertEquals(1, net.sent.drop(before).count { it.from == "wren" && it.message is Message.CampState }, "only the post in flight, not the state behind it")
+    }
+
+    @Test
     fun `a host back from a freeze runs the gap check before a state's resend that comes before its first tick T-A11-23`() = runTest {
         val net = camped(listOf("kit"), iphones = setOf("wren"))
         val host = net["wren"]
@@ -7422,6 +7439,49 @@ class CampTest {
         assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
         assertEquals(listOf("rook"), net.signals(CampSignalType.MEET).filter { it.from == "wren" }.map { it.to }, "passed on once its gate cleared")
         assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>(), "the request did not end unanswered")
+    }
+
+    @Test
+    fun `a held host whose kept friend request loses its answer as its gate clears passes it on again and its friend sees it once T-A11-24`() = runTest {
+        val net = meeting(members = listOf("kit", "auk", "rook"), iphones = setOf("wren"))
+        val auk = net["auk"]
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        net.freeze("kit")
+        assertTrue(auk.camp.addFriend("s-rook"))
+        runCurrent()
+        wait(50_000)
+        net["wren"].link.answersLost["f-rook"] = 1
+        net.thaw("wren")
+        wait(100_000)
+        assertEquals(listOf("wren", "wren"), net.signals(CampSignalType.MEET).filter { it.to == "rook" }.map { it.from }, "passed on again once its answer was lost")
+        assertEquals(1, net["rook"].view.meets.size, "seen once")
+        wait(40_000)
+        assertEquals(2, net.signals(CampSignalType.MEET_ASK).count { it.from == "auk" }, "passed on, so not asked again")
+        assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>())
+    }
+
+    @Test
+    fun `a member whose kept friend request is never passed on asks its host again once past the wait and then ends unanswered T-A11-24`() = runTest {
+        val net = meeting(members = listOf("kit", "auk", "rook"), iphones = setOf("wren"))
+        val auk = net["auk"]
+        net["wren"].camp.changed(player = false)
+        wait(1_000)
+        net.freeze("wren")
+        net.freeze("kit")
+        assertTrue(auk.camp.addFriend("s-rook"))
+        runCurrent()
+        wait(50_000)
+        net["wren"].link.answersLost["f-rook"] = 100
+        net.thaw("wren")
+        wait(Camp.KEPT_WAIT_MS - 10_000)
+        assertEquals(2, net.signals(CampSignalType.MEET_ASK).count { it.from == "auk" }, "not asked again within the wait")
+        wait(15_000)
+        assertEquals(3, net.signals(CampSignalType.MEET_ASK).count { it.from == "auk" }, "asked again once past it")
+        assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>())
+        wait(100_000)
+        assertEquals(1, auk.said.filterIsInstance<CampSaid.NoAnswer>().size, "its tries anew ran out")
     }
 
     @Test
