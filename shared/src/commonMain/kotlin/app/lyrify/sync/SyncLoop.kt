@@ -54,7 +54,8 @@ class SyncPull(val items: List<PulledItem>, val due: List<HeldItem>, val held: M
 /**
  * An item to push, rebuilt from the synced copy and local edits (3.3): its [info] and [elements]. Stamps are written
  * `"<at>:<device hex>"` (3.5) in each element's own `stamp`, `savedAt`, `deletedStamp` or `stamps` map, the only places
- * the hold reads (`SyncLoop.STAMPED`), or the hold misses them.
+ * the hold reads (`SyncLoop.STAMPED`, plan.md:541), or the hold misses them: a place or bookmark is its own songState
+ * element (plan.md:537), never nested in another.
  */
 class Outgoing(val info: ByteArray, val elements: JsonObject)
 
@@ -173,9 +174,10 @@ class SyncClock(val wall: () -> Long, private val ticks: () -> Long, private val
  * to the end, checks the head, holds what is over a day ahead, has [store] merge, then pushes what changed, at most 16
  * items and [MAX_PUSH_BYTES] a push. A 409 pulls again and rebuilds from scratch, never resending a body. Retries as
  * HuddleClient.call does, which is private to it (G-N10): a 502, or a 503 without the server's error, once more after
- * [HuddleClient.RETRY_MS]; a 429 holds its route back for its Retry-After. [wholeKinds] are the kinds whose payload is
- * one row, held or applied whole by its own stamps; every other kind is held per element. Y4b must list the playlist
- * kind (its manifest and emptied chunks) and every shelf row it sends whole.
+ * [HuddleClient.RETRY_MS]; a 429 holds its route back for its Retry-After. [wholeKinds] are settings, playlist and device
+ * (plan.md:541): a payload of one is held or applied whole by the stamps at its root and in its top-level entries,
+ * one level and no deeper (settings: one `{value, stamp}` per synced setting); every other kind is held per element.
+ * Never list a set kind (22 to 25): its element keys are user names, which would then be read as stamps.
  */
 class SyncLoop(
     private val host: String,
@@ -311,11 +313,12 @@ class SyncLoop(
 
     /**
      * [elements] split into those whose newest stamp is past [limit], a day ahead, and the rest (5.3). A payload of one
-     * of [wholeKinds] is one row, held or applied whole.
+     * of [wholeKinds] is held or applied whole, its root and top-level entries read, never deeper (plan.md:541).
      */
     private fun split(elements: JsonObject, kind: Byte, limit: Long): Pair<JsonObject, JsonObject> {
         val none = JsonObject(emptyMap())
-        if (kind in wholeKinds) return if (newest(elements, WHOLE_STAMPED) > limit) elements to none else none to elements
+        if (kind in wholeKinds) return if ((elements.values.filterIsInstance<JsonObject>().map { newest(it, STAMPED) } + newest(elements, WHOLE_STAMPED)).max() > limit)
+            elements to none else none to elements
         val (later, now) = elements.entries.partition { (_, element) -> ((element as? JsonObject)?.let { newest(it, STAMPED) } ?: Long.MIN_VALUE) > limit }
         return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
     }
