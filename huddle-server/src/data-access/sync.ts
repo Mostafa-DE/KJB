@@ -242,12 +242,16 @@ export async function syncStoreIsFull(fresh = false) {
 export async function deleteIdleSync(now: Date) {
   const before = new Date(now.getTime() - LIMITS.syncKeepMs)
   const devices = await db.delete(syncDevices).where(lt(syncDevices.lastPulled, before))
-  const noDevice = notExists(db.select({ id: syncDevices.id }).from(syncDevices).where(eq(syncDevices.accountId, syncAccounts.id)))
   const accounts = await db.transaction(async (tx) => {
-    // Locked, then checked again by a later statement: one DELETE that waited on a join's lock would not re-check, and
-    // would take the device that join just added.
-    const idle = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(and(lt(syncAccounts.lastPulled, before), noDevice)).for("update")
-    return tx.delete(syncAccounts).where(and(inArray(syncAccounts.id, idle.map((account) => account.id)), noDevice))
+    // Locked, then checked for devices by a later statement: one DELETE that waited on a join's lock would not re-check,
+    // and would take the device that join just added.
+    const idle = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(lt(syncAccounts.lastPulled, before)).for("update")
+    return tx.delete(syncAccounts).where(
+      and(
+        inArray(syncAccounts.id, idle.map((account) => account.id)),
+        notExists(tx.select({ id: syncDevices.id }).from(syncDevices).where(eq(syncDevices.accountId, syncAccounts.id))),
+      ),
+    )
   })
   return { devices: devices.rowCount ?? 0, accounts: accounts.rowCount ?? 0 }
 }
