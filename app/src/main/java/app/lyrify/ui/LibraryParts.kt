@@ -32,7 +32,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -42,7 +41,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -629,27 +627,27 @@ fun SongRow(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The artist gives way first, then the note ("3 days ago"); the lyrics icon, heart and length always show whole.
+                    // The artist gives way first, then the note ("3 days ago"), then a suggestion's mark; the lyrics icon, heart and
+                    // length are measured before any of them, so they always show whole.
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        // Only the song playing has the green dot.
-                        RowMark(playing, reduced) { PlayingDot(Modifier.padding(end = 6.dp)) }
-                        if (mark != null) SuggestedMark(mark, Modifier.padding(end = 6.dp))
-                        Text(
-                            artist,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        // As wide as the note and icons, as Camp's "added by" and heart are: the note is cut, never an icon.
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.width(IntrinsicSize.Max)) {
-                            if (note != null) Text(stringResource(R.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            // A song with lyrics, synced or plain: the lyrics icon right after its artist.
-                            if (marks.lyrics != LyricsMark.NONE) LyricsIcon(Modifier.padding(start = 6.dp))
-                            // On the artist's line, so the title keeps its room. Decorative: the row says "Favourite".
-                            if (favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(start = 6.dp).size(14.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
+                            // Only the song playing has the green dot.
+                            RowMark(playing, reduced) { PlayingDot(Modifier.padding(end = 6.dp)) }
+                            if (mark != null) SuggestedMark(mark, Modifier.padding(end = 6.dp))
+                            Text(
+                                artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (note != null) Text(stringResource(R.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        // A song with lyrics, synced or plain: the lyrics icon right after its artist.
+                        if (marks.lyrics != LyricsMark.NONE) LyricsIcon(Modifier.padding(start = 6.dp))
+                        // On the artist's line, so the title keeps its room. Decorative: the row says "Favourite".
+                        if (favourite) Icon(painterResource(R.drawable.ic_favorite_fill), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
                     // The song's length at the row's end, before "⋯": small print in the secondary ink, never wrapped or cut.
                     SongLength(song.durationMs, Modifier.padding(start = 8.dp))
