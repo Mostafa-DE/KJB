@@ -147,6 +147,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val pointed = from?.let(::pointedOf) ?: fresh.firstOrNull()
         val read = when {
             kept == own && finished == entry.finished && entry.partPath?.let(moved::get) == null -> entry
+            finished -> entry.copy(place = BookPlace(), partPath = null, finished = true)
             from != null && from in split && pointed !in files -> nextOf(from).let { next ->
                 when {
                     next == null -> entry.copy(place = BookPlace(), partPath = null, finished = finished)
@@ -154,7 +155,6 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     else -> entry.copy(place = from.place.copy(partIndex = next.index), partPath = next.value.path, finished = finished)
                 }
             }
-            finished -> entry.copy(place = BookPlace(), partPath = null, finished = true)
             else -> entry.copy(place = from?.place ?: BookPlace(), partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
         }
         val chapters = book.kind != BookKind.SINGLE || read.parts == paths
