@@ -36,15 +36,26 @@ jobs:
         include:
           - part: app
             tasks: :app:testDebugUnitTest
+            resolve: :app:debugUnitTestRuntimeClasspath
           - part: modules
             tasks: >-
               :shared:testAndroidHostTest :ai-shared:testDebugUnitTest :ai-addon:testDebugUnitTest
               :addon-shared:testDebugUnitTest :dl-addon:testDebugUnitTest
+            resolve: >-
+              :shared:androidHostTestRuntimeClasspath :ai-shared:debugUnitTestRuntimeClasspath
+              :ai-addon:debugUnitTestRuntimeClasspath :addon-shared:debugUnitTestRuntimeClasspath
+              :dl-addon:debugUnitTestRuntimeClasspath
           - part: checks
             tasks: >-
               :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :shared:lint
               :shared:compileCommonMainKotlinMetadata --rerun :shared:compileKotlinIosSimulatorArm64 --rerun
               :shared:compileKotlinIosArm64 --rerun :shared:compileTestKotlinIosSimulatorArm64
+            # Lint also reads the unit-test and androidTest classpaths (run 49281456072: a 429 on debugUnitTestRuntimeClasspath).
+            resolve: >-
+              :app:debugRuntimeClasspath :app:debugUnitTestRuntimeClasspath :app:debugAndroidTestRuntimeClasspath
+              :app:androidLintTool :shared:androidRuntimeClasspath :shared:androidHostTestRuntimeClasspath
+              :shared:androidLintTool :shared:iosArm64CompileKlibraries :shared:iosSimulatorArm64CompileKlibraries
+              :shared:iosSimulatorArm64TestCompileKlibraries
     env:
       # legion's zone, where every gate-v2 result so far was made: CI must give the same answer.
       TZ: Asia/Amman
@@ -87,17 +98,16 @@ jobs:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
       - name: Gradle warm-up
-        # Configuration-time resolution only (plugins, markers, buildscript classpath); a disabled repo lasts one build.
+        # Configuring resolves the plugins; ciResolve downloads the job's task-time jars. A disabled repo lasts one build.
         timeout-minutes: 15
         env:
-          TASKS: ${{ matrix.tasks }}
+          RESOLVE: ${{ matrix.resolve }}
         run: |
-          read -ra tasks <<< "$TASKS"
           for try in 1 2 3; do
-            ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
-              --init-script .github/gradle/test-forks.init.gradle.kts \
+            ./gradlew --init-script .github/gradle/central-mirror.init.gradle.kts \
+              --init-script .github/gradle/test-forks.init.gradle.kts --init-script .github/gradle/ci-resolve.init.gradle.kts \
               -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
-              --dry-run --no-configuration-cache "${tasks[@]}" && break
+              --no-configuration-cache ciResolve -PciResolve="$RESOLVE" && break
             echo "::warning::Gradle warm-up try $try failed"
             test "$try" -lt 3
             sleep 30
