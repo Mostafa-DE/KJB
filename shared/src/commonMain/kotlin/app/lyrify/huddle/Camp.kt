@@ -1962,8 +1962,11 @@ class Camp(
      */
     private data class Joined(val friendId: String, val name: String, val self: String?, val state: CampMemberState, val heardAt: Long? = null, val getting: String? = null, val controls: Boolean = false, val leadMs: Long? = null, val seekLeadMs: Long? = null, val leadAt: Long? = null, val drink: Boolean = false, val meets: Boolean = false)
 
-    /** A member's friend request on its way to its host (F2): its [code], the [sends] made, the last [sentAt] (ms), and whether the host [heard] it. */
-    private data class MeetAsk(val code: String, val sends: Int, val sentAt: Long, val heard: Boolean = false)
+    /**
+     * A member's friend request on its way to its host (F2): its [code], the [sends] made, the last [sentAt] (ms), whether the
+     * host [heard] it, and the host that [keptBy] it while its gate held, to pass on later (F-26).
+     */
+    private data class MeetAsk(val code: String, val sends: Int, val sentAt: Long, val heard: Boolean = false, val keptBy: String? = null)
 
     /** The Camp as this phone sees it set to [view], as its own changes set it: for tests. */
     fun putView(view: CampView) {
@@ -3588,7 +3591,7 @@ class Camp(
             // open; else of its ask to invite (F1).
             signal.type == CampSignalType.HEARD && friend.id == v.hostId && v.phase in MEMBER -> signal.who?.let { who ->
                 if (signal.code != null) {
-                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true) } }?.heard == false) {
+                    if (lock.withLock { asks[who]?.takeIf { it.code == signal.code }?.also { asks[who] = it.copy(heard = true, keptBy = friend.id.takeIf { signal.kept }) } }?.heard == false) {
                         v.state?.members?.firstOrNull { it.self == who }?.let { _said.tryEmit(CampSaid.RequestSent(it.name)) }
                     }
                 } else if (who !in _view.getAndUpdate { it.copy(brought = it.brought + who) }.brought) {
@@ -3668,6 +3671,8 @@ class Camp(
             if (!again) lock.withLock { early[who] = signal }
             return
         }
+        // The same request again, passed on by a new host too (F-26): one row, as it was.
+        if (v.meets.any { it.self == who && it.code == code }) return
         val invite = link.parse(code)
         if (invite == null || invite.self != who || invite.card != null) return
         val held = huddle.invites.any { it.forSelf == who }
@@ -3858,9 +3863,9 @@ class Camp(
                 val from = friend.self?.takeIf { friend.level >= Messages.MEET_LEVEL && it != who } ?: return
                 gapCheck()
                 // A host its gate holds after a freeze keeps the ask, acked so the member stops asking before its tries run out,
-                // and passes it on once the gate clears ([tick], F-26).
+                // and passes it on once the gate clears ([tick], F-26). The ack says kept, so a new host is asked again.
                 if (lock.withLock { (gate?.holds == true).also { held -> if (held) keptAsks[friend.id to who] = friend to signal } }) {
-                    link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, code = code) }
+                    link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.HEARD, who = who, code = code, kept = true) }
                     return
                 }
                 val target = lock.withLock { joined.firstOrNull { it.self == who } }?.takeIf { target -> link.huddle().friends.any { it.id == target.friendId && it.level >= Messages.MEET_LEVEL } } ?: return
@@ -4670,6 +4675,12 @@ class Camp(
                         letGo += lost.first
                         // Past a full window of next songs it may be in all the same, unseen: let go unsaid.
                         if (v.state?.next.orEmpty().size < Messages.CAMP_NEXT_MAX) _said.tryEmit(CampSaid.NotAdded(lost.first.song))
+                    }
+                    // One a host held after a freeze kept goes to a new host as new, its tries anew (F-26).
+                    asks.filterValues { it.keptBy != null && it.keptBy != v.hostId }.forEach { (who, ask) ->
+                        hostId = v.hostId
+                        asks[who] = MeetAsk(ask.code, 1, now)
+                        meetAsks += Message.CampSignal("", 0, v.campId, CampSignalType.MEET_ASK, who = who, code = ask.code)
                     }
                     // A friend request its host did not ack goes again with a new id, ASK_TRIES sends in all, then ends (F2).
                     asks.filterValues { !it.heard && now - it.sentAt >= ASK_HEARD_MS }.forEach { (who, ask) ->

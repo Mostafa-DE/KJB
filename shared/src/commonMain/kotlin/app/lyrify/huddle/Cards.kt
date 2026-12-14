@@ -304,8 +304,10 @@ sealed interface Message {
      * (their [HuddleState.self]), and the HEARD that acks it names them too; it reads as none when it does not read,
      * never the signal. From 4.7 (F2): a MEET_ASK's or a MEET's [who], the member the request is for or from, and its
      * [code], the invite code ([Messages.MEET_CODE_MAX] at most), each read the same way; the HEARD that acks a MEET_ASK
-     * names its code too, so a member never takes it for a BRING's, nor a late one for a newer request's. Any other without
-     * the extras its type takes does not open.
+     * names its code too, so a member never takes it for a BRING's, nor a late one for a newer request's. From A11b (F-26):
+     * that HEARD's [kept], from a host its gate holds after a freeze, which keeps the request to pass on once the gate
+     * clears, so the member asks a new host again; a KJB before reads the same ack. Any other without the extras its type
+     * takes does not open.
      */
     data class CampSignal(
         override val id: String,
@@ -747,7 +749,7 @@ object Messages {
                     CampSignalType.PICK -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, nth = signal.long(NTH_KEY)?.takeIf { it in 0 until CAMP_NEXT_MAX }?.toInt() ?: return null, t = t, a = a, entry = entry)
                     CampSignalType.REMOVE -> Message.CampSignal(id, at, campId, type, entry = entry ?: return null, t = t ?: return null, a = a, face = face)
                     CampSignalType.BRING -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches))
-                    CampSignalType.MEET_ASK, CampSignalType.MEET, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), code = signal.text(MEET_CODE_KEY)?.takeIf(MEET_CODE::matches))
+                    CampSignalType.MEET_ASK, CampSignalType.MEET, CampSignalType.HEARD -> Message.CampSignal(id, at, campId, type, who = signal.text(WHO_KEY)?.takeIf(Invites.SELF::matches), code = signal.text(MEET_CODE_KEY)?.takeIf(MEET_CODE::matches), kept = type == CampSignalType.HEARD && signal.flag(KEPT_KEY) == true)
                 }
             }
             else -> null
@@ -954,6 +956,7 @@ object Messages {
                                 if (message.drink) put(DRINK_KEY, JsonPrimitive(true))
                                 message.who?.let { put(WHO_KEY, JsonPrimitive(it)) }
                                 message.code?.let { put(MEET_CODE_KEY, JsonPrimitive(it)) }
+                                if (message.kept) put(KEPT_KEY, JsonPrimitive(true))
                             },
                         ),
                     )
@@ -1196,6 +1199,7 @@ object Messages {
 
     /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
     private const val MEET_CODE_KEY = "iv"
+    private const val KEPT_KEY = "kp"
     private const val MEETS_KEY = "mt"
     private const val TO_KEY = "t"
     private const val CODE_KEY = "c"
