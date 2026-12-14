@@ -328,6 +328,11 @@ class BookStateTest {
         val split = state.settled(two)
         assertEquals(listOf(BookPlace(), BookPlace()), listOf(shelves[0], shelves[2]).map { split.placeOf(two.bookOf(it.path)!!) })
         assertEquals(state.books, split.books)
+        // Its files with one of another book still played elsewhere: that folder's book is neither's.
+        val both = state.withPlace(Library.of(tales + orchard, Settings()).bookOf(orchard[0].path)!!, BookPlace(1, 5_000), now = 2)
+        val mixed = tales.map { at(it, "Audiobooks/Shelf C/${it.fileName}") } + at(orchard[0], "Audiobooks/Shelf C/1.mp3") + orchard[1]
+        val shelf = Library.of(mixed, Settings())
+        assertEquals(BookPlace(), both.settled(shelf).placeOf(shelf.bookOf(mixed[0].path)!!))
     }
 
     // Council r1 (I6): books json from 4.6.0 notes its files' ids and sizes at the first read, so a move after the update
@@ -335,10 +340,10 @@ class BookStateTest {
     @Test
     fun `a v460 book and mark moved after the update keep their state, and one moved before is found by all its file names`() {
         val keeper = (1..3).map { song("Audiobooks/Lantern Keeper/0$it.mp3", album = "Lantern Keeper", durationMs = 600_000, id = 90L + it) }
-        val orchard = (1..3).map { song("Audiobooks/Quiet Orchard/0$it.mp3", album = "Quiet Orchard", durationMs = 600_000, id = 95L + it) }
+        val orchard = (1..3).map { song("Audiobooks/Quiet Orchard/0$it.mp3", durationMs = 600_000, id = 95L + it) }
         val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
         fun entry(book: List<Song>, title: String, rest: String) =
-            "{\"id\":\"${book[0].path.substringBeforeLast('/')}\\u0000$title\",\"title\":\"$title\",\"author\":\"Kit Calloway\",\"parts\":[${book.joinToString { "\"${it.path}\"" }}],$rest}"
+            "{\"id\":\"${book[0].path.substringBeforeLast('/')}\\u0000${book[0].album.orEmpty()}\",\"title\":\"$title\",\"author\":\"Kit Calloway\",\"parts\":[${book.joinToString { "\"${it.path}\"" }}],$rest}"
         val read = BooksJson.decode(
             """{"schemaVersion":1,"books":[""" +
                 entry(keeper, "Lantern Keeper", "\"partIndex\":1,\"positionMs\":30000,\"partPath\":\"${keeper[1].path}\",\"speed\":{\"speed\":1.5,\"keepPitch\":true,\"semitones\":0},\"lastPlayedAt\":2,\"finished\":false") + "," +
@@ -346,7 +351,8 @@ class BookStateTest {
                 """],"marks":{"songs":[],"folders":["Music/Rips"],"notSongs":[],"notFolders":[]}}""",
         )!!
         val first = read.settled(Library.of(keeper + orchard + rips, Settings(), read.marks))
-        val done = (keeper + orchard).map { at(it, "Audiobooks/Done/${it.path.substringBeforeLast('/').substringAfterLast('/')}/${it.fileName}") }
+        // Quiet Orchard has no album: its title is its folder's name, which changes here, so only its files' ids find it.
+        val done = keeper.map { at(it, "Audiobooks/Done/Lantern Keeper/${it.fileName}") } + orchard.map { at(it, "Audiobooks/Done/Quiet Orchard (read)/${it.fileName}") }
         val kept = rips.map { at(it, "Music/Kept/${it.fileName}") }
         val now = Library.of(done + kept, Settings(), first.marks)
         val after = first.settled(now)
@@ -358,6 +364,9 @@ class BookStateTest {
         // Moved before the update read them: by the title, author and every file name, though another book has the same names.
         val early = Library.of(done, Settings())
         assertEquals(BookPlace(1, 30_000), read.settled(early).placeOf(early.bookOf(done[0].path)!!))
+        // A book of that title with other files is another book.
+        val more = Library.of(done.take(3) + song("Audiobooks/Done/Lantern Keeper/04.mp3", album = "Lantern Keeper"), Settings())
+        assertEquals(BookPlace(), read.settled(more).placeOf(more.bookOf(done[0].path)!!))
         // Two books it could be by those: neither.
         val twice = Library.of(done + keeper.map { at(it, "Audiobooks/Copy/Lantern Keeper/${it.fileName}", id = null) }, Settings())
         assertEquals(BookPlace(), read.settled(twice).placeOf(twice.bookOf(done[0].path)!!))

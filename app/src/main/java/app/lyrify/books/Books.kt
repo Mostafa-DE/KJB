@@ -185,7 +185,7 @@ fun folderBookAlbum(id: String): String? = when {
 /**
  * The books among [songs] (the library's, already filtered), by [marks] and the automatic signals, by title. A song
  * marked "Mark as book" is a book of its own, and so is an `.m4b` but one of two or more numbered parts of one title and
- * album in one folder ([PART_NUMBER]; not the Audiobooks folder itself). The rest are grouped by folder ([bookDir]: their
+ * album in one folder ([PART_NUMBER]). The rest are grouped by folder ([bookDir]: their
  * absolute folder, the one above for disc folders) and album tag, a file without one joining the book of its folder when
  * every other file there, two or more, has that one album: a group is a folder book when its folder is marked or every
  * one of its files has an automatic signal ([autoBook]), so one track tagged Spoken Word never takes its album out of the
@@ -195,7 +195,7 @@ fun folderBookAlbum(id: String): String? = when {
  */
 fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
     val m4bParts = songs
-        .filter { it.path.endsWith(M4B, ignoreCase = true) && albumOf(it) != null && !audiobooksRoot(it.path.substringBeforeLast('/')) }
+        .filter { it.path.endsWith(M4B, ignoreCase = true) && albumOf(it) != null }
         .mapNotNull { song -> spelled(song.title).let { title -> PART_NUMBER.find(title)?.let { part -> Triple(song, title.removeRange(part.range), part.groupValues[1].trimStart('0')) } } }
         .groupBy { (song, rest) -> Triple(song.path.substringBeforeLast('/'), albumOf(song), rest.filter(Char::isLetterOrDigit).lowercase(Locale.ROOT)) }
         .values.filter { parts -> parts.size > 1 && parts.distinctBy { it.third }.size == parts.size }
