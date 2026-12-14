@@ -549,7 +549,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
  * start (the top bar: Compose places them that far down, [LazyListLayoutInfo.viewportStartOffset] being minus it), so
  * that room runs from 0 to the end of the viewport less the padding at the end (the Now bar and the dock).
  */
-fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edge: Float, most: Float): Float {
+fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edge: Float, most: Float, top: Float = 0f): Float {
     val top = row.offset + offset
     return edgeScroll(top, top + row.size, 0f, (info.viewportEndOffset - info.afterContentPadding).toFloat(), edge, most)
 }
@@ -659,8 +659,8 @@ const val LIFT_SCALE: Float = 0.03f
 val LIFT = 8.dp
 
 /** Within this of a list's edge a held row scrolls it, at most this fast a second (deepest in the edge). */
-private val SCROLL_EDGE = 64.dp
-private val SCROLL_FASTEST = 900.dp
+internal val SCROLL_EDGE = 64.dp
+internal val SCROLL_FASTEST = 900.dp
 
 /** The handle's test tag: it is no TalkBack stop, so device tests find it by this. */
 const val HANDLE_TAG: String = "song handle"

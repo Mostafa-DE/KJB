@@ -244,10 +244,31 @@ class SongRowsTest {
         // A list from 0 to 1000 px, its edges 100 px deep, at most 20 px this frame; rows 100 px tall.
         assertEquals(0f, edgeScroll(400f, 500f, 0f, 1000f, 100f, 20f))
         assertEquals(0f, edgeScroll(100f, 200f, 0f, 1000f, 100f, 20f))
-        assertEquals(-10f, edgeScroll(50f, 150f, 0f, 1000f, 100f, 20f))
+        // Halfway in, an eighth of the most (the depth cubed).
+        assertEquals(-2.5f, edgeScroll(50f, 150f, 0f, 1000f, 100f, 20f))
         assertEquals(-20f, edgeScroll(-30f, 70f, 0f, 1000f, 100f, 20f))
-        assertEquals(10f, edgeScroll(850f, 950f, 0f, 1000f, 100f, 20f))
+        assertEquals(2.5f, edgeScroll(850f, 950f, 0f, 1000f, 100f, 20f))
         assertEquals(20f, edgeScroll(950f, 1050f, 0f, 1000f, 100f, 20f))
+    }
+
+    @Test
+    fun `at the edge's inner border a held row scrolls slowly for a short move, and deep in it fast enough to cross 500 queue rows in a few seconds`() {
+        // At 1 px a dp: the list's room from 0 to 1000, a row held 600 px tall reaching [depth] of the way into an edge.
+        val edge = SCROLL_EDGE.value
+        val most = SCROLL_FASTEST.value
+        fun down(depth: Float) = edgeScroll(400f, 1000f - edge + depth * edge, 0f, 1000f, edge, most)
+        fun up(depth: Float) = edgeScroll(edge - depth * edge, 600f - depth * edge, 0f, 1000f, edge, most)
+
+        assertEquals(0f, down(0f))
+        assertEquals(0f, up(0f))
+        // A quarter of the way in: under two 60 dp queue rows a second.
+        assertTrue("${down(0.25f)}", down(0.25f) > 0f && down(0.25f) < 120f)
+        listOf(0.25f, 0.5f, 0.75f, 1f).zipWithNext().forEach { (a, b) -> assertTrue("$a $b", down(a) < down(b)) }
+        assertEquals(-down(0.5f), up(0.5f))
+        // Capped past the edge, at a speed that crosses 500 queue rows in under 7 seconds.
+        assertEquals(down(1f), down(3f))
+        assertEquals(-down(1f), up(3f))
+        assertTrue("${down(1f)}", 500 * 60f / down(1f) < 7f)
     }
 
     @Test
@@ -290,9 +311,21 @@ class SongRowsTest {
         assertEquals(0f, step(300))
         // Just under the top bar, and just over the Now bar.
         assertEquals(-10f, step(-10))
-        assertEquals(-4f, step(30))
-        assertEquals(4f, step(610))
+        assertEquals(-0.64f, step(30), 0.001f)
+        assertEquals(0.64f, step(610), 0.001f)
         assertEquals(10f, step(640))
+    }
+
+    @Test
+    fun `under buttons pinned over the rows the auto-scroll's top edge starts at their foot`() {
+        // A queue page's Resume and Play from start stay pinned over its songs, here their first 150 px.
+        val info = layout(size = 1000, before = 0, after = 0)
+        fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f, top = 150f)
+
+        assertEquals(0f, step(250))
+        assertEquals(-1.25f, step(175))
+        assertEquals(-10f, step(100))
+        assertEquals(10f, step(940))
     }
 
     // Stable entries, and the writes in turn

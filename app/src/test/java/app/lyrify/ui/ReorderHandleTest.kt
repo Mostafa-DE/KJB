@@ -41,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollToNode
@@ -167,6 +168,10 @@ class ReorderHandleTest {
 
     @Test(timeout = TIMEOUT_MS) fun talkBackMovesAQueuePagesSongUpAndDown() = queueTalkBack(page = true)
 
+    @Test(timeout = TIMEOUT_MS) fun aSongHeldAtTheQueueSheetsEdgesRidesItToItsEndAndBackToItsStart() = queueEdgeScroll(page = false)
+
+    @Test(timeout = TIMEOUT_MS) fun aSongHeldAtAQueuePagesEdgesRidesItToItsEndAndBackToItsStart() = queueEdgeScroll(page = true)
+
     private fun queueHandleFirst(page: Boolean) {
         queue(6, page)
         val handle = handle("Lantern Moss 3.mp3").getUnclippedBoundsInRoot()
@@ -251,6 +256,33 @@ class ReorderHandleTest {
         handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
         settle()
         assertEquals(before.items.map { it.uid }, uids())
+    }
+
+    private fun queueEdgeScroll(page: Boolean) {
+        val before = queue(120, page).items.map { it.uid }
+        val moved = before[1]
+        // Held under the list's end, Lantern Moss 2 rides the list down past its first page to the last place.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true)
+        assertEquals(before - moved + moved, uids())
+        // Held over its start, it rides it back up above every song.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = false)
+        assertEquals(listOf(moved) + (before - moved), uids())
+    }
+
+    /** [title]'s handle dragged to the window's [bottom] edge (else its top), held there 3 seconds, then let go. */
+    private fun holdAtEdge(title: String, bottom: Boolean) {
+        val window = compose.onRoot().getUnclippedBoundsInRoot()
+        val from = handle(title).getUnclippedBoundsInRoot()
+        compose.mainClock.autoAdvance = false
+        handle(title).performTouchInput {
+            down(center)
+            val dy = ((if (bottom) window.bottom - 1.dp else window.top + 1.dp) - from.top).toPx() - centerY
+            repeat(20) { moveBy(Offset(0f, dy / 20)) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        handle(title).performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -399,6 +431,15 @@ class ReorderHandleTest {
         }
         settle()
         assertEquals(listOf(1L, 3L, 4L, 2L, 5L, 6L), ids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
+        campQueue(host = true, count = 60)
+        holdAtEdge("Lantern Moss 2", bottom = true)
+        assertEquals((1L..60L) - 2L + 2L, ids())
+        holdAtEdge("Lantern Moss 2", bottom = false)
+        assertEquals((1L..60L).toList(), ids())
     }
 
     @Test(timeout = TIMEOUT_MS)
