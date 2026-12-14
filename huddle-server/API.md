@@ -49,7 +49,7 @@ https://<host>/i#<code>
 - Every call is `POST` with a JSON body and `Content-Type: application/json`, but `sync/push`, whose body is binary
   ("Sync"). Secret ids travel only in the body or a header, never in the URL, so they never appear in Railway's request
   logs.
-- Request bodies over 98,304 bytes get `413`. A missing or other `Content-Type` gets `415`.
+- Request bodies over 98,304 bytes get `413` (`sync/push`: 1 MiB). A missing or other `Content-Type` gets `415`.
 - **Id** = exactly 43 characters of `A-Z a-z 0-9 - _` (32 random bytes or an HKDF output, base64url without
   padding). The server stores only the SHA-256 of each id, never the id itself.
 - **Data** = base64url without padding (`A-Z a-z 0-9 - _`), at least 1 byte decoded. The server never decodes the
@@ -57,7 +57,8 @@ https://<host>/i#<code>
 - **Message id** = a decimal string such as `"1734"`. Ids only grow within a mailbox. Treat them as opaque, except
   that `after` and `upTo` use them as cursors.
 - **Times** are Unix epoch milliseconds (numbers).
-- Responses are JSON with `Cache-Control: no-store`.
+- Responses are JSON with `Cache-Control: no-store`, but the binary answers of `sync/pull` and `sync/pull-items`
+  ("Sync"), also `no-store`.
 
 ### Errors
 
@@ -66,10 +67,10 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 
 | Status | `error` | When |
 |---|---|---|
-| 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape. |
-| 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
+| 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape; or a `sync/push` body that does not parse. |
 | 401 | `wrong_code` | `sync/open` with a handle that has no account, or an `auth` that is not its code's (one answer for both). |
 | 401 | `signed_out` | A sync call with a device token that is unknown, signed out or removed after 180 days. |
+| 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
 | 404 | `gone` | A song file unknown, ended or expired, or not this owner's or this token's. |
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
@@ -81,9 +82,10 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | 409 | `too_many_recipients` | `files/grant` on a file that already has 9 recipients. |
 | 409 | `too_many_devices` | `sync/open` on an account that has 10 devices; the answer also has `devices`. |
 | 409 | `pull_first` | `sync/push` from a device that has not pulled to the account's seq. |
+| 409 | `key_changed` | `sync/push` with an item at another key version than the account's. |
 | 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, a song file over 150 MiB, or a sync push over its limits. |
 | 413 | `account_full` | `sync/push` that would take the account past 12 MiB. |
-| 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. |
+| 415 | `unsupported_media_type` | `Content-Type` is not `application/json` (`application/octet-stream` for `sync/push`). |
 | 429 | `rate_limited` | A rate limit was hit. The `Retry-After` header gives the seconds to wait. |
 | 500 | `server_error` | Unexpected failure. Retry later. |
 | 503 | `storage_full` | The server's storage guard is full (or the song files' bucket guard, for `files/create`). Writes are refused until expired rows are cleaned. |
@@ -607,8 +609,8 @@ failed opens an hour per handle, after which the handle's opens get `429` (the r
 pulled to in `X-Sync-Seq` (decimal). The body, every integer big-endian:
 
 - count (4), 1 to 16;
-- per item: item id (16) ‖ kind (1) ‖ key version (4) ‖ replaces (16, zeros; for a later key rotation, read past) ‖
-  length (4) ‖ the sealed bytes, at most 49,181 (48 KiB padded, sealed);
+- per item: item id (16) ‖ kind (1) ‖ key version (4, the account's, at most 2^31-1) ‖ replaces (16, zeros: kept for a
+  later key rotation) ‖ length (4) ‖ the sealed bytes, at most 49,181 (48 KiB padded, sealed);
 - the head: length (4), 1 to 4,096 ‖ the sealed head.
 
 Nothing may follow the head; the body is 1 MiB at most. One item with id `3e5a1d7b5e34794a9d3068b7b4dd484e`, kind `05`,
@@ -616,10 +618,11 @@ key version 2 and the sealed bytes `deadbeef` starts the body with these 49 byte
 `00000001` `3e5a1d7b5e34794a9d3068b7b4dd484e` `05` `00000002` `00000000000000000000000000000000` `00000004` `deadbeef`.
 
 `200 {"seqs": [101, 102]}`: the seqs the items took, in body order, which are always `X-Sync-Seq + 1` and up. Refused,
-storing nothing: `409 pull_first` when the account's seq is not `X-Sync-Seq` (pull, merge and push again), `413
-account_full` past the account's 12 MiB (an item replaced counts its new size instead of its old), `413 too_large` past
-the body, item, head or count limits, `400 bad_request` for a body that does not parse, one item id twice, or a bad
-`X-Sync-Seq`, `401 signed_out`, `507 storage_full`.
+storing nothing: `409 pull_first` when the account's seq is not `X-Sync-Seq` (pull, merge and push again), `409
+key_changed` for an item at another key version than the account's, `413 account_full` past the account's 12 MiB (an
+item replaced counts its new size instead of its old), `413 too_large` past the body, item, head or count limits, `400
+bad_request` for a body that does not parse, one item id twice, a key version over 2^31-1, a `replaces` that is not
+zeros, or a bad `X-Sync-Seq`, `401 signed_out`, `507 storage_full`.
 
 ### `POST /api/v1/sync/pull`
 
@@ -627,8 +630,8 @@ the body, item, head or count limits, `400 bad_request` for a body that does not
 { "token": "<43 chars>", "after": 0 }
 ```
 
-Answers `application/octet-stream`, the account's items after seq `after` in seq order, as many as fit 1 MiB (each item
-counted with its 57 bytes of framing):
+Answers `application/octet-stream`, the account's items after seq `after` in seq order, as many as fit: the whole
+answer, its top, the items with their 57 bytes of framing each, and the head, is 1 MiB at most.
 
 - next seq (8) ‖ more (1: 1 when items after these are left) ‖ count (4);
 - per item: item id (16) ‖ kind (1) ‖ key version (4) ‖ seq (8) ‖ server write time (8, epoch ms) ‖ device (16: the
@@ -645,8 +648,9 @@ which keeps it from removal for 180 days, and the account's with it.
 { "token": "<43 chars>", "items": ["<22 chars>"] }
 ```
 
-1 to 64 item ids; answered as a pull is, with only those of the account's items, next seq the account's seq. Ids the
-account has not are left out. It never counts as a completed pull.
+1 to 64 item ids; answered as a pull is, with only those of the account's items in seq order. Ids the account has not
+are left out. 64 full items do not fit 1 MiB: with more set, next seq is the last item's seq and the device asks again
+for the ids it did not get; with more 0, next seq is the account's seq. It never counts as a completed pull.
 
 ### `POST /api/v1/sync/devices`
 

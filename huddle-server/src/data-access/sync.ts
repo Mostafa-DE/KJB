@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import { and, asc, eq, gt, inArray, lt, lte, notExists, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, lt, lte, notExists, sql } from "drizzle-orm"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { ApiError, idSchema } from "@/lib/api"
@@ -29,17 +29,16 @@ export async function signedInDevice(token: string | undefined) {
  * devices with the 3 unseen longest, so the phone can name them from their sealed `device` items and sign one out.
  */
 export async function joinAccount(handle: string, auth: string) {
-  const [account] = await db
-    .select({ id: syncAccounts.id, verifier: syncAccounts.verifier, owner: syncAccounts.owner })
-    .from(syncAccounts)
-    .where(eq(syncAccounts.handleHash, storageKey(handle)))
   const sent = createHash("sha256").update(Buffer.from(auth, "base64url")).digest()
-  if (!account || !timingSafeEqual(sent, Buffer.from(account.verifier, "hex"))) return { outcome: "wrong_code" } as const
-
   return db.transaction(async (tx) => {
-    // Locked, so two joins at once cannot both pass the device cap.
-    const [locked] = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.id, account.id)).for("update")
-    if (!locked) return { outcome: "wrong_code" } as const
+    // Locked, so two joins at once cannot both pass the device cap, and the cleanup cannot delete the account under a
+    // join (it re-checks after the lock).
+    const [account] = await tx
+      .select({ id: syncAccounts.id, verifier: syncAccounts.verifier, owner: syncAccounts.owner })
+      .from(syncAccounts)
+      .where(eq(syncAccounts.handleHash, storageKey(handle)))
+      .for("update")
+    if (!account || !timingSafeEqual(sent, Buffer.from(account.verifier, "hex"))) return { outcome: "wrong_code" } as const
     const devices = await tx
       .select({ id: syncDevices.id, lastPulled: syncDevices.lastPulled })
       .from(syncDevices)
@@ -51,6 +50,7 @@ export async function joinAccount(handle: string, auth: string) {
         .select({ deviceId: syncItems.deviceId, itemId: syncItems.itemId, keyVersion: syncItems.keyVersion, blob: syncItems.blob })
         .from(syncItems)
         .where(and(eq(syncItems.accountId, account.id), eq(syncItems.kindCode, DEVICE_KIND), inArray(syncItems.deviceId, unseen.map((device) => device.id))))
+        .orderBy(desc(syncItems.seq))
       return {
         outcome: "too_many_devices",
         devices: unseen.map((device) => ({ ...device, item: items.find((entry) => entry.deviceId === device.id) })),
@@ -67,8 +67,8 @@ export async function joinAccount(handle: string, auth: string) {
 
 /**
  * Writes a push's items and head, when `pulledTo` is the account's seq: each item takes the next seq in body order and
- * replaces the account's item of its id. Refused when the device has not pulled the last push, or past the account's
- * 12 MiB.
+ * replaces the account's item of its id. Refused when the device has not pulled the last push, for an item at another
+ * key version than the account's, or past the account's 12 MiB.
  */
 export async function pushItems(
   device: Awaited<ReturnType<typeof signedInDevice>>,
@@ -80,11 +80,13 @@ export async function pushItems(
     // The push lock: pushes to one account go one at a time, so seqs follow commit order, and only a device that has
     // pulled the last push can write (a manifest pushed meanwhile refuses an emptying push decided before it).
     const [account] = await tx
-      .select({ seq: syncAccounts.seq, bytes: syncAccounts.bytes })
+      .select({ seq: syncAccounts.seq, bytes: syncAccounts.bytes, keyVersion: syncAccounts.keyVersion })
       .from(syncAccounts)
       .where(eq(syncAccounts.id, device.accountId))
       .for("update")
     if (!account || account.seq !== pulledTo) return { outcome: "pull_first" } as const
+    // The head's digest counts only items at the account's key version, so another version would split the devices.
+    if (items.some((entry) => entry.keyVersion !== account.keyVersion)) return { outcome: "key_changed" } as const
 
     const [replaced] = await tx
       .select({ bytes: sql<string>`coalesce(sum(octet_length(${syncItems.blob})), 0)` })
@@ -135,6 +137,8 @@ export async function pullAnswer(accountId: string, wanted: { after: number } | 
   const read = await db.transaction(
     async (tx) => {
       const [account] = await tx.select({ seq: syncAccounts.seq, head: syncAccounts.head }).from(syncAccounts).where(eq(syncAccounts.id, accountId))
+      if (!account) throw new ApiError(401, "signed_out")
+      const head = account.head ?? Buffer.alloc(0)
       const page = tx.$with("page").as(
         tx
           .select({
@@ -151,9 +155,11 @@ export async function pullAnswer(accountId: string, wanted: { after: number } | 
           .from(syncItems)
           .where(and(eq(syncItems.accountId, accountId), "after" in wanted ? gt(syncItems.seq, wanted.after) : inArray(syncItems.itemId, wanted.ids))),
       )
-      const items = await tx.with(page).select().from(page).where(lte(page.answered, sql`${LIMITS.syncBodyBytes}`)).orderBy(asc(page.seq))
+      // The top (13 bytes), the head's length (4) and the head share the 1 MiB with the items.
+      const budget = LIMITS.syncBodyBytes - 13 - 4 - head.length
+      const items = await tx.with(page).select().from(page).where(lte(page.answered, sql`${budget}`)).orderBy(asc(page.seq))
       const more = items.length < Number(items[0]?.total ?? 0)
-      return { head: account.head ?? Buffer.alloc(0), items, more, next: more ? items[items.length - 1].seq : account.seq }
+      return { head, items, more, next: more ? items[items.length - 1].seq : account.seq }
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   )
@@ -185,8 +191,10 @@ export async function pullAnswer(accountId: string, wanted: { after: number } | 
 /** A pull that reached the account's seq: the device and its account were seen now. */
 export async function completePull(device: Awaited<ReturnType<typeof signedInDevice>>, seq: number) {
   const now = new Date()
-  await db.update(syncDevices).set({ pulledTo: seq, lastPulled: now }).where(eq(syncDevices.id, device.id))
-  await db.update(syncAccounts).set({ lastPulled: now }).where(eq(syncAccounts.id, device.accountId))
+  await db.transaction(async (tx) => {
+    await tx.update(syncDevices).set({ pulledTo: seq, lastPulled: now }).where(eq(syncDevices.id, device.id))
+    await tx.update(syncAccounts).set({ lastPulled: now }).where(eq(syncAccounts.id, device.accountId))
+  })
 }
 
 /** The account's devices. */
@@ -202,13 +210,13 @@ let syncMeasure: Promise<boolean> | undefined
 
 /**
  * True when the sealed bytes of every sync item have reached `HUDDLE_MAX_SYNC_MB` (512 by default), so pushes stop
- * before the volume fills. Measured like `storeIsFull`, at most every 5 minutes; each measure that finds it full logs
- * an error line, which Railway's log view shows.
+ * before the volume fills. Measured like `storeIsFull`, at most every 5 minutes, or now when `fresh` (src/server.ts's
+ * 5-minute check, so a push's measure in between never skips one); each measure that finds it full logs an error line,
+ * which Railway's log view shows.
  */
 export async function syncStoreIsFull(fresh = false) {
-  void fresh
   const now = Date.now()
-  if (now >= lastSyncCheck.at && now - lastSyncCheck.at < LIMITS.storeCheckMs) return lastSyncCheck.full
+  if (!fresh && now >= lastSyncCheck.at && now - lastSyncCheck.at < LIMITS.storeCheckMs) return lastSyncCheck.full
 
   const configured = Number(process.env.HUDDLE_MAX_SYNC_MB || LIMITS.syncStoreMbDefault)
   const maxMb = Number.isFinite(configured) && configured >= 0 ? configured : LIMITS.syncStoreMbDefault
@@ -234,13 +242,12 @@ export async function syncStoreIsFull(fresh = false) {
 export async function deleteIdleSync(now: Date) {
   const before = new Date(now.getTime() - LIMITS.syncKeepMs)
   const devices = await db.delete(syncDevices).where(lt(syncDevices.lastPulled, before))
-  const accounts = await db
-    .delete(syncAccounts)
-    .where(
-      and(
-        lt(syncAccounts.lastPulled, before),
-        notExists(db.select({ id: syncDevices.id }).from(syncDevices).where(eq(syncDevices.accountId, syncAccounts.id))),
-      ),
-    )
+  const noDevice = notExists(db.select({ id: syncDevices.id }).from(syncDevices).where(eq(syncDevices.accountId, syncAccounts.id)))
+  const accounts = await db.transaction(async (tx) => {
+    // Locked, then checked again by a later statement: one DELETE that waited on a join's lock would not re-check, and
+    // would take the device that join just added.
+    const idle = await tx.select({ id: syncAccounts.id }).from(syncAccounts).where(and(lt(syncAccounts.lastPulled, before), noDevice)).for("update")
+    return tx.delete(syncAccounts).where(and(inArray(syncAccounts.id, idle.map((account) => account.id)), noDevice))
+  })
   return { devices: devices.rowCount ?? 0, accounts: accounts.rowCount ?? 0 }
 }

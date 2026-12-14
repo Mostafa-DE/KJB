@@ -104,7 +104,8 @@ const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" })
 
 /**
  * Sync between one person's own devices (API.md, "Sync"). An account is found by the SHA-256 of its handle, which the
- * devices derive from their recovery code; `verifier` is the SHA-256 (hex) of the 32 `auth` bytes. `seq` counts the
+ * devices derive from their recovery code, hashed as its base64url text (`storageKey`, as every id here); `verifier` is
+ * the SHA-256 (hex) of the 32 decoded `auth` bytes. Create, reset and the owner script must hash both the same way. `seq` counts the
  * items ever pushed, `head` is the devices' sealed head of the last push, `bytes` the sealed bytes of its items.
  * `lineage_id` is made at create and carried by every reset, so the reset and push limits outlive one account. At most
  * one row has `owner`. `last_pulled` moves at each completed pull by any of its devices.

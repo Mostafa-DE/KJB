@@ -41,7 +41,7 @@ async function cleanUp() {
 void cleanUp()
 setInterval(cleanUp, LIMITS.cleanupEveryMs).unref()
 // The sync guard logs an error line at each measure while full, so it is measured every 5 minutes, pushes or not.
-setInterval(() => void syncStoreIsFull().catch((error) => console.error("huddle: sync guard check failed:", describeError(error))), LIMITS.storeCheckMs).unref()
+setInterval(() => void syncStoreIsFull(true).catch((error) => console.error("huddle: sync guard check failed:", describeError(error))), LIMITS.storeCheckMs).unref()
 
 export default {
   ...createServerEntry({

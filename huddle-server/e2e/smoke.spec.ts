@@ -173,6 +173,19 @@ describe("the built server", () => {
     expect(await response.json()).toEqual({ error: "unsupported_media_type" })
   })
 
+  it("serves the sync routes: a binary push and a pull with an unknown token get 401 signed_out", async () => {
+    const pushed = await fetch(`${BASE}/api/v1/sync/push`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${randomId()}`, "X-Sync-Seq": "0", "X-Real-IP": "10.1.2.5" },
+      body: new Uint8Array(64),
+    })
+    const pulled = await post("/api/v1/sync/pull", { token: randomId(), after: 0 })
+
+    expect(pushed.status).toBe(401)
+    expect(await pushed.json()).toEqual({ error: "signed_out" })
+    expect(pulled).toMatchObject({ status: 401, body: { error: "signed_out" } })
+  })
+
   it("serves the scripts and styles the invite page loads", async () => {
     const html = await fetch(`${BASE}/i`).then((response) => response.text())
     const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1])

@@ -24,8 +24,11 @@ export async function handleSyncPush(request: Request) {
       for (let left = count; left > 0; left--) {
         const length = body.readUInt32BE(at + 37)
         if (length > LIMITS.syncItemBytes) throw new ApiError(413, "too_large")
-        // The 16 bytes after the key version are `replaces`, for v2's key rotation; v1 reads past them.
-        items.push({ id: body.subarray(at, at + 16), kind: body[at + 16], keyVersion: body.readUInt32BE(at + 17), sealed: body.subarray(at + 41, at + 41 + length) })
+        const keyVersion = body.readUInt32BE(at + 17)
+        // `key_version` is a Postgres integer. The 16 bytes after it are `replaces`, for v2's key rotation: v1 takes
+        // only zeros, so v2 can give them meaning.
+        if (keyVersion > 0x7fffffff || body.subarray(at + 21, at + 37).some((byte) => byte !== 0)) throw new ApiError(400, "bad_request")
+        items.push({ id: body.subarray(at, at + 16), kind: body[at + 16], keyVersion, sealed: body.subarray(at + 41, at + 41 + length) })
         at += 41 + length
       }
       const headLength = body.readUInt32BE(at)
@@ -50,6 +53,7 @@ export async function handleSyncPush(request: Request) {
       if (await syncStoreIsFull()) throw new ApiError(507, "storage_full")
       const pushed = await pushItems(device, Number(pulledTo), items, head)
       if (pushed.outcome === "pull_first") throw new ApiError(409, "pull_first")
+      if (pushed.outcome === "key_changed") throw new ApiError(409, "key_changed")
       if (pushed.outcome === "account_full") throw new ApiError(413, "account_full")
       return json(200, { seqs: pushed.seqs })
     } catch (error) {
