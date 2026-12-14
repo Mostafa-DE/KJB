@@ -369,8 +369,9 @@ class BookMergeReadsTest : BookMergeRows() {
         val cd1 = disc(1)
         val cd2 = disc(2)
         val library = lib(cd1 + cd2)
-        val read = state(piece(cd1, finished = true, writtenAt = 50, id = library.only().id), piece(cd2, at = cd2[1], ms = 5_000, played = 10)).read(library)
-        assertRead(read, BookPlace(), finished = true)
+        val old = piece(cd2, at = cd2[1], ms = 5_000, played = 10)
+        val merged = piece(cd1, finished = true, writtenAt = 50, id = library.only().id).let { (id, entry) -> id to entry.copy(supersedes = setOf(old.first)) }
+        assertRead(state(merged, old).read(library), BookPlace(), finished = true)
     }
 
     @Test

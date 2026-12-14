@@ -84,7 +84,8 @@ object Books460 {
         // both played (council r6, J22: a reset keeps lastPlayedAt).
         assertEquals(BookPlace(0, 900_000), state.placeOf(book(tales)))
         assertTrue(bookStatus(book(tales), state) is BookStatus.Listening)
-        assertEquals(BookPlace(), state.placeOf(book(orchard)))
+        // TEST CHANGED: S1, E14: the kept file is in the other half and nothing here is left after it, so rule B clause 3, the end of its file, display only.
+        assertEquals(BookPlace(0, orchard.durationMs), state.placeOf(book(orchard)))
         assertTrue(bookStatus(book(orchard), state) is BookStatus.Listening)
         assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it)).speed })
         // Untagged files in a book's own folder: one book, as 4.6.0 had it.

@@ -248,17 +248,20 @@ private fun discParent(song: Song): String? =
     folderKey(song).substringBeforeLast('/', "").takeIf { parent -> discNumber(song) != null && parent.isNotEmpty() && !audiobooksRoot(parent) }
 
 /** Whether [dir] is a folder named Audiobooks itself, not one in it. */
-private fun audiobooksRoot(dir: String): Boolean = dir.substringAfterLast('/').equals(AUDIOBOOKS, ignoreCase = true)
+internal fun audiobooksRoot(dir: String): Boolean = dir.substringAfterLast('/').equals(AUDIOBOOKS, ignoreCase = true)
 
 /** The number of the disc folder [song] is in ([DISC_FOLDER]), in any digits; null in any other folder. */
-private fun discNumber(song: Song): Int? =
-    DISC_FOLDER.matchEntire(folderKey(song).substringAfterLast('/'))?.groupValues?.get(1)?.take(9)?.fold(0) { number, digit -> number * 10 + digit.digitToInt() }
+private fun discNumber(song: Song): Int? = discNumber(folderKey(song).substringAfterLast('/'))
+
+/** The number of a disc folder named [name] ([DISC_FOLDER]), in any digits; null for any other name. */
+internal fun discNumber(name: String): Int? =
+    DISC_FOLDER.matchEntire(name)?.groupValues?.get(1)?.take(9)?.fold(0) { number, digit -> number * 10 + digit.digitToInt() }
 
 /** A disc's folder by its name: "CD1", "CD 2", "Disc 1", "Disk 02", "Part 1", in any case and any digits ("CD ١"). */
 val DISC_FOLDER = Regex("""(?:cd|disc|disk|part)[\s._-]*(\p{Nd}+)""", RegexOption.IGNORE_CASE)
 
 /** A part's number in its title, after Part, Pt, CD, Disc, Disk or Chapter ([spelled] first: "Part Two" is "Part 2"). */
-private val PART_NUMBER = Regex("""\b(?:part|pt|cd|disc|disk|chapter)[\s._-]*(\d+)\b""", RegexOption.IGNORE_CASE)
+internal val PART_NUMBER = Regex("""\b(?:part|pt|cd|disc|disk|chapter)[\s._-]*(\d+)\b""", RegexOption.IGNORE_CASE)
 
 /** A book of [song] alone. */
 private fun single(song: Song): Book = Book(song.path, BookKind.SINGLE, song.title, authorOf(listOf(song)), listOf(song))
@@ -308,7 +311,7 @@ fun naturalCompare(a: String, b: String): Int {
 }
 
 /** [text] with each number spelled after Part, Chapter, Book or Disc ([SPELLED]) in digits: "Part IV" and "Part Four" read "Part 4". */
-private fun spelled(text: String): String = SPELLED.replace(text) { match ->
+internal fun spelled(text: String): String = SPELLED.replace(text) { match ->
     val (word, gap, number) = match.destructured
     val value = NUMBER_WORDS.indexOf(number.lowercase(Locale.ROOT)) + 1
     word + gap + if (value > 0) value else number.uppercase(Locale.ROOT).map(ROMAN::getValue).let { roman -> roman.indices.sumOf { if (roman.getOrElse(it + 1) { 0 } > roman[it]) -roman[it] else roman[it] } }
@@ -396,7 +399,7 @@ sealed interface BookStatus {
 /** What sets a folder book's folder and album apart in its id ([folderBookId]), and what did before PF10 ([oldFolderBookId]). */
 private const val FOLDER_BOOK: String = "\u0000"
 private const val OLD_FOLDER_BOOK: String = "/|"
-private const val M4B: String = ".m4b"
+internal const val M4B: String = ".m4b"
 private const val M4A: String = ".m4a"
 private const val AUDIOBOOKS: String = "Audiobooks"
 private const val MINUTE_MS: Long = 60_000

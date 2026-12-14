@@ -50,7 +50,8 @@ class BookShelfTest {
         val orchard = library.bookOf(Books460.orchard.path)!!
         val tales = library.bookOf(Books460.tales.path)!!
         assertEquals(state.entryOf(orchard)?.lastPlayedAt, state.entryOf(tales)?.lastPlayedAt)
-        assertEquals(tales, continueBook(listOf(orchard, tales), state))
+        // TEST CHANGED: S1, E14, R8: orchard's half reads at its end (rule B clause 3), not its start, so the title breaks the tie.
+        assertEquals(orchard, continueBook(listOf(orchard, tales), state))
         assertEquals(BookPlace(0, 900_000), state.placeOf(tales))
     }
 

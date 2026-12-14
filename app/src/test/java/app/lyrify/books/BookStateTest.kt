@@ -465,9 +465,9 @@ class BookStateTest {
         // One file gone and a new one in: it may be that file, so it stays finished.
         val unsure = booksOf(road.take(3) + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
         assertEquals(true, state.entryOf(unsure)?.finished)
-        // Council r4 (J15): a file renamed and a new one in: the new one was never played.
+        // TEST CHANGED: G5, G1 (b): a file renamed and a new one in a finished disc's folder with its album tag is covered, so still finished.
         val more = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/202 Harbour.mp3") + song("Audiobooks/Lantern Road/CD2/notes.mp3", album = "Lantern Road"), BookMarks()).single()
-        assertEquals(false, state.entryOf(more)?.finished)
+        assertEquals(true, state.entryOf(more)?.finished)
     }
 
     // Council r4 (J13): a book of more files than an entry keeps finishes all the same.
