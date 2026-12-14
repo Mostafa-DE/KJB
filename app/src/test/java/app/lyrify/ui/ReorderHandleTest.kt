@@ -41,7 +41,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
-import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performScrollToNode
@@ -271,12 +271,13 @@ class ReorderHandleTest {
 
     /** [title]'s handle dragged to the window's [bottom] edge (else its top), held there 3 seconds, then let go. */
     private fun holdAtEdge(title: String, bottom: Boolean) {
-        val window = compose.onRoot().getUnclippedBoundsInRoot()
-        val from = handle(title).getUnclippedBoundsInRoot()
+        // The Camp queue's sheet is a window of its own: the window is the tallest root, the handle in it.
+        val window = compose.onAllNodes(isRoot()).fetchSemanticsNodes().maxBy { it.size.height }.boundsInRoot
+        val from = handle(title).fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
         handle(title).performTouchInput {
             down(center)
-            val dy = ((if (bottom) window.bottom - 1.dp else window.top + 1.dp) - from.top).toPx() - centerY
+            val dy = (if (bottom) window.bottom - 3f else window.top + 3f) - from.top - centerY
             repeat(20) { moveBy(Offset(0f, dy / 20)) }
         }
         compose.mainClock.advanceTimeBy(3_000)
