@@ -88,8 +88,9 @@ class CampRuleDTest {
         kit.resumed()
         wait(CampDriver.HOLD_CAP_MS - 2 * 60_000)
         assertTrue(kit.held)
-        wait(2 * 60_000)
+        wait(3 * 60_000)
         assertFalse(kit.held, "the cap, a full one from the resume")
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
     }
 
     @Test
@@ -109,6 +110,26 @@ class CampRuleDTest {
         wait(10_000)
         assertTrue(kit.held, "its hold started over at the resume")
         assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a host past its cap stays let go after a suspension it is back from`() = runTest {
+        val sim = camped(iphones = setOf("wren"))
+        val wren = sim.drivers.getValue("wren")
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        wren.front(false)
+        wait(CampDriver.HOLD_CAP_MS + 60_000)
+        assertFalse(wren.held)
+        sim.net.freeze("wren")
+        wait(20_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wren.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertFalse(wren.held, "only the front or a play holds again")
     }
 
     @Test

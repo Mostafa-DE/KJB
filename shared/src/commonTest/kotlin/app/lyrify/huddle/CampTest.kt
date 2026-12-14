@@ -7404,22 +7404,24 @@ class CampTest {
     }
 
     @Test
-    fun `a host whose gate holds after a freeze keeps a friend request and passes it on once its gate clears past the member's last try T-A11-24`() = runTest {
-        val net = meeting(iphones = setOf("wren"))
-        val host = net["wren"]
-        val kit = net["kit"]
-        host.camp.changed(player = false)
+    fun `a host whose gate holds after a freeze with no member taking over keeps a friend request and passes it on once its gate clears past the member's last try T-A11-24`() = runTest {
+        // The member first on the list is frozen too, so none takes over, and the asking one is not first.
+        val net = meeting(members = listOf("kit", "auk", "rook"), iphones = setOf("wren"))
+        val auk = net["auk"]
+        net["wren"].camp.changed(player = false)
         wait(1_000)
         net.freeze("wren")
-        assertTrue(kit.camp.addFriend("s-auk"))
+        net.freeze("kit")
+        assertTrue(auk.camp.addFriend("s-rook"))
         runCurrent()
         wait(50_000)
         net.thaw("wren")
         wait(2_000)
         assertTrue(net.signals(CampSignalType.MEET).none { it.from == "wren" }, "not passed on while its gate holds")
         wait(100_000)
-        assertEquals(listOf("auk"), net.signals(CampSignalType.MEET).filter { it.from == "wren" }.map { it.to }, "passed on once its gate cleared")
-        assertEquals(emptyList(), kit.said.filterIsInstance<CampSaid.NoAnswer>(), "the request did not end unanswered")
+        assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
+        assertEquals(listOf("rook"), net.signals(CampSignalType.MEET).filter { it.from == "wren" }.map { it.to }, "passed on once its gate cleared")
+        assertEquals(emptyList(), auk.said.filterIsInstance<CampSaid.NoAnswer>(), "the request did not end unanswered")
     }
 
     @Test
