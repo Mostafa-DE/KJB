@@ -172,7 +172,7 @@ internal sealed interface Trigger {
     /** An open of the book: it may be read again after a Stop, and the runs that wrote no page are counted from none. */
     data object Open : Trigger
 
-    /** A leave or handoff: the book becomes the background book, with the reader's [facts] (input, PDF size and time). */
+    /** A leave or handoff, with the reader's [facts] (input, PDF size and time): a book that owes a run becomes the background book; otherwise the background book is settled again. */
     data class Leave(val facts: BookState) : Trigger
 
     /** A run's end: its lasting [refusal] (never RETRY) and whether it [wrote] a page to disk. */
@@ -230,9 +230,9 @@ internal object ReadingWork {
         store: suspend (TextHash) -> Boolean = { shelve(context, it) },
     ) = lock.withLock {
         settled(context, key, trigger, works, now, store)
-        // A left book that did not become the background book (no page count, refused or complete): the background book
-        // gets back the run its open cancelled.
-        if (trigger is Trigger.Leave) StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.takeIf { it != key }?.let { settled(context, it, Trigger.Start, works, now, store) }
+        // A left book that did not become the background book (no page count, stopped, refused or complete), or the
+        // background book itself left before its PDF opened: the background book gets back the run its open cancelled.
+        if (trigger is Trigger.Leave) StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer())?.takeIf { it != key || trigger.facts.pages == 0 }?.let { settled(context, it, Trigger.Start, works, now, store) }
     }
 
     /** The worker's start hands settle its input: `.book` from [facts], its refusal kept for the same file and this run counted as writing no page until its end says it did. */
@@ -317,7 +317,7 @@ internal object ReadingWork {
         if (book.refusal != null && pdf.length() == book.pdfBytes && pdf.lastModified() == book.pdfModified || book.pages == 0) return
         val models = OcrModels.ready(OcrModels.folder(filesDir), OcrModels.release)
         val pages = ReadingService.cached(out)
-        if (pages.size >= book.pages && pages.none { Ocr.waits(it, models) } && !StateFiles.nuqta(out).exists()) {
+        if (pages.map { it.page }.toSet().containsAll((0 until book.pages).toList()) && pages.none { Ocr.waits(it, models) } && !StateFiles.nuqta(out).exists()) {
             // Complete only with no page waiting either, models here or not.
             if (pages.none { Ocr.waits(it, models = true) }) {
                 val hash = ReadingService.textHash(pages.associateBy { it.page }, book.pages)
@@ -325,10 +325,11 @@ internal object ReadingWork {
             }
             return
         }
+        if (StateFiles.stopped(out).exists()) return
         // Only a left book that owes a run becomes the background book.
         if (trigger is Trigger.Leave) StateFiles.write(StateFiles.readingBook(filesDir), String.serializer(), key)
         // An open always comes with its shown key, so it asks for nothing, also when its reader has already left.
-        if (StateFiles.stopped(out).exists() || StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()) != key || shown.isNotEmpty() || trigger is Trigger.Open) return
+        if (StateFiles.read(StateFiles.readingBook(filesDir), String.serializer()) != key || shown.isNotEmpty() || trigger is Trigger.Open) return
         val delay = when {
             trigger is Trigger.Leave -> 0L
             book.emptyRuns < CAP_RUNS -> minOf(ReadingWorker.RETRY_MINUTES shl book.emptyRuns, CAP_MINUTES) * MINUTE_MS
@@ -346,7 +347,13 @@ internal object ReadingWork {
             else -> return
         }
         if (policy == ExistingWorkPolicy.REPLACE) found.forEach { appCancels[it.id] = now }
-        works.enqueue(ReadingWorker.request(book, maxOf(delay, StateFiles.read(StateFiles.window(filesDir), ForegroundWindow.serializer())?.takeIf { it.spent && trigger !is Trigger.Leave }?.let { it.start + DAY_MS - now } ?: 0L)), policy)
+        works.enqueue(
+            ReadingWorker.request(
+                book,
+                maxOf(delay, StateFiles.read(StateFiles.window(filesDir), ForegroundWindow.serializer())?.takeIf { it.spent && trigger !is Trigger.Leave }?.let { it.start + DAY_MS - now } ?: 0L),
+            ),
+            policy,
+        )
     }
 
     /** Runs that wrote no page before the book owes nothing until its next open: 15 minutes doubled five times reaches the 5-hour cap. */

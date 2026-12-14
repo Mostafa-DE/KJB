@@ -481,7 +481,7 @@ class SettleTest {
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText()
         assertFalse(reader.contains("LaunchedEffect(key) {"))
         assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
-        val effect = reader.substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
+        val effect = reader.substringAfter("val pageCount by rememberUpdatedState(count)").substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
         val opened = effect.substringBefore("onDispose {")
         val steps = listOf("ReadingWork.shown += key", "val opened = Lyrify.background.launch {", "ReadingWork.cancel(Works.of(context.applicationContext))", "ReadingWork.settle(context.applicationContext, key, Trigger.Open)").map { opened.indexOf(it) }
         assertTrue("$steps", steps.all { it >= 0 } && steps == steps.sorted())

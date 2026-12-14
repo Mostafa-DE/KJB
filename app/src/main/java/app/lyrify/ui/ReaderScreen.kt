@@ -464,18 +464,22 @@ private fun ReaderBook(view: FullScreen.Reader, shelf: Shelf, members: List<Shel
     // Rotate page on a scanned page reads it turned (6.2); a page turned back is KJB's own reading again.
     val turns = loaded?.turns.orEmpty().filterValues { it != 0 }
     // The pages the open reader asks for come first: the background reading waits for the next leave (5.4), the shown key
-    // holding off every run until then (design F).
-    LaunchedEffect(key) {
-        ReadingWork.shown += key
-        ReadingWork.cancel(Works.of(context))
-        Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Open) }
-    }
+    // holding off every run until then (design F). The open is not on the composition's scope, so a quick leave cannot
+    // lose its delete of `.stopped`, and the leave waits for it.
     val pageCount by rememberUpdatedState(count)
     DisposableEffect(key) {
+        ReadingWork.shown += key
+        val opened = Lyrify.background.launch {
+            ReadingWork.cancel(Works.of(context.applicationContext))
+            ReadingWork.settle(context.applicationContext, key, Trigger.Open)
+        }
         onDispose {
             ReadingWork.shown -= key
             if (activity?.isChangingConfigurations != true) {
-                Lyrify.background.launch { ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified()))) }
+                Lyrify.background.launch {
+                    opened.join()
+                    ReadingWork.settle(context.applicationContext, key, Trigger.Leave(BookState(file.path, key, title, view.recordId, pageCount, file.length(), file.lastModified())))
+                }
             }
         }
     }
