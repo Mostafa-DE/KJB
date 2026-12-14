@@ -479,11 +479,12 @@ describe("pnpm sync:accounts", () => {
     expect(listed).toMatch(new RegExp(`^${idle.id} - .*devices=0 \\(no devices\\) pass=-$`, "m"))
   })
 
-  it("deletes one account by id", async () => {
+  it("deletes one account by id, and fails on an unknown id", async () => {
     const doomed = await seedAccount()
     const kept = await seedAccount()
 
     expect(await accountsScript("delete", doomed.id)).toBe(`deleted ${doomed.id}\n`)
+    await expect(accountsScript("delete", doomed.id)).rejects.toMatchObject({ code: 1, stderr: `no such account: ${doomed.id}\n` })
     expect((await db.select({ id: syncAccounts.id }).from(syncAccounts)).map((row) => row.id)).toEqual([kept.id])
   })
 
@@ -492,6 +493,7 @@ describe("pnpm sync:accounts", () => {
 
     expect(printed.split(" ").every((word) => wordlist.includes(word))).toBe(true)
     expect(await create({ pass: printed })).toMatchObject({ status: 200, body: { owner: false } })
+    expect(await accountsScript()).toMatch(/ devices=1 pass=script$/m)
   })
 
   it("moves the owner with set-owner, leaving exactly one; an unknown id fails and leaves the owner", async () => {

@@ -1,8 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { z } from "zod"
-import { apiRoute, json } from "@/lib/api"
+import { deleteAccount } from "@/data-access/sync"
+import { apiRoute, idSchema, json, syncIdSchema } from "@/lib/api"
 
-export const handleSyncDelete = apiRoute(z.object({}), async () => json(501, { error: "not_implemented" }))
+/** Deletes the account of a recovery code now, with its devices and items. */
+export const handleSyncDelete = apiRoute(z.object({ handle: syncIdSchema, auth: idSchema }), async ({ handle, auth }) => {
+  await deleteAccount(handle, auth)
+  return json(200, {})
+})
 
 export const Route = createFileRoute("/api/v1/sync/delete")({
   server: {

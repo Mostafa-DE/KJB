@@ -1,8 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { z } from "zod"
-import { apiRoute, json } from "@/lib/api"
+import { makeOwnerPass } from "@/data-access/sync"
+import { apiRoute, idSchema, json, syncIdSchema } from "@/lib/api"
 
-export const handleSyncPass = apiRoute(z.object({}), async () => json(501, { error: "not_implemented" }))
+/** A pass for a friend to create an account with, made by a device of the owner account with its code. */
+export const handleSyncPass = apiRoute(z.object({ handle: syncIdSchema, auth: idSchema }), async ({ handle, auth }) => {
+  const made = await makeOwnerPass(handle, auth)
+  return json(200, { pass: made.pass, expiresAt: made.expiresAt.getTime() })
+})
 
 export const Route = createFileRoute("/api/v1/sync/pass")({
   server: {

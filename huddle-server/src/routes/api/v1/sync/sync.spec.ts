@@ -577,8 +577,8 @@ describe("deleteIdleSync", () => {
     advanceClock(2 * DAY_MS)
     const at181 = await deleteIdleSync(new Date())
 
-    expect(at179).toEqual({ devices: 0, accounts: 0 })
-    expect(at181).toEqual({ devices: 1, accounts: 0 })
+    expect(at179).toMatchObject({ devices: 0, accounts: 0 })
+    expect(at181).toMatchObject({ devices: 1, accounts: 0 })
     expect((await db.select({ id: syncDevices.id }).from(syncDevices)).map((row) => row.id)).toEqual([kept.device])
     expect((await callBinary(handleSyncPull, { token: idle.token, after: 0 })).status).toBe(401)
   })
@@ -600,10 +600,10 @@ describe("deleteIdleSync", () => {
     await db.delete(syncDevices).where(eq(syncDevices.accountId, account.id))
     const at191 = await deleteIdleSync(new Date())
 
-    expect(at189).toEqual({ devices: 0, accounts: 0 })
+    expect(at189).toMatchObject({ devices: 0, accounts: 0 })
     expect(rejoined.status).toBe(200)
-    expect(at191WithDevice).toEqual({ devices: 0, accounts: 0 })
-    expect(at191).toEqual({ devices: 0, accounts: 1 })
+    expect(at191WithDevice).toMatchObject({ devices: 0, accounts: 0 })
+    expect(at191).toMatchObject({ devices: 0, accounts: 1 })
     expect(await db.$count(syncAccounts)).toBe(0)
     expect(await db.$count(syncItems)).toBe(0)
   })
@@ -616,7 +616,7 @@ describe("deleteIdleSync", () => {
       await pull(device.token)
     }
 
-    expect(await deleteIdleSync(new Date())).toEqual({ devices: 0, accounts: 0 })
+    expect(await deleteIdleSync(new Date())).toMatchObject({ devices: 0, accounts: 0 })
     expect((await accountRow(account.id)).lastPulled.getTime()).toBe(Date.now())
   })
 })

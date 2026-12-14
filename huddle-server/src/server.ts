@@ -30,7 +30,10 @@ async function cleanUp() {
   }
   try {
     const deleted = await deleteIdleSync(new Date())
-    console.info(`huddle: cleanup removed ${deleted.devices} sync devices and ${deleted.accounts} sync accounts`)
+    console.info(
+      `huddle: cleanup removed ${deleted.devices} sync devices, ${deleted.accounts} sync accounts, ${deleted.resets} sync reset` +
+        ` rows, ${deleted.resetEvents} sync reset events and ${deleted.passes} sync passes`,
+    )
   } catch (error) {
     console.error("huddle: sync cleanup failed:", describeError(error))
   }
