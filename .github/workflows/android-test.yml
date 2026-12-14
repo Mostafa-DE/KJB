@@ -92,7 +92,7 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
-          ./gradlew --continue "${tasks[@]}"
+          ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts "${tasks[@]}"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           env.ON_MAIN_PUSH == 'true' && matrix.part == 'app' && steps.gradle.outcome == 'success' &&
