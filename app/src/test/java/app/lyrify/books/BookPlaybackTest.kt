@@ -5,6 +5,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SkipAmounts
@@ -384,7 +385,7 @@ class BookPlaybackTest {
         val state = BooksJson.decode(Books460.json)!!.settled(library)
         val lantern = library.bookOf(Books460.road[0].path)!!
         val cd1 = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks/Lantern Road/CD1\u0000Lantern Road", "Lantern Road")
-        var queue = QueueBook().play(Books460.road.take(2).map { it.ref }, 1, cd1, now = 1).book.current!!
+        var queue: Queue? = QueueBook().play(Books460.road.take(2).map { it.ref }, 1, cd1, now = 1).book.current!!
         assertEquals(PlayingBook(lantern, 1), playingBook(queue, library))
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = state
@@ -404,6 +405,10 @@ class BookPlaybackTest {
         driver.songStarted(uid = 1, lap = false, natural = false)
         driver.playingChanged(false)
         driver.stopped()
+        // Music then.
+        queue = null
+        driver.songStarted(uid = 9, lap = false, natural = false)
+        driver.playingChanged(true)
         runCurrent()
         assertEquals(false, store.state.value.entryOf(lantern)?.finished)
         assertEquals(BookPlace(2, 0), store.state.value.placeOf(lantern))

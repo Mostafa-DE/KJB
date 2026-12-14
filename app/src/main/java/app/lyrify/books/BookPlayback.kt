@@ -308,6 +308,9 @@ class BookDriver(
     private var current: PlayingBook? = null
     private var lastMs: Long = 0
 
+    /** The queue ended: the service parking it (a pause, its first song, a stop) is no place in the book, till the next play. */
+    private var parked = false
+
     /** Runs until cancelled. */
     suspend fun run() {
         sounding.collectLatest { on ->
@@ -333,7 +336,7 @@ class BookDriver(
         current = now
         lastMs = port.positionMs
         if (left != null && left.book.id != now?.book?.id) {
-            leave(left, leftMs, natural)
+            if (!parked) leave(left, leftMs, natural)
         } else if (natural && !lap) {
             keep()
         }
@@ -341,6 +344,7 @@ class BookDriver(
 
     fun playingChanged(playing: Boolean) {
         sounding.value = playing
+        if (playing) parked = false
         look()
         if (!playing) keep()
     }
@@ -353,16 +357,21 @@ class BookDriver(
         store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
     }
 
-    /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
+    /**
+     * The queue played to its end with Repeat off, parked at its first song already: the part last seen playing is done, so
+     * the book is at its next part, or finished after its last (a queue of one disc of then ends mid-book).
+     */
     fun ended() {
         val now = playing() ?: return
-        store.change { it.finished(now.book, clock()) }
+        leave(current?.takeIf { it.book.id == now.book.id } ?: now.copy(partIndex = now.book.parts.lastIndex), 0, natural = true)
+        parked = true
     }
 
     /** The service stops. */
     fun stopped() = keep()
 
     private fun keep() {
+        if (parked) return
         val now = playing() ?: return
         val at = BookPlace(now.partIndex, port.positionMs)
         store.change { it.withPlace(now.book, at, clock()) }

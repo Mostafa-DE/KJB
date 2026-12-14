@@ -185,21 +185,21 @@ fun folderBookAlbum(id: String): String? = when {
 /**
  * The books among [songs] (the library's, already filtered), by [marks] and the automatic signals, by title. A song
  * marked "Mark as book" is a book of its own, and so is an `.m4b` but one of two or more numbered parts of one title and
- * album in one folder ([PART_NUMBER]). The rest are grouped by folder ([bookDir]: their
- * absolute folder, the one above for disc folders) and album tag, a file without one joining the book of its folder when
+ * album in one folder other than the Audiobooks folder itself ([PART_NUMBER]): a book of that title, else of the album.
+ * The rest are grouped by folder ([bookDir]: their absolute folder, the one above for disc folders) and album tag, a file without one joining the book of its folder when
  * every other file there, two or more, has that one album: a group is a folder book when its folder is marked or every
  * one of its files has an automatic signal ([autoBook]), so one track tagged Spoken Word never takes its album out of the
- * music. In the Audiobooks folder itself each file is a book of its own. A lone file is a book when it has a signal of its
- * own or its folder is marked. "Not a book" on a song or its folder keeps it out. Never two books with one id: a file
+ * music. In the Audiobooks folder itself each untagged file is a book of its own, and none takes an album. A lone file
+ * is a book when it has a signal of its own or its folder is marked. "Not a book" on a song or its folder keeps it out. Never two books with one id: a file
  * listed twice is one book, as two books would share one place.
  */
 fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
     val m4bParts = songs
-        .filter { it.path.endsWith(M4B, ignoreCase = true) && albumOf(it) != null }
+        .filter { it.path.endsWith(M4B, ignoreCase = true) && albumOf(it) != null && !audiobooksRoot(it.path.substringBeforeLast('/')) }
         .mapNotNull { song -> spelled(song.title).let { title -> PART_NUMBER.find(title)?.let { part -> Triple(song, title.removeRange(part.range), part.groupValues[1].trimStart('0')) } } }
         .groupBy { (song, rest) -> Triple(song.path.substringBeforeLast('/'), albumOf(song), rest.filter(Char::isLetterOrDigit).lowercase(Locale.ROOT)) }
         .values.filter { parts -> parts.size > 1 && parts.distinctBy { it.third }.size == parts.size }
-        .flatMapTo(HashSet()) { parts -> parts.map { it.first.path } }
+        .flatMap { parts -> parts.minOf { (_, rest) -> rest.trim { !it.isLetterOrDigit() } }.let { title -> parts.map { it.first.path to title } } }.toMap()
     val books = ArrayList<Book>()
     val grouped = ArrayList<Song>()
     songs.forEach { song ->
@@ -214,13 +214,14 @@ fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
         val root = audiobooksRoot(dir)
         val (tagged, untagged) = inDir.partition { albumOf(it) != null }
         val fill = tagged.map(::albumOf).distinct().singleOrNull()?.takeIf { !root && untagged.size == 1 && tagged.size > 1 && isBook(tagged) }
-        inDir.groupBy { albumOf(it) ?: fill }.forEach { (album, group) ->
+        inDir.groupBy { (albumOf(it) ?: fill) to m4bParts[it.path]?.takeIf(String::isNotEmpty) }.forEach { (key, group) ->
+            val (album, title) = key
             if (!isBook(group.filter { albumOf(it) == album })) return@forEach
             when {
                 // One file left of its folder and album is still that book: the same id, its chapters in the file.
                 group.size == 1 -> books += group.single().let { lone -> if (lone.path.endsWith(M4B, ignoreCase = true)) single(lone) else single(lone).copy(id = folderBookId(dir, album)) }
-                root -> group.forEach { books += single(it) }
-                else -> books += Book(folderBookId(dir, album), BookKind.FOLDER, album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
+                root && album == null -> group.forEach { books += single(it) }
+                else -> books += Book(folderBookId(dir, title ?: album), BookKind.FOLDER, title ?: album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
             }
         }
     }

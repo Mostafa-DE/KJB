@@ -7,6 +7,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,7 +20,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 
 /** `books.json` in the app: read once, a change before the read waits for it, every change stored. Made-up names only. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -248,23 +249,33 @@ class BookStoreTest {
         val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
         val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
         runCurrent()
-        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))))
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(testScheduler))
         runCurrent()
         assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
     }
 
     // Council r2 (J7): the settle pass walks every book, so it is worked out off the main thread.
     @Test
-    fun `a library read is settled off the main thread`() = runTest {
+    fun `a library read is settled off the main thread, and written only when it changes something`() = runTest {
         val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
-        val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
+        val storage = MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips"))))
+        val store = store(storage)
         runCurrent()
-        val work = TestCoroutineScheduler()
-        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(work))
+        val held = ArrayList<Runnable>()
+        val work = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                held += block
+            }
+        }
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), work)
         runCurrent()
         assertEquals(emptySet<String>(), store.state.value.marks.files.keys)
-        work.runCurrent()
+        held.forEach(Runnable::run)
         runCurrent()
         assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
+        val writes = storage.saved.size
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(writes, storage.saved.size)
     }
 }

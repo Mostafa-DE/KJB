@@ -96,7 +96,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * [book]'s entry, and the keys its next change writes over. Its own are under its id, or its id before PF10
      * ([oldFolderBookId]) when that holds one of its files. Pieces hold its files under other keys: a lone file's path, or
      * a book it was grouped in before. Those wholly inside it merge into it with its own: the one played last gives the
-     * place (in this book) and the speed, and it is finished when every one of them was (a file none held counts nothing).
+     * speed; it is finished when every one of them was and they hold all its files (a file none held was never played),
+     * else at the place of the unfinished one played last, or the start of the first part no finished one holds.
      * One that holds other books' files too is split: the book of the file it was in keeps its place, the others start
      * fresh; each at its speed, and finished when it was; it stays for those other books.
      */
@@ -108,12 +109,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val (whole, split) = pieces.partition { it.parts.all(files::contains) }
         val kept = (own + whole).ifEmpty { split }
         val entry = kept.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
-        val finished = kept.all { it.finished }
-        val pointed = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
+        val finished = kept.all { it.finished } && kept.flatMapTo(HashSet()) { it.parts }.containsAll(paths)
+        val from = if (finished) entry else kept.filter { !it.finished && it.lastPlayedAt != null }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
+        val pointed = from?.let { it.partPath ?: it.parts.getOrNull(it.place.partIndex) } ?: paths.firstOrNull { path -> kept.none { it.finished && path in it.parts } }
         val read = when {
             kept == own -> entry
             entry in split && pointed !in files -> entry.copy(place = BookPlace(), partPath = null, lastPlayedAt = null, finished = finished)
-            else -> entry.copy(partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
+            else -> entry.copy(place = from?.place ?: BookPlace(), partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
         }
         val chapters = book.kind != BookKind.SINGLE || read.parts == paths
         return (if (chapters) read else read.copy(chapters = null, chaptersStamp = null)) to listOf(book.id) + (own + whole).map { it.id } + paths
@@ -122,10 +124,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /**
      * This state as [library] reads it, at each read of the library ([BookStore.settle]). An entry 4.6.0 wrote gets its
      * files' ids and sizes while they are all where it kept them, and a mark its files ([BookMarks.files]), so either
-     * follows a move later. An entry no book reads ([found]) goes to the one book its files moved to: the book with every
-     * file of it still on the phone, found by id or by name and size ([SongResolver.MOVED]), and no file of another entry;
-     * one with neither, as 4.6.0 wrote it, to the one book of its title, author and file names. A book two entries would
-     * go to takes none. Else it stays as it is.
+     * follows a move later. An entry no book reads ([found]) goes to the one book its files moved to: the book of only its
+     * files found by id or by name and size ([SongResolver.MOVED]), and no file of another entry; one with neither, as
+     * 4.6.0 wrote it, to the one book of its title, author and file names. Never while a volume it was on is not mounted, as
+     * a copy elsewhere is no move. A book two entries would go to takes none. Else it stays as it is.
      */
     fun settled(library: Library): BookState {
         fun songsOf(entry: BookEntry, by: Set<FindBy>) =
@@ -135,13 +137,14 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             there?.let { songs -> entry.copy(partIds = songs.map { it.ref.mediaStoreId }.takeIf { ids -> ids.any { it != null } }.orEmpty(), partSizes = songs.map { it.sizeBytes }) } ?: entry
         }
         val used = library.books.flatMapTo(HashSet()) { book -> listOf(book.id) + listOfNotNull(oldFolderBookId(book.id)) + book.parts.map { it.path } }
-        val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) }
+        val mounted = library.all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
+        val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) && entry.parts.all { SongResolver.volumeOf(it) in mounted } }
         val now = if (orphans.isEmpty()) emptyMap() else noted.values.associateWith { songsOf(it, setOf(FindBy.PATH) + SongResolver.MOVED) }
         val claimed = now.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
         val moves = orphans.mapNotNull { entry ->
             val there = now.getValue(entry).filterNotNull()
             val book = when {
-                there.isNotEmpty() -> there.map { library.bookOf(it.path) }.distinct().singleOrNull()
+                there.isNotEmpty() -> there.map { library.bookOf(it.path) }.distinct().singleOrNull()?.takeIf { book -> there.map(Song::path).containsAll(book.parts.map(Song::path)) }
                 entry.partIds.isEmpty() && entry.partSizes.isEmpty() -> library.books.singleOrNull { book ->
                     book.title.take(MAX_TITLE) == entry.title && book.author?.take(MAX_TITLE) == entry.author &&
                         book.parts.map(Song::fileName).sorted() == entry.parts.map { it.substringAfterLast('/') }.sorted()
@@ -623,8 +626,9 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /**
      * [change] for a restore, worked out on [work] (off the main thread: a merge walks every book) from the state as it is,
      * and put in unless the state changed meanwhile, when it is worked out again; after [tries] such changes, here.
-     * Written at once ([writeNow]). False when `books.json` could not be read (nothing is written over it), or when it was
-     * not written: then it is taken back, so a later write never stores what the restore reported not restored.
+     * Written at once ([writeNow]), unless it changes nothing. False when `books.json` could not be read (nothing is
+     * written over it), or when it was not written: then it is taken back, so a later write never stores what the restore
+     * reported not restored.
      */
     suspend fun changeNow(tries: Int, work: CoroutineDispatcher = Dispatchers.Default, change: (BookState) -> BookState): Boolean {
         _ready.first { it }
@@ -634,6 +638,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             val before = _state.value
             val after = if (++attempt > tries) change(before) else withContext(work) { change(before) }
             if (_state.value !== before) continue
+            if (after == before) return true
             _state.value = after
             if (writeNow()) return true
             if (_state.value === after) _state.value = before
@@ -641,9 +646,12 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         }
     }
 
-    /** At each read of [library] ([LibraryState.Ready]), the state settled in it ([BookState.settled]). */
+    /**
+     * At each read of [library] ([LibraryState.Ready]), the state settled in it ([BookState.settled]), worked out on [work]
+     * as a restore is ([changeNow]): it walks every book.
+     */
     fun settle(library: Flow<LibraryState>, work: CoroutineDispatcher = Dispatchers.Default) {
-        scope.launch { library.collect { state -> (state as? LibraryState.Ready)?.let { ready -> change { it.settled(ready.library) } } } }
+        scope.launch { library.collect { state -> (state as? LibraryState.Ready)?.let { ready -> changeNow(SETTLE_TRIES, work) { it.settled(ready.library) } } } }
     }
 
     /** [change] applied to the state; before it is read, once it is. */
@@ -656,6 +664,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
                 _state.value = change(_state.value)
             }
         }
+    }
+
+    private companion object {
+        const val SETTLE_TRIES: Int = 3
     }
 }
 

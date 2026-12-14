@@ -114,7 +114,7 @@ class SongResolver(private val songs: List<Song>) {
          * The volume [path] is on, as MediaStore's paths name it: `/storage/emulated/<user>` or `/storage/<volume id>`;
          * null for any other form of path.
          */
-        private fun volumeOf(path: String): String? {
+        fun volumeOf(path: String): String? {
             val names = path.split('/')
             if (names.size < 4 || names[0].isNotEmpty() || names[1] != "storage") return null
             return when (names[2]) {
