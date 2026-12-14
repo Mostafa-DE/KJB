@@ -2,7 +2,7 @@
 // a task-time classpath hits the retried warm-up and not the build. External modules only: project outputs are not built.
 allprojects {
     tasks.register("ciResolve") {
-        // Each project resolves its own names (Gradle 9 forbids resolving another project's); the root warns for unknown projects.
+        // Each project resolves its own names (Gradle 9 forbids resolving another project's); the root fails on unknown projects.
         val owner = { name: String -> name.substringBeforeLast(':').ifEmpty { ":" } }
         val views = providers.gradleProperty("ciResolve").orElse("").get().split(' ').filter { it.isNotBlank() }
             .filter { (rootProject.findProject(owner(it)) ?: rootProject) == project }
@@ -13,10 +13,9 @@ allprojects {
                     }?.files
             }
         doLast {
-            views.forEach { (name, files) ->
-                if (files == null) println("::warning::ciResolve: $name is missing or not resolvable")
-                else println("ciResolve: $name, ${files.files.size} files")
-            }
+            val bad = views.filterValues { it == null }.keys
+            if (bad.isNotEmpty()) throw GradleException("ciResolve: missing or not resolvable: ${bad.joinToString(" ")}")
+            views.forEach { (name, files) -> println("ciResolve: $name, ${files!!.files.size} files") }
         }
     }
 }

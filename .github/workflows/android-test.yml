@@ -59,7 +59,7 @@ jobs:
     env:
       # legion's zone, where every gate-v2 result so far was made: CI must give the same answer.
       TZ: Asia/Amman
-      # main's debug APK plus about 5% (handoff/ci/plan.md 4.4); re-based in the commit that grows it on purpose.
+      # About 1.8% over main's merged debug APK (106,607,380 B); re-based in the commit that grows it on purpose.
       APK_DEBUG_MAX: '108500000'
       ON_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
