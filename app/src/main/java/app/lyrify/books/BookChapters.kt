@@ -354,16 +354,16 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 }
 
 /**
- * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark; else UTF-8 (its own mark dropped),
- * or UTF-16 without a mark when that UTF-8 has control characters (a NUL before the end among them) and a byte order
- * gives only letters, digits, marks, spaces and punctuation, most in one block of 256 (one script; the one more so when
- * both do). Bytes that are no UTF-8 are in the 8-bit code page they look like: windows-1256 when they hold an Arabic word
- * there, else windows-1252. Never a replacement character, nor blank for text in any of them. Only a title [cut] at
+ * A chapter sample's text, up to a NUL, its line breaks one space, trimmed: UTF-16 after its byte order mark; else UTF-8
+ * (its own mark dropped), or UTF-16 without a mark when that UTF-8 has a control other than a tab or line break, or a
+ * NUL before the end, and a byte order reads every byte up to the last that is not NUL (4 or more) as printable ASCII
+ * and, past it, letters, digits, marks, spaces and punctuation of one block of 256 (one script), marks aside. Bytes that
+ * are no UTF-8 are in the 8-bit code page they look like: windows-1256 when they hold an Arabic word there, else
+ * windows-1252. Never a replacement character, nor blank for text in any of them. Only a title [cut] at
  * [Mp4Boxes.MAX_TEXT_BYTES] may end in part of a UTF-8 character.
  */
 private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
-    fun oneScript(text: String) = text.groupingBy { it.code shr 8 }.eachCount().values.max().toFloat() / text.length
     val text = when {
         marked(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
         marked(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
@@ -374,12 +374,23 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
             // A character cut at MAX_TEXT_BYTES is no sign of another code page.
             if (!Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(until), utf8, !cut).isError) {
                 val eight = String(utf8.array(), 0, utf8.position())
-                if (bytes.indexOfLast { it.toInt() != 0 } <= until.size && eight.none { it < ' ' && it != '\t' }) {
+                val end = bytes.indexOfLast { it.toInt() != 0 } + 1
+                // Line breaks are text; another control, or a NUL before the end, is how UTF-16 without a mark reads as UTF-8.
+                if (end <= until.size && eight.none { it < ' ' && it !in "\t\r\n\u000B\u000C" }) {
                     eight
                 } else {
-                    listOf(Charsets.UTF_16BE, Charsets.UTF_16LE).map { String(bytes, 0, bytes.size and -2, it).substringBefore('\u0000') }
-                        .filter { wide -> wide.isNotEmpty() && wide.all { it.isLetterOrDigit() || it.category.code[0] in "PMZ" } && oneScript(wide) >= 0.5f }
-                        .maxByOrNull(::oneScript) ?: eight
+                    val units = (end + 1) and -2
+                    listOf(Charsets.UTF_16BE, Charsets.UTF_16LE).takeIf { units in 4..bytes.size }?.firstNotNullOfOrNull { order ->
+                        val wide = CharBuffer.allocate(units / 2)
+                        if (order.newDecoder().decode(ByteBuffer.wrap(bytes, 0, units), wide, true).isError) {
+                            null
+                        } else {
+                            String(wide.array(), 0, wide.position()).takeIf { text ->
+                                text.all { if (it.code <= 0xFF) it in ' '..'~' else it.isLetterOrDigit() || it.category.code[0] in "PMZ" } &&
+                                    text.filter { it.code > 0xFF && it.category.code[0] != 'M' }.map { it.code shr 8 }.distinct().size <= 1
+                            }
+                        }
+                    } ?: eight
                 }
             } else {
                 val arabic = String(until, WINDOWS_1256)
@@ -387,13 +398,16 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
             }
         }
     }
-    return text.substringBefore('\u0000').trim()
+    return text.substringBefore('\u0000').replace(LINE_BREAKS, " ").trim()
 }
 
 /** The Arabic and Western 8-bit code pages of older Windows tools; ISO-8859-1 on a phone without them. */
 private val WINDOWS_1256: Charset by lazy { if (Charset.isSupported("windows-1256")) charset("windows-1256") else Charsets.ISO_8859_1 }
 
 private val WINDOWS_1252: Charset by lazy { if (Charset.isSupported("windows-1252")) charset("windows-1252") else Charsets.ISO_8859_1 }
+
+/** Line breaks inside a title, read as one space. */
+private val LINE_BREAKS = Regex("[\r\n\u000B\u000C]+")
 
 /** Three Arabic letters in a row: a word, where Western text read in windows-1256 gives only stray ones. */
 private val ARABIC_WORD = Regex("[\u0621-\u064A]{3}")
