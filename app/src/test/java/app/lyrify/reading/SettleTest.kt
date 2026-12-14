@@ -154,17 +154,17 @@ class SettleTest {
     fun `its own work is kept, one a system stop put back is replaced no earlier than a spent window's end, and another book's is left`() {
         book(stored = 1)
         val id = UUID.randomUUID()
-        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 0))))
-        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = true, attempts = 1))))
-        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, "other", running = false, attempts = 1))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 0, starts = NOW))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, KEY, running = true, attempts = 1, starts = NOW))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(id, "other", running = false, attempts = 1, starts = NOW))))
         assertEquals(emptySet<UUID>(), ReadingWork.appCancels.keys)
-        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1, starts = NOW))))
         assertEquals("a replaced work's stop is the app's", setOf(id), ReadingWork.appCancels.keys)
         StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR, spent = true))
-        assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+        assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1, starts = NOW))))
         assertEquals(listOf(Asked(KEY, 4 * HOUR, ExistingWorkPolicy.KEEP)), settled(ENDED))
         StateFiles.write(StateFiles.window(context.filesDir), ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR))
-        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1))))
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(ENDED, Fake(Found(id, KEY, running = false, attempts = 1, starts = NOW))))
     }
 
     @Test
@@ -175,9 +175,10 @@ class SettleTest {
         assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), settled(leave()))
         assertEquals(KEY, StateFiles.read(StateFiles.readingBook(context.filesDir), String.serializer()))
         val other = UUID.randomUUID()
-        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(other, "other", running = true, attempts = 0))))
+        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(other, "other", running = true, attempts = 0, starts = NOW))))
         assertEquals(setOf(other), ReadingWork.appCancels.keys)
-        assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))))
+        assertEquals(emptyList<Asked>(), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW))))
+        assertEquals("its own work due later", listOf(Asked(KEY, 0, ExistingWorkPolicy.REPLACE)), settled(leave(), Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE))))
     }
 
     @Test
@@ -232,25 +233,72 @@ class SettleTest {
         book(stored = 1)
         StateFiles.write(StateFiles.stopped(out), Long.serializer(), NOW)
         val release = CompletableDeferred<Unit>()
-        val slow = Works({ release.await(); emptyList() }, { _, _ -> }, {})
-        val fake = Fake()
+        val unique = Unique(release)
+        val dying = UUID.randomUUID()
+        unique.work = Found(dying, KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE)
         ReadingWork.shown += KEY
         runBlocking(Dispatchers.IO) {
             val opened = launch {
-                ReadingWork.cancel(slow, NOW)
-                ReadingWork.settle(context, KEY, Trigger.Open, slow, NOW)
+                ReadingWork.cancel(unique.works, NOW)
+                ReadingWork.settle(context, KEY, Trigger.Open, unique.works, NOW)
             }
             ReadingWork.shown -= KEY
             val left = launch {
                 opened.join()
-                ReadingWork.settle(context, KEY, leave(), fake.works, NOW)
+                ReadingWork.settle(context, KEY, leave(), unique.works, NOW)
             }
             assertNull(withTimeoutOrNull(WAIT_MS) { left.join() })
             release.complete(Unit)
             left.join()
         }
         assertFalse(StateFiles.stopped(out).exists())
-        assertEquals(listOf(Asked(KEY, 0, ExistingWorkPolicy.KEEP)), fake.asked)
+        assertEquals(listOf(dying), unique.cancelled)
+        assertEquals(KEY to NOW, unique.work?.let { it.key to it.starts })
+    }
+
+    @Test
+    fun `an open then a leave of the background book replace its work the open cancelled, still listed, with the run it owes`() {
+        for (pages in listOf(PAGES, 0)) {
+            book(stored = 1)
+            ReadingWork.appCancels.clear()
+            val unique = Unique()
+            val dying = UUID.randomUUID()
+            unique.work = Found(dying, KEY, running = false, attempts = 0, starts = NOW + 15 * MINUTE)
+            ReadingWork.shown += KEY
+            runBlocking {
+                ReadingWork.cancel(unique.works, NOW)
+                ReadingWork.settle(context, KEY, Trigger.Open, unique.works, NOW)
+                ReadingWork.shown -= KEY
+                ReadingWork.settle(context, KEY, Trigger.Leave(BookState(pdf.path, KEY, "Kitab al-Ayn", "record2", pages, pdf.length(), pdf.lastModified())), unique.works, NOW)
+            }
+            assertEquals("$pages", listOf(dying), unique.cancelled)
+            assertEquals("$pages", KEY to NOW + if (pages == 0) 15 * MINUTE else 0, unique.work?.let { it.key to it.starts })
+        }
+    }
+
+    @Test
+    fun `an open then a leave of the background book while its run stops give the book its run at once, also past a run end that asked again`() {
+        for (ended in listOf(false, true)) {
+            book(stored = 1)
+            ReadingWork.appCancels.clear()
+            val unique = Unique()
+            val running = UUID.randomUUID()
+            unique.work = Found(running, KEY, running = true, attempts = 0, starts = Long.MAX_VALUE)
+            ReadingWork.shown += KEY
+            runBlocking {
+                ReadingWork.cancel(unique.works, NOW)
+                ReadingWork.settle(context, KEY, Trigger.Open, unique.works, NOW)
+                ReadingWork.shown -= KEY
+                if (ended) {
+                    ReadingWork.stopped(context.filesDir, running, KEY, WorkInfo.STOP_REASON_CANCELLED_BY_APP, NOW)
+                    unique.work = null
+                    ReadingWork.settle(context, KEY, Trigger.RunEnd(null, wrote = true), unique.works, NOW)
+                }
+                ReadingWork.settle(context, KEY, leave(), unique.works, NOW)
+            }
+            assertEquals("$ended", KEY to NOW, unique.work?.let { it.key to it.starts })
+            assertFalse("$ended", StateFiles.stopped(out).exists())
+        }
     }
 
     @Test
@@ -360,7 +408,7 @@ class SettleTest {
     @Test
     fun `a work still running behind one put back keeps its book's settle from replacing it`() {
         book(stored = 1)
-        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 1), Found(UUID.randomUUID(), KEY, running = true, attempts = 0))))
+        assertEquals(emptyList<Asked>(), settled(ENDED, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 1, starts = NOW), Found(UUID.randomUUID(), KEY, running = true, attempts = 0, starts = NOW))))
     }
 
     @Test
@@ -386,14 +434,14 @@ class SettleTest {
         ReadingWork.appCancels[old] = NOW - 24 * HOUR
         ReadingWork.appCancels[fresh] = NOW - MINUTE
         ReadingWork.appCancels[queued] = NOW - 48 * HOUR
-        settled(ENDED, Fake(Found(queued, KEY, running = false, attempts = 0)))
+        settled(ENDED, Fake(Found(queued, KEY, running = false, attempts = 0, starts = NOW)))
         assertEquals(setOf(fresh, queued), ReadingWork.appCancels.keys)
     }
 
     @Test
     fun `a cleared window replaces the work held to its end at once, even one that never ran`() {
         book(stored = 1)
-        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(Trigger.Window, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))))
+        assertEquals(listOf(Asked(KEY, 15 * MINUTE, ExistingWorkPolicy.REPLACE)), settled(Trigger.Window, Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW))))
     }
 
     @Test
@@ -433,7 +481,7 @@ class SettleTest {
     fun `KJB's start clears a spent window and asks again at once for the run held to its end, and leaves an open one`() {
         book(stored = 1)
         val window = StateFiles.window(context.filesDir)
-        val fake = Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0))
+        val fake = Fake(Found(UUID.randomUUID(), KEY, running = false, attempts = 0, starts = NOW))
         StateFiles.write(window, ForegroundWindow.serializer(), ForegroundWindow(NOW - 20 * HOUR))
         runBlocking { ReadingWork.activityStarted(context, fake.works, NOW) }
         assertTrue(window.exists())
@@ -480,6 +528,7 @@ class SettleTest {
         assertTrue(main.substringAfter("override fun onStart()").substringBefore("override fun onStop()").contains("ReadingWork.activityStarted(applicationContext)"))
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText()
         assertFalse(reader.contains("LaunchedEffect(key) {"))
+        assertTrue(File("src/main/java/app/lyrify/reading/ReadingWork.kt").readText().contains("cancelUniqueWork(ReadingWorker.WORK).await()"))
         assertFalse(reader.contains("cancelUniqueWork(ReadingWorker.WORK)"))
         val effect = reader.substringAfter("val pageCount by rememberUpdatedState(count)").substringAfter("DisposableEffect(key) {").substringBefore("// The text and outline")
         val opened = effect.substringBefore("onDispose {")
@@ -515,14 +564,15 @@ class SettleTest {
         }, {})
     }
 
-    /** WorkManager's one unique `reading` work, faked: KEEP keeps the work there, REPLACE cancels it. */
-    private class Unique {
+    /** WorkManager's one unique `reading` work, faked: KEEP keeps the work there, REPLACE cancels it; found answers once [release] is done. */
+    private class Unique(release: CompletableDeferred<Unit> = CompletableDeferred(Unit)) {
         var work: Found? = null
         val cancelled = mutableListOf<UUID>()
-        val works = Works({ listOfNotNull(work) }, { request, policy ->
+        // The cancel leaves the work listed, as WorkManager does until its Operation is done.
+        val works = Works({ release.await(); listOfNotNull(work) }, { request, policy ->
             if (work == null || policy == ExistingWorkPolicy.REPLACE) {
                 work?.let { cancelled += it.id }
-                work = Found(request.id, request.tags.first { it.startsWith(ReadingWork.TAG) }.removePrefix(ReadingWork.TAG), running = false, attempts = 0)
+                work = Found(request.id, request.tags.first { it.startsWith(ReadingWork.TAG) }.removePrefix(ReadingWork.TAG), running = false, attempts = 0, starts = NOW + request.workSpec.initialDelay)
             }
         }, {})
     }

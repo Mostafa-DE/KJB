@@ -38,7 +38,7 @@ class InterruptTest {
         val running = UUID.randomUUID()
         val waiting = UUID.randomUUID()
         var cancelled = false
-        runBlocking { ReadingWork.cancel(Works({ listOf(Found(running, KEY, running = true, attempts = 0), Found(waiting, null, running = false, attempts = 1)) }, { _, _ -> error("no run is asked") }, { cancelled = true })) }
+        runBlocking { ReadingWork.cancel(Works({ listOf(Found(running, KEY, running = true, attempts = 0, starts = NOW), Found(waiting, null, running = false, attempts = 1, starts = NOW)) }, { _, _ -> error("no run is asked") }, { cancelled = true })) }
         assertTrue(cancelled)
         assertEquals(setOf(running, waiting), ReadingWork.appCancels.keys)
         ReadingWork.stopped(filesDir, running, KEY, WorkInfo.STOP_REASON_CANCELLED_BY_APP, NOW)

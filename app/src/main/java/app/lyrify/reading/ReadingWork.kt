@@ -185,16 +185,16 @@ internal sealed interface Trigger {
     data object Window : Trigger
 }
 
-/** An unfinished `reading` work: its id, the book its tag names, whether it runs, and WorkManager's run attempts. */
-internal data class Found(val id: UUID, val key: String?, val running: Boolean, val attempts: Int)
+/** An unfinished `reading` work: its id, the book its tag names, whether it runs, WorkManager's run attempts and when it [starts]. */
+internal data class Found(val id: UUID, val key: String?, val running: Boolean, val attempts: Int, val starts: Long)
 
 /** The WorkManager calls settle makes, as parameters so tests fake them (as AiNightTest fakes its flows). */
-internal class Works(val found: suspend () -> List<Found>, val enqueue: (OneTimeWorkRequest, ExistingWorkPolicy) -> Unit, val cancel: () -> Unit) {
+internal class Works(val found: suspend () -> List<Found>, val enqueue: (OneTimeWorkRequest, ExistingWorkPolicy) -> Unit, val cancel: suspend () -> Unit) {
     companion object {
         fun of(context: Context) = Works(
             found = {
                 WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(ReadingWorker.WORK).first().filter { !it.state.isFinished }.map { info ->
-                    Found(info.id, info.tags.firstOrNull { it.startsWith(ReadingWork.TAG) }?.removePrefix(ReadingWork.TAG), info.state == WorkInfo.State.RUNNING, info.runAttemptCount)
+                    Found(info.id, info.tags.firstOrNull { it.startsWith(ReadingWork.TAG) }?.removePrefix(ReadingWork.TAG), info.state == WorkInfo.State.RUNNING, info.runAttemptCount, info.nextScheduleTimeMillis)
                 }
             },
             enqueue = { request, policy -> WorkManager.getInstance(context).enqueueUniqueWork(ReadingWorker.WORK, policy, request) },
