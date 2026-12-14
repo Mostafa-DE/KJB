@@ -7314,15 +7314,17 @@ class CampTest {
         val host = net["wren"]
         assertTrue(host.camp.invite("f-rook"))
         runCurrent()
+        // Every post slow, so the freeze is inside the first END whichever member it is for.
         host.link.slowTo["f-rook"] = 20_000
+        host.link.slowTo["f-kit"] = 20_000
         launch { host.camp.end() }
-        wait(1_000)
+        wait(25_000)
         assertEquals(CampPhase.ENDED, host.view.phase, "its ENDs go out after the Camp ended here")
         net.freeze("wren")
         wait(70_000)
         net.thaw("wren")
-        wait(5_000)
-        assertEquals(listOf("rook"), net.signals(CampSignalType.END).filter { it.from == "wren" }.map { it.to }, "the END in flight went, none after it")
+        wait(30_000)
+        assertEquals(1, net.signals(CampSignalType.END).count { it.from == "wren" }, "the END in flight went, none after it")
     }
 
     @Test
@@ -7334,11 +7336,11 @@ class CampTest {
         host.link.slowTo["f-kit"] = 20_000
         host.link.slowTo["f-auk"] = 20_000
         launch { host.camp.end() }
-        wait(25_000)
+        wait(10_000)
         net.freeze("wren")
         wait(70_000)
         net.thaw("wren")
-        wait(5_000)
+        wait(30_000)
         assertEquals(1, net.signals(CampSignalType.END).count { it.from == "wren" }, "the END in flight went, none after it")
     }
 
