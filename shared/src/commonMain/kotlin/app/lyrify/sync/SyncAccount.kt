@@ -28,10 +28,14 @@ object SyncAccount {
         }.joinToString(" ")
     }
 
-    /** [typed] as the code PBKDF2 reads (4.2): trimmed, one space between words, lower case in the root locale; null unless it is 8 words of the list. */
+    /**
+     * [typed] as the code PBKDF2 reads (4.2): words parted by any space, lower case in the root locale, each word written
+     * out from its first 4 letters or more; null unless it is 8 words of the list.
+     */
     fun normalized(typed: String): String? {
-        val words = typed.trim().split(SPACES).map { it.lowercase() }
-        return words.takeIf { it.size == CODE_WORDS && it.all { word -> WORDS.binarySearch(word) >= 0 } }?.joinToString(" ")
+        val words = typed.lowercase().map { if (it.isWhitespace()) ' ' else it }.joinToString("").split(' ').filter { it.isNotEmpty() }
+            .map { word -> BY_PREFIX[word.take(PREFIX_LETTERS)]?.takeIf { it.startsWith(word) } }
+        return words.takeIf { it.size == CODE_WORDS && null !in it }?.joinToString(" ")
     }
 
     /** What the code [typed] makes; null, before any PBKDF2 round, when it is not a code. Slow on purpose ([ROUNDS]), so off the main thread. */
@@ -59,7 +63,9 @@ object SyncAccount {
     private const val RECORDS = "kjb-shelf-records"
     private const val IDS = "kjb-shelf-ids"
     private const val HEAD = "kjb-shelf-head"
-    private val SPACES = Regex("\\s+")
+    /** BIP-39's words differ in their first 4 letters, so those are enough to name one. */
+    private const val PREFIX_LETTERS = 4
+    private val BY_PREFIX = WORDS.associateBy { it.take(PREFIX_LETTERS) }
 }
 
 // BIP-39's English wordlist (github.com/bitcoin/bips, bip-0039/english.txt, MIT; SHA-256 2f5eed53...b24dbda).

@@ -4,6 +4,7 @@ import app.lyrify.ConcurrentMap
 import app.lyrify.SecureRandom
 import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.text
+import app.lyrify.huddle.CampClock
 import app.lyrify.huddle.ClockSample
 import app.lyrify.huddle.HttpAnswer
 import app.lyrify.huddle.HttpPort
@@ -12,7 +13,11 @@ import app.lyrify.huddle.HuddleClient
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.reading.DAY_MS
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -137,6 +142,8 @@ class SyncClock(val wall: () -> Long, private val ticks: () -> Long, private val
 
     /** Keeps [sample] unless it is refused; then [off] until a good one comes. */
     fun add(sample: ClockSample): Boolean {
+        // As CampClock: a round trip past a second, or a negative one, says nothing of the server's time.
+        if (sample.backNanos - sample.sentNanos !in 0..CampClock.RTT_MAX_MS * NANOS) return false
         val mid = sample.sentNanos / 2 + sample.backNanos / 2
         val serverMs = sample.serverMs.toLong()
         val offset = serverMs - (wall() - (ticks() - mid) / NANOS)
@@ -175,7 +182,10 @@ class SyncLoop(
     /** By route, no call to it before this wall-clock time: the server asked it to wait (429). */
     private val quietUntil = ConcurrentMap<String, Long>()
 
-    suspend fun sync(): SyncResult {
+    /** One sync at a time: a stale write after another sync's push would move `pulled_to` back. */
+    private val running = Mutex()
+
+    suspend fun sync(): SyncResult = running.withLock {
         sample()?.let(clock::add)
         if (clock.pushes) store.restamp(clock::restamp)
         repeat(ROUNDS) {
@@ -183,7 +193,7 @@ class SyncLoop(
             if (!clock.pushes) return if (clock.off) SyncResult.CLOCK_OFF else SyncResult.NO_ANSWER
             push()?.let { return it }
         }
-        return SyncResult.BUSY
+        SyncResult.BUSY
     }
 
     /** Pulls to the end and has the store write it; null when it did, else why not. */
@@ -192,17 +202,32 @@ class SyncLoop(
         val items = ArrayList<SyncItem>()
         var next = state.pulledTo
         var sealedHead: ByteArray?
+        var gathered = 0L
+        var last = state.pulledTo
+        val ids = HashSet<ByteString>()
         do {
             val ask = JsonObject(mapOf(TOKEN to JsonPrimitive(HuddleCrypto.encode(binding.token)), AFTER to JsonPrimitive(next)))
             val answer = call(PULL, ask.toString().encodeToByteArray(), mapOf(CONTENT_TYPE to JSON_TYPE)) ?: return quiet(PULL)
             if (answer.status != OK) return ended(answer)
-            val page = answer.body?.let(SyncCodec::readPull) ?: return SyncResult.NO_ANSWER
-            // A page that does not move on would be asked for forever.
-            if (page.more && page.next <= next) return paused("a page that does not move on")
+            val body = answer.body ?: return SyncResult.NO_ANSWER
+            val page = SyncCodec.readPull(body) ?: return SyncResult.NO_ANSWER
+            gathered += body.size
+            if (gathered > MAX_PULL_BYTES) {
+                log("sync: a pull past ${MAX_PULL_BYTES / MIB} MiB, stopped")
+                return SyncResult.NO_ANSWER
+            }
+            // With more set a page ends at its last item (huddle-server/API.md), so the next ask moves on.
+            if (page.more && page.next != page.items.lastOrNull()?.seq) return paused("a page that does not end at its last item")
+            for (item in page.items) {
+                // The head counts each id once, so an old blob beside the current one would reach the merge unchecked.
+                if (item.seq <= last || !ids.add(item.id.toByteString())) return paused("an item out of order or twice")
+                last = item.seq
+            }
             items += page.items
             sealedHead = page.head
             next = page.next
         } while (page.more)
+        if (last > next) return paused("an item past the pull's last seq")
         val copy = state.items + items.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
         val head = sealedHead?.let { SyncCodec.openHead(binding.keys, binding.keyVersion, it) }
         val whole = if (sealedHead == null) {
@@ -211,7 +236,8 @@ class SyncLoop(
             head != null && head.seq == next && head.seq >= state.verified && head.count == copy.size && head.digest.contentEquals(SyncCodec.digest(binding.keys, copy))
         }
         if (!whole) return paused("an old or incomplete copy")
-        val limit = clock.now() + DAY_MS
+        // Without a good sample in this boot the wall clock may be anything: hold from the last good server time, or hold all.
+        val limit = (if (clock.pushes) clock.now() else clock.state?.serverMs)?.plus(DAY_MS) ?: Long.MIN_VALUE
         val hold = HashMap<ByteString, HeldItem>()
         val due = state.held.mapNotNull { (id, item) ->
             val (later, now) = split(item.elements, limit)
@@ -220,7 +246,8 @@ class SyncLoop(
         }
         val pulled = items.map { item ->
             val plain = SyncCodec.open(binding.keys, item) ?: return paused("an item that does not open")
-            val elements = plain.payload.takeIf { plain.format == SyncCodec.FORMAT }?.let { jsonObject(it.decodeToString()) } ?: return@map PulledItem(item, plain, null)
+            val elements = plain.payload.takeIf { plain.format == SyncCodec.FORMAT }?.let { if (it.isEmpty()) JsonObject(emptyMap()) else jsonObject(it.decodeToString()) }
+                ?: return@map PulledItem(item, plain, null)
             val (later, now) = split(elements, limit)
             if (later.isNotEmpty()) item.id.toByteString().let { id -> hold[id] = HeldItem(plain.info, JsonObject(hold[id]?.elements.orEmpty() + later)) }
             PulledItem(item, plain, now)
@@ -232,9 +259,17 @@ class SyncLoop(
     /** Pushes the outbox; null after a 409 (pull again), else how it ended. */
     private suspend fun push(): SyncResult? {
         val state = store.state()
-        val sealed = store.outbox().map { out ->
+        var tooLarge = false
+        val sealed = store.outbox().mapNotNull { out ->
             val carried = state.held[SyncCodec.itemId(binding.keys, out.info).toByteString()]?.elements.orEmpty()
-            out to SyncCodec.seal(binding.keys, binding.keyVersion, out.info, JsonObject(out.elements + carried).toString().encodeToByteArray(), binding.serverDevice, random)
+            val merged = Outgoing(out.info, JsonObject(out.elements + carried))
+            val payload = merged.elements.toString().encodeToByteArray()
+            if (payload.size > SyncCodec.MAX_PAYLOAD_BYTES) {
+                log("sync: an item of ${payload.size} B with its held elements, over ${SyncCodec.MAX_PAYLOAD_BYTES} B, kept here")
+                tooLarge = true
+                return@mapNotNull null
+            }
+            merged to SyncCodec.seal(binding.keys, binding.keyVersion, out.info, payload, binding.serverDevice, random)
         }
         val batches = sealed.fold(ArrayList<MutableList<Pair<Outgoing, SyncItem>>>()) { batches, next ->
             val last = batches.lastOrNull()
@@ -257,13 +292,34 @@ class SyncLoop(
             store.pushed(batch.mapIndexed { i, (out, item) -> out to SyncItem(item.id, item.kind, item.keyVersion, item.blob, pulledTo + 1 + i) }, seq, seq)
             pulledTo = seq
         }
-        return SyncResult.SYNCED
+        return if (tooLarge) SyncResult.TOO_LARGE else SyncResult.SYNCED
     }
 
-    /** [elements] split into those stamped more than a day ahead, past [limit], and the rest (5.3). */
+    /**
+     * [elements] split into those whose newest stamp is past [limit], a day ahead, and the rest (5.3). A payload with a
+     * stamp of its own, as a playlist manifest has, is held or applied whole.
+     */
     private fun split(elements: JsonObject, limit: Long): Pair<JsonObject, JsonObject> {
-        val (later, now) = elements.entries.partition { (_, element) -> ((element as? JsonObject)?.text(STAMP)?.let(STAMP_TEXT::matchEntire)?.groupValues?.get(1)?.toLong() ?: 0) > limit }
+        val none = JsonObject(emptyMap())
+        if (elements[STAMP] is JsonPrimitive) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
+        val (later, now) = elements.entries.partition { (_, element) -> (newest(element) ?: Long.MIN_VALUE) > limit }
         return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
+    }
+
+    /**
+     * The newest `at` of every `stamp` and `stamps` text anywhere in [element], read as `ShelfStore.stampOf` reads it
+     * (app/.../ShelfStore.kt:500, out of :shared's reach); one it cannot read counts as the far future, so it is held.
+     */
+    private fun newest(element: JsonElement, key: String? = null): Long? = when (element) {
+        is JsonObject -> element.entries.mapNotNull { (name, value) -> newest(value, if (key == STAMPS) STAMPS else name) }.maxOrNull()
+        is JsonArray -> element.mapNotNull { newest(it, key) }.maxOrNull()
+        JsonNull -> null
+        is JsonPrimitive -> if (key != STAMP && key != STAMPS) null else element.takeIf { it.isString }?.content?.substringBefore(':')?.toLongOrNull() ?: Long.MAX_VALUE
+    }
+
+    private fun bug(what: String): SyncResult {
+        log("sync: $what, a bug in this KJB")
+        return SyncResult.NO_ANSWER
     }
 
     private fun paused(why: String): SyncResult {
@@ -275,10 +331,11 @@ class SyncLoop(
 
     private fun ended(answer: HttpAnswer.Answered): SyncResult = when (answer.status) {
         UNAUTHORIZED -> SyncResult.SIGNED_OUT
-        CONFLICT -> SyncResult.KEY_CHANGED
+        CONFLICT -> if (errorOf(answer) == KEY_CHANGED) SyncResult.KEY_CHANGED else SyncResult.NO_ANSWER
         GONE -> SyncResult.RESET
-        // `too_large` is past a push limit this loop's batches keep under: a bug, not the account.
-        TOO_LARGE -> if (errorOf(answer) == ACCOUNT_FULL) SyncResult.ACCOUNT_FULL else SyncResult.NO_ANSWER
+        BAD_REQUEST -> bug("400 bad_request, a push the server could not read")
+        // Past a push limit this loop's batches keep under: a bug, not the account.
+        TOO_LARGE -> if (errorOf(answer) == ACCOUNT_FULL) SyncResult.ACCOUNT_FULL else bug("413 too_large, a push past the server's limits")
         TOO_MANY_REQUESTS -> SyncResult.WAITING
         INSUFFICIENT_STORAGE -> SyncResult.SERVER_FULL
         else -> SyncResult.NO_ANSWER
@@ -335,6 +392,9 @@ class SyncLoop(
         /** An answer at most: the server pages a pull to 1 MiB with all its framing (huddle-server/API.md, "Sync"). */
         const val MAX_ANSWER_BYTES: Int = 1024 * 1024
 
+        /** One sync's pull answers at most: past v1a's 12 MiB account with room for v1b's raise (D16). */
+        const val MAX_PULL_BYTES: Long = 64L * 1024 * 1024
+
         private const val API = "/api/v1/sync"
         private const val PULL = "pull"
         private const val PUSH = "push"
@@ -353,8 +413,11 @@ class SyncLoop(
         private const val RETRY_AFTER = "retry-after"
         private const val ERROR = "error"
         private const val STAMP = "stamp"
+        private const val STAMPS = "stamps"
+        private const val MIB = 1024 * 1024
         private const val TIMEOUT_MS = 15_000
         private const val OK = 200
+        private const val BAD_REQUEST = 400
         private const val UNAUTHORIZED = 401
         private const val CONFLICT = 409
         private const val GONE = 410
@@ -364,6 +427,5 @@ class SyncLoop(
         private const val SERVICE_UNAVAILABLE = 503
         private const val INSUFFICIENT_STORAGE = 507
         private val REDIRECTS = 300..399
-        private val STAMP_TEXT = Regex("(\\d{1,18}):([0-9a-f]{32})")
     }
 }
