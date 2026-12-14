@@ -1,10 +1,24 @@
 package app.lyrify.sync
 
+import app.lyrify.ConcurrentMap
 import app.lyrify.SecureRandom
+import app.lyrify.backup.JsonFields.jsonObject
+import app.lyrify.backup.JsonFields.text
 import app.lyrify.huddle.ClockSample
+import app.lyrify.huddle.HttpAnswer
 import app.lyrify.huddle.HttpPort
+import app.lyrify.huddle.HttpRequest
+import app.lyrify.huddle.HuddleClient
+import app.lyrify.huddle.HuddleCrypto
+import app.lyrify.reading.DAY_MS
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import kotlin.math.abs
 
 // The sync loop (lyrify-bench handoff/sync/plan.md 3.3, 4.4, 5.1 and 5.3, the draft's sections 5 and 7): pull to the end,
 // check the head before any store write, hold far-future elements, let the store merge, rebuild, push.
@@ -94,38 +108,259 @@ enum class SyncResult {
     BUSY,
 }
 
-class SyncClock(val wall: () -> Long, ticks: () -> Long, boot: Int, state: ClockState?) {
+/**
+ * The clock sync stamps by (draft 7, 5.1): `correctedNow` is the last good sample's server time plus the monotonic clock
+ * since it ([ticks], nanos since boot). Before a sample in this [boot] it is the wall clock plus the last good offset, and
+ * stamps made then are provisional. A sample more than a day off the wall clock, or a day off the last good one in the
+ * same boot, is refused and pushes wait.
+ */
+class SyncClock(val wall: () -> Long, private val ticks: () -> Long, private val boot: Int, state: ClockState?) {
+    /** The last good sample: the server's clock [offsetMs] ahead of the wall clock, [serverMs] at [ticks] of boot [boot]. */
     data class ClockState(val offsetMs: Long, val serverMs: Long, val ticks: Long, val boot: Int)
 
-    val state: ClockState? = null
-    val off: Boolean = false
-    val pushes: Boolean = false
+    var state: ClockState? = state
+        private set
 
-    fun now(): Long = 0
+    var off: Boolean = false
+        private set
 
-    fun provisional(): Provisional? = null
+    /** A good sample in this boot and none refused since: nothing stamped now is provisional. */
+    val pushes: Boolean get() = !off && state?.boot == boot
 
-    fun add(sample: ClockSample): Boolean = false
+    fun now(): Long = state?.takeIf { it.boot == boot }?.let { it.serverMs + (ticks() - it.ticks) / NANOS } ?: (wall() + (state?.offsetMs ?: 0))
 
-    fun restamp(stamp: Provisional): Long = 0
+    /** What a stamp made now must record (5.1); null when it is not provisional. */
+    fun provisional(): Provisional? = Provisional(wall(), boot, state?.serverMs ?: 0).takeUnless { state?.boot == boot }
+
+    /** Keeps [sample] unless it is refused; then [off] until a good one comes. */
+    fun add(sample: ClockSample): Boolean {
+        val mid = sample.sentNanos / 2 + sample.backNanos / 2
+        val serverMs = sample.serverMs.toLong()
+        val offset = serverMs - (wall() - (ticks() - mid) / NANOS)
+        val last = state
+        off = abs(offset) > DAY_MS || (last != null && last.boot == boot && abs(offset - last.offsetMs) > DAY_MS)
+        if (!off) state = ClockState(offset, serverMs, mid, boot)
+        return !off
+    }
+
+    /** [stamp]'s `at` from its own write's wall clock and the good offset, never the sample's time, clamped to between its floor and now (G2-N2). */
+    fun restamp(stamp: Provisional): Long = (stamp.wallMs + checkNotNull(state).offsetMs).coerceAtMost(now()).coerceAtLeast(stamp.floor)
+
+    private companion object {
+        const val NANOS = 1_000_000L
+    }
 }
 
+/**
+ * One device's sync with its account on [host] (3.3): [sync] takes a clock [sample], re-stamps provisional stamps, pulls
+ * to the end, checks the head, holds what is over a day ahead, has [store] merge, then pushes what changed, at most 16
+ * items and [MAX_PUSH_BYTES] a push. A 409 pulls again and rebuilds from scratch, never resending a body. Retries as
+ * HuddleClient.call does, which is private to it (G-N10): a 502, or a 503 without the server's error, once more after
+ * [HuddleClient.RETRY_MS]; a 429 holds its route back for its Retry-After.
+ */
 class SyncLoop(
-    host: String,
-    userAgent: String,
-    http: HttpPort,
-    binding: SyncBinding,
-    store: SyncStore,
-    clock: SyncClock,
-    sample: suspend () -> ClockSample?,
-    random: SecureRandom,
-    log: (String) -> Unit = {},
+    private val host: String,
+    private val userAgent: String,
+    private val http: HttpPort,
+    private val binding: SyncBinding,
+    private val store: SyncStore,
+    private val clock: SyncClock,
+    private val sample: suspend () -> ClockSample?,
+    private val random: SecureRandom,
+    private val log: (String) -> Unit = {},
 ) {
-    suspend fun sync(): SyncResult = SyncResult.BUSY
+    /** By route, no call to it before this wall-clock time: the server asked it to wait (429). */
+    private val quietUntil = ConcurrentMap<String, Long>()
+
+    suspend fun sync(): SyncResult {
+        sample()?.let(clock::add)
+        if (clock.pushes) store.restamp(clock::restamp)
+        repeat(ROUNDS) {
+            pull()?.let { return it }
+            if (!clock.pushes) return if (clock.off) SyncResult.CLOCK_OFF else SyncResult.NO_ANSWER
+            push()?.let { return it }
+        }
+        return SyncResult.BUSY
+    }
+
+    /** Pulls to the end and has the store write it; null when it did, else why not. */
+    private suspend fun pull(): SyncResult? {
+        val state = store.state()
+        val items = ArrayList<SyncItem>()
+        var next = state.pulledTo
+        var sealedHead: ByteArray?
+        do {
+            val ask = JsonObject(mapOf(TOKEN to JsonPrimitive(HuddleCrypto.encode(binding.token)), AFTER to JsonPrimitive(next)))
+            val answer = call(PULL, ask.toString().encodeToByteArray(), mapOf(CONTENT_TYPE to JSON_TYPE)) ?: return quiet(PULL)
+            if (answer.status != OK) return ended(answer)
+            val page = answer.body?.let(SyncCodec::readPull) ?: return SyncResult.NO_ANSWER
+            // A page that does not move on would be asked for forever.
+            if (page.more && page.next <= next) return paused("a page that does not move on")
+            items += page.items
+            sealedHead = page.head
+            next = page.next
+        } while (page.more)
+        val copy = state.items + items.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
+        val head = sealedHead?.let { SyncCodec.openHead(binding.keys, binding.keyVersion, it) }
+        val whole = if (sealedHead == null) {
+            next == 0L && state.verified == 0L && copy.isEmpty()
+        } else {
+            head != null && head.seq == next && head.seq >= state.verified && head.count == copy.size && head.digest.contentEquals(SyncCodec.digest(binding.keys, copy))
+        }
+        if (!whole) return paused("an old or incomplete copy")
+        val limit = clock.now() + DAY_MS
+        val hold = HashMap<ByteString, HeldItem>()
+        val due = state.held.mapNotNull { (id, item) ->
+            val (later, now) = split(item.elements, limit)
+            if (later.isNotEmpty()) hold[id] = HeldItem(item.info, later)
+            HeldItem(item.info, now).takeIf { now.isNotEmpty() }
+        }
+        val pulled = items.map { item ->
+            val plain = SyncCodec.open(binding.keys, item) ?: return paused("an item that does not open")
+            val elements = plain.payload.takeIf { plain.format == SyncCodec.FORMAT }?.let { jsonObject(it.decodeToString()) } ?: return@map PulledItem(item, plain, null)
+            val (later, now) = split(elements, limit)
+            if (later.isNotEmpty()) item.id.toByteString().let { id -> hold[id] = HeldItem(plain.info, JsonObject(hold[id]?.elements.orEmpty() + later)) }
+            PulledItem(item, plain, now)
+        }
+        store.apply(SyncPull(pulled, due, hold, next, head?.seq ?: 0))
+        return null
+    }
+
+    /** Pushes the outbox; null after a 409 (pull again), else how it ended. */
+    private suspend fun push(): SyncResult? {
+        val state = store.state()
+        val sealed = store.outbox().map { out ->
+            val carried = state.held[SyncCodec.itemId(binding.keys, out.info).toByteString()]?.elements.orEmpty()
+            out to SyncCodec.seal(binding.keys, binding.keyVersion, out.info, JsonObject(out.elements + carried).toString().encodeToByteArray(), binding.serverDevice, random)
+        }
+        val batches = sealed.fold(ArrayList<MutableList<Pair<Outgoing, SyncItem>>>()) { batches, next ->
+            val last = batches.lastOrNull()
+            val bytes = last.orEmpty().sumOf { SyncCodec.ITEM_FRAME_BYTES + it.second.blob.size } + SyncCodec.ITEM_FRAME_BYTES + next.second.blob.size
+            if (last != null && last.size < MAX_PUSH_ITEMS && bytes <= MAX_PUSH_BYTES) last += next else batches += mutableListOf(next)
+            batches
+        }
+        var pulledTo = state.pulledTo
+        var items = state.items
+        for (batch in batches) {
+            items = items + batch.associate { (_, item) -> item.id.toByteString() to SyncCodec.sha(item.blob) }
+            val seq = pulledTo + batch.size
+            val head = SyncCodec.sealHead(binding.keys, binding.keyVersion, SyncHead(seq, items.size, SyncCodec.digest(binding.keys, items), binding.serverDevice, clock.now()), random)
+            val headers = mapOf(CONTENT_TYPE to OCTETS, AUTHORIZATION to "Bearer ${HuddleCrypto.encode(binding.token)}", SEQ to pulledTo.toString())
+            val answer = call(PUSH, SyncCodec.pushBody(batch.map { it.second }, head), headers) ?: return quiet(PUSH)
+            if (answer.status == CONFLICT && errorOf(answer) != KEY_CHANGED) return null
+            if (answer.status != OK) return ended(answer)
+            val seqs = (answer.body?.let { jsonObject(it.decodeToString()) }?.get(SEQS) as? JsonArray)?.map { (it as? JsonPrimitive)?.longOrNull }
+            if (seqs != List(batch.size) { pulledTo + 1 + it }) return paused("a push answer with other seqs")
+            store.pushed(batch.mapIndexed { i, (out, item) -> out to SyncItem(item.id, item.kind, item.keyVersion, item.blob, pulledTo + 1 + i) }, seq, seq)
+            pulledTo = seq
+        }
+        return SyncResult.SYNCED
+    }
+
+    /** [elements] split into those stamped more than a day ahead, past [limit], and the rest (5.3). */
+    private fun split(elements: JsonObject, limit: Long): Pair<JsonObject, JsonObject> {
+        val (later, now) = elements.entries.partition { (_, element) -> ((element as? JsonObject)?.text(STAMP)?.let(STAMP_TEXT::matchEntire)?.groupValues?.get(1)?.toLong() ?: 0) > limit }
+        return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
+    }
+
+    private fun paused(why: String): SyncResult {
+        log("sync: paused, $why")
+        return SyncResult.PAUSED
+    }
+
+    private fun quiet(route: String): SyncResult = if ((quietUntil[route] ?: 0L) > clock.wall()) SyncResult.WAITING else SyncResult.NO_ANSWER
+
+    private fun ended(answer: HttpAnswer.Answered): SyncResult = when (answer.status) {
+        UNAUTHORIZED -> SyncResult.SIGNED_OUT
+        CONFLICT -> SyncResult.KEY_CHANGED
+        GONE -> SyncResult.RESET
+        // `too_large` is past a push limit this loop's batches keep under: a bug, not the account.
+        TOO_LARGE -> if (errorOf(answer) == ACCOUNT_FULL) SyncResult.ACCOUNT_FULL else SyncResult.NO_ANSWER
+        TOO_MANY_REQUESTS -> SyncResult.WAITING
+        INSUFFICIENT_STORAGE -> SyncResult.SERVER_FULL
+        else -> SyncResult.NO_ANSWER
+    }
+
+    private fun errorOf(answer: HttpAnswer.Answered): String? = answer.body?.let { jsonObject(it.decodeToString()) }?.text(ERROR)
+
+    /** POSTs [body] to [route], once more after a restart's 502 or bare 503; null without an answer or while held back. */
+    private suspend fun call(route: String, body: ByteArray, headers: Map<String, String>): HttpAnswer.Answered? {
+        if ((quietUntil[route] ?: 0L) > clock.wall()) return null
+        val first = exchange(route, body, headers)
+        if (first == null || !restarting(first)) return first
+        delay(HuddleClient.RETRY_MS)
+        return exchange(route, body, headers)
+    }
+
+    private fun restarting(answer: HttpAnswer.Answered): Boolean = answer.status == BAD_GATEWAY || (answer.status == SERVICE_UNAVAILABLE && errorOf(answer) == null)
+
+    private suspend fun exchange(route: String, body: ByteArray, headers: Map<String, String>): HttpAnswer.Answered? {
+        val request = HttpRequest(POST, "https://$host$API/$route", headers + (USER_AGENT to userAgent), body, TIMEOUT_MS, TIMEOUT_MS, MAX_ANSWER_BYTES) { it !in REDIRECTS }
+        val answer = when (val sent = http.exchange(request)) {
+            is HttpAnswer.Answered -> sent
+            HttpAnswer.Unsent -> return null
+            is HttpAnswer.Failed -> {
+                holdBack(route, sent.status, sent.headers)
+                log("sync: $route got no answer (${sent.cause})")
+                return null
+            }
+        }
+        holdBack(route, answer.status, answer.headers)
+        if (answer.status in REDIRECTS || answer.body == null) return null
+        if (answer.status != OK) log("sync: $route answered ${answer.status}")
+        return answer
+    }
+
+    /** After a 429, no call to [route] until its Retry-After is over ([HuddleClient.MAX_WAIT_MS] at most). */
+    private fun holdBack(route: String, status: Int?, headers: Map<String, String>) {
+        if (status != TOO_MANY_REQUESTS) return
+        headers[RETRY_AFTER]?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { seconds ->
+            quietUntil[route] = clock.wall() + minOf(seconds, HuddleClient.MAX_WAIT_MS / 1_000) * 1_000
+        }
+    }
 
     companion object {
+        /** Pull-and-push rounds one sync tries before it leaves the rest to the next sync. */
         const val ROUNDS: Int = 3
+
+        /** A push's items at most (draft 5): 16 sealed 48 KiB items fit a 1 MiB body. */
         const val MAX_PUSH_ITEMS: Int = 16
+
+        /** A push's framed items at most, under the server's 1 MiB body cap with room for the count and the head. */
         const val MAX_PUSH_BYTES: Int = 960 * 1024
+
+        /** An answer at most: the server pages a pull to 1 MiB with all its framing (huddle-server/API.md, "Sync"). */
+        const val MAX_ANSWER_BYTES: Int = 1024 * 1024
+
+        private const val API = "/api/v1/sync"
+        private const val PULL = "pull"
+        private const val PUSH = "push"
+        private const val POST = "POST"
+        private const val CONTENT_TYPE = "Content-Type"
+        private const val USER_AGENT = "User-Agent"
+        private const val AUTHORIZATION = "Authorization"
+        private const val JSON_TYPE = "application/json"
+        private const val OCTETS = "application/octet-stream"
+        private const val SEQ = "X-Sync-Seq"
+        private const val TOKEN = "token"
+        private const val AFTER = "after"
+        private const val SEQS = "seqs"
+        private const val KEY_CHANGED = "key_changed"
+        private const val ACCOUNT_FULL = "account_full"
+        private const val RETRY_AFTER = "retry-after"
+        private const val ERROR = "error"
+        private const val STAMP = "stamp"
+        private const val TIMEOUT_MS = 15_000
+        private const val OK = 200
+        private const val UNAUTHORIZED = 401
+        private const val CONFLICT = 409
+        private const val GONE = 410
+        private const val TOO_LARGE = 413
+        private const val TOO_MANY_REQUESTS = 429
+        private const val BAD_GATEWAY = 502
+        private const val SERVICE_UNAVAILABLE = 503
+        private const val INSUFFICIENT_STORAGE = 507
+        private val REDIRECTS = 300..399
+        private val STAMP_TEXT = Regex("(\\d{1,18}):([0-9a-f]{32})")
     }
 }
