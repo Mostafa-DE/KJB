@@ -1,5 +1,5 @@
 {
-  "id": "014d1f8a-5fc4-4ddc-9e00-535080a8cfea",
+  "id": "6520dfdf-25df-4ffe-9aee-166ee53e71a4",
   "prevId": "77dc5bf1-8919-4e9d-8972-e9c4c24af5bf",
   "version": "7",
   "dialect": "postgresql",
@@ -670,6 +670,12 @@
         "used_at": {
           "name": "used_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lineage_id": {
+          "name": "lineage_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

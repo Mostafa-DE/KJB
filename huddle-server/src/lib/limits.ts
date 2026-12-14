@@ -95,6 +95,8 @@ export const LIMITS = {
     syncBytesDay: { limit: 200 * MIB, windowMs: DAY_MS },
     syncPullDay: { limit: GIB, windowMs: DAY_MS },
     syncAccountPullDay: { limit: 600 * MIB, windowMs: DAY_MS },
+    // Creates that carry a pass or the owner setup code, per address; a pass is 44 bits, so this also bounds guessing.
+    syncCreates: { limit: 2, windowMs: DAY_MS },
   },
   // Rate windows kept at once (src/lib/api.ts): those of an hour or less, and the daily quotas apart. A day's windows
   // come from new addresses and from mailboxes a file goes to (9 per create, 120 creates an hour): about 26,000 a day
@@ -160,4 +162,12 @@ export const LIMITS = {
   syncStoreMbDefault: 512,
   // A device 180 days past its last completed pull is deleted, and an account without devices 180 days past its own.
   syncKeepMs: 180 * DAY_MS,
+  // At most 40 accounts (40 x 12 MiB stays under the guard); a reset replaces one, so it is not counted. Passes: 10 in 30
+  // days, each good for 7 days and one create. Resets: 3 in 30 days per lineage and per address, counted from Postgres,
+  // so a deploy clears neither; their rows and the 410 rows are kept that long.
+  syncAccounts: 40,
+  syncPassesPerMonth: 10,
+  syncPassMs: 7 * DAY_MS,
+  syncResetsPerMonth: 3,
+  syncMonthMs: 30 * DAY_MS,
 }

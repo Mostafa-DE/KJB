@@ -6,7 +6,8 @@ import { ApiError, apiRoute, enforceRate, idSchema, json, syncIdSchema } from "@
 import { LIMITS } from "@/lib/limits"
 
 /** Joins the account of a recovery code from a new device. One 401 for a handle with no account and for a wrong code. */
-export const handleSyncOpen = apiRoute(z.object({ handle: syncIdSchema, auth: idSchema }), async ({ handle, auth }, ip) => {
+export const handleSyncOpen = apiRoute(z.object({ handle: syncIdSchema, auth: idSchema, create: z.literal(true).optional(), pass: z.string().max(64).optional(), bootstrap: z.string().max(256).optional(), deviceNonce: syncIdSchema.optional() }), async ({ handle, auth, create }, ip) => {
+  if (create) return json(501, { error: "not_implemented" })
   enforceRate(`sync-open:${ip}`, LIMITS.rate.syncOpen)
   // Every try counts against the handle and a right code takes its count back, so 10 wrong codes in an hour also stop
   // the right one.

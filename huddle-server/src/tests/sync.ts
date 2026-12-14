@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto"
-import { expect } from "vitest"
+import { expect, vi } from "vitest"
 import { db, storageKey } from "@/db"
 import { syncAccounts } from "@/db/schema"
 import { handleSyncOpen } from "@/routes/api/v1/sync/open"
+import { handleSyncPass } from "@/routes/api/v1/sync/pass"
 import { handleSyncPull } from "@/routes/api/v1/sync/pull"
 import { handleSyncPush } from "@/routes/api/v1/sync/push"
+import { handleSyncReset } from "@/routes/api/v1/sync/reset"
 import { apiRequest, call, randomIp } from "@/tests/api"
 
 /** A sealed item of the largest padded size, 48 KiB, as `seal` gives it back. */
@@ -32,6 +34,42 @@ export async function seedAccount({ owner = false, keyVersion = 1 } = {}) {
     })
     .returning()
   return { ...account, handle, auth: auth.toString("base64url") }
+}
+
+/** The owner setup code the specs give `HUDDLE_SYNC_BOOTSTRAP`. */
+export const SETUP_CODE = "owner-setup-code-for-the-specs"
+
+/** A recovery code's handle and `auth` as a device derives them: 16 and 32 random bytes, base64url. */
+export function newCode() {
+  return { handle: randomBytes(16).toString("base64url"), auth: randomBytes(32).toString("base64url") }
+}
+
+/** Creates an account for a new code with a pass or the owner setup code; answers the code with the answer. */
+export async function create(credential: { pass: string } | { bootstrap: string }, ip?: string) {
+  const code = newCode()
+  return { ...code, ...(await call(handleSyncOpen, { ...code, create: true, ...credential }, { ip })) }
+}
+
+/** The owner account, made by bootstrap, with its first device. */
+export async function bootstrapOwner() {
+  vi.stubEnv("HUDDLE_SYNC_BOOTSTRAP", SETUP_CODE)
+  const owner = await create({ bootstrap: SETUP_CODE })
+  expect(owner.status).toBe(200)
+  return { handle: owner.handle, auth: owner.auth, token: owner.body.token as string, device: owner.body.device as string }
+}
+
+/** A new pass made on the owner account. */
+export async function makePass(owner: { handle: string; auth: string }) {
+  const made = await call(handleSyncPass, { handle: owner.handle, auth: owner.auth })
+  expect(made.status).toBe(200)
+  return made.body.pass as string
+}
+
+/** Resets the account of `old` to a new code from a device with a new nonce; answers both with the answer. */
+export async function reset(old: { handle: string; auth: string }, { ip = randomIp(), next = newCode(), deviceNonce = randomBytes(16).toString("base64url") } = {}) {
+  const newVerifier = createHash("sha256").update(Buffer.from(next.auth, "base64url")).digest("base64url")
+  const answer = await call(handleSyncReset, { handle: old.handle, auth: old.auth, newHandle: next.handle, newVerifier, deviceNonce }, { ip })
+  return { next, deviceNonce, ...answer }
 }
 
 /** Opens `account` from a new device; answers its token and server device id. */

@@ -41,7 +41,8 @@ CREATE TABLE "sync_passes" (
 	"account_id" text,
 	"created_at" timestamp with time zone NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
-	"used_at" timestamp with time zone
+	"used_at" timestamp with time zone,
+	"lineage_id" text
 );
 --> statement-breakpoint
 CREATE TABLE "sync_reset_events" (

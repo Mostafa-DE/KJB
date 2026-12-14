@@ -31,11 +31,15 @@ import { Route as ApiV1MessagesAckRouteImport } from './routes/api/v1/messages/a
 import { Route as ApiV1MessagesDeleteRouteImport } from './routes/api/v1/messages/delete'
 import { Route as ApiV1MessagesInboxRouteImport } from './routes/api/v1/messages/inbox'
 import { Route as ApiV1MessagesSendRouteImport } from './routes/api/v1/messages/send'
+import { Route as ApiV1SyncDeleteRouteImport } from './routes/api/v1/sync/delete'
 import { Route as ApiV1SyncDevicesRouteImport } from './routes/api/v1/sync/devices'
 import { Route as ApiV1SyncOpenRouteImport } from './routes/api/v1/sync/open'
+import { Route as ApiV1SyncPassRouteImport } from './routes/api/v1/sync/pass'
 import { Route as ApiV1SyncPullRouteImport } from './routes/api/v1/sync/pull'
 import { Route as ApiV1SyncPullItemsRouteImport } from './routes/api/v1/sync/pull-items'
 import { Route as ApiV1SyncPushRouteImport } from './routes/api/v1/sync/push'
+import { Route as ApiV1SyncResetRouteImport } from './routes/api/v1/sync/reset'
+import { Route as ApiV1SyncSignOutRouteImport } from './routes/api/v1/sync/sign-out'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -148,6 +152,11 @@ const ApiV1MessagesSendRoute = ApiV1MessagesSendRouteImport.update({
   path: '/api/v1/messages/send',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1SyncDeleteRoute = ApiV1SyncDeleteRouteImport.update({
+  id: '/api/v1/sync/delete',
+  path: '/api/v1/sync/delete',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1SyncDevicesRoute = ApiV1SyncDevicesRouteImport.update({
   id: '/api/v1/sync/devices',
   path: '/api/v1/sync/devices',
@@ -156,6 +165,11 @@ const ApiV1SyncDevicesRoute = ApiV1SyncDevicesRouteImport.update({
 const ApiV1SyncOpenRoute = ApiV1SyncOpenRouteImport.update({
   id: '/api/v1/sync/open',
   path: '/api/v1/sync/open',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1SyncPassRoute = ApiV1SyncPassRouteImport.update({
+  id: '/api/v1/sync/pass',
+  path: '/api/v1/sync/pass',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1SyncPullRoute = ApiV1SyncPullRouteImport.update({
@@ -171,6 +185,16 @@ const ApiV1SyncPullItemsRoute = ApiV1SyncPullItemsRouteImport.update({
 const ApiV1SyncPushRoute = ApiV1SyncPushRouteImport.update({
   id: '/api/v1/sync/push',
   path: '/api/v1/sync/push',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1SyncResetRoute = ApiV1SyncResetRouteImport.update({
+  id: '/api/v1/sync/reset',
+  path: '/api/v1/sync/reset',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiV1SyncSignOutRoute = ApiV1SyncSignOutRouteImport.update({
+  id: '/api/v1/sync/sign-out',
+  path: '/api/v1/sync/sign-out',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -197,11 +221,15 @@ export interface FileRoutesByFullPath {
   '/api/v1/messages/delete': typeof ApiV1MessagesDeleteRoute
   '/api/v1/messages/inbox': typeof ApiV1MessagesInboxRoute
   '/api/v1/messages/send': typeof ApiV1MessagesSendRoute
+  '/api/v1/sync/delete': typeof ApiV1SyncDeleteRoute
   '/api/v1/sync/devices': typeof ApiV1SyncDevicesRoute
   '/api/v1/sync/open': typeof ApiV1SyncOpenRoute
+  '/api/v1/sync/pass': typeof ApiV1SyncPassRoute
   '/api/v1/sync/pull': typeof ApiV1SyncPullRoute
   '/api/v1/sync/pull-items': typeof ApiV1SyncPullItemsRoute
   '/api/v1/sync/push': typeof ApiV1SyncPushRoute
+  '/api/v1/sync/reset': typeof ApiV1SyncResetRoute
+  '/api/v1/sync/sign-out': typeof ApiV1SyncSignOutRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -226,11 +254,15 @@ export interface FileRoutesByTo {
   '/api/v1/messages/delete': typeof ApiV1MessagesDeleteRoute
   '/api/v1/messages/inbox': typeof ApiV1MessagesInboxRoute
   '/api/v1/messages/send': typeof ApiV1MessagesSendRoute
+  '/api/v1/sync/delete': typeof ApiV1SyncDeleteRoute
   '/api/v1/sync/devices': typeof ApiV1SyncDevicesRoute
   '/api/v1/sync/open': typeof ApiV1SyncOpenRoute
+  '/api/v1/sync/pass': typeof ApiV1SyncPassRoute
   '/api/v1/sync/pull': typeof ApiV1SyncPullRoute
   '/api/v1/sync/pull-items': typeof ApiV1SyncPullItemsRoute
   '/api/v1/sync/push': typeof ApiV1SyncPushRoute
+  '/api/v1/sync/reset': typeof ApiV1SyncResetRoute
+  '/api/v1/sync/sign-out': typeof ApiV1SyncSignOutRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -256,11 +288,15 @@ export interface FileRoutesById {
   '/api/v1/messages/delete': typeof ApiV1MessagesDeleteRoute
   '/api/v1/messages/inbox': typeof ApiV1MessagesInboxRoute
   '/api/v1/messages/send': typeof ApiV1MessagesSendRoute
+  '/api/v1/sync/delete': typeof ApiV1SyncDeleteRoute
   '/api/v1/sync/devices': typeof ApiV1SyncDevicesRoute
   '/api/v1/sync/open': typeof ApiV1SyncOpenRoute
+  '/api/v1/sync/pass': typeof ApiV1SyncPassRoute
   '/api/v1/sync/pull': typeof ApiV1SyncPullRoute
   '/api/v1/sync/pull-items': typeof ApiV1SyncPullItemsRoute
   '/api/v1/sync/push': typeof ApiV1SyncPushRoute
+  '/api/v1/sync/reset': typeof ApiV1SyncResetRoute
+  '/api/v1/sync/sign-out': typeof ApiV1SyncSignOutRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -287,11 +323,15 @@ export interface FileRouteTypes {
     | '/api/v1/messages/delete'
     | '/api/v1/messages/inbox'
     | '/api/v1/messages/send'
+    | '/api/v1/sync/delete'
     | '/api/v1/sync/devices'
     | '/api/v1/sync/open'
+    | '/api/v1/sync/pass'
     | '/api/v1/sync/pull'
     | '/api/v1/sync/pull-items'
     | '/api/v1/sync/push'
+    | '/api/v1/sync/reset'
+    | '/api/v1/sync/sign-out'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -316,11 +356,15 @@ export interface FileRouteTypes {
     | '/api/v1/messages/delete'
     | '/api/v1/messages/inbox'
     | '/api/v1/messages/send'
+    | '/api/v1/sync/delete'
     | '/api/v1/sync/devices'
     | '/api/v1/sync/open'
+    | '/api/v1/sync/pass'
     | '/api/v1/sync/pull'
     | '/api/v1/sync/pull-items'
     | '/api/v1/sync/push'
+    | '/api/v1/sync/reset'
+    | '/api/v1/sync/sign-out'
   id:
     | '__root__'
     | '/'
@@ -345,11 +389,15 @@ export interface FileRouteTypes {
     | '/api/v1/messages/delete'
     | '/api/v1/messages/inbox'
     | '/api/v1/messages/send'
+    | '/api/v1/sync/delete'
     | '/api/v1/sync/devices'
     | '/api/v1/sync/open'
+    | '/api/v1/sync/pass'
     | '/api/v1/sync/pull'
     | '/api/v1/sync/pull-items'
     | '/api/v1/sync/push'
+    | '/api/v1/sync/reset'
+    | '/api/v1/sync/sign-out'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -375,11 +423,15 @@ export interface RootRouteChildren {
   ApiV1MessagesDeleteRoute: typeof ApiV1MessagesDeleteRoute
   ApiV1MessagesInboxRoute: typeof ApiV1MessagesInboxRoute
   ApiV1MessagesSendRoute: typeof ApiV1MessagesSendRoute
+  ApiV1SyncDeleteRoute: typeof ApiV1SyncDeleteRoute
   ApiV1SyncDevicesRoute: typeof ApiV1SyncDevicesRoute
   ApiV1SyncOpenRoute: typeof ApiV1SyncOpenRoute
+  ApiV1SyncPassRoute: typeof ApiV1SyncPassRoute
   ApiV1SyncPullRoute: typeof ApiV1SyncPullRoute
   ApiV1SyncPullItemsRoute: typeof ApiV1SyncPullItemsRoute
   ApiV1SyncPushRoute: typeof ApiV1SyncPushRoute
+  ApiV1SyncResetRoute: typeof ApiV1SyncResetRoute
+  ApiV1SyncSignOutRoute: typeof ApiV1SyncSignOutRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -538,6 +590,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiV1MessagesSendRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/sync/delete': {
+      id: '/api/v1/sync/delete'
+      path: '/api/v1/sync/delete'
+      fullPath: '/api/v1/sync/delete'
+      preLoaderRoute: typeof ApiV1SyncDeleteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/sync/devices': {
       id: '/api/v1/sync/devices'
       path: '/api/v1/sync/devices'
@@ -550,6 +609,13 @@ declare module '@tanstack/react-router' {
       path: '/api/v1/sync/open'
       fullPath: '/api/v1/sync/open'
       preLoaderRoute: typeof ApiV1SyncOpenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/sync/pass': {
+      id: '/api/v1/sync/pass'
+      path: '/api/v1/sync/pass'
+      fullPath: '/api/v1/sync/pass'
+      preLoaderRoute: typeof ApiV1SyncPassRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/sync/pull': {
@@ -571,6 +637,20 @@ declare module '@tanstack/react-router' {
       path: '/api/v1/sync/push'
       fullPath: '/api/v1/sync/push'
       preLoaderRoute: typeof ApiV1SyncPushRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/sync/reset': {
+      id: '/api/v1/sync/reset'
+      path: '/api/v1/sync/reset'
+      fullPath: '/api/v1/sync/reset'
+      preLoaderRoute: typeof ApiV1SyncResetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/sync/sign-out': {
+      id: '/api/v1/sync/sign-out'
+      path: '/api/v1/sync/sign-out'
+      fullPath: '/api/v1/sync/sign-out'
+      preLoaderRoute: typeof ApiV1SyncSignOutRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -599,11 +679,15 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1MessagesDeleteRoute: ApiV1MessagesDeleteRoute,
   ApiV1MessagesInboxRoute: ApiV1MessagesInboxRoute,
   ApiV1MessagesSendRoute: ApiV1MessagesSendRoute,
+  ApiV1SyncDeleteRoute: ApiV1SyncDeleteRoute,
   ApiV1SyncDevicesRoute: ApiV1SyncDevicesRoute,
   ApiV1SyncOpenRoute: ApiV1SyncOpenRoute,
+  ApiV1SyncPassRoute: ApiV1SyncPassRoute,
   ApiV1SyncPullRoute: ApiV1SyncPullRoute,
   ApiV1SyncPullItemsRoute: ApiV1SyncPullItemsRoute,
   ApiV1SyncPushRoute: ApiV1SyncPushRoute,
+  ApiV1SyncResetRoute: ApiV1SyncResetRoute,
+  ApiV1SyncSignOutRoute: ApiV1SyncSignOutRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,14 +1,15 @@
 import { randomBytes } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { eq } from "drizzle-orm"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { completePull, deleteIdleSync } from "@/data-access/sync"
-import { db } from "@/db"
-import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
+import { db, storageKey } from "@/db"
+import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
-import { call } from "@/tests/api"
-import { item, join, pull, push, pushBody, seedAccount } from "@/tests/sync"
+import { call, randomIp } from "@/tests/api"
+import { bootstrapOwner, create, item, join, makePass, pull, push, pushBody, reset, SETUP_CODE, seedAccount } from "@/tests/sync"
 import { handleSyncOpen } from "./open"
+import { handleSyncPass } from "./pass"
 
 // Only on a real Postgres (`pnpm test:race`, vitest.pg.config.ts). PGlite runs one transaction at a time, so it cannot
 // show a lock missing, and its socket server mixes up the protocol of calls at once outside a transaction (Postgres
@@ -143,5 +144,72 @@ describe.skipIf(notOnRealPostgres)("lock order: a device's final pull while its 
 
     expect(pushOutcome).toBe("written")
     await expect(completing).resolves.toBeUndefined()
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("PassTest: bootstraps at once", () => {
+  it("gives exactly one owner, and the others get 409 owner_exists", async () => {
+    vi.stubEnv("HUDDLE_SYNC_BOOTSTRAP", SETUP_CODE)
+
+    const created = await Promise.all(Array.from({ length: 4 }, () => create({ bootstrap: SETUP_CODE })))
+
+    expect(created.map((answer) => [answer.status, answer.body.error])).toEqual(
+      expect.arrayContaining([[200, undefined], [409, "owner_exists"], [409, "owner_exists"], [409, "owner_exists"]]),
+    )
+    expect(await db.$count(syncAccounts, eq(syncAccounts.owner, true))).toBe(1)
+    expect(await db.$count(syncAccounts)).toBe(1)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("AccountCapTest: creates at once at 39 accounts", () => {
+  it("lets exactly one commit and refuses the others with 409 sync_full", async () => {
+    const owner = await bootstrapOwner()
+    const passes = []
+    for (let i = 0; i < 4; i++) passes.push(await makePass(owner))
+    for (let i = 2; i < LIMITS.syncAccounts; i++) await seedAccount()
+
+    const created = await Promise.all(passes.map((pass) => create({ pass })))
+
+    expect(created.map((answer) => answer.status).sort()).toEqual([200, 409, 409, 409])
+    expect(await db.$count(syncAccounts)).toBe(LIMITS.syncAccounts)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("ResetTest: resets at once", () => {
+  it("lets one of two resets of one account commit; the other gets 410", async () => {
+    const old = await seedAccount()
+
+    const replaced = await Promise.all([reset(old), reset(old)])
+
+    expect(replaced.map((answer) => [answer.status, answer.body.error]).sort()).toEqual([
+      [200, undefined],
+      [410, "reset"],
+    ])
+    expect(await db.$count(syncAccounts)).toBe(1)
+    expect(await db.$count(syncResetEvents)).toBe(1)
+  })
+
+  it("lets exactly one of several resets from one address commit when 2 are already counted there", async () => {
+    const ip = randomIp()
+    for (let i = 0; i < LIMITS.syncResetsPerMonth - 1; i++) expect((await reset(await seedAccount(), { ip })).status).toBe(200)
+    const accounts = []
+    for (let i = 0; i < 4; i++) accounts.push(await seedAccount())
+
+    const replaced = await Promise.all(accounts.map((account) => reset(account, { ip })))
+
+    expect(replaced.map((answer) => answer.status).sort()).toEqual([200, 429, 429, 429])
+    expect(await db.$count(syncResetEvents, eq(syncResetEvents.addressHash, storageKey(ip)))).toBe(LIMITS.syncResetsPerMonth)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("PassTest: passes at once at 9 this month", () => {
+  it("makes exactly one more and refuses the others with 429", async () => {
+    const owner = await bootstrapOwner()
+    for (let i = 1; i < LIMITS.syncPassesPerMonth; i++) await makePass(owner)
+
+    const made = await Promise.all(Array.from({ length: 4 }, () => call(handleSyncPass, { handle: owner.handle, auth: owner.auth })))
+
+    expect(made.map((answer) => answer.status).sort()).toEqual([200, 429, 429, 429])
+    expect(await db.$count(syncPasses)).toBe(LIMITS.syncPassesPerMonth)
   })
 })

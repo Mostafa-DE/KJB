@@ -170,13 +170,17 @@ export const syncItems = pgTable(
   (table) => [primaryKey({ columns: [table.accountId, table.itemId] }), index("sync_items_seq_idx").on(table.accountId, table.seq)],
 )
 
-/** One-time passes to create a sync account, by the SHA-256 of the pass; `account_id` made it, null for the owner script. */
+/**
+ * One-time passes to create a sync account, by the SHA-256 of the pass; `account_id` made it, null for the owner script.
+ * `lineage_id` is the lineage the pass created, which every reset carries, so the owner script can say who let it in.
+ */
 export const syncPasses = pgTable("sync_passes", {
   passHash: text("pass_hash").primaryKey(),
   accountId: text("account_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   usedAt: timestamp("used_at", { withTimezone: true }),
+  lineageId: text("lineage_id"),
 })
 
 /** The handle hash and every token hash of an account a reset deleted, kept 30 days only to answer 410. */
