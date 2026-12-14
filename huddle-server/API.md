@@ -1,8 +1,9 @@
 # Huddle server HTTP API (v1)
 
 The Huddle server is a relay for KJB phones. It stores and hands out encrypted messages and never sees what is
-inside them. There are no accounts, emails or phone numbers. The right to use a mailbox or an invite is knowing its
-secret id (a capability).
+inside them. Huddle has no accounts, emails or phone numbers. The right to use a mailbox or an invite is knowing its
+secret id (a capability). Sync between one person's own devices ("Sync") has accounts, found by a hash of a handle the
+devices derive from the person's recovery code; still no emails or phone numbers.
 
 Status: v1, agreed between lanes hs1 (server) and ha1 (app). The server code is the source of truth for the numbers
 below; `src/lib/limits.ts` holds them all.
@@ -45,8 +46,9 @@ https://<host>/i#<code>
 
 ## Common rules for every `/api/v1` call
 
-- Every call is `POST` with a JSON body and `Content-Type: application/json`. Secret ids travel only in the body,
-  never in the URL, so they never appear in Railway's request logs.
+- Every call is `POST` with a JSON body and `Content-Type: application/json`, but `sync/push`, whose body is binary
+  ("Sync"). Secret ids travel only in the body or a header, never in the URL, so they never appear in Railway's request
+  logs.
 - Request bodies over 98,304 bytes get `413`. A missing or other `Content-Type` gets `415`.
 - **Id** = exactly 43 characters of `A-Z a-z 0-9 - _` (32 random bytes or an HKDF output, base64url without
   padding). The server stores only the SHA-256 of each id, never the id itself.
@@ -66,6 +68,8 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 |---|---|---|
 | 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape. |
 | 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
+| 401 | `wrong_code` | `sync/open` with a handle that has no account, or an `auth` that is not its code's (one answer for both). |
+| 401 | `signed_out` | A sync call with a device token that is unknown, signed out or removed after 180 days. |
 | 404 | `gone` | A song file unknown, ended or expired, or not this owner's or this token's. |
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
@@ -75,12 +79,16 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | 409 | `file_exists` | `files/create` with an owner id already in use. |
 | 409 | `incomplete` | `files/done` before every part is in the bucket; the answer also has `missing` and `urls`. |
 | 409 | `too_many_recipients` | `files/grant` on a file that already has 9 recipients. |
-| 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, or a song file over 150 MiB. |
+| 409 | `too_many_devices` | `sync/open` on an account that has 10 devices; the answer also has `devices`. |
+| 409 | `pull_first` | `sync/push` from a device that has not pulled to the account's seq. |
+| 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, a song file over 150 MiB, or a sync push over its limits. |
+| 413 | `account_full` | `sync/push` that would take the account past 12 MiB. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json`. |
 | 429 | `rate_limited` | A rate limit was hit. The `Retry-After` header gives the seconds to wait. |
 | 500 | `server_error` | Unexpected failure. Retry later. |
 | 503 | `storage_full` | The server's storage guard is full (or the song files' bucket guard, for `files/create`). Writes are refused until expired rows are cleaned. |
 | 503 | `files_unavailable` | The server has no bucket for song files yet. |
+| 507 | `storage_full` | `sync/push` while the sync guard is full. Pulls still work. |
 
 Railway itself can answer `502` or `503` without a JSON body during a deploy or a restart: retry once after a few
 seconds.
@@ -550,6 +558,116 @@ parts are deleted.
 
 `200 {"deleted": 1}`, or `{"deleted": 0}` when there was nothing live to delete. The file ends for every recipient.
 
+## Sync
+
+One person's own devices share sealed library items through an account. Every key comes from the person's recovery
+code on the devices (8 words): the server gets a 16-byte `handle` (it keeps its SHA-256) and, for `open`, a 32-byte
+`auth` (it keeps the SHA-256 of those 32 bytes, hex, as the account's verifier), and never the code or any key. Each
+device gets its own 32-byte token from `open` (the server keeps its SHA-256) and a 16-byte server device id, which the
+device seals into its own `device` item.
+
+- **The account always comes from the credential**: the token for `pull`, `pull-items`, `push` and `devices`, the handle
+  and `auth` for `open`. A body field never names an account; an unknown one is ignored.
+- Handles, item ids and server device ids are 16 bytes as base64url (22 characters) in JSON; tokens and `auth` 32 bytes
+  (43 characters, an **Id**).
+- **Items** are sealed on the devices: the server stores per account and item id the kind (1 byte, in clear, so a
+  device can rebuild the AAD of an item it has never opened), the key version, the bytes, the seq of the push that wrote
+  it, and the server's write time. A push of an item id replaces the account's item of that id. Kind `device` (`0b`)
+  items also keep the id of the device that pushed them.
+- **Seq and the head**: every pushed item takes the account's next seq. A push is taken only from a device that has
+  pulled to the account's seq (`X-Sync-Seq`), under a lock on the account, so seqs follow commit order and a pull after
+  seq N never misses an item. Each push also stores the devices' sealed head, which every pull hands back; the devices
+  check it (the server cannot read it). A pull reads the items and the head at one moment, so a push landing during a
+  pull is either all in it or not at all.
+- Creating an account, passes, sign-out, reset and delete come with lane Y1b.
+
+### `POST /api/v1/sync/open`
+
+Joins the account of a recovery code from a new device.
+
+```json
+{ "handle": "<22 chars>", "auth": "<43 chars>" }
+```
+
+`200 {"token": "<43 chars>", "device": "<22 chars>", "owner": false}`: `owner` is true on the owner's account, whose
+devices may make passes. `401 wrong_code` for a handle with no account and for a wrong `auth` alike. An account with 10
+devices answers `409 too_many_devices` and adds none (no device is ever evicted); the answer names the 3 devices unseen
+longest, so the phone can name them with its keys and sign one out:
+
+```json
+{ "error": "too_many_devices", "devices": [{ "id": "<22 chars>", "lastPulled": 1734000000000, "item": { "id": "<22 chars>", "keyVersion": 1, "data": "<base64url>" } }] }
+```
+
+`item` is that device's sealed `device` item, or null when it pushed none. Limits: 20 opens an hour per IP, and 10
+failed opens an hour per handle, after which the handle's opens get `429` (the right code too) until the window ends.
+
+### `POST /api/v1/sync/push`
+
+`Content-Type: application/octet-stream`, the device's token in `Authorization: Bearer <token>`, and the seq it has
+pulled to in `X-Sync-Seq` (decimal). The body, every integer big-endian:
+
+- count (4), 1 to 16;
+- per item: item id (16) ‖ kind (1) ‖ key version (4) ‖ replaces (16, zeros; for a later key rotation, read past) ‖
+  length (4) ‖ the sealed bytes, at most 49,181 (48 KiB padded, sealed);
+- the head: length (4), 1 to 4,096 ‖ the sealed head.
+
+Nothing may follow the head; the body is 1 MiB at most. One item with id `3e5a1d7b5e34794a9d3068b7b4dd484e`, kind `05`,
+key version 2 and the sealed bytes `deadbeef` starts the body with these 49 bytes:
+`00000001` `3e5a1d7b5e34794a9d3068b7b4dd484e` `05` `00000002` `00000000000000000000000000000000` `00000004` `deadbeef`.
+
+`200 {"seqs": [101, 102]}`: the seqs the items took, in body order, which are always `X-Sync-Seq + 1` and up. Refused,
+storing nothing: `409 pull_first` when the account's seq is not `X-Sync-Seq` (pull, merge and push again), `413
+account_full` past the account's 12 MiB (an item replaced counts its new size instead of its old), `413 too_large` past
+the body, item, head or count limits, `400 bad_request` for a body that does not parse, one item id twice, or a bad
+`X-Sync-Seq`, `401 signed_out`, `507 storage_full`.
+
+### `POST /api/v1/sync/pull`
+
+```json
+{ "token": "<43 chars>", "after": 0 }
+```
+
+Answers `application/octet-stream`, the account's items after seq `after` in seq order, as many as fit 1 MiB (each item
+counted with its 57 bytes of framing):
+
+- next seq (8) ‖ more (1: 1 when items after these are left) ‖ count (4);
+- per item: item id (16) ‖ kind (1) ‖ key version (4) ‖ seq (8) ‖ server write time (8, epoch ms) ‖ device (16: the
+  pushing device's id for kind `device`, zeros for other kinds) ‖ length (4) ‖ the sealed bytes;
+- the head: length (4) ‖ the sealed head (length 0 before the first push).
+
+With more set, next seq is the last item's seq: ask again `after` it. On the last page (more 0), next seq is the
+account's seq, the head's own seq, and the pull counts as this device's completed pull: its last pull time moves on,
+which keeps it from removal for 180 days, and the account's with it.
+
+### `POST /api/v1/sync/pull-items`
+
+```json
+{ "token": "<43 chars>", "items": ["<22 chars>"] }
+```
+
+1 to 64 item ids; answered as a pull is, with only those of the account's items, next seq the account's seq. Ids the
+account has not are left out. It never counts as a completed pull.
+
+### `POST /api/v1/sync/devices`
+
+```json
+{ "token": "<43 chars>" }
+```
+
+`200 {"devices": [{"id": "<22 chars>", "createdAt": 1734000000000, "lastPulled": 1734000000000, "you": true}]}`: the
+account's devices; `you` marks the caller. Names are in the devices' sealed `device` items.
+
+### Sync storage and retention
+
+- An item lives until a push replaces it. A device whose last completed pull is over 180 days old is deleted with its
+  token; an account with no device left is kept until its own last completed pull is 180 days old, then deleted with
+  its items, so turning sync off and on again on the only device re-joins with the code. The cleanup runs with the
+  others, at start and every 10 minutes.
+- The sync guard (`HUDDLE_MAX_SYNC_MB`, 512 MiB by default) counts the sealed bytes of every account's items, measured at
+  most every 5 minutes. While it is full, pushes get `507 storage_full`, pulls still work, and the server logs
+  `huddle: sync guard full: <MiB> MiB of <MiB> MiB` at error level at every measure (every 5 minutes, pushes or not).
+  40 accounts at their 12 MiB cap (480 MiB) never reach it.
+
 ## How the phones poll
 
 - While KJB is in front, on any page: a check when it comes to the front, and from then on one held read always open
@@ -632,9 +750,20 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Song file | 150 MiB before sealing; 9 recipients; kept 3 days at most; links work 1 hour |
 | Song files, per IP | `files/create` 120 per hour, `files/download` 600 per hour, 2 GiB of songs per hour and 10 GiB per day |
 | Song files into one mailbox | 2 GiB per day |
+| Sync push | 1 MiB body, 16 items, 49,181 sealed bytes an item, 4,096 bytes of head |
+| Sync account | 12 MiB of sealed items; 10 devices |
+| Sync pull answer | items up to 1 MiB with their framing; `pull-items` 64 ids |
+| `sync/open`, per IP / per handle | 20 per hour / 10 failed per hour |
+| Sync pushes, per lineage (an account and every account its resets made) | 120 per minute, and 50 MiB per day |
+| Sync push bodies, per IP | 64 MiB per hour, and 200 MiB per day |
+| Sync pull answers | 1 GiB per day per IP, and 600 MiB per day per account |
+| Sync guard (sealed items of every account) | 512 MiB by default (`HUDDLE_MAX_SYNC_MB`); `sync/push` gets `507 storage_full` above it |
+| Sync device or device-less account unseen | deleted 180 days after its last completed pull |
 | Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done; before that for the hour its newest upload links work, and on while parts of it are in the bucket |
 
-Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy.
+Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy: so do
+the sync windows above (opens, pushes, bytes, pulls). The sync account cap, device cap and guard are counted in the
+database and survive a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network. A missing value, or one
 that is no IP address, counts as one shared address.
 Expired rows are never returned, and a cleanup deletes them, with ended song files, when the server starts and then
@@ -668,5 +797,19 @@ every 10 minutes.
   the join mode). An open Camp's invite goes to every friend's mailbox at once: the server sees how many got one. A
   `now` from a phone in an open Camp names that Camp, sealed, so the server never sees it.
 - Synced lyrics sent with a song file ride inside the same sealed `card` message: only its size grows.
+- Sync: the SHA-256 of each account's handle and of its `auth`, of each device token; how many accounts and devices
+  there are, when each device last pulled, and the addresses and times of every call; per item its kind, key version,
+  padded size, push time and seq, and an item id that is keyed (the server cannot test "is song X a favourite") but
+  stable, so later writes of one item and items pushed together can be linked; which hash buckets of a set kind
+  change as songs are played or favourited (4 to 7 bits of an unkeyed hash of a song key per change); roughly how many
+  playlists exist. Never song titles, prints, playlist names, notes, book titles, record ids, keys or the recovery code. It cannot read or forge an
+  item (each is sealed with the item id, kind, key version and, for `device` items, the device id in its AAD). It can
+  withhold or roll back items; a device that has synced before catches that with the sealed head, and a brand-new device
+  shows the head's time ("Your library as of ..."). Not caught: a fork shown to two devices, a `pull-items` answer, and
+  winners chosen inside the day it can move the devices' clock samples. Devices trust its write times to empty
+  abandoned playlist slots, so a lying server can make that happen sooner or later, but never to the slot the newest
+  manifest names. A lost phone that still
+  holds the keys, with a server that misbehaves, can read later items and plant items that pass; Reset sync (lane Y1b)
+  ends that. Whoever holds the recovery code holds the library.
 - The server's own logs hold one line per request (method, URL, status, time; no path or query ever carries an id),
   and unexpected errors without request data. No ids, no data and no IPs.

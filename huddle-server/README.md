@@ -1,8 +1,10 @@
 # Huddle server
 
 The relay behind KJB's Huddle: friends' phones leave each other sealed songs, plays and names here and pick them up
-later. Everything it stores is encrypted on the phones; it keeps only hashes of the ids and the ciphertext, and has no
-accounts. [API.md](API.md) is the contract the app is built against.
+later. It also keeps sync between one person's own devices (API.md, "Sync"): sealed library items under an account
+found by a hash of the person's recovery code. Everything it stores is encrypted on the phones; it keeps only hashes of
+the ids and codes, and the ciphertext. Huddle itself has no accounts. [API.md](API.md) is the contract the app is built
+against.
 
 TanStack Start server routes on Node, Drizzle with Postgres, Zod, and srvx as the server. The pages are the invite
 landing page (`/i`), a home page, `/health` and `/.well-known/assetlinks.json`.
@@ -19,10 +21,21 @@ pnpm build && pnpm test:e2e   # starts the built server under srvx, as Railway d
 pnpm db:generate   # after a change to src/db/schema.ts: writes the next migration into src/db/migrations
 ```
 
+The sync race specs (`src/routes/api/v1/sync/race.spec.ts`) need a real Postgres: PGlite runs one transaction at a time,
+so it cannot show a lock missing, and they are skipped by `pnpm test`. Run them against a throwaway container, never a
+database that holds anything:
+
+```bash
+docker run -d --rm --name huddle-race -e POSTGRES_PASSWORD=race -p 127.0.0.1:55432:5432 postgres:17
+HUDDLE_RACE_DATABASE_URL=postgresql://postgres:race@127.0.0.1:55432/postgres pnpm test:race   # migrates it first
+docker stop huddle-race
+```
+
 `pnpm dev` needs `DATABASE_URL` pointing at a Postgres you run yourself.
 
 Settings (Railway variables): `DATABASE_URL` (set by the IaC file) and, optionally, `HUDDLE_MAX_STORE_MB`, the storage
-guard (1024 by default), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd (`base64 -w0
+guard (1024 by default), `HUDDLE_MAX_SYNC_MB`, the sync guard (512 by default, sized in `src/lib/limits.ts` so the 5 GB
+volume stays under 70 %), and `FCM_SERVICE_ACCOUNT`, the Firebase service account's key file, base64'd (`base64 -w0
 key.json`), for wake-ups (API.md, "Wake-ups"); without it every wake-up answers `skipped`. Set it in the Railway
 dashboard, never in a file. `PORT` comes from Railway. `FCM_BASE_URL` is for the tests only. Song files need the
 bucket's five, which the IaC file maps from the `songs` bucket's own variables: `HUDDLE_BUCKET` (its S3 name),
@@ -87,6 +100,8 @@ curl "https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.sit
 # lists app.lyrify
 railway logs --service huddle --deployment --lines 200 | grep "no X-Real-IP"
 # nothing: every call came with its address (if the line shows, all such calls share one rate key)
+railway logs --service huddle --deployment --lines 200 | grep "sync guard full"
+# nothing: sync pushes are taken (the line shows every 5 minutes while the guard is full and pushes get 507)
 ```
 
 Later, for `huddle.kjb.mostafade.com`: add `domains: ["huddle.kjb.mostafade.com"]` to the `huddle` service in
