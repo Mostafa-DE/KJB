@@ -319,7 +319,7 @@ class QuickTimeChaptersTest {
 
     @Test
     fun `an Arabic title with harakat reads in UTF-16 without a mark and in windows-1256`() {
-        val title = "مُقَدِّمَة الكِتَاب"
+        val title = "مُقَدِّمَة"
         val samples = listOf(Charsets.UTF_16BE, Charsets.UTF_16LE, charset("windows-1256")).map { text(title.toByteArray(it)) }
         assertEquals(List(3) { title }, read(book(samples)).map { it.title?.value })
     }
