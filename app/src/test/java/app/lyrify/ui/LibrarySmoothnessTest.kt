@@ -33,7 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -137,6 +139,7 @@ import org.robolectric.fakes.RoboCursor
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlinx.datetime.toKotlinYearMonth
 
 /**
@@ -468,6 +471,64 @@ class LibrarySmoothnessTest {
         }
         assertEquals(mapOf(icon to 0), none)
         assertTrue("$lyrics", lyrics.getValue(icon) > 0)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aFavouriteSongsRowDrawsTheCoralHeartAndSaysFavouriteAndAnotherSongsRowNeither() {
+        val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(songs[0].ref)), ledgerState = mutableStateOf(LedgerState()))
+        var heart = Color.Unspecified
+        compose.setContent {
+            heart = LocalBrandColors.current.highlight
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                Column(Modifier.width(300.dp)) { songs.take(2).forEach { SongRow(it, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+            }
+        }
+        compose.waitForIdle()
+        val favourite = compose.activity.getString(R.string.lib_favourite)
+        fun row(title: String) = compose.onNodeWithContentDescription("$title, ", substring = true)
+        assertEquals("Kit made-up song 1, Made-up artist, $favourite, 3 minutes 20 seconds", row("Kit made-up song 1").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
+        assertEquals("Kit made-up song 2, Made-up artist, 3 minutes 20 seconds", row("Kit made-up song 2").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
+        // Past the cover (8 + 48 + 14 dp), a song not playing has no other coral: its title and artist are in the inks.
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val px = compose.activity.resources.displayMetrics.density
+        val coral = heart.toArgb()
+        fun coralPixels(title: String): Int {
+            val bounds = row(title).getBoundsInRoot()
+            val xs = ((bounds.left + 70.dp).value * px).toInt() until (bounds.right.value * px).toInt()
+            val ys = (bounds.top.value * px).toInt() until (bounds.bottom.value * px).toInt()
+            return ys.sumOf { y -> xs.count { x -> listOf(16, 8, 0).all { shift -> abs((image.getPixel(x, y) shr shift and 0xFF) - (coral shr shift and 0xFF)) <= 6 } } }
+        }
+        assertTrue("the heart drawn", coralPixels("Kit made-up song 1") > 0)
+        assertEquals("no heart drawn", 0, coralPixels("Kit made-up song 2"))
+    }
+
+    @Test
+    fun anAlbumsAndAnArtistsSongRowsSayFavouriteForTheirFavouriteSongsOnly() {
+        val activity = compose.activity
+        useLibrary(songs)
+        val favourites = LibraryGraph.favourites(activity)
+        val had = runBlocking { favourites.songs.first() }.any { it.path == songs[0].path }
+        assertTrue(runBlocking { favourites.setSongs(listOf(songs[0].ref), true) })
+        val favourite = activity.getString(R.string.lib_favourite)
+        // Each row shown by its title, and whether TalkBack hears it is a favourite.
+        fun said() = compose.onAllNodesWithContentDescription("Kit made-up song", substring = true).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.ContentDescription].first() }
+            .filter { it.startsWith("Kit made-up song") }
+            .associate { it.substringBefore(",") to it.contains(", $favourite, ") }
+        var page by mutableStateOf<Page.CollectionPages>(Page.Album(Library.of(songs, Settings()).albums.single().key))
+        try {
+            compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CollectionPage(page) } }
+            for (next in listOf(null, Page.Artist("Made-up artist"))) {
+                if (next != null) compose.runOnUiThread { page = next }
+                compose.waitForIdle()
+                compose.waitUntil(10_000) { said().keys.containsAll(listOf("Kit made-up song 1", "Kit made-up song 2")) }
+                val shown = said()
+                assertEquals("$page", shown.keys.associateWith { it == "Kit made-up song 1" }, shown)
+            }
+        } finally {
+            if (!had) runBlocking { favourites.setSongs(listOf(songs[0].ref), false) }
+        }
     }
 
     @Test

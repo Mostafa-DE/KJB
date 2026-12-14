@@ -678,7 +678,7 @@ fun SongRow(
  * What TalkBack says for a song's row: its title, artist, lyrics, note, [length] in words and lyrics line, ([playing]) that
  * it plays, and a suggestion's [mark] and [reason].
  */
-fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, mark: String? = null, reason: String? = null, length: String? = null): String =
+fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, mark: String? = null, reason: String? = null, length: String? = null, favourite: String? = null): String =
     listOfNotNull(title, artist, lyrics, note, length, line, playing, mark, reason).joinToString(", ")
 
 /**

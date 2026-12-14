@@ -378,6 +378,16 @@ class LibraryListsTest {
         assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null))
     }
 
+    @Test
+    fun `TalkBack hears Favourite after the lyrics for a favourite song's row, and nothing for another`() {
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
+        assertEquals("Paper Lantern, Tin Roof, Favourite", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = "Favourite"))
+        assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = null))
+    }
+
     // A song row's length at its end (LN1)
 
     @Test
