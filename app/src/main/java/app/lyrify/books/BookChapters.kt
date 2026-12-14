@@ -521,7 +521,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
             if (mp4.chapters.isEmpty()) {
                 ReadChapters(media3Chapters(path, durationMs))
             } else {
-                ReadChapters(chaptersOf(mp4.chapters, mp4.durationMs ?: durationMs), (mp4.count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+                ReadChapters(chaptersOf(mp4.chapters, maxOf(mp4.durationMs ?: 0, durationMs)), (mp4.count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
             }
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
@@ -535,7 +535,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
         }
     }
 
-    /** The chapters in every track's metadata entries ([chaptersOf]) as Media3's MetadataRetriever reads them, in the length it reads, else [durationMs]. */
+    /** The chapters in every track's metadata entries ([chaptersOf]) as Media3's MetadataRetriever reads them, in the longer of the length it reads and [durationMs]. */
     private fun media3Chapters(path: String, durationMs: Long): List<Chapter> =
         MetadataRetriever.Builder(context, MediaItem.fromUri(Uri.fromFile(File(path)))).build().use { retriever ->
             val groups = retriever.retrieveTrackGroups().get(READ_WAIT_S, TimeUnit.SECONDS)
@@ -543,7 +543,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
                 val group = groups[g]
                 (0 until group.length).flatMap { f -> group.getFormat(f).metadata?.let { metadata -> (0 until metadata.length()).map(metadata::get) }.orEmpty() }
             }
-            chaptersOf(entries, retriever.retrieveDurationUs().get(READ_WAIT_S, TimeUnit.SECONDS).takeIf { it > 0 }?.div(1_000) ?: durationMs)
+            chaptersOf(entries, (retriever.retrieveDurationUs().get(READ_WAIT_S, TimeUnit.SECONDS) / 1_000).coerceAtLeast(durationMs))
         }
 
     private companion object {

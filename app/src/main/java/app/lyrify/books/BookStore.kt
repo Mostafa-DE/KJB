@@ -150,9 +150,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
-    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]): those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read. */
+    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]): those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none. */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
-        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)) }
+        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -206,6 +206,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     companion object {
         const val MAX_BOOKS: Int = 200
         const val MAX_CHAPTERS: Int = 2_000
+
+        /** Chapters past [MAX_CHAPTERS] a book may say it leaves out: a count past this comes from a broken table, not a book. */
+        const val MAX_CHAPTERS_LEFT_OUT: Int = 100_000
+
         const val MAX_PARTS: Int = 500
         const val MAX_TITLE: Int = 200
 
