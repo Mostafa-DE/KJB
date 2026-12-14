@@ -53,8 +53,8 @@ class PulledItem(val item: SyncItem, val plain: Plain, val elements: JsonObject?
 class SyncPull(val items: List<PulledItem>, val due: List<HeldItem>, val held: Map<ByteString, HeldItem>, val pulledTo: Long, val verified: Long)
 
 /**
- * An item to push, rebuilt from the synced copy and local edits (3.3): its [info] and [elements]. Each element is a JSON
- * object whose `stamp` is its newest stamp, written `"<at>:<device hex>"` (3.5), so the hold can read it.
+ * An item to push, rebuilt from the synced copy and local edits (3.3): its [info] and [elements]. Stamps are written
+ * `"<at>:<device hex>"` (3.5) under the fields the hold reads at any depth (`SyncLoop.STAMP_KEYS`), or the hold misses them.
  */
 class Outgoing(val info: ByteArray, val elements: JsonObject)
 
@@ -71,7 +71,11 @@ interface SyncStore {
     /** The items whose plaintext differs from what the account holds. */
     suspend fun outbox(): List<Outgoing>
 
-    /** Records [items] as the server took them, each with its seq, and the seqs after them. */
+    /**
+     * Records [items] as the server took them, each with its seq, and the seqs after them. Each [Outgoing] carries the
+     * item's held elements too (5.3): never merge those into `values` before they are due, and never compare the next
+     * [outbox] rebuild, which lacks them, against this item's hash, or the item stays dirty and is pushed every sync.
+     */
     suspend fun pushed(items: List<Pair<Outgoing, SyncItem>>, pulledTo: Long, verified: Long)
 
     /** Every provisional stamp re-stamped to [at] of its record, then past-the-field again (5.1). */
@@ -153,8 +157,11 @@ class SyncClock(val wall: () -> Long, private val ticks: () -> Long, private val
         return !off
     }
 
-    /** [stamp]'s `at` from its own write's wall clock and the good offset, never the sample's time, clamped to between its floor and now (G2-N2). */
-    fun restamp(stamp: Provisional): Long = (stamp.wallMs + checkNotNull(state).offsetMs).coerceAtMost(now()).coerceAtLeast(stamp.floor)
+    /**
+     * [stamp]'s `at` from its own write's wall clock and the good offset, never the sample's time (G2-N2): at least its
+     * floor, and never past now. A floor past now came from a sample ahead of this one, so now wins.
+     */
+    fun restamp(stamp: Provisional): Long = (stamp.wallMs + checkNotNull(state).offsetMs).coerceAtLeast(stamp.floor).coerceAtMost(now())
 
     private companion object {
         const val NANOS = 1_000_000L
@@ -187,7 +194,11 @@ class SyncLoop(
 
     suspend fun sync(): SyncResult = running.withLock {
         sample()?.let(clock::add)
-        if (clock.pushes) store.restamp(clock::restamp)
+        if (clock.pushes) {
+            var late = false
+            store.restamp { stamp -> clock.restamp(stamp).also { late = late || it < stamp.floor } }
+            if (late) log("sync: a provisional stamp's floor was past now, stamped at now")
+        }
         repeat(ROUNDS) {
             pull()?.let { return it }
             if (!clock.pushes) return if (clock.off) SyncResult.CLOCK_OFF else SyncResult.NO_ANSWER
@@ -301,7 +312,7 @@ class SyncLoop(
      */
     private fun split(elements: JsonObject, limit: Long): Pair<JsonObject, JsonObject> {
         val none = JsonObject(emptyMap())
-        if (elements.any { (name, value) -> name in STAMP_KEYS && value is JsonPrimitive }) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
+        if (elements.keys.any { it in STAMP_KEYS }) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
         val (later, now) = elements.entries.partition { (_, element) -> (newest(element) ?: Long.MIN_VALUE) > limit }
         return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
     }
@@ -426,7 +437,10 @@ class SyncLoop(
         private const val INSUFFICIENT_STORAGE = 507
         private val REDIRECTS = 300..399
 
-        /** Every field a merge reads as a stamp: ShelfStore's `stamp`, `stamps` and `saved_at`, and an emptied chunk's (3.5). */
-        private val STAMP_KEYS = setOf("stamp", "stamps", "saved_at", "emptied")
+        /**
+         * Every field a merge reads as a stamp, as stored (ShelfStore's `stamp`, `stamps`, `saved_at`) and as the shelf
+         * model names it (`savedAt`, ink's `deletedStamp`), and an emptied chunk's (3.5): Y4b's codecs pick their names.
+         */
+        private val STAMP_KEYS = setOf("stamp", "stamps", "saved_at", "savedAt", "deletedStamp", "emptied")
     }
 }
