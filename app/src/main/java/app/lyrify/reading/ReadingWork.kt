@@ -20,6 +20,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.await
 import androidx.work.workDataOf
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
@@ -198,7 +199,8 @@ internal class Works(val found: suspend () -> List<Found>, val enqueue: (OneTime
                 }
             },
             enqueue = { request, policy -> WorkManager.getInstance(context).enqueueUniqueWork(ReadingWorker.WORK, policy, request) },
-            cancel = { WorkManager.getInstance(context).cancelUniqueWork(ReadingWorker.WORK) },
+            // Done once WorkManager no longer lists the work as unfinished.
+            cancel = { WorkManager.getInstance(context).cancelUniqueWork(ReadingWorker.WORK).await() },
         )
     }
 }
@@ -335,15 +337,18 @@ internal object ReadingWork {
             book.emptyRuns < CAP_RUNS -> minOf(ReadingWorker.RETRY_MINUTES shl book.emptyRuns, CAP_MINUTES) * MINUTE_MS
             else -> StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.firstStartTry?.let { it + DAY_MS - now }?.takeIf { it > 0 } ?: return
         }
-        val found = works.found()
+        val listed = works.found()
         // A cancelled work is no longer found before its stop path has read its note, so a note goes a day after.
-        appCancels.entries.removeIf { (id, at) -> now - at >= DAY_MS && found.none { it.id == id } }
+        appCancels.entries.removeIf { (id, at) -> now - at >= DAY_MS && listed.none { it.id == id } }
+        // A noted work is going, enqueued or running: it is no book's live work, and KEEP would keep it.
+        val found = listed.filter { !appCancels.containsKey(it.id) }
         val policy = when {
-            trigger is Trigger.Leave -> if (found.any { it.key == key }) return else if (found.isEmpty()) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+            // Its own work later than at once was asked by a run end, with a delay the leave does not owe.
+            trigger is Trigger.Leave -> if (found.any { it.key == key && (it.running || it.starts <= now) }) return else if (listed.isEmpty()) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
             found.any { it.key != key || it.running } -> return
-            found.isEmpty() -> ExistingWorkPolicy.KEEP
+            listed.isEmpty() -> ExistingWorkPolicy.KEEP
             // A work found ENQUEUED after a run was put back by a system stop (work-runtime 2.12.0's resetWorkerStatus).
-            found.any { it.attempts > 0 } || trigger is Trigger.Window -> ExistingWorkPolicy.REPLACE
+            found.isEmpty() || found.any { it.attempts > 0 } || trigger is Trigger.Window -> ExistingWorkPolicy.REPLACE
             else -> return
         }
         if (policy == ExistingWorkPolicy.REPLACE) found.forEach { appCancels[it.id] = now }
