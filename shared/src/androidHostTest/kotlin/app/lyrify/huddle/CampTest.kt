@@ -6680,15 +6680,13 @@ class CampTest {
     @Test
     fun `the next host maps a listed self only to the one friend of its own that holds it`() = runTest {
         val net = camped(listOf("kit", "auk", "rook"))
-        val (kit, rook) = listOf("kit", "rook").map { net[it] }
+        val rook = net["rook"]
         net.change("rook", kitIs("s-auk"))
         assertTrue(net["wren"].camp.leave("f-rook"))
         wait(2_000)
         assertEquals(CampPhase.HOSTING, rook.view.phase)
-        assertTrue(kit.camp.react("❤️"))
-        wait(2_000)
-        assertTrue(rook.view.state!!.members.none { it.self == "s-auk" })
-        assertTrue(rook.shown.none { it.self == "s-auk" })
+        // Two of Rook's friends hold Auk's self and none holds Kit's, so it keeps neither row.
+        assertEquals(emptyList<CampMember>(), rook.view.state!!.members)
     }
 
     @Test
@@ -6703,6 +6701,61 @@ class CampTest {
         wait(2_000)
         assertNull(wren.view.state!!.members.single { it.name == "kit" }.self)
         assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+    }
+
+    @Test
+    fun `a self only one friend holds stays with the member listed by it, at a late fill and at a rejoin`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        net["auk"].link.online = false
+        // The host lets go of Auk's record while Auk's row still holds s-auk, so only Kit's record does.
+        net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
+        assertTrue(kit.camp.react("❤️"))
+        wait(2_000)
+        assertTrue(kit.camp.leave())
+        wait(2_000)
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+        assertEquals(listOf("s-auk", null), wren.view.state!!.members.sortedBy { it.name }.map { it.self })
+    }
+
+    @Test
+    fun `a member listed as no one is not handed over, and an Invite only Camp ends for them once the host is gone`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (auk, rook) = listOf("auk", "rook").map { net[it] }
+        assertTrue(net["wren"].camp.leave("f-rook"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        assertEquals("the twins, listed as no one, are dropped (the stated cost)", emptyList<CampMember>(), rook.view.state!!.members)
+        wait(Camp.GONE_MS)
+        assertEquals(CampPhase.ENDED, auk.view.phase)
+    }
+
+    @Test
+    fun `a member listed as no one first never keeps the next listed member from taking over`() = runTest {
+        val net = camped(listOf("kit", "auk"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (kit, auk) = listOf("kit", "auk").map { net[it] }
+        assertEquals(listOf(null, "s-auk"), auk.view.state!!.members.map { it.self })
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertNotEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
+    fun `a member listed as no one first among the stepped out never keeps the next stepped-out one from taking over`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (kit, rook) = listOf("kit", "rook").map { net[it] }
+        kit.camp.paused()
+        rook.camp.paused()
+        wait(1_000)
+        assertEquals(listOf("s-auk", null, "s-rook"), rook.view.state!!.members.map { it.self })
+        // Auk, the one listener, stops with the host.
+        listOf("wren", "auk").forEach { net[it].link.online = false }
+        wait(Camp.HAND_OVER_MS + Camp.DEFER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        assertNotEquals(CampPhase.HOSTING, kit.view.phase)
     }
 
     @Test
