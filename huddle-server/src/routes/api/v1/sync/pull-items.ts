@@ -9,7 +9,7 @@ export const handleSyncPullItems = apiRoute(
   z.object({ token: idSchema, items: z.array(syncIdSchema).min(1).max(LIMITS.syncPullIds) }),
   async ({ token, items }, ip) => {
     const device = await signedInDevice(token)
-    const pulled = await pullAnswer(device.accountId, { ids: items.map((id) => Buffer.from(id, "base64url")) })
+    const pulled = await pullAnswer(device, { ids: items.map((id) => Buffer.from(id, "base64url")) })
     enforceRates([
       { key: `sync-pull:${device.accountId}`, rule: LIMITS.rate.syncAccountPullDay, cost: pulled.answer.length },
       { key: `sync-pull-day:${ip}`, rule: LIMITS.rate.syncPullDay, cost: pulled.answer.length },

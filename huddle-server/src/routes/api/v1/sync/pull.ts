@@ -7,7 +7,7 @@ import { LIMITS } from "@/lib/limits"
 /** The account's items after a seq, paged at 1 MiB; the last page (`more` 0) counts as this device's completed pull. */
 export const handleSyncPull = apiRoute(z.object({ token: idSchema, after: z.number().int().min(0) }), async ({ token, after }, ip) => {
   const device = await signedInDevice(token)
-  const pulled = await pullAnswer(device.accountId, { after })
+  const pulled = await pullAnswer(device, { after })
   enforceRates([
     { key: `sync-pull:${device.accountId}`, rule: LIMITS.rate.syncAccountPullDay, cost: pulled.answer.length },
     { key: `sync-pull-day:${ip}`, rule: LIMITS.rate.syncPullDay, cost: pulled.answer.length },

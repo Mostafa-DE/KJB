@@ -42,7 +42,7 @@ async function wasReset(executor: typeof db | Tx, hash: string) {
 export async function signedInDevice(token: string | undefined) {
   const [device] = idSchema.safeParse(token).success
     ? await db
-        .select({ id: syncDevices.id, accountId: syncDevices.accountId, lineageId: syncAccounts.lineageId })
+        .select({ id: syncDevices.id, accountId: syncDevices.accountId, lineageId: syncAccounts.lineageId, tokenHash: syncDevices.tokenHash })
         .from(syncDevices)
         .innerJoin(syncAccounts, eq(syncAccounts.id, syncDevices.accountId))
         .where(eq(syncDevices.tokenHash, storageKey(token ?? "")))
@@ -353,7 +353,8 @@ export async function pushItems(
  * order, as many as 1 MiB of answer holds, with the account's seq and head read in the same snapshot, so a push
  * committing meanwhile never shows a head the items do not match.
  */
-export async function pullAnswer(accountId: string, wanted: { after: number } | { ids: Buffer[] }) {
+export async function pullAnswer(device: Awaited<ReturnType<typeof signedInDevice>>, wanted: { after: number } | { ids: Buffer[] }) {
+  const { accountId } = device
   const read = await db.transaction(
     async (tx) => {
       const [account] = await tx.select({ seq: syncAccounts.seq, head: syncAccounts.head }).from(syncAccounts).where(eq(syncAccounts.id, accountId))

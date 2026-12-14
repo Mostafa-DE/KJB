@@ -42,7 +42,7 @@ describe.skipIf(notOnRealPostgres)("SeqRaceTest: two pushes from one seq, both i
     await blocker.query("lock table sync_items in access exclusive mode")
 
     const pushing = devices.map((device) =>
-      pushItems({ id: device.device, accountId: account.id, lineageId: account.lineageId }, 0, [item()], Buffer.from("head")),
+      pushItems({ id: device.device, accountId: account.id, lineageId: account.lineageId, tokenHash: storageKey(device.token) }, 0, [item()], Buffer.from("head")),
     )
     for (let waited = 0; ; waited += 10) {
       const { rows } = await db.$client.query(
@@ -152,7 +152,7 @@ describe.skipIf(notOnRealPostgres)("lock order: a device's final pull while its 
     await pushing.query("select id from sync_accounts where id = $1 for update", [account.id])
 
     let settled = false
-    const completing = completePull({ id: device.device, accountId: account.id, lineageId: account.lineageId }, 0).finally(() => {
+    const completing = completePull({ id: device.device, accountId: account.id, lineageId: account.lineageId, tokenHash: storageKey(device.token) }, 0).finally(() => {
       settled = true
     })
     for (let waited = 0; !settled; waited += 10) {
@@ -255,5 +255,45 @@ describe.skipIf(notOnRealPostgres)("ResetTest: set-owner twice at once", () => {
     const owners = await db.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.owner, true))
     expect(owners).toHaveLength(1)
     expect(next.map((account) => account.id)).toContain(owners[0].id)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("lock order: set-owner while the cleanup locks idle accounts", () => {
+  it("waits for the cleanup instead of deadlocking with it", async () => {
+    // Three idle accounts in id order: the owner, one between, and the target. The two with devices stay.
+    const [owner, between, target] = ["sync-a", "sync-m", "sync-z"]
+    for (const id of [owner, between, target]) {
+      const seeded = await seedAccount({ owner: id === owner })
+      await db
+        .update(syncAccounts)
+        .set({ id, lastPulled: new Date(Date.now() - LIMITS.syncKeepMs - 24 * 60 * 60 * 1000) })
+        .where(eq(syncAccounts.id, seeded.id))
+      if (id !== between) await join(seeded)
+    }
+    // Holds the middle account, so the cleanup takes the owner's row and then waits here.
+    const blocker = await db.$client.connect()
+    await blocker.query("begin")
+    await blocker.query("select id from sync_accounts where id = $1 for update", [between])
+    const waitForLockWaits = async (count: number) => {
+      for (let waited = 0; ; waited += 10) {
+        const { rows } = await db.$client.query(
+          "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+        )
+        if (rows[0].waiting >= count) return
+        if (waited > 5000) throw new Error(`fewer than ${count} lock waits`)
+        await sleep(10)
+      }
+    }
+
+    const outcome = (work: Promise<unknown>) => work.then(() => "done", (error: { code?: string; cause?: { code?: string } }) => error.cause?.code ?? error.code)
+    const cleaning = outcome(deleteIdleSync(new Date()))
+    await waitForLockWaits(1)
+    const moving = outcome(setOwner(target))
+    await waitForLockWaits(2)
+    await blocker.query("commit")
+    blocker.release()
+
+    expect(await Promise.all([cleaning, moving])).toEqual(["done", "done"])
+    expect((await db.select({ id: syncAccounts.id }).from(syncAccounts).where(eq(syncAccounts.owner, true))).map((row) => row.id)).toEqual([target])
   })
 })

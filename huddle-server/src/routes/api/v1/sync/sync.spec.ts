@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { DEVICE_KIND, deleteIdleSync, pullAnswer, syncStoreIsFull } from "@/data-access/sync"
+import { DEVICE_KIND, deleteIdleSync, pullAnswer, signedInDevice, syncStoreIsFull } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
@@ -441,7 +441,11 @@ describe("POST /api/v1/sync/pull", () => {
   })
 
   it("answers 401 signed_out when the account went after the token was checked", async () => {
-    await expect(pullAnswer(randomBytes(16).toString("base64url"), { after: 0 })).rejects.toMatchObject({ status: 401, code: "signed_out" })
+    const account = await seedAccount()
+    const device = await signedInDevice((await join(account)).token)
+    await db.delete(syncAccounts).where(eq(syncAccounts.id, account.id))
+
+    await expect(pullAnswer(device, { after: 0 })).rejects.toMatchObject({ status: 401, code: "signed_out" })
   })
 
   it("answers an account with nothing pushed yet: seq 0, no items, an empty head", async () => {

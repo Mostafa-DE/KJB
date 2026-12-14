@@ -4,7 +4,7 @@ import { promisify } from "node:util"
 import { wordlist } from "@scure/bip39/wordlists/english.js"
 import { and, eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { deleteIdleSync } from "@/data-access/sync"
+import { deleteIdleSync, pullAnswer, pushItems, signedInDevice } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents, syncResets } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
@@ -55,6 +55,37 @@ describe("POST /api/v1/sync/open {create}", () => {
 
     expect(answer).toMatchObject({ status: 403, body: { error: "pass_or_setup_needed" } })
     expect(await db.$count(syncAccounts)).toBe(0)
+  })
+
+  it("treats a blank pass or setup code as none: 403 pass_or_setup_needed, counted toward no create window", async () => {
+    const owner = await bootstrapOwner()
+    const passes = [await makePass(owner), await makePass(owner)]
+    const ip = randomIp()
+
+    const blank = [
+      await call(handleSyncOpen, { ...newCode(), create: true, pass: "" }, { ip }),
+      await call(handleSyncOpen, { ...newCode(), create: true, pass: "   " }, { ip }),
+      await call(handleSyncOpen, { ...newCode(), create: true, bootstrap: "" }, { ip }),
+      await call(handleSyncOpen, { ...newCode(), create: true, pass: " ", bootstrap: " " }, { ip }),
+    ]
+
+    expect(blank.map((answer) => [answer.status, answer.body.error])).toEqual(Array(4).fill([403, "pass_or_setup_needed"]))
+    expect((await create({ pass: passes[0] }, ip)).status).toBe(200)
+    expect((await create({ pass: passes[1] }, ip)).status).toBe(200)
+  })
+
+  it("refuses a pass and a setup code together with 400 pass_and_setup, counting it toward no create window", async () => {
+    const owner = await bootstrapOwner()
+    const pass = await makePass(owner)
+    const ip = randomIp()
+
+    const both = await call(handleSyncOpen, { ...newCode(), create: true, pass, bootstrap: "a stale setup code" }, { ip })
+
+    expect(both).toMatchObject({ status: 400, body: { error: "pass_and_setup" } })
+    const [row] = await db.select().from(syncPasses).where(eq(syncPasses.passHash, storageKey(pass)))
+    expect(row.usedAt).toBeNull()
+    expect((await create({ pass }, ip)).status).toBe(200)
+    expect((await create({ pass: await makePass(owner) }, ip)).status).toBe(200)
   })
 
   it("creates the owner account by bootstrap while no owner exists, with this device on it", async () => {
@@ -264,6 +295,30 @@ describe("POST /api/v1/sync/reset", () => {
     expect(await call(handleSyncOpen, { handle: old.handle, auth: old.auth })).toMatchObject({ status: 401, body: { error: "wrong_code" } })
   })
 
+  it("answers every open of a retired handle 410, never hiding it behind the failure window's 429", async () => {
+    const old = await seedAccount()
+    await reset(old)
+
+    const opened = []
+    for (let i = 0; i <= LIMITS.rate.syncOpenFailures.limit; i++) opened.push((await call(handleSyncOpen, { handle: old.handle, auth: old.auth })).status)
+
+    expect(opened).toEqual(Array(LIMITS.rate.syncOpenFailures.limit + 1).fill(410))
+  })
+
+  it("answers a push or pull that lost the race to a reset 410, and one whose account was deleted 401", async () => {
+    const old = await seedAccount()
+    const resetDevice = await signedInDevice((await join(old)).token)
+    const deleted = await seedAccount()
+    const deletedDevice = await signedInDevice((await join(deleted)).token)
+    await reset(old)
+    await call(handleSyncDelete, { handle: deleted.handle, auth: deleted.auth })
+
+    await expect(pushItems(resetDevice, 0, [item()], Buffer.from("head"))).rejects.toMatchObject({ status: 410, code: "reset" })
+    await expect(pullAnswer(resetDevice, { after: 0 })).rejects.toMatchObject({ status: 410, code: "reset" })
+    await expect(pushItems(deletedDevice, 0, [item()], Buffer.from("head"))).rejects.toMatchObject({ status: 401, code: "signed_out" })
+    await expect(pullAnswer(deletedDevice, { after: 0 })).rejects.toMatchObject({ status: 401, code: "signed_out" })
+  })
+
   it("refuses a create with the old code after a reset with 410", async () => {
     const owner = await bootstrapOwner()
     const pass = await makePass(owner)
@@ -391,6 +446,29 @@ describe("POST /api/v1/sync/reset", () => {
   })
 })
 
+describe("open's 20 an hour per address", () => {
+  it("also counts reset, pass, delete and signing out another device, and refuses them past it with 429, changing nothing", async () => {
+    const owner = await bootstrapOwner()
+    const account = await seedAccount()
+    const [kept, other] = [await join(account), await join(account)]
+    const ip = randomIp()
+    for (let i = 0; i < LIMITS.rate.syncOpen.limit; i++) await call(handleSyncOpen, newCode(), { ip })
+
+    const refused = [
+      (await reset(account, { ip })).status,
+      (await call(handleSyncPass, { handle: owner.handle, auth: owner.auth }, { ip })).status,
+      (await call(handleSyncDelete, { handle: account.handle, auth: account.auth }, { ip })).status,
+      (await call(handleSyncSignOut, { handle: account.handle, auth: account.auth, device: other.device }, { ip })).status,
+    ]
+
+    expect(refused).toEqual([429, 429, 429, 429])
+    expect(await accountOf(account.handle)).toBeDefined()
+    expect(await db.$count(syncPasses)).toBe(0)
+    expect((await pull(other.token)).status).toBe(200)
+    expect((await call(handleSyncSignOut, { token: kept.token }, { ip })).status).toBe(200)
+  })
+})
+
 describe("POST /api/v1/sync/sign-out", () => {
   it("signs this device out with its token; the account stays and its code joins again", async () => {
     const account = await seedAccount()
@@ -485,6 +563,7 @@ describe("pnpm sync:accounts", () => {
     const ids = { owner: (await accountOf(owner.handle)).id, friend: (await accountOf(friend.handle)).id }
 
     const listed = await accountsScript()
+    expect(await accountsScript("list")).toBe(listed)
 
     expect(listed).toMatch(new RegExp(`^${ids.owner} owner .*devices=1 pass=-$`, "m"))
     expect(listed).toMatch(new RegExp(`^${ids.friend} - .*devices=1 pass=${ids.owner}$`, "m"))
