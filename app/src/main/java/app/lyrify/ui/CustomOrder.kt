@@ -308,21 +308,25 @@ fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
 
 /**
  * How far a list scrolls this frame while a held row is near its edges: back while the row's [top] is within [edge] px
- * of the list's [start], on while its [bottom] is within [edge] of its [end], faster the deeper, up to [most] px once the
- * row's middle is at that end (where the finger's [travel] ends) and past it. Zero anywhere else.
+ * of the list's [start], on while its [bottom] is within [edge] of its [end] (in both, a short list's, toward the one it
+ * is deeper in), faster the deeper, up to [most] px once the row's middle is at that end (where the finger's [travel]
+ * ends) and past it. Zero anywhere else.
  */
 fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float, most: Float): Float {
     val deep = edge + (bottom - top) / 2
+    val up = start + edge - top
+    val down = bottom - (end - edge)
     val depth = when {
-        top < start + edge -> -((start + edge - top) / deep).coerceAtMost(1f)
-        bottom > end - edge -> ((bottom - (end - edge)) / deep).coerceAtMost(1f)
+        up > 0f && up >= down -> -(up / deep).coerceAtMost(1f)
+        down > 0f -> (down / deep).coerceAtMost(1f)
         else -> 0f
     }
     // Cubed: slow near the edge's inner border for a move of a few places, the full speed for a long list only deep in it.
     return most * depth * depth * depth
 }
 
-fun edgeRamp(nanos: Long): Float = 1f
+/** How much of its speed the edge scroll has [nanos] after it started: from none to all over [SCROLL_RAMP_NS]. */
+fun edgeRamp(nanos: Long): Float = (nanos.toFloat() / SCROLL_RAMP_NS).coerceIn(0f, 1f)
 
 /**
  * A stored list in its custom order (a playlist's songs, Favourites' songs) as its page shows it. Each entry has a key of
@@ -631,7 +635,7 @@ fun LazyListLayoutInfo.room(pinned: Any?): ClosedFloatingPointRange<Float> {
  * While the row keyed [held] is held, [offset] px from its place, [state]'s list scrolls near the edges of its room
  * ([edgeStep]), the top one under the header keyed [pinned] (a queue page's buttons, pinned over its songs), toward an
  * edge only once the [finger] has headed that way by a touch slop: a row lifted in an edge, held still or taken the
- * other way, scrolls nothing. The row stays under the finger: what the list scrolls is its [ride] too, a place being its
+ * other way, scrolls nothing. Each time it starts it ramps up ([edgeRamp]). The row stays under the finger: what the list scrolls is its [ride] too, a place being its
  * row and the gap to the next, at the frame's time. The list stops as the row is let go, at either end, or once the row
  * is out of the edges. Every reorderable list's: a custom order's ([rememberSongReorder]) and a queue's ([Reorder]).
  */
@@ -659,13 +663,14 @@ fun EdgeScroll(state: LazyListState, finger: FingerTravel, held: () -> Any?, off
             snapshotFlow { holder() != key || state.layoutInfo.let { info -> row(info)?.let { step(info, it, 1f) } ?: 0f } != 0f }.first { it }
             if (holder() != key) return@LaunchedEffect
             var last = withFrameNanos { it }
+            val started = last
             while (true) {
                 val now = withFrameNanos { it }
                 // Read at once, not at the next composition: a frame after the row is let go would scroll the list on.
                 if (holder() != key) return@LaunchedEffect
                 val info = state.layoutInfo
                 val row = row(info) ?: break
-                val dy = step(info, row, fastest * (now - last) / 1_000_000_000f)
+                val dy = step(info, row, fastest * (now - last) / 1_000_000_000f * edgeRamp(now - started))
                 last = now
                 if (dy == 0f) break
                 val scrolled = try {
@@ -808,6 +813,10 @@ internal val SCROLL_FASTEST = 5000.dp
 /** While the edge scroll passes rows under a held row, a tick at most this often: one a place would buzz. */
 internal const val RIDE_TICK_NS = 100_000_000L
 
+/**
+ * The edge scroll's time from none of its speed to all of it, as Android's AutoScrollHelper's: a move of two places
+ * stops in time.
+ */
 internal const val SCROLL_RAMP_NS = 500_000_000L
 
 /** The handle's test tag: it is no TalkBack stop, so device tests find it by this. */

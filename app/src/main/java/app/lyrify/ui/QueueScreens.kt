@@ -1182,7 +1182,7 @@ private fun LazyListScope.songs(
  * either end it stays, the finger's offset with it. A [card] px tall between places [gap] and the next (Autoplay's) is
  * passed with the row after it; not laid out (null), its height is not known and the row stays on its side.
  */
-fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = null, card: Float? = 0f): Pair<Int, Float> {
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = null, card: Float? = null): Pair<Int, Float> {
     fun pitch(from: Int) = if (from == gap) card?.let { row + it } else row
     var at = index
     var left = offset
@@ -1206,9 +1206,10 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = nu
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
  * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once
  * another song plays); the held row follows the [finger], [offset] px from its place, lifted, while the list scrolls under
- * it near its edges ([EdgeScroll]), passing Autoplay's card with the song under it, as the [layout] lays the card out. Let go, it settles into its place and the queue as it is then moves it after the song it
- * was let go under, so a song added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other;
- * the order shown stays until the queue's own order is the same, or a moment has passed.
+ * it near its edges ([EdgeScroll]), passing Autoplay's card with the song under it, as the [layout] lays the card out.
+ * Let go, it settles into its place and the queue as it is then moves it after the song it was let go under, so a song
+ * added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other; the order shown stays until
+ * the queue's own order is the same, or a moment has passed.
  */
 @Stable
 internal class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyListLayoutInfo, private val pinned: Any? = null) {
@@ -1250,10 +1251,16 @@ internal class Reorder(private val keepPlace: () -> Unit, private val layout: ()
         // Within the rows shown too: a song added meanwhile joins them at the next layout.
         val within = places(queue).let { it.first..minOf(it.last, list.lastIndex) }
         if (at !in within) return
-        // Autoplay's card sits over the first Autoplay song: a song of the queue's own passes it with that song.
+        // Autoplay's card sits over the first Autoplay song: a song of the queue's own passes it with that song. No card
+        // while that song and the row before it are laid out without one; with neither laid out, its height is not known.
         val first = list.indexOfFirst { it.uid != held && it.suggested == Suggested.AUTOPLAY }
         val gap = if (first < 0 || list[at].suggested == Suggested.AUTOPLAY) null else if (first > at) first - 1 else first
-        val card = if (gap == null) 0f else layout().visibleItemsInfo.let { shown -> shown.firstOrNull { it.key == "autoplay" }?.size?.toFloat() ?: 0f.takeIf { shown.any { it.key == list[first].uid } } }
+        val card = gap?.let {
+            layout().visibleItemsInfo.let { shown ->
+                shown.firstOrNull { it.key == "autoplay" }?.size?.toFloat()
+                    ?: shown.firstOrNull { it.key == list[first].uid }?.let { song -> 0f.takeIf { shown.any { it.index == song.index - 1 } } }
+            }
+        }
         val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row, gap?.minus(within.first), card)
         if (to + within.first != at) {
             keepPlace()
