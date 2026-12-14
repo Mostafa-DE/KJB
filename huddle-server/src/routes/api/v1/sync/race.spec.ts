@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import { describe, expect, it } from "vitest"
 import { db } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
@@ -39,31 +40,33 @@ describe.skipIf(notOnRealPostgres)("device cap: joins at once", () => {
   })
 })
 
-describe.skipIf(notOnRealPostgres)("pull snapshot: pulls during pushes", () => {
-  it("never answers a head that the items it hands out do not match", async () => {
+describe.skipIf(notOnRealPostgres)("pull snapshot: a push committing in the middle of a pull", () => {
+  it("answers the head and the items of one moment", async () => {
     const account = await seedAccount()
-    const writer = await join(account)
-    const reader = await join(account)
-    const kept = [item(), item()]
-    let pushing = true
+    const device = await join(account)
+    const kept = item()
+    const head = (seq: number) => Buffer.from(`head ${seq}`)
+    await push(device.token, 0, pushBody([kept], head(1)))
+    // Holds the items table, so the pull reads the account and then waits on its items.
+    const blocker = await db.$client.connect()
+    await blocker.query("begin")
+    await blocker.query("lock table sync_items in access exclusive mode")
 
-    // Each push re-writes the same two items, and its head says the seq it ends at.
-    const pushes = (async () => {
-      for (let seq = 0; seq < 80; seq += 2) {
-        const head = Buffer.alloc(8)
-        head.writeBigUInt64BE(BigInt(seq + 2))
-        expect((await push(writer.token, seq, pushBody(kept.map((entry) => ({ ...entry, sealed: Buffer.alloc(300, seq) })), head))).status).toBe(200)
-      }
-      pushing = false
-    })()
-    const answers = []
-    while (pushing) answers.push(await pull(reader.token))
-    await pushes
-
-    for (const answer of answers.filter((entry) => entry.head.length > 0)) {
-      expect(Number(answer.head.readBigUInt64BE(0))).toBe(answer.next)
-      expect(answer.items.map((entry) => entry.seq)).toEqual([answer.next - 1, answer.next])
+    const pulling = pull(device.token)
+    for (let waited = 0; ; waited += 10) {
+      const { rows } = await db.$client.query("select count(*)::int as waiting from pg_locks where not granted and relation = 'sync_items'::regclass")
+      if (rows[0].waiting > 0) break
+      if (waited > 5000) throw new Error("the pull never waited on the items")
+      await sleep(10)
     }
-    expect(answers.length).toBeGreaterThan(10)
+    // A push lands meanwhile: the item re-written at seq 2 with its head.
+    await blocker.query("update sync_items set seq = 2, blob = $1 where account_id = $2", [Buffer.from("newer"), account.id])
+    await blocker.query("update sync_accounts set seq = 2, head = $1 where id = $2", [head(2), account.id])
+    await blocker.query("commit")
+    blocker.release()
+    const answer = await pulling
+
+    expect(answer).toMatchObject({ next: 1, head: head(1) })
+    expect(answer.items.map((entry) => [entry.seq, entry.sealed])).toEqual([[1, kept.sealed]])
   })
 })
