@@ -761,7 +761,7 @@ internal fun CampSettingsSheet(
 
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
- * a friend's [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
+ * the adder's [favourite]s (not yours), playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
  * (4.5, design 3.2; none when not known).
  */
