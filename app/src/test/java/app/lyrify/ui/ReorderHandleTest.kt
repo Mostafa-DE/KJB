@@ -331,8 +331,9 @@ class ReorderHandleTest {
         hold(-toward, 3, 1_000)
         assertEquals(before, order())
         assertEquals(shown, top(), 1f)
-        // Let go mid-ride, more than a row a frame: it takes the place it was drawn over, within half the row as lifted.
-        val drawn = hold(toward, 6, 300)
+        // Let go mid-ride at full speed (past the ramp's half second), more than a row a frame: it takes the place it was
+        // drawn over, within half the row as lifted.
+        val drawn = hold(toward, 6, 600)
         assertNotEquals(before, order())
         assertEquals(drawn, top(), size * (1 + LIFT_SCALE) / 2)
         list.performScrollToNode(at)
@@ -379,6 +380,32 @@ class ReorderHandleTest {
         // Held at the list's top, it rides up past the card, out of view as the crossing comes, to the start.
         holdAtEdge("Lantern Moss 2.mp3", bottom = false)
         assertEquals(listOf(before.last()) + before.dropLast(1), uids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongOfAQueueNotPlayingRidesAcrossItsAutoplaySongsWhereNoCardShows() {
+        val own = (1..20).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Lantern Moss $it.mp3") }
+        val autoplay = (1..30).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Paper Kite $it.mp3") }
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); core.ready.value }
+        compose.runOnUiThread { core.change { QueueBook().play(own, 0, source, now = 1).book.let { book -> book.suggest(book.currentId!!, autoplay.map { book.current!!.items.last().uid to it }, Suggested.AUTOPLAY) } } }
+        val id = book().id
+        // Another queue plays: this one's page shows its Autoplay songs with no card over them.
+        compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Made up/Tide Bell.mp3")), 0, source, now = 2).book } }
+        fun order() = core.book.value.queue(id)!!.items
+        assertNotEquals(id, book().id)
+        assertEquals(30, order().count { it.suggested == Suggested.AUTOPLAY })
+        compose.setContent { Shell { Box { ToastSlot(); QueuePage(Page.Queue(id)) } } }
+        compose.waitForIdle()
+        val before = order().map { it.uid }
+        val moved = before[1]
+
+        // Held at the foot, Lantern Moss 2 rides past the last of the queue's own songs and the Autoplay songs to the end.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true)
+        assertEquals(before - moved + moved, order().map { it.uid })
+        // Held at the top, it rides back across them to the start.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = false)
+        assertEquals(listOf(moved) + (before - moved), order().map { it.uid })
     }
 
     /** [title]'s handle dragged to the window's [bottom] edge (else its top), held there 3 seconds, then let go. */

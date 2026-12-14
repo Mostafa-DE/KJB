@@ -279,6 +279,9 @@ class SongRowsTest {
         val nearFoot = edgeScroll(30f, 90f, 0f, 100f, 64f, 10f)
         assertTrue("$nearFoot", nearFoot > 0f)
         assertEquals(-nearFoot, edgeScroll(10f, 70f, 0f, 100f, 64f, 10f))
+        // As deep in each, up.
+        val middle = edgeScroll(20f, 80f, 0f, 100f, 64f, 10f)
+        assertTrue("$middle", middle < 0f)
     }
 
     @Test

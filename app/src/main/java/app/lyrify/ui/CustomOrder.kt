@@ -635,9 +635,10 @@ fun LazyListLayoutInfo.room(pinned: Any?): ClosedFloatingPointRange<Float> {
  * While the row keyed [held] is held, [offset] px from its place, [state]'s list scrolls near the edges of its room
  * ([edgeStep]), the top one under the header keyed [pinned] (a queue page's buttons, pinned over its songs), toward an
  * edge only once the [finger] has headed that way by a touch slop: a row lifted in an edge, held still or taken the
- * other way, scrolls nothing. Each time it starts it ramps up ([edgeRamp]). The row stays under the finger: what the list scrolls is its [ride] too, a place being its
- * row and the gap to the next, at the frame's time. The list stops as the row is let go, at either end, or once the row
- * is out of the edges. Every reorderable list's: a custom order's ([rememberSongReorder]) and a queue's ([Reorder]).
+ * other way, scrolls nothing. Each time it starts it ramps up ([edgeRamp]). The row stays under the finger: what the
+ * list scrolls is its [ride] too, a place being its row and the gap to the next, at the frame's time. The list stops as
+ * the row is let go, at either end, or once the row is out of the edges. Every reorderable list's: a custom order's
+ * ([rememberSongReorder]) and a queue's ([Reorder]).
  */
 @Composable
 fun EdgeScroll(state: LazyListState, finger: FingerTravel, held: () -> Any?, offset: () -> Float, pinned: Any? = null, ride: (dy: Float, row: Float, nanos: Long) -> Unit) {
