@@ -42,6 +42,18 @@ bucket's five, which the IaC file maps from the `songs` bucket's own variables: 
 `HUDDLE_BUCKET_ENDPOINT`, `HUDDLE_BUCKET_REGION`, `HUDDLE_BUCKET_KEY_ID` and `HUDDLE_BUCKET_SECRET`; without them
 `files/create`, `files/done` and `files/download` answer `503 files_unavailable` (no file can be made, so the others
 find nothing to act on). `HUDDLE_MAX_BUCKET_MB`, optional, is the bucket guard (20,480 by default).
+`HUDDLE_SYNC_BOOTSTRAP` is the owner setup code: while it is set and no owner account exists, a phone that sends it
+creates the owner sync account (API.md, `sync/open`). The owner sets it in the dashboard to make or re-make that
+account, and may unset it afterwards; without it no owner account can be made.
+
+The owner manages sync accounts from the service's shell (there is no admin route):
+
+```sh
+railway run --service huddle pnpm sync:accounts                  # lists accounts: owner, lineage, last pull, bytes, devices, whose pass
+railway run --service huddle pnpm sync:accounts delete <id>      # deletes one with its devices and items
+railway run --service huddle pnpm sync:accounts pass             # prints a pass for a friend (counts toward the 10 in 30 days)
+railway run --service huddle pnpm sync:accounts set-owner <id>   # moves the owner flag; an unknown id leaves it where it is
+```
 
 After the bucket is first made, check it does what the server counts on (presigned PUT with a signed length, GET by
 Range, list, delete), with the service's variables and without printing them:

@@ -68,9 +68,13 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | Status | `error` | When |
 |---|---|---|
 | 400 | `bad_request` | Body is not JSON, or a field is missing, too long, or of the wrong shape; or a `sync/push` body that does not parse. |
-| 401 | `wrong_code` | `sync/open` with a handle that has no account, or an `auth` that is not its code's (one answer for both). |
+| 401 | `wrong_code` | A sync call with a recovery code (`open`, `pass`, `reset`, `sign-out`, `delete`) whose handle has no account, or whose `auth` is not its code's (one answer for both). |
 | 401 | `signed_out` | A sync call with a device token that is unknown, signed out or removed after 180 days. |
-| 404 | `not_found` | Invite unknown or expired, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
+| 403 | `pass_or_setup_needed` | `sync/open` with `create` and neither `pass` nor `bootstrap`. |
+| 403 | `setup_code_wrong` | `sync/open` with a `bootstrap` that is not the owner setup code, or while the server has none. |
+| 403 | `pass_wrong` | `sync/open` with a `pass` that is unknown, used or past its 7 days. |
+| 403 | `not_owner` | `sync/pass` from an account that is not the owner's. |
+| 404 | `not_found` | Invite unknown or expired, `sync/sign-out` of a device that is not on the account, or an unknown `/api` path. (Never used for mailboxes: an unknown mailbox is just empty.) |
 | 404 | `gone` | A song file unknown, ended or expired, or not this owner's or this token's. |
 | 405 | `method_not_allowed` | Anything but `POST` on an `/api` path. The `Allow` header says `POST`. |
 | 409 | `invite_exists` | `invites/create` with an invite or owner id already in use. |
@@ -83,6 +87,10 @@ Every error is `{"error": "<code>"}`. `bad_request` also names the first bad fie
 | 409 | `too_many_devices` | `sync/open` on an account that has 10 devices; the answer also has `devices`. |
 | 409 | `pull_first` | `sync/push` from a device that has not pulled to the account's seq. |
 | 409 | `key_changed` | `sync/push` with an item at another key version than the account's. |
+| 409 | `owner_exists` | `sync/open` with `bootstrap` while the owner account exists. |
+| 409 | `account_exists` | `sync/open` with `create`, or `sync/reset`, for a code whose handle already has an account. |
+| 409 | `sync_full` | `sync/open` with `create` while the server holds 40 accounts. |
+| 410 | `reset` | A sync call with a token or a handle that a reset retired in the last 30 days (401 after that). |
 | 413 | `too_large` | Body over 98,304 bytes, `data` over the limit for its kind, a song file over 150 MiB, or a sync push over its limits. |
 | 413 | `account_full` | `sync/push` that would take the account past 12 MiB. |
 | 415 | `unsupported_media_type` | `Content-Type` is not `application/json` (`application/octet-stream` for `sync/push`). |
@@ -581,11 +589,15 @@ device seals into its own `device` item.
   seq N never misses an item. Each push also stores the devices' sealed head, which every pull hands back; the devices
   check it (the server cannot read it). A pull reads the items and the head at one moment, so a push landing during a
   pull is either all in it or not at all.
-- Creating an account, passes, sign-out, reset and delete come with lane Y1b.
+- **Accounts are let in by the owner**: the first account is the owner's, made with the owner setup code (the
+  server's `HUDDLE_SYNC_BOOTSTRAP`) while no owner account exists; a device of the owner account makes one-time passes,
+  and a friend creates an account with one. At most 40 accounts.
+- A **lineage** is an account and every account its resets made: it keeps the push windows and the reset count across
+  resets.
 
 ### `POST /api/v1/sync/open`
 
-Joins the account of a recovery code from a new device.
+Joins the account of a recovery code from a new device, or creates it.
 
 ```json
 { "handle": "<22 chars>", "auth": "<43 chars>" }
@@ -601,7 +613,21 @@ longest, so the phone can name them with its keys and sign one out:
 ```
 
 `item` is that device's sealed `device` item, or null when it pushed none. Limits: 20 opens an hour per IP, and 10
-failed opens an hour per handle, after which the handle's opens get `429` (the right code too) until the window ends.
+failed tries an hour per handle, counted across every call that takes the code (`open`, `pass`, `reset`, `sign-out`,
+`delete`), after which they all get `429` for that handle (the right code too) until the window ends. A handle a reset
+retired gets `410 reset` for 30 days.
+
+**Resuming a reset**: with `"deviceNonce": "<22 chars>"`, the nonce a `reset` sent, the device row that reset made takes
+a fresh token instead of a new row being added (for a phone that lost the reset's answer); the row is the same, so the
+answer's `device` is the reset's. The nonce works until that device's first completed pull.
+
+**Creating**: with `"create": true` and one of `"pass": "<4 words>"` (any case and spacing) or `"bootstrap": "<owner
+setup code>"`, the server makes a new account for the code with this device on it, and answers as a join does. The
+setup code makes the owner account, and only while none exists: after the owner account expired or was deleted it works
+again. A pass is used up by the create it makes. Refused: `403 pass_or_setup_needed` with neither (the phone then asks
+for the owner setup code), `403 setup_code_wrong`, `403 pass_wrong`, `409 owner_exists`, `409 account_exists` for a code
+that already has an account (a create never opens one), `409 sync_full` at 40 accounts, `410 reset` for a handle a reset
+retired. Creates that carry a pass or a setup code are limited to 2 a day per IP, the refused ones too.
 
 ### `POST /api/v1/sync/push`
 
@@ -661,12 +687,63 @@ for the ids it did not get; with more 0, next seq is the account's seq. It never
 `200 {"devices": [{"id": "<22 chars>", "createdAt": 1734000000000, "lastPulled": 1734000000000, "you": true}]}`: the
 account's devices; `you` marks the caller. Names are in the devices' sealed `device` items.
 
+### `POST /api/v1/sync/pass`
+
+```json
+{ "handle": "<22 chars>", "auth": "<43 chars>" }
+```
+
+From a device of the owner account, with its code: `200 {"pass": "word word word word", "expiresAt": 1734000000000}`,
+a pass of 4 words of the BIP-39 English list (44 bits), good for one create within 7 days. The server keeps only its
+SHA-256. `403 not_owner` on any other account; `429` past 10 passes in 30 days (the owner script's count too), with
+`Retry-After` until the oldest is 30 days old.
+
+### `POST /api/v1/sync/reset`
+
+Replaces the account by an empty one for a new recovery code, when the old code may have leaked.
+
+```json
+{ "handle": "<22 chars>", "auth": "<43 chars>", "newHandle": "<22 chars>", "newVerifier": "<43 chars>", "deviceNonce": "<22 chars>" }
+```
+
+`newVerifier` is the SHA-256 of the new 32-byte `auth` (base64url), so the new `auth` never travels; `deviceNonce` is 16
+random bytes. In one transaction the server makes the new account, with the old one's owner flag and lineage, key
+version 1 and seq 0, registers this device on it, and deletes the old account with its devices and items. Answers as
+`open` does: `200 {"token", "device", "owner"}`. The old handle and every old token answer `410 reset` for 30 days, then
+`401`. Two resets of one account at once: one commits, the other gets `410`. `409 account_exists` when the new handle has
+an account (nothing changes). A reset is not counted as a create; it is limited to 3 in 30 days per lineage and per IP,
+counted in the database (a deploy clears neither), after which it gets `429` with `Retry-After`.
+
+### `POST /api/v1/sync/sign-out`
+
+```json
+{ "token": "<43 chars>" }
+```
+
+signs this device out, or with the code another device of the account:
+
+```json
+{ "handle": "<22 chars>", "auth": "<43 chars>", "device": "<22 chars>" }
+```
+
+`200 {}`. The device's token stops working (`401`). `404 not_found` for a device that is not on the code's account. The
+account stays, also with no device left, until 180 days after its last completed pull.
+
+### `POST /api/v1/sync/delete`
+
+```json
+{ "handle": "<22 chars>", "auth": "<43 chars>" }
+```
+
+`200 {}`: the account is deleted now, with its devices and items. Its tokens then get `401`.
+
 ### Sync storage and retention
 
 - An item lives until a push replaces it. A device whose last completed pull is over 180 days old is deleted with its
   token; an account with no device left is kept until its own last completed pull is 180 days old, then deleted with
   its items, so turning sync off and on again on the only device re-joins with the code. The cleanup runs with the
-  others, at start and every 10 minutes.
+  others, at start and every 10 minutes. It also deletes reset rows (the `410` answers) and reset events after 30 days,
+  and passes after 30 days unless they made an account that still exists.
 - The sync guard (`HUDDLE_MAX_SYNC_MB`, 512 MiB by default) counts the sealed bytes of every account's items, measured at
   most every 5 minutes. While it is full, pushes get `507 storage_full`, pulls still work, and the server logs
   `huddle: sync guard full: <MiB> MiB of <MiB> MiB` at error level at every measure (every 5 minutes, pushes or not).
@@ -757,17 +834,21 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | Sync push | 1 MiB body, 16 items, 49,181 sealed bytes an item, 4,096 bytes of head |
 | Sync account | 12 MiB of sealed items; 10 devices |
 | Sync pull answer | items up to 1 MiB with their framing; `pull-items` 64 ids |
-| `sync/open`, per IP / per handle | 20 per hour / 10 failed per hour |
+| `sync/open`, per IP / per handle | 20 per hour / 10 failed per hour (every call that takes the code) |
+| Sync accounts | 40 at most; creates with a pass or setup code 2 per day per IP |
+| Sync passes | 10 per 30 days; each good for one create within 7 days |
+| `sync/reset`, per lineage / per IP | 3 per 30 days each, counted in the database |
 | Sync pushes, per lineage (an account and every account its resets made) | 120 per minute, and 50 MiB per day |
 | Sync push bodies, per IP | 64 MiB per hour, and 200 MiB per day |
 | Sync pull answers | 1 GiB per day per IP, and 600 MiB per day per account |
 | Sync guard (sealed items of every account) | 512 MiB by default (`HUDDLE_MAX_SYNC_MB`); `sync/push` gets `507 storage_full` above it |
 | Sync device or device-less account unseen | deleted 180 days after its last completed pull |
+| Sync reset answers (`410`) and reset events | 30 days |
 | Bucket guard (song files kept) | 20 GiB by default (`HUDDLE_MAX_BUCKET_MB`); `files/create` gets `503 storage_full` above it. A file counts once done; before that for the hour its newest upload links work, and on while parts of it are in the bucket |
 
 Rate limits are counted in the server's memory (one Railway replica), in fixed windows, and reset on a redeploy: so do
-the sync windows above (opens, pushes, bytes, pulls). The sync account cap, device cap and guard are counted in the
-database and survive a redeploy.
+the sync windows above (opens, creates, pushes, bytes, pulls). The sync account cap, device cap, guard, pass count and
+reset counts are counted in the database and survive a redeploy.
 "Per IP" is the address Railway's edge reports; an IPv6 address counts by its /64 network. A missing value, or one
 that is no IP address, counts as one shared address.
 Expired rows are never returned, and a cleanup deletes them, with ended song files, when the server starts and then
