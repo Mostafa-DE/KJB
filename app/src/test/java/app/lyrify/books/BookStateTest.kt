@@ -565,6 +565,9 @@ class BookStateTest {
         // The file it was in renamed, and a new file before it: the place follows the renamed one.
         val later = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/02 Harbour.mp3") + song("Audiobooks/Lantern Road/CD1/03.mp3", album = "Lantern Road", track = 3, disc = 1), BookMarks()).single()
         assertEquals(BookPlace(later.parts.indexOfFirst { "02 Harbour" in it.path }, 420_000), BookState().withPlace(book, BookPlace(3, 420_000), now = 1).placeOf(later))
+        // CD1's 01.mp3 deleted and its id given again to 02.mp3, which an entry holds: 01.mp3 is found nowhere.
+        val reused = booksOf(listOf(at(road[1], "Audiobooks/Lantern Road/CD1/02.mp3", 71)) + road.drop(2) + song("Audiobooks/Lantern Road/CD2/03.mp3", album = "Lantern Road", track = 3, disc = 2), BookMarks()).single()
+        assertEquals(true, BookState().markFinished(book).entryOf(reused)?.finished)
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
