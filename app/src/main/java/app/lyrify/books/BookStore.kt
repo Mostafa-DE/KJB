@@ -96,9 +96,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * [book]'s entry, and the keys its next change writes over. Its own are under its id, or its id before PF10
      * ([oldFolderBookId]) when that holds one of its files. Pieces hold its files under other keys: a lone file's path, or
      * a book it was grouped in before. Those wholly inside it merge into it with its own: the one played last gives the
-     * speed; it is finished when every one of them was and they hold all its files (a file none held was never played),
-     * at its start as any finished book, else at the place of the unfinished one played last, or the start of the first
-     * part no finished one holds. Its own entry alone reads as it is, unless it is finished and the book has a file more.
+     * speed; it is finished when every one of them was and they hold all its files (a file none held was never played;
+     * one of its own renamed or moved in it, by [SongResolver.MOVED], is held, and while one of its own is not found any
+     * new file may be that one, so it stays finished), at its start as any finished book; else at the place of the
+     * unfinished one played last, or the start of the first part none holds. Its own entry alone reads as it is, unless
+     * it is finished and the book has a new file.
      * One that holds other books' files too is split: the book of the file it was in keeps its place, the others start
      * fresh; each at its speed, and finished when it was; it stays for those other books.
      */
@@ -110,9 +112,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val (whole, split) = pieces.partition { it.parts.all(files::contains) }
         val kept = (own + whole).ifEmpty { split }
         val entry = kept.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
-        val finished = kept.all { it.finished } && kept.flatMapTo(HashSet()) { it.parts }.containsAll(paths)
+        val held = kept.filter { it.finished }.flatMapTo(HashSet()) { it.parts }
+        val gone = own.flatMap { ours -> ours.parts.mapIndexedNotNull { i, path -> SongClue(path, ours.partIds.getOrNull(i), sizeBytes = ours.partSizes.getOrNull(i)).takeIf { path !in files } } }
+        val moved = if (gone.isEmpty()) emptyList() else SongResolver(book.parts).let { songs -> gone.map { songs.find(it, SongResolver.MOVED)?.path } }
+        val fresh = paths.filter { it !in held && it !in moved }
+        val finished = kept.all { it.finished } && (fresh.isEmpty() || null in moved)
         val from = if (finished) entry else kept.filter { !it.finished && it.lastPlayedAt != null }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
-        val pointed = from?.let { it.partPath ?: it.parts.getOrNull(it.place.partIndex) } ?: paths.firstOrNull { path -> kept.none { it.finished && path in it.parts } }
+        val pointed = from?.let { it.partPath ?: it.parts.getOrNull(it.place.partIndex) } ?: fresh.firstOrNull()
         val read = when {
             kept == own && finished == entry.finished -> entry
             entry in split && pointed !in files -> entry.copy(place = BookPlace(), partPath = null, lastPlayedAt = null, finished = finished)
