@@ -86,7 +86,7 @@ What a book shows when 4.6.0 kept its discs (or other files) as separate books, 
 | J37 | Order of pieces, and the speed when none was played. | Words, R1, R5, R9, H1 |
 | J38 | A moved book follows as a set. | M9 |
 | J39 | A piece with none of its files left. | D1 |
-| J40 | Marks follow their files. | MK1 to MK4 |
+| J40 | Marks and bookmarks follow their files; neither is ever deleted. | MK1 to MK5 |
 
 ## How a book is read
 
@@ -118,7 +118,7 @@ What a book shows when 4.6.0 kept its discs (or other files) as separate books, 
 
 | id | Pieces | The book shows | 4.6.0, per disc | Verdict |
 |---|---|---|---|---|
-| R1 | No piece finished, none played, none with a place | Not started, no place. The speed of the first piece in disc order whose speed is not 1x: a saved speed is never dropped. | Not started. A speed-only entry keeps its speed (V4, withSpeed). | J36, J37. |
+| R1 | No piece finished, none played, none with a place | Not started, no place. The speed of the first piece in disc order whose speed is not 1x: a saved speed is never dropped. | Not started. A speed-only entry keeps its speed (V4, withSpeed). | J36, J37: speed is a setting of the book, kept whether or not it was played. |
 | R2 | One piece played, unfinished; the rest never played | That piece's place and speed and its played time. Unfinished. | That disc Listening, the rest Not started. | Owner rules O1, O2. |
 | R3 | Two or more unfinished; one played last | The place and speed of the one played last, and the latest played time. | Each disc at its own place. | Owner rule O1, J26. |
 | R4 | The unfinished piece played earlier; a finished one played last | The unfinished piece's place, the speed of the one played last, and the latest played time. Unfinished. | One Listening, one Finished. | Deliberate change, J2: a finished disc's start is no place to resume. |
@@ -181,7 +181,7 @@ What a book shows when 4.6.0 kept its discs (or other files) as separate books, 
 | D1 | A piece with none of its files left (a whole disc deleted) | Kept unmapped in `books.json`. It counts toward neither finished nor place. If it was first in order, the next piece in order gives the place. If no other piece was played, the place is rule B from where that disc sat, with that disc's speed and played time. | That disc's book is gone; its entry stays. | Owner rule O6, J39. |
 | P1 | Numbered `.m4b` parts of one album and title, in one folder | One book. Each part's 4.6.0 entry, under the file's path, is a piece, and its disc is the folder. | Each `.m4b` its own book (V5). | Deliberate change, B5. |
 | P2 | A `.m4b` part renamed or moved, same id | Found by id (M2): its place, at the same second. | A new book with no entry; the old state is unread (V5, keysOf). | Deliberate change, J14 (O5). |
-| P3 | A `.m4b` part renamed, new id | Rule N in its folder: other parts' files are passed over (another entry's), so a free file sorting before the next own file is the renamed one. A part never played (no entry) is also free, and is taken first when it sorts first. | A new book with no entry. | Deliberate change, J29 (O5). Known limit: a never-played part sorting first takes the second. |
+| P3 | A `.m4b` part renamed, new id | Rule N in its folder: other parts' files are passed over (another entry's), so a free file sorting before the next own file is the renamed one. A part never played (no entry) is also free, and is taken first when it sorts first. | A new book with no entry. | Known limit, J29: it is rule N's own behaviour; a free file new to the folder may be the renamed part. |
 | P4 | A `.m4b` part never played (no entry) | Uncovered, so the book is unfinished (G1, G8). | Not started. | Owner rule O2, J32. |
 | K1 | An entry with no saved path | The place is on that part number of its own stored list, as if that path were saved. When that file is gone: rule N, then B. A number past its own list: its last stored file still in the book, at its start. In practice such an entry is at (0, 0) (finished, Mark finished, Start over, or V8). | V2c: that number in today's files, which shifts when an earlier file is gone. | Deliberate change, J35: the stored list is what 4.6.0 pointed at when it wrote (V7). |
 | K2 | An entry with no ids or sizes | No match by id, or by name and size, until a library read notes them (M7). A rename reads by rule N (E3). | Same. | Same as 4.6.0. |
@@ -201,14 +201,15 @@ What a book shows when 4.6.0 kept its discs (or other files) as separate books, 
 | S1 | A 4.6.0 book now split in two (tags or marks) | The book holding the kept file has the place. The other book reads by E14, from its own files. The played time and speed are copied to both. Each is finished as the entry was, by G1. | One book. | Owner rule O4, J22. |
 | S2 | An entry no book reads | Kept as it is. | Kept. | Owner rule O6. |
 
-## Marks ("Mark as book", "Not a book")
+## Marks ("Mark as book", "Not a book") and bookmarks
 
 | id | Rule | Today | 4.6.0 | Verdict |
 |---|---|---|---|---|
 | MK1 | A song or folder mark whose file moved or was renamed | The mark follows its file by the matching rules (M2, M4). | By path only: the mark stays on the old path. | Owner rule O5, J40. |
 | MK2 | Two marks would follow onto the same file or folder | Refused. The old marks stay stored as they were. | n/a | J40. |
-| MK3 | A mark whose file is gone and unmatched | Kept, and re-anchored by rule B at position 0. A mark is never deleted. | Kept on its old path. | J40. |
-| MK4 | A disc folder marked "Not a book" beside an automatic disc of the same book | The mark keeps that folder's files out of every book, so the book is grouped from its other discs. Its 4.6.0 entry, if any, is a piece only through files still in the book. | That folder is music. | Owner rule O6, J40. |
+| MK3 | A song or folder mark whose file is gone and unmatched | Kept in storage, inert. It is never moved onto another file. It applies again if the file comes back or is matched later. | Kept on its old path. | J40. |
+| MK4 | A bookmark whose file is gone and unmatched | Re-anchored by rule B, at position 0. Never deleted. | Kept under its file's path, which no file has any more (bookmarks are per file, BackupSections.kt:41-44). | Deliberate change, J40 (bookmarks, BookPlayback.kt:116). |
+| MK5 | A disc folder marked "Not a book" beside an automatic disc of the same book | The mark keeps that folder's files out of every book, so the book is grouped from its other discs. Its 4.6.0 entry, if any, is a piece only through files still in the book. | That folder is music. | Owner rule O6, J40. |
 
 ## Not in this table
 
