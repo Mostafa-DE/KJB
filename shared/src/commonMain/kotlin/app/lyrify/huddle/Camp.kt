@@ -1346,7 +1346,10 @@ interface CampLink {
     /** You and your friends now. */
     suspend fun huddle(): HuddleState
 
-    /** Every mailbox read now, each message handed to the Camp before it returns ([Huddle.sync]); false with no answer. */
+    /**
+     * Every mailbox read now, each message handed to the Camp before it returns and in the caller's coroutine, where the
+     * Camp reads which gate the answer is for (F-26) ([Huddle.sync]); false with no answer.
+     */
     suspend fun sync(): Boolean
 
     /** A friend request to the member [forSelf] of the Camp [campId] (F2, [Huddle.requestFriend]): its code as a link's text. */
@@ -2000,7 +2003,7 @@ class Camp(
         val v = lock.withLock {
             val v = _view.value
             // Held by its gate after a freeze (F-26): no change, whose ENDs and INVITEs would be posts.
-            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return gate?.holds != true
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return v.phase != CampPhase.HOSTING
             val was = rules.join
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
@@ -2342,7 +2345,11 @@ class Camp(
         playOn(rest, keepIn)
         log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        if (tell) told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) } }
+        if (tell) told.forEach { friend ->
+            // A post frozen till a member could have taken over: an END after it would end that member's Camp (F-26).
+            if (resumeGapMs != null && lock.withLock { bootMs() - lastSentBoot >= WAITING_MS }) return
+            link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
+        }
     }
 
     /**
@@ -4446,7 +4453,7 @@ class Camp(
                             // From the check to the answer: a newer state, its seq already higher, goes after it, never before.
                             val again = posting.withLock {
                                 val go = lock.withLock {
-                                    generation == gen && _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } &&
+                                    generation == gen && _view.value.let { it.phase == CampPhase.HOSTING && it.state?.seq == state.seq } && joined.any { it.friendId == friend } && gate?.holds != true &&
                                         resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
                                 }
                                 if (!go) return@launch
@@ -4470,7 +4477,10 @@ class Camp(
         // Frozen in those posts, a gate that holds now keeps the ENDs in (F-26).
         gapCheck()
         if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
-        out.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) } }
+        out.forEach { friend ->
+            if (resumeGapMs != null && lock.withLock { bootMs() - lastSentBoot >= WAITING_MS }) return
+            link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) }
+        }
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */
@@ -4724,6 +4734,7 @@ class Camp(
         live = scope.launch {
             while (true) {
                 // A host its gate holds after a freeze sends no heartbeat, so the one overdue would bring a tick each ms (F-26).
+                // Read outside the lock: only how long to wait, so a stale read costs one tick.
                 delay(if (_view.value.phase == CampPhase.HOSTING && gate?.holds != true) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
             }

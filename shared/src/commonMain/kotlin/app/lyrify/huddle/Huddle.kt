@@ -1353,6 +1353,7 @@ class Huddle(
                 acknowledged
             }
         }
+        // In the caller's coroutine: the Camp reads from it which gate a sync's answer is for (F-26).
         for ((friend, message) in handOn) {
             for (part in plugged) {
                 // A part that fails fails its own work only, never the sync or the other parts.
