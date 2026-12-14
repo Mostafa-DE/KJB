@@ -321,7 +321,7 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
     private fun text(offset: Long, size: Long): String? {
         if (size < 2 || offset < 0 || offset > length - size) return null
         val sample = bytes(offset, minOf(size, 2L + MAX_TEXT_BYTES).toInt()) ?: return null
-        return chapterText(sample.copyOfRange(2, 2 + minOf(sample.u16(0), sample.size - 2)))
+        return chapterText(sample.copyOfRange(2, 2 + minOf(sample.u16(0), sample.size - 2)), cut = sample.u16(0) > MAX_TEXT_BYTES && sample.size == 2 + MAX_TEXT_BYTES)
     }
 
     /** [count] bytes from [offset] into [box]'s body; null when they are not all inside it. */
@@ -355,9 +355,10 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
  * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when its first
  * units have a NUL in one byte and not the other; else UTF-8 (its own mark dropped), and bytes that are no UTF-8 in the
  * 8-bit code page they look like, windows-1256 when most of their letters are Arabic there, else ISO-8859-1. Never a
- * replacement character, nor blank for text in any of them.
+ * replacement character, nor blank for text in any of them. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in
+ * part of a UTF-8 character.
  */
-private fun chapterText(bytes: ByteArray): String {
+private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
     fun nulAt(half: Int) = bytes.size >= 2 && (0 until minOf(bytes.size / 2, 4)).all { bytes[it * 2 + half].toInt() == 0 && bytes[it * 2 + 1 - half].toInt() != 0 }
     val text = when {
@@ -369,8 +370,8 @@ private fun chapterText(bytes: ByteArray): String {
         else -> {
             val until = bytes.copyOf(bytes.indexOf(0).takeIf { it >= 0 } ?: bytes.size)
             val utf8 = CharBuffer.allocate(until.size)
-            // Not at the end of input: a character cut at MAX_TEXT_BYTES is no sign of another code page.
-            if (!Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(until), utf8, false).isError) {
+            // A character cut at MAX_TEXT_BYTES is no sign of another code page.
+            if (!Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(until), utf8, !cut).isError) {
                 String(utf8.array(), 0, utf8.position())
             } else {
                 val arabic = String(until, WINDOWS_1256)
