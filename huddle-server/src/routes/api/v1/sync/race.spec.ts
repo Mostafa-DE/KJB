@@ -3,7 +3,7 @@ import { db } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
 import { call } from "@/tests/api"
-import { item, join, push, pushBody, seedAccount } from "@/tests/sync"
+import { item, join, pull, push, pushBody, seedAccount } from "@/tests/sync"
 import { handleSyncOpen } from "./open"
 
 // Only on a real Postgres (`pnpm test:race`, vitest.pg.config.ts). PGlite runs one transaction at a time, so it cannot
@@ -36,5 +36,34 @@ describe.skipIf(notOnRealPostgres)("device cap: joins at once", () => {
 
     expect(opened.map((answer) => answer.status).sort()).toEqual([200, 409, 409, 409])
     expect(await db.$count(syncDevices)).toBe(LIMITS.syncDevices)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("pull snapshot: pulls during pushes", () => {
+  it("never answers a head that the items it hands out do not match", async () => {
+    const account = await seedAccount()
+    const writer = await join(account)
+    const reader = await join(account)
+    const kept = [item(), item()]
+    let pushing = true
+
+    // Each push re-writes the same two items, and its head says the seq it ends at.
+    const pushes = (async () => {
+      for (let seq = 0; seq < 80; seq += 2) {
+        const head = Buffer.alloc(8)
+        head.writeBigUInt64BE(BigInt(seq + 2))
+        expect((await push(writer.token, seq, pushBody(kept.map((entry) => ({ ...entry, sealed: Buffer.alloc(300, seq) })), head))).status).toBe(200)
+      }
+      pushing = false
+    })()
+    const answers = []
+    while (pushing) answers.push(await pull(reader.token))
+    await pushes
+
+    for (const answer of answers.filter((entry) => entry.head.length > 0)) {
+      expect(Number(answer.head.readBigUInt64BE(0))).toBe(answer.next)
+      expect(answer.items.map((entry) => entry.seq)).toEqual([answer.next - 1, answer.next])
+    }
+    expect(answers.length).toBeGreaterThan(10)
   })
 })
