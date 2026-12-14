@@ -457,13 +457,28 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
-    fun `MK6 a library read moves a part's bookmark only as M2 and M9 find the file, else keeps it on its stored path`() {
+    fun `MK6 a library read never moves a part's bookmark, the book's sheet shows it on the file M2 or M9 finds, and a song's moves as before`() {
         val cd1 = disc(1)
         val (songs, mark) = SongState().withBookmark(cd1[2].ref, 60_000, "Quote")!!
+        fun sheet(state: SongState, book: Book) = state.marksOf(book.parts.first().path, book).map { it.song.path to it.mark.positionMs }
         val renamed = song("Audiobooks/Lantern Road/CD1/03 Harbour.mp3", album = "Lantern Road", track = 3, disc = 1, id = 1003, durationMs = 1_800_000)
-        assertEquals(listOf(mark), songs.followLibrary(LibraryState.Ready(lib(cd1 - cd1[2] + renamed))).bookmarksOf(renamed.path))
+        val byM2 = lib(cd1 - cd1[2] + renamed)
+        val afterM2 = songs.followLibrary(LibraryState.Ready(byM2))
+        assertEquals(listOf(mark), afterM2.bookmarksOf(cd1[2].path))
+        assertEquals(emptyList<Bookmark>(), afterM2.bookmarksOf(renamed.path))
+        assertEquals(listOf(renamed.path to 60_000L), sheet(afterM2, byM2.only()))
         val moved = disc(1, book = "Lantern Road (2019)", album = "Lantern Road")
-        assertEquals(listOf(mark), songs.followLibrary(LibraryState.Ready(lib(moved))).bookmarksOf(moved[2].path))
+        val byM9 = lib(moved)
+        val afterM9 = songs.followLibrary(LibraryState.Ready(byM9))
+        assertEquals(listOf(mark), afterM9.bookmarksOf(cd1[2].path))
+        assertEquals(emptyList<Bookmark>(), afterM9.bookmarksOf(moved[2].path))
+        assertEquals(listOf(moved[2].path to 60_000L), sheet(afterM9, byM9.only()))
+        val tune = song("Music/Harbour Glass/01 Paper Lantern.mp3", album = "Harbour Glass", id = 70, durationMs = 240_000)
+        val retitled = song("Music/Harbour Glass/01 Paper Lanterns.mp3", album = "Harbour Glass", id = 70, durationMs = 240_000)
+        val (tuned, tuneMark) = SongState().withBookmark(tune.ref, 30_000, "")!!
+        val followed = tuned.followLibrary(LibraryState.Ready(lib(cd1 + retitled)))
+        assertEquals(listOf(tuneMark), followed.bookmarksOf(retitled.path))
+        assertEquals(emptyList<Bookmark>(), followed.bookmarksOf(tune.path))
         // M3: a new name in a new folder is not found, so the file is absent.
         val far = song("Audiobooks/Lantern Road/CD3/Gate.mp3", album = "Lantern Road", track = 3, disc = 3, id = 1003, durationMs = 1_800_000)
         val kept = songs.followLibrary(LibraryState.Ready(lib(cd1 - cd1[2] + disc(2) + far)))
@@ -1142,8 +1157,8 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     /**
-     * A store over [loaded]: the first launch settle changes no book entry (mark notes aside), a second launch over what
-     * it saved and reads write nothing, and the first user act writes once.
+     * A store over [loaded]: the first launch settle keeps every entry's state, writing only mark notes, M7's ids and
+     * sizes notes and M9 moves; a second launch over what it saved and reads write nothing; the first user act writes once.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun uWritesOnlyOnAct(loaded: BookState) = runTest {
@@ -1160,9 +1175,16 @@ class BookMergeWritesTest : BookMergeRows() {
             store.settle(flowOf(LibraryState.Ready(library)), StandardTestDispatcher(testScheduler))
             runCurrent()
         }
-        fun entries(state: BookState) = BooksJson.encode(state.copy(marks = state.marks.copy(files = emptyMap())))
+        fun kept(entry: BookEntry) = entry.copy(parts = emptyList(), partIds = emptyList(), partSizes = emptyList())
+        val here = library.all.mapTo(HashSet()) { it.path }
         started()
-        assertEquals("book entries after the first launch", entries(loaded), entries(saved))
+        assertEquals("marks after the first launch", loaded.marks.copy(files = emptyMap()), saved.marks.copy(files = emptyMap()))
+        assertEquals("entries after the first launch", loaded.books.keys, saved.books.keys)
+        loaded.books.forEach { (id, before) ->
+            val after = saved.books.getValue(id)
+            assertEquals(id, kept(before), kept(after))
+            if (after.parts != before.parts) assertTrue("$id moved by M9", after.parts.size == before.parts.size && after.parts.all { it in here || it in after.carried })
+        }
         saves = 0
         val store = started()
         assertEquals("writes at the second launch", 0, saves)
@@ -1185,7 +1207,7 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
-    fun `upgrading from v460 changes no book entry at the first launch, writes nothing at the second or on reads, and once at the first user act`() =
+    fun `upgrading from v460 keeps every entry's state at the first launch, noting only marks, ids and sizes and M9 moves, writes nothing at the second or on reads, and once at the first user act`() =
         uWritesOnlyOnAct(BooksJson.decode(uBytes460())!!)
 
     @Test
@@ -1223,19 +1245,24 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
-    fun `a backup and its restore keep every entry verbatim, a merged entry's id, writtenAt, carried paths and supersedes too`() {
+    fun `a backup and its restore keep every entry verbatim but another phone's ids and sizes, a merged entry's id, writtenAt, carried paths and supersedes too`() {
         val cd1 = disc(1)
         val cd2 = disc(2)
         val cd3 = disc(3)
         val gone = cd2[2]
         val here = cd1 + cd2 - gone + cd3
-        val book = lib(here).only()
-        // No ids or sizes: a restore leaves those out as another phone's.
-        val old = piece(cd3, at = cd3[1], ms = 5_000, played = 30).let { (id, entry) -> id to entry.copy(partIds = emptyList(), partSizes = emptyList()) }
-        val entry = BookEntry(
-            book.id, "Lantern Road", "Kit Calloway", (cd1 + cd2).map { it.path }, BookPlace(5, 60_000), cd2[1].path,
-            lastPlayedAt = 40, writtenAt = 100, carried = setOf(gone.path), supersedes = setOf(old.first),
-        )
+        val library = lib(here)
+        val book = library.only()
+        fun otherPhone(files: List<Song>) = files.map { it.ref.mediaStoreId!! + 90_000 } to files.map { it.sizeBytes + 1 }
+        val old = piece(cd3, at = cd3[1], ms = 5_000, played = 30).let { (id, entry) ->
+            otherPhone(cd3).let { (ids, sizes) -> id to entry.copy(partIds = ids, partSizes = sizes) }
+        }
+        val entry = otherPhone(cd1 + cd2).let { (ids, sizes) ->
+            BookEntry(
+                book.id, "Lantern Road", "Kit Calloway", (cd1 + cd2).map { it.path }, BookPlace(5, 60_000), cd2[1].path,
+                lastPlayedAt = 40, partIds = ids, partSizes = sizes, writtenAt = 100, carried = setOf(gone.path), supersedes = setOf(old.first),
+            )
+        }
         val backedUp = BookState(mapOf(entry.id to entry, old))
         val bytes = BackupFixtures.zip(BackupSnapshot(books = backedUp), here)
         val stores = MemoryStores()
@@ -1248,11 +1275,16 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(setOf(gone.path), restored.carried)
         assertTrue(gone.path in restored.parts)
         assertEquals(setOf(old.first), restored.supersedes)
-        assertEquals(backedUp, stores.books)
+        assertEquals(backedUp.copy(books = backedUp.books.mapValues { it.value.copy(partIds = emptyList(), partSizes = emptyList()) }), stores.books)
+        // M7: one settle notes this phone's ids, on each entry whose files are all where it kept them.
+        val settled = stores.books.settled(library)
+        val ids = here.associate { it.path to it.ref.mediaStoreId }
+        assertEquals(cd3.map { it.ref.mediaStoreId }, settled.books.getValue(old.first).partIds)
+        settled.books.values.forEach { assertTrue(it.id, it.partIds.isEmpty() || it.partIds == it.parts.map(ids::get)) }
     }
 
     @Test
-    fun `a backup holding v460's own books json restores the same reads, then writes nothing until a user act`() {
+    fun `a backup holding v460's own books json restores the same reads, then settles only notes and moves and writes nothing more until a user act`() {
         val bytes460 = uBytes460()
         val made = BackupFixtures.zip(BackupSnapshot(books = BooksJson.decode(bytes460)), Books460.library)
         val bytes = BackupFixtures.zipOf(BackupFixtures.entries(made).map { (name, text) -> name to (if (name == Section.BOOKS.file) bytes460 else text).encodeToByteArray() })
