@@ -274,6 +274,26 @@ class SongRowsTest {
     }
 
     @Test
+    fun `a held row in both edges of a short room scrolls toward the one it is deeper in`() {
+        // A room 100 px tall, its edges 64 px deep: a 60 px row is in both wherever it is.
+        val nearFoot = edgeScroll(30f, 90f, 0f, 100f, 64f, 10f)
+        assertTrue("$nearFoot", nearFoot > 0f)
+        assertEquals(-nearFoot, edgeScroll(10f, 70f, 0f, 100f, 64f, 10f))
+    }
+
+    @Test
+    fun `the edge scroll ramps up over half a second from when it starts, as Android's auto-scroll does`() {
+        val ms = 1_000_000L
+        // The row deep in the edge, its most 20 px this frame: none at first, half at 250 ms, all from 500 ms on.
+        fun speed(after: Long) = edgeScroll(950f, 1050f, 0f, 1000f, 100f, 20f * edgeRamp(after * ms))
+        assertEquals(0f, speed(0))
+        assertEquals(10f, speed(250))
+        assertEquals(20f, speed(500))
+        assertEquals(20f, speed(2_000))
+        assertEquals(500 * ms, SCROLL_RAMP_NS)
+    }
+
+    @Test
     fun `TalkBack offers Move up and Move down, never past either end, and stores the move at once`() {
         assertEquals(listOf(RowMove(R.string.lib_move_down, 1)), rowMoves(0, 3))
         assertEquals(listOf(RowMove(R.string.lib_move_up, 0), RowMove(R.string.lib_move_down, 2)), rowMoves(1, 3))

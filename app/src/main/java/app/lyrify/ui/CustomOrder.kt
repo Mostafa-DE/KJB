@@ -322,6 +322,8 @@ fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float,
     return most * depth * depth * depth
 }
 
+fun edgeRamp(nanos: Long): Float = 1f
+
 /**
  * A stored list in its custom order (a playlist's songs, Favourites' songs) as its page shows it. Each entry has a key of
  * its own that stays with it wherever it moves ([of]), so a song there twice never swaps rows with its copy. A move shows
@@ -805,6 +807,8 @@ internal val SCROLL_FASTEST = 5000.dp
 
 /** While the edge scroll passes rows under a held row, a tick at most this often: one a place would buzz. */
 internal const val RIDE_TICK_NS = 100_000_000L
+
+internal const val SCROLL_RAMP_NS = 500_000_000L
 
 /** The handle's test tag: it is no TalkBack stop, so device tests find it by this. */
 const val HANDLE_TAG: String = "song handle"

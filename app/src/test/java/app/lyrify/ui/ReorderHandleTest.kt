@@ -366,6 +366,21 @@ class ReorderHandleTest {
         assertEquals(rode.toMutableList().apply { add(19, removeAt(18)) }, uids())
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun aQueueSongPastAutoplaysCardHeldAtTheTopRidesPastItToTheStart() {
+        val own = queue(20, page = false).items
+        val autoplay = (1..30).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Paper Kite $it.mp3") }
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { book -> book.suggest(book.currentId!!, autoplay.map { own.last().uid to it }, Suggested.AUTOPLAY) } }
+        settle()
+        // Lantern Moss 2 past Autoplay's songs at the end, as Add to queue puts a song.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true)
+        val before = uids()
+        assertEquals(own[1].uid, before.last())
+        // Held at the list's top, it rides up past the card, out of view as the crossing comes, to the start.
+        holdAtEdge("Lantern Moss 2.mp3", bottom = false)
+        assertEquals(listOf(before.last()) + before.dropLast(1), uids())
+    }
+
     /** [title]'s handle dragged to the window's [bottom] edge (else its top), held there 3 seconds, then let go. */
     private fun holdAtEdge(title: String, bottom: Boolean) {
         // The Camp queue's sheet is a window of its own: the window is the tallest root, the handle in it.
