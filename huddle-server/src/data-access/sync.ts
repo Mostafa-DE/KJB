@@ -191,9 +191,10 @@ export async function pullAnswer(accountId: string, wanted: { after: number } | 
 /** A pull that reached the account's seq: the device and its account were seen now. */
 export async function completePull(device: Awaited<ReturnType<typeof signedInDevice>>, seq: number) {
   const now = new Date()
+  // The account row first, as push, join and cleanup take it, so a pull and a push of one device never deadlock.
   await db.transaction(async (tx) => {
-    await tx.update(syncDevices).set({ pulledTo: seq, lastPulled: now }).where(eq(syncDevices.id, device.id))
     await tx.update(syncAccounts).set({ lastPulled: now }).where(eq(syncAccounts.id, device.accountId))
+    await tx.update(syncDevices).set({ pulledTo: seq, lastPulled: now }).where(eq(syncDevices.id, device.id))
   })
 }
 
