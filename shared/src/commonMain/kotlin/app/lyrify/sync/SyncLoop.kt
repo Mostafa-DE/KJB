@@ -205,7 +205,7 @@ class SyncLoop(
         val whole = if (sealedHead == null) {
             next == 0L && state.verified == 0L && copy.isEmpty()
         } else {
-            head != null && head.seq == next && head.seq >= state.verified && head.count == copy.size && head.digest.contentEquals(SyncCodec.digest(binding.keys, copy))
+            head != null && head.seq == next && head.seq >= state.verified && head.digest.contentEquals(SyncCodec.digest(binding.keys, copy))
         }
         if (!whole) return paused("an old or incomplete copy")
         val limit = clock.now() + DAY_MS
