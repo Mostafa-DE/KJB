@@ -249,7 +249,7 @@ internal fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 cleanWords = read.camp.cleanWords,
                 onRules = { rules ->
                     scope.launch {
-                        // Rules the Camp did not take (held after a freeze) are not the next Camp's either.
+                        // Rules a host held after a freeze did not take are not the next Camp's either.
                         if (camp.changeRules(rules)) store.update { it.copy(camp = it.camp.copy(control = rules.control, membersAdd = rules.membersAdd, autoSend = rules.autoSend, membersKeep = rules.membersKeep, join = rules.join, membersInvite = rules.membersInvite)) }
                     }
                 },

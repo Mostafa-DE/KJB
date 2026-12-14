@@ -1987,8 +1987,8 @@ class Camp(
     /**
      * The host changes who controls, whether members add songs, whether it sends songs and whether they keep them
      * ([settings]; its "My speaker is late" is the phone's own) while the Camp runs: its own Camp screen shows it at once,
-     * the members with the next state, for the next song that comes to them. False only while its gate holds after a freeze
-     * (F-26), so the sheet keeps the old rules; not hosting, the ones picked are still the next Camp's.
+     * the members with the next state, for the next song that comes to them. False only for a host its gate holds after a
+     * freeze (F-26), so the sheet keeps the old rules; not hosting, gate or not, the ones picked are still the next Camp's.
      */
     suspend fun changeRules(settings: CampSettings): Boolean {
         gapCheck()
