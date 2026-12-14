@@ -1,8 +1,10 @@
 package app.lyrify.books
 
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,9 +57,11 @@ object Books460 {
         ],"marks":{"songs":["${talk.path}"],"folders":[],"notSongs":[],"notFolders":["Audiobooks/Scratch"]}}
     """.trimIndent()
 
-    /** [state] (4.6.0's books, read or restored) under today's grouping of [library]: every place, speed, finished and mark. */
-    fun assertKept(state: BookState) {
-        val books = booksOf(library, state.marks)
+    /** [read] (4.6.0's books, read or restored) settled in today's library: every place, speed, finished and mark. */
+    fun assertKept(read: BookState) {
+        val now = Library.of(library, Settings(), read.marks)
+        val state = read.settled(now)
+        val books = now.books
         fun book(song: Song) = books.single { song in it.parts }
 
         // Disc folders, merged: the place of the disc played last in the whole book, its speed; one disc not finished.
@@ -79,16 +83,17 @@ object Books460 {
         assertTrue(bookStatus(book(tales), state) is BookStatus.Listening)
         assertEquals(BookStatus.NotStarted(orchard.durationMs), bookStatus(book(orchard), state))
         assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it)).speed })
-        // Finished, split: each finished.
-        assertEquals(listOf(true, true), night.map { state.entryOf(book(it))?.finished })
-        assertEquals(listOf(2f, 2f), night.map { state.speedOf(book(it)).speed })
+        // Untagged files in a book's own folder: one book, as 4.6.0 had it.
+        assertEquals(night, book(night[0]).parts)
+        assertEquals(true, state.entryOf(book(night[0]))?.finished)
+        assertEquals(2f, state.speedOf(book(night[0])).speed)
 
         // The part with no album tag joins its book, played last: its place and speed.
         assertEquals(folder, book(folder[0]).parts)
         assertEquals(BookPlace(2, 50_000), state.placeOf(book(folder[0])))
         assertEquals(1.3f, state.speedOf(book(folder[0])).speed)
 
-        // Moved since: found by its title, author and file name.
+        // Moved since: found by its title, author and file names.
         assertEquals(BookPlace(0, 7_800_000), state.placeOf(book(keeper)))
         assertEquals(1.5f, state.speedOf(book(keeper)).speed)
 

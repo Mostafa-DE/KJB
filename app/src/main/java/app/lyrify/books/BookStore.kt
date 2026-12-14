@@ -12,6 +12,8 @@ import app.lyrify.LOG_TAG
 import app.lyrify.data.StartedOver
 import app.lyrify.data.writeWithRetries
 import app.lyrify.library.FindBy
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongClue
 import app.lyrify.library.SongResolver
@@ -236,6 +238,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     /** The folder menu's book row on [folder] and its own songs ([ownPaths]): "Not a book" when it [holdsBook], else "Mark as book". */
     fun toggledFolder(folder: String, ownPaths: Collection<String>, holdsBook: Boolean): BookState = markFolder(folder, ownPaths, on = !holdsBook)
+
+    @Suppress("UNUSED_PARAMETER")
+    fun settled(library: Library): BookState = this
 
     /**
      * The files of [songs] noted under the marks that name them (their own, or their folder's, [folderMarks]), so those
@@ -621,6 +626,9 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             return false
         }
     }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun settle(library: Flow<LibraryState>) = Unit
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (BookState) -> BookState) {

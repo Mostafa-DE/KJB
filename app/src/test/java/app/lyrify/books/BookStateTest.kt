@@ -265,42 +265,118 @@ class BookStateTest {
 
     // Books audit, red until fixed
 
-    // Books audit B3: a book whose file or folder moved keeps its place and speed.
+    // Books audit B3: a book whose file or folder moved keeps its place and speed, once the library is read.
     @Test
     fun `a book moved to another folder keeps its place and its speed`() {
-        val before = booksOf(listOf(song("Download/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
-        val after = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
-        val state = BookState().withPlace(before, BookPlace(0, 7_800_000), now = 1).withSpeed(before, Speed(1.5f))
-        assertEquals(BookPlace(0, 7_800_000), state.placeOf(after))
-        assertEquals(Speed(1.5f), state.speedOf(after))
+        val before = song("Download/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)
+        val after = Library.of(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), Settings())
+        val state = BookState().withPlace(alone(before), BookPlace(0, 7_800_000), now = 1).withSpeed(alone(before), Speed(1.5f)).settled(after)
+        assertEquals(BookPlace(0, 7_800_000), state.placeOf(after.books.single()))
+        assertEquals(Speed(1.5f), state.speedOf(after.books.single()))
 
-        val tales = { folder: String -> booksOf((1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof Tales", durationMs = 600_000, id = 80L + it) }, BookMarks()).single() }
-        val played = BookState().withPlace(tales("Tin Roof Tales"), BookPlace(2, 90_000), now = 1)
-        assertEquals(BookPlace(2, 90_000), played.placeOf(tales("Tin Roof Tales (2019)")))
+        val tales = { folder: String -> Library.of((1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof Tales", durationMs = 600_000, id = 80L + it) }, Settings()) }
+        val played = BookState().withPlace(tales("Tin Roof Tales").books.single(), BookPlace(2, 90_000), now = 1)
+        val renamed = tales("Tin Roof Tales (2019)")
+        assertEquals(BookPlace(2, 90_000), played.settled(renamed).placeOf(renamed.books.single()))
     }
+
+    private fun alone(song: Song): Book = booksOf(listOf(song), BookMarks()).single()
+
+    private fun at(song: Song, path: String, id: Long? = song.ref.mediaStoreId) = song.copy(ref = SongRef(VOLUME + path, id), folder = path.substringBeforeLast('/') + "/")
 
     // Books audit B3: by name and size when the ids changed; never when a copy or a second entry could be it.
     @Test
     fun `a moved book with new ids is found by its files' names and sizes, never when a copy or another entry could be it`() {
         val before = song("Download/Quiet Orchard.m4b", durationMs = 36_000_000, id = 5)
-        fun at(song: Song, path: String, id: Long) = song.copy(ref = SongRef(VOLUME + path, id), folder = path.substringBeforeLast('/') + "/")
-        fun book(vararg songs: Song) = booksOf(songs.toList(), BookMarks())
-        val state = BookState().withPlace(book(before).single(), BookPlace(0, 600_000), now = 1).withSpeed(book(before).single(), Speed(1.5f))
-        val after = at(before, "Audiobooks/Quiet Orchard.m4b", 900)
-        assertEquals(BookPlace(0, 600_000), state.placeOf(book(after).single()))
-        assertEquals(Speed(1.5f), state.speedOf(book(after).single()))
-        // Its next change keeps it under the new id alone.
-        assertEquals(setOf(after.path), state.withSpeed(book(after).single(), Speed(2f)).books.keys)
+        fun library(vararg songs: Song) = Library.of(songs.toList(), Settings())
+        val state = BookState().withPlace(alone(before), BookPlace(0, 600_000), now = 1).withSpeed(alone(before), Speed(1.5f))
+        val now = library(at(before, "Audiobooks/Quiet Orchard.m4b", 900))
+        val moved = state.settled(now)
+        assertEquals(BookPlace(0, 600_000), moved.placeOf(now.books.single()))
+        assertEquals(Speed(1.5f), moved.speedOf(now.books.single()))
+        // Kept under the new id alone.
+        assertEquals(setOf(now.books.single().id), moved.books.keys)
         // A copy beside the book: the book keeps its own, the copy starts fresh; two copies with the book gone: neither.
         val copy = at(before, "Backup/Quiet Orchard.m4b", 901)
-        assertEquals(listOf(BookPlace(0, 600_000), BookPlace()), listOf(before, copy).map { song -> state.placeOf(book(before, copy).single { song in it.parts }) })
-        assertEquals(listOf(BookPlace(), BookPlace()), book(after, copy).map(state::placeOf))
+        val beside = library(before, copy)
+        assertEquals(listOf(BookPlace(0, 600_000), BookPlace()), listOf(before, copy).map { state.settled(beside).placeOf(beside.bookOf(it.path)!!) })
+        val copies = library(now.books.single().parts.single(), copy)
+        assertEquals(listOf(BookPlace(), BookPlace()), copies.books.map(state.settled(copies)::placeOf))
         // Another size is another file.
-        assertEquals(BookPlace(), state.placeOf(book(after.copy(sizeBytes = 4_000_001)).single()))
+        val bigger = library(now.books.single().parts.single().copy(sizeBytes = 4_000_001))
+        assertEquals(BookPlace(), state.settled(bigger).placeOf(bigger.books.single()))
         // Two entries it could be (kept while both files were there): neither.
         val old = at(before, "Old/Quiet Orchard.m4b", 6)
-        val twice = state.withPlace(book(before, old).single { old in it.parts }, BookPlace(0, 9_000), now = 2)
-        assertEquals(BookPlace(), twice.placeOf(book(after).single()))
+        val twice = state.withPlace(alone(old), BookPlace(0, 9_000), now = 2)
+        assertEquals(BookPlace(), twice.settled(now).placeOf(now.books.single()))
+    }
+
+    // Council r1 (I4): an entry follows only to the one book that holds every file of it still on the phone.
+    @Test
+    fun `one moved file never carries its book's place, and two books never follow one entry`() {
+        val tales = (1..3).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it) }
+        val orchard = (1..2).map { song("Audiobooks/Quiet Orchard/$it.mp3", durationMs = 600_000, id = 80L + it) }
+        val state = BookState().withPlace(Library.of(tales + orchard, Settings()).bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1)
+        // One file moved into another book's folder: that book starts fresh, the rest keep the place.
+        val one = Library.of(tales.take(2) + orchard + at(tales[2], "Audiobooks/Quiet Orchard/03.mp3"), Settings())
+        val settled = state.settled(one)
+        assertEquals(BookPlace(), settled.placeOf(one.bookOf(orchard[0].path)!!))
+        assertEquals(BookPlace(1, 600_000), settled.placeOf(one.bookOf(tales[0].path)!!))
+        // Split into two folders: neither follows, and the entry stays as it was.
+        val shelves = tales.take(2).map { at(it, "Audiobooks/Shelf A/${it.fileName}") } + at(tales[2], "Audiobooks/Shelf B/03.mp3")
+        val two = Library.of(orchard + shelves, Settings())
+        val split = state.settled(two)
+        assertEquals(listOf(BookPlace(), BookPlace()), listOf(shelves[0], shelves[2]).map { split.placeOf(two.bookOf(it.path)!!) })
+        assertEquals(state.books, split.books)
+    }
+
+    // Council r1 (I6): books json from 4.6.0 notes its files' ids and sizes at the first read, so a move after the update
+    // keeps the place, speed and finished; one moved before is found by its title, author and all its file names.
+    @Test
+    fun `a v460 book and mark moved after the update keep their state, and one moved before is found by all its file names`() {
+        val keeper = (1..3).map { song("Audiobooks/Lantern Keeper/0$it.mp3", album = "Lantern Keeper", durationMs = 600_000, id = 90L + it) }
+        val orchard = (1..3).map { song("Audiobooks/Quiet Orchard/0$it.mp3", album = "Quiet Orchard", durationMs = 600_000, id = 95L + it) }
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
+        fun entry(book: List<Song>, title: String, rest: String) =
+            "{\"id\":\"${book[0].path.substringBeforeLast('/')}\\u0000$title\",\"title\":\"$title\",\"author\":\"Kit Calloway\",\"parts\":[${book.joinToString { "\"${it.path}\"" }}],$rest}"
+        val read = BooksJson.decode(
+            """{"schemaVersion":1,"books":[""" +
+                entry(keeper, "Lantern Keeper", "\"partIndex\":1,\"positionMs\":30000,\"partPath\":\"${keeper[1].path}\",\"speed\":{\"speed\":1.5,\"keepPitch\":true,\"semitones\":0},\"lastPlayedAt\":2,\"finished\":false") + "," +
+                entry(orchard, "Quiet Orchard", "\"partIndex\":0,\"positionMs\":0,\"lastPlayedAt\":1,\"finished\":true") +
+                """],"marks":{"songs":[],"folders":["Music/Rips"],"notSongs":[],"notFolders":[]}}""",
+        )!!
+        val first = read.settled(Library.of(keeper + orchard + rips, Settings(), read.marks))
+        val done = (keeper + orchard).map { at(it, "Audiobooks/Done/${it.path.substringBeforeLast('/').substringAfterLast('/')}/${it.fileName}") }
+        val kept = rips.map { at(it, "Music/Kept/${it.fileName}") }
+        val now = Library.of(done + kept, Settings(), first.marks)
+        val after = first.settled(now)
+        fun book(song: Song) = now.bookOf(song.path)!!
+        assertEquals(BookPlace(1, 30_000), after.placeOf(book(done[0])))
+        assertEquals(Speed(1.5f), after.speedOf(book(done[0])))
+        assertEquals(true, after.entryOf(book(done[3]))?.finished)
+        assertTrue(now.books.any { kept[0] in it.parts })
+        // Moved before the update read them: by the title, author and every file name, though another book has the same names.
+        val early = Library.of(done, Settings())
+        assertEquals(BookPlace(1, 30_000), read.settled(early).placeOf(early.bookOf(done[0].path)!!))
+        // Two books it could be by those: neither.
+        val twice = Library.of(done + keeper.map { at(it, "Audiobooks/Copy/Lantern Keeper/${it.fileName}", id = null) }, Settings())
+        assertEquals(BookPlace(), read.settled(twice).placeOf(twice.bookOf(done[0].path)!!))
+    }
+
+    // Council r1 (I7): a merged book is finished when every entry it is read from was; a part none of them had counts nothing.
+    @Test
+    fun `a finished book that gains a part never played stays finished`() {
+        val discs = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc) } }
+        val notes = song("Audiobooks/Lantern Road/CD2/notes.mp3")
+        val state = BookState(
+            (1..2).associate { disc ->
+                val id = "${VOLUME}Audiobooks/Lantern Road/CD$disc\u0000Lantern Road"
+                id to BookEntry(id, "Lantern Road", "Kit Calloway", discs.drop(2 * disc - 2).take(2).map { it.path }, lastPlayedAt = disc.toLong(), finished = true)
+            },
+        )
+        val book = booksOf(discs + notes, BookMarks()).single()
+        assertEquals(5, book.parts.size)
+        assertEquals(true, state.entryOf(book)?.finished)
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
@@ -309,9 +385,11 @@ class BookStateTest {
         val kept = BooksJson.decode(Books460.json)!!
         assertEquals(13, kept.books.size)
         Books460.assertKept(kept)
-        // Each book's next change keeps what it read, and the entries it does not use stay.
-        val changed = booksOf(Books460.library, kept.marks).fold(kept) { state, book -> state.withSpeed(book, state.speedOf(book)) }
+        // Each book's next change keeps what it read: the entries it merged gone, a split one and those it does not use kept.
+        val library = Library.of(Books460.library, Settings(), kept.marks)
+        val changed = library.books.fold(kept.settled(library)) { state, book -> state.withSpeed(book, state.speedOf(book)) }
         Books460.assertKept(changed)
-        assertTrue(Books460.gone in changed.books && "odd" in changed.books)
+        assertTrue(Books460.gone in changed.books && "odd" in changed.books && "${VOLUME}Audiobooks\u0000" in changed.books)
+        assertFalse(changed.books.keys.any { "/CD" in it || it == Books460.archive[0].path || "Download" in it })
     }
 }

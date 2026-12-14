@@ -2,6 +2,10 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.song
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -234,5 +239,16 @@ class BookStoreTest {
         val read = BooksJson.decode(text)!!
         listOf(read.marks.songs, read.marks.notSongs, read.marks.folders, read.marks.notFolders).forEach { assertEquals(BookState.MAX_MARKS, it.size) }
         assertNull(BooksJson.decode("""{"schemaVersion": ${BooksJson.SCHEMA_VERSION + 1}, "books": []}"""))
+    }
+
+    // Council r1 (I6): each library read settles the books in it, so 4.6.0's marks note their files at the first one.
+    @Test
+    fun `each library read settles the books in it`() = runTest {
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
+        val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
+        runCurrent()
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))))
+        runCurrent()
+        assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
     }
 }

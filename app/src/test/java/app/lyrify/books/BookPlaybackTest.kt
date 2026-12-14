@@ -2,6 +2,7 @@ package app.lyrify.books
 
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.QueueBook
@@ -344,5 +345,35 @@ class BookPlaybackTest {
         runCurrent()
         assertEquals(BookPlace(0, 42_000), run.store.state.value.placeOf(book))
         assertEquals(SongRef(parts[0].path, null), parts[0].ref)
+    }
+
+    // Council r1 (I3): a queue saved under a book's 4.6.0 id resumes as the book holding its files now, from any Play.
+    @Test
+    fun `a queue saved under a v460 book id plays as the book holding its files, its place kept at the book's speed`() = runTest {
+        val library = Library.of(Books460.library, Settings())
+        val state = BooksJson.decode(Books460.json)!!.settled(library)
+        val lantern = library.bookOf(Books460.road[3].path)!!
+        // The CD2 book's queue of then, on its second file, as Play on the notification resumes it.
+        val cd2 = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks/Lantern Road/CD2\u0000Lantern Road", "Lantern Road")
+        val queue = QueueBook().play(Books460.road.drop(2).map { it.ref }, 1, cd2, now = 1).book.current!!
+        assertEquals(PlayingBook(lantern, 3), playingBook(queue, library))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state
+            override suspend fun save(state: BookState): Boolean = true
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val port = FakeExtrasPort().apply { positionMs = 420_000 }
+        val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+        backgroundScope.launch { driver.run() }
+        runCurrent()
+        driver.playingChanged(true)
+        port.positionMs = 450_000
+        driver.playingChanged(false)
+        runCurrent()
+        assertEquals(BookPlace(3, 450_000), store.state.value.placeOf(lantern))
+        assertEquals(1.5f, store.state.value.speedOf(lantern).speed)
+        // The untagged "Audiobooks" book of then, split: the file playing plays as its own book now.
+        val audiobooks = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks\u0000", "Audiobooks")
+        val split = QueueBook().play(listOf(Books460.orchard, Books460.tales).map { it.ref }, 1, audiobooks, now = 1).book.current!!
+        assertEquals(PlayingBook(library.bookOf(Books460.tales.path)!!, 0), playingBook(split, library))
     }
 }

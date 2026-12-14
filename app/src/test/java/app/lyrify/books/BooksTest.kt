@@ -303,6 +303,19 @@ class BooksTest {
         assertEquals(listOf(listOf(keeper), listOf(blank), listOf(orchard)), booksOf(listOf(keeper, orchard, blank), BookMarks()).map { it.parts })
     }
 
+    // Council r1: the album goes to a blank part only when two or more other files there all have it, outside the Audiobooks folder itself.
+    @Test
+    fun `a part with no album joins only a book of two or more files that are every other file of its folder`() {
+        val keeper = song("Audiobooks/Shelf/Keeper 1.mp3", album = "Lantern Keeper")
+        val blank = song("Audiobooks/Shelf/Notes.mp3")
+        assertEquals(2, booksOf(listOf(keeper, blank), BookMarks()).size)
+        val tagged = (1..2).map { song("Audiobooks/Shelf/Keeper $it.mp3", album = "Lantern Keeper") }
+        val blanks = listOf("Notes", "Extra").map { song("Audiobooks/Shelf/$it.mp3") }
+        assertEquals(listOf(tagged, blanks.reversed()), booksOf(tagged + blanks, BookMarks()).map { it.parts })
+        val root = (1..2).map { song("Audiobooks/Keeper $it.mp3", album = "Lantern Keeper") } + song("Audiobooks/Notes.mp3")
+        assertEquals(3, booksOf(root, BookMarks()).size)
+    }
+
     // Books audit B7: two untagged single-file books side by side in Audiobooks stay two books.
     @Test
     fun `two untagged books side by side in Audiobooks are two books`() {
@@ -312,35 +325,54 @@ class BooksTest {
         assertEquals(listOf("Quiet Orchard", "Tin Roof Tales"), books.map { it.title })
     }
 
-    // Books audit B7: untagged files make one book only as numbered parts of one work, and both ways are pinned.
+    // Books audit B7, council r1: in the Audiobooks folder itself each file is a book, tagged or not; untagged files in a
+    // subfolder are one book, as 4.6.0 had them.
     @Test
-    fun `untagged files in a folder are one book only when they are numbered parts of one work`() {
+    fun `each file in the Audiobooks folder itself is a book, and untagged files in a subfolder are one book`() {
         listOf(
             listOf("01.mp3", "02.mp3", "03.mp3"),
             listOf("Chapter 1.mp3", "Chapter 2.mp3"),
-            listOf("01 Arrival.mp3", "02 Departure.mp3"),
-            listOf("Lantern Keeper - 1.mp3", "Lantern Keeper - 2.mp3"),
-            listOf("Chapter One.mp3", "Chapter Two.mp3"),
-            // In a book's own folder its extras stay with its parts.
-            listOf("01.mp3", "02.mp3", "Afterword.mp3"),
+            listOf("Quiet Orchard.mp3", "Tin Roof Tales.mp3"),
+            listOf("01.mp3", "Afterword.mp3"),
         ).forEach { names ->
             val parts = names.map { song("Audiobooks/Lantern Keeper/$it") }
             val books = booksOf(parts.reversed(), BookMarks())
             assertEquals(names.toString(), listOf(parts), books.map { it.parts })
             assertEquals("Lantern Keeper", books.single().title)
         }
-        listOf(
-            listOf("Quiet Orchard.mp3", "Tin Roof Tales.mp3"),
-            listOf("Dune 2.mp3", "Foundation 1.mp3"),
-            listOf("01.mp3", "Afterword.mp3"),
-        ).forEach { names ->
-            val parts = names.map { song("Audiobooks/Shelf/$it") }
-            assertEquals(names.toString(), names.map { it.substringBeforeLast('.') }, booksOf(parts, BookMarks()).map { it.title })
-        }
-        // In the Audiobooks folder itself, a numbered work is one book and a loose file beside it is a book of its own.
+        // A numbered series, a tagged book beside two untagged ones, and two files of one album: each its own.
         val dune = (1..2).map { song("Audiobooks/Dune $it.mp3") }
-        val orchard = song("Audiobooks/Quiet Orchard.mp3")
-        assertEquals(setOf(dune, listOf(orchard)), booksOf(dune + orchard, BookMarks()).map { it.parts }.toSet())
+        assertEquals(dune.map(::listOf), booksOf(dune, BookMarks()).map { it.parts })
+        val tagged = song("Audiobooks/Dune.mp3", album = "Dune")
+        val loose = listOf("Quiet Orchard", "Tin Roof Tales").map { song("Audiobooks/$it.mp3") }
+        assertEquals(listOf("Dune", "Quiet Orchard", "Tin Roof Tales"), booksOf(loose + tagged, BookMarks()).map { it.title })
+        val album = (1..2).map { song("Audiobooks/Harbour Glass $it.mp3", album = "Harbour Glass") }
+        assertEquals(album.map(::listOf), booksOf(album, BookMarks()).map { it.parts })
+    }
+
+    // Council r1: an untagged spoken word file in a music folder of one album stays a book of its own.
+    @Test
+    fun `an untagged spoken word file in a music folder of one album is still a book`() {
+        val album = (1..3).map { song("Music/Harbour Glass/0$it.mp3", album = "Harbour Glass", track = it, genre = "Folk") }
+        val talk = song("Music/Harbour Glass/Interview.mp3", genre = "Spoken Word")
+        assertEquals(listOf(listOf(talk)), booksOf(album + talk, BookMarks()).map { it.parts })
+    }
+
+    // Council r1: numbered m4b files are one book only as parts of one title and album in a book's own folder.
+    @Test
+    fun `m4b files of a series album stay apart, and numbered parts join only in a book's own folder`() {
+        val series = listOf("The Lantern Keeper.m4b", "The Quiet Orchard.m4b").map { song("Audiobooks/Harbour Series/$it", album = "Harbour Series") }
+        assertEquals(2, booksOf(series, BookMarks()).size)
+        val numbered = (1..2).map { song("Audiobooks/Harbour Series/Harbour Glass $it.m4b", album = "Harbour Series") }
+        assertEquals(2, booksOf(numbered, BookMarks()).size)
+        // Parts in the Audiobooks folder itself, of two titles, or with one part number twice: each its own.
+        val root = (1..2).map { song("Audiobooks/Lantern Keeper Part $it.m4b", album = "Lantern Keeper") }
+        val titles = listOf("Lantern Keeper Part 1.m4b", "Quiet Orchard Part 2.m4b").map { song("Audiobooks/Shelf/$it", album = "Lantern Keeper") }
+        val same = listOf("Part 1.m4b", "Part 01.m4b").map { song("Audiobooks/Shelf/$it", album = "Lantern Keeper") }
+        listOf(root, titles, same).forEach { files -> assertEquals(files.toString(), files.size, booksOf(files, BookMarks()).size) }
+        // By the title tag when there is one, the number spelled or not.
+        val tagged = listOf("Lantern Keeper, Part One" to "a.m4b", "Lantern Keeper (Part 2)" to "b.m4b").map { (title, name) -> song("Audiobooks/Shelf/$name", title = title, album = "Lantern Keeper") }
+        assertEquals(listOf(tagged), booksOf(tagged, BookMarks()).map { it.parts })
     }
 
     // Books audit B8: one part without a track number keeps the track order of the others.
@@ -373,6 +405,9 @@ class BooksTest {
         assertTrue(naturalCompare("Lark.mp3", "Mix.mp3") < 0)
         assertTrue(naturalCompare("Part Ten.mp3", "Part Mix.mp3") < 0)
         assertTrue(naturalCompare("Book Ivy.mp3", "Book Two.mp3") > 0)
+        // Not numerals either: "Part L" and "Book Ill" go after the numbers, as words.
+        assertTrue(naturalCompare("Part L", "Part 1") > 0)
+        assertTrue(naturalCompare("Book Ill", "Book 2") > 0)
     }
 
     // Books audit B3: the marks follow a file or a folder that moved or was renamed, and never to two files at once.
@@ -396,5 +431,24 @@ class BooksTest {
         // A mark of the new path's own wins.
         val own = marks.copy(notSongs = marks.notSongs + copied[0].path)
         assertTrue(Library.of(copied, Settings(), own).books.isEmpty())
+    }
+
+    // Council r1: a folder's mark follows only all its files moved together to a folder of their own.
+    @Test
+    fun `a folder mark follows its files only when all of them moved together to a folder holding nothing else`() {
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Lantern Keeper", id = 40L + it) }
+        val favourites = (1..2).map { song("Music/Favourites/1$it.mp3", album = "Harbour Glass", id = 50L + it) }
+        val marks = BookState().markFolder("Music/Rips", rips.map { it.path }, on = true).withFiles(rips).marks
+        fun moved(song: Song, to: String) = song.copy(ref = SongRef(VOLUME + to, song.ref.mediaStoreId), folder = to.substringBeforeLast('/') + "/")
+        // One file moved into a music folder and the other gone, or both into it: Favourites stays music.
+        assertTrue(Library.of(favourites + moved(rips[0], "Music/Favourites/01.mp3"), Settings(), marks).books.isEmpty())
+        assertTrue(Library.of(favourites + rips.map { moved(it, "Music/Favourites/${it.fileName}") }, Settings(), marks).books.isEmpty())
+        // Both to a folder of their own: the mark goes with them.
+        assertEquals(1, Library.of(rips.map { moved(it, "Music/Kept/${it.fileName}") }, Settings(), marks).books.size)
+        // A disc folder's mark goes to the disc folder, never the folder above it with its other files.
+        val cd = rips.map { moved(it, "Music/Box/CD1/${it.fileName}") }
+        val disc = BookState().markFolder("Music/Box/CD1", cd.map { it.path }, on = true).withFiles(cd).marks
+        val intro = song("Music/Crate/Intro.mp3", album = "Harbour Glass")
+        assertEquals(listOf(rips.map { it.fileName }), Library.of(cd.map { moved(it, "Music/Crate/CD1/${it.fileName}") } + intro, Settings(), disc).books.map { book -> book.parts.map { it.fileName } })
     }
 }
