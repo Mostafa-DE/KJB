@@ -105,7 +105,7 @@ class HoldTest {
             "nested" to """{"value":"e","stamp":"0:$wren","place":{"ms":5,"stamp":"$year:$wren"}}""",
             "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
             "saved" to """{"value":"g","stamp":"0:$wren","saved_at":"$year:$wren"}""",
-            "emptied" to """{"value":"h","emptied":"$year:$wren"}""",
+            "chunk" to """{"value":"h","emptied":"$year:$wren"}""",
             "place" to """{"value":"i","stamp":"0:$wren","savedAt":"$year:$wren"}""",
             "ink" to """{"value":"j","deletedStamp":"$year:$wren"}""",
         ).forEach { (key, element) -> rook.library.getOrPut(bucket(1).toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
@@ -113,7 +113,7 @@ class HoldTest {
         assertEquals(SyncResult.SYNCED, rook.sync())
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals("Paper Lantern", phone.value(bucket(1), "today"))
-        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "emptied", "place", "ink"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "chunk", "place", "ink"), phone.held.values.flatMap { it.elements.keys }.toSet())
     }
 
     @Test
