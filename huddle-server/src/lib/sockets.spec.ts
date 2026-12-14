@@ -454,11 +454,14 @@ describe("news on a socket", () => {
 describe("plays a phone has", () => {
   // Pings every 150 ms, so a phone's pong comes soon after each push.
   const every = LIMITS.socketPingMs
+  const afterPush = LIMITS.socketPushPingMs
   beforeEach(() => {
     LIMITS.socketPingMs = 150
+    LIMITS.socketPushPingMs = 50
   })
   afterEach(() => {
     LIMITS.socketPingMs = every
+    LIMITS.socketPushPingMs = afterPush
   })
 
   /** The ids an inbox read without `after` finds in `mailbox`: what the server still keeps. */
@@ -502,6 +505,72 @@ describe("plays a phone has", () => {
 
     expect(ponged).toEqual([play.id])
     expect(acked).toEqual([])
+  }, 10_000)
+
+  it("keeps a play a phone that acks plays has only read, through its read's and its next hello's after, until its ack", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox], ["plays"])
+    const play = await send(mailbox, "play")
+    await to.next()
+    // A msgs with more asks the next page at once, after what came: the app may die before Huddle keeps it.
+    to.send({ t: "read", mailbox, after: play.id })
+    await to.next()
+    const read = await kept(mailbox)
+    to.socket.close()
+    await to.closed
+    const again = phone()
+    await hello(again, [{ mailbox, after: play.id }], ["plays"])
+    const reconnected = await kept(mailbox)
+    again.socket.close()
+
+    expect(read).toEqual([play.id])
+    expect(reconnected).toEqual([play.id])
+  }, 10_000)
+
+  it("lets a play pushed after the last ping to a phone that does not ack plays go at its pong to a ping soon after the push, and keeps it without one", async () => {
+    // No regular ping comes during the test: only the one after the push.
+    LIMITS.socketPingMs = 60_000
+    const answering = randomId()
+    const to = phone()
+    await hello(to, [answering])
+    await send(answering, "play")
+    await to.next()
+    const silentBox = randomId()
+    const silent = phone({ autoPong: false })
+    await hello(silent, [silentBox])
+    const unanswered = await send(silentBox, "play")
+    await silent.next()
+    await sleep(400)
+    const left = { answering: await kept(answering), silent: await kept(silentBox) }
+    to.socket.close()
+    silent.socket.terminate()
+
+    expect(left).toEqual({ answering: [], silent: [unanswered.id] })
+  }, 10_000)
+
+  it("keeps a play pushed while a ping was out through that ping's pong, until the pong to a ping after the push", async () => {
+    LIMITS.socketPingMs = 300
+    LIMITS.socketPushPingMs = 100
+    const mailbox = randomId()
+    const to = phone({ autoPong: false })
+    const pings: number[] = []
+    to.socket.on("ping", () => pings.push(Date.now()))
+    await hello(to, [mailbox])
+    while (pings.length < 1) await sleep(10)
+    const play = await send(mailbox, "play")
+    await to.next()
+    to.socket.pong()
+    await sleep(150)
+    const inFlight = await kept(mailbox)
+    while (pings.length < 2) await sleep(10)
+    to.socket.pong()
+    await sleep(150)
+    const after = await kept(mailbox)
+    to.socket.terminate()
+
+    expect(inFlight).toEqual([play.id])
+    expect(after).toEqual([])
   }, 10_000)
 
   it("takes acks missing, empty, of other kinds or not a list of words as a phone that does not ack plays, and stays open", async () => {
