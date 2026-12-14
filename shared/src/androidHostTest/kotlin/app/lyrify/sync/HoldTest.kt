@@ -1,6 +1,7 @@
 package app.lyrify.sync
 
 import app.lyrify.reading.DAY_MS
+import app.lyrify.reading.ShelfId
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -126,7 +127,7 @@ class HoldTest {
     @Test
     fun `user content named like a stamp field syncs and is never held`() = runTest {
         // Every caller names its whole-payload kinds; with none, every item is held per element.
-        phone.wholeKinds = emptySet()
+        val kit = FakeDevice(server, ShelfId("%032x".format(9)), wholeKinds = emptySet())
         val collections = SyncCodec.info(0x23, ByteArray(16), ByteArray(5))
         val settings = SyncCodec.info(0x21, ByteArray(16), ByteArray(5))
         val names = listOf("stamp", "stamps", "saved_at", "savedAt", "deletedStamp", "emptied")
@@ -134,11 +135,11 @@ class HoldTest {
         listOf("stamp", "emptied").forEach { rook.edit(collections, it, "FOLDER") }
         rook.edit(settings, "stamp", "dark")
         assertEquals(SyncResult.SYNCED, rook.sync())
-        assertEquals(SyncResult.SYNCED, phone.sync())
-        assertTrue(phone.held.isEmpty())
-        assertEquals(names.map { "Kit's $it" }, names.map { phone.value(bucket(1), it) })
-        assertEquals(listOf("FOLDER", "FOLDER"), listOf("stamp", "emptied").map { phone.value(collections, it) })
-        assertEquals("dark", phone.value(settings, "stamp"))
+        assertEquals(SyncResult.SYNCED, kit.sync())
+        assertTrue(kit.held.isEmpty())
+        assertEquals(names.map { "Kit's $it" }, names.map { kit.value(bucket(1), it) })
+        assertEquals(listOf("FOLDER", "FOLDER"), listOf("stamp", "emptied").map { kit.value(collections, it) })
+        assertEquals("dark", kit.value(settings, "stamp"))
     }
 
     @Test

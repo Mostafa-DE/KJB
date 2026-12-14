@@ -146,7 +146,7 @@ class FakeSyncServer : HttpPort {
  * One of Wren's devices on [server]: its synced copy (elements by item info, merged by stamp), its clock (wall clock
  * [wallSkew] off the world's, a monotonic clock from boot) and its loop. While not [online] nothing reaches the server.
  */
-class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSkew: Long = 0) : SyncStore {
+class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSkew: Long = 0, private val wholeKinds: Set<Byte> = WHOLE_KINDS) : SyncStore {
     var online = true
     var pulledTo = 0L
     var verified = 0L
@@ -158,7 +158,6 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
     val opaque = ArrayList<PulledItem>()
     val sent = ArrayList<Outgoing>()
     var applies = 0
-    var wholeKinds: Set<Byte> = WHOLE_KINDS
     val applied = ArrayList<Long>()
     val log = ArrayList<String>()
     val token: ByteArray
