@@ -824,17 +824,21 @@ class HuddleSocketTest {
         peer.say(sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern)))
         delay(200)
         // The server answers each acknowledgement, a box of plays now asking one (D12).
+        val acks = CopyOnWriteArrayList<JsonObject>()
         scope.launch {
             while (true) {
-                peer.frames.poll()?.takeIf { it.text("t") == "ack" }?.let { peer.say("""{"t":"acked","r":${it.long("r")},"deleted":1}""") }
+                peer.frames.poll()?.takeIf { it.text("t") == "ack" }?.let { acks += it; peer.say("""{"t":"acked","r":${it.long("r")},"deleted":1}""") }
                 delay(20)
             }
         }
         history.failing = true
         assertFalse(wren.sync())
+        delay(100)
+        assertTrue("a play not kept is not acknowledged, so the server keeps it (D12)", acks.isEmpty())
         history.failing = false
         assertTrue(wren.sync())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
+        assertEquals("acknowledged once kept", 1, acks.size)
     }
 
     @Test

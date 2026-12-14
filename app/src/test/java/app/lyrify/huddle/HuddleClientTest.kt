@@ -322,6 +322,7 @@ class HuddleClientTest {
         val second = (opened[1].json()["mailboxes"] as JsonArray).single() as JsonObject
         assertEquals(box, second.string("mailbox"))
         assertEquals("x", second.string("after"))
+        assertEquals("each page says this phone acks plays, so no after lets one go before it is kept (D12)", listOf(JsonArray(listOf(JsonPrimitive("plays")))).let { it + it }, opened.map { it.json()["acks"] })
     }
 
     @Test

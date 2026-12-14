@@ -116,6 +116,8 @@ export const LIMITS = {
   socketHelloWaitMs: 10_000,
   socketPingMs: 25_000,
   socketPongWaitMs: 10_000,
+  // After a push to a phone that acks no plays, one more ping this soon, so its pong lets the plays go (D12).
+  socketPushPingMs: 1_000,
   // A socket closed for a stop is dropped after this, its phone's answer or not.
   socketCloseWaitMs: 1_000,
   // Frames a socket may have waiting for their answer before the server stops reading it for a while.

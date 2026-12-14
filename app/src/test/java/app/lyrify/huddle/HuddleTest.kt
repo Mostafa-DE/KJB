@@ -2520,6 +2520,27 @@ class HuddleTest {
     }
 
     @Test
+    fun `plays read whose history write fails are not acknowledged and stay on the server, then are kept and acknowledged at the next sync`() = runTest {
+        val wrenHistory = history()
+        val (wren, _) = phone("Wren", history = wrenHistory)
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        juniper.played(bell, now)
+        juniper.played(lantern, now + 1)
+        val acks = server.requests.count { it == "ack" }
+        val plays = { server.waiting(wrenOnJuniper.outBox).count { server.kinds[it.seq] == Kind.PLAY } }
+        wrenHistory.failing = true
+        assertFalse(wren.sync())
+        assertEquals("a play not kept is not acknowledged", acks, server.requests.count { it == "ack" })
+        assertEquals("so the server keeps both, whatever after the read asked (D12)", 2, plays())
+        wrenHistory.failing = false
+        assertTrue(wren.sync())
+        assertEquals(setOf(bell, lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song }.toSet())
+        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(0, plays())
+    }
+
+    @Test
     fun `while the history cannot be written, huddle_json keeps its cards and plays as they were, and they move once it can`() = runTest {
         val inbox = listOf(Received("m1", "f1", 30, song))
         val plays = listOf(FriendPlay("f1", now - 10, bell), FriendPlay("f1", now - 20, lantern))

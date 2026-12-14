@@ -525,6 +525,27 @@ describe("POST /api/v1/messages/inbox", () => {
     expect(acked.mailboxes[0].messages).toEqual([])
   })
 
+  it("keeps the plays a phone that acks plays read through each page's after until its ack, and takes other acks as a phone that does not", async () => {
+    const mailbox = randomId()
+    const play = await send(mailbox, "play")
+    const next = await send(mailbox, "play")
+    const legacy = randomId()
+    const old = await send(legacy, "play")
+
+    // HuddleClient asks the next page after the last id of the one before, before Huddle kept it.
+    const paged = await call(handleInbox, { mailboxes: [{ mailbox, after: play.id }], acks: ["plays"] })
+    const kept = await inbox(mailbox)
+    await call(handleAck, { acks: [{ mailbox, upTo: next.id }] })
+    const acked = await inbox(mailbox)
+    const other = await call(handleInbox, { mailboxes: [{ mailbox: legacy, after: old.id }], acks: "plays" })
+
+    expect(paged.status).toBe(200)
+    expect(kept.mailboxes[0].messages.map((message) => message.id)).toEqual([play.id, next.id])
+    expect(acked.mailboxes[0].messages).toEqual([])
+    expect(other.status).toBe(200)
+    expect((await inbox(legacy)).mailboxes[0].messages).toEqual([])
+  })
+
   it("pages at 100 messages per mailbox", async () => {
     const mailbox = randomId()
     for (let i = 0; i < LIMITS.inboxMessagesPerMailbox + 5; i++) await send(mailbox, "card", sealed(10))
