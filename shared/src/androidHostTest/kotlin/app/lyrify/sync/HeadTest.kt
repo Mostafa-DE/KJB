@@ -1,5 +1,6 @@
 package app.lyrify.sync
 
+import app.lyrify.huddle.HuddleCrypto
 import kotlinx.coroutines.test.runTest
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -156,30 +157,42 @@ class HeadTest {
         val before = List(n) { ByteArray(32).also(random::nextBytes).toByteString() }
         val after = List(n) { ByteArray(32).also(random::nextBytes).toByteString() }
         fun unkeyed(id: ByteString, sha: ByteString) = BigInteger(1, MessageDigest.getInstance("SHA-256").digest(id.toByteArray() + sha.toByteArray()))
-        // Gaussian elimination over GF(2): a set of items whose old and new unkeyed terms differ by XOR zero in all.
-        val rows = ArrayList<Pair<BigInteger, BigInteger>>()
-        var found: BigInteger? = null
-        for (i in 0 until n) {
-            var vector = unkeyed(ids[i], before[i]).xor(unkeyed(ids[i], after[i]))
-            var mask = BigInteger.ONE.shiftLeft(i)
-            for ((pivot, pivotMask) in rows) if (vector.testBit(pivot.bitLength() - 1)) {
-                vector = vector.xor(pivot)
-                mask = mask.xor(pivotMask)
-            }
-            if (vector.signum() == 0) {
-                found = mask
-                break
-            }
-            rows += vector to mask
-            rows.sortByDescending { it.first.bitLength() }
-        }
-        val old = (0 until n).filter { found!!.testBit(it) }.toSet()
-        assertTrue(old.isNotEmpty())
+        // Items whose old and new unkeyed terms differ by XOR zero in all.
+        val old = zeroXor(List(n) { unkeyed(ids[it], before[it]).xor(unkeyed(ids[it], after[it])) })
         val current = ids.indices.associate { ids[it] to after[it] }
         val served = ids.indices.associate { ids[it] to if (it in old) before[it] else after[it] }
         val xor = { items: Map<ByteString, ByteString> -> items.entries.fold(BigInteger.ZERO) { sum, (id, sha) -> sum.xor(unkeyed(id, sha)) } }
         assertEquals(xor(current), xor(served))
         assertFalse(SyncCodec.digest(CODE_KEYS, current).contentEquals(SyncCodec.digest(CODE_KEYS, served)))
         assertArrayEquals(SyncCodec.digest(CODE_KEYS, current), SyncCodec.digest(CODE_KEYS, current.entries.reversed().associate { it.toPair() }))
+    }
+
+    @Test
+    fun `items whose keyed terms XOR to zero, left out, are caught by the head's count`() = runTest {
+        // Past 256 items such a set always exists; finding it takes the head key, which this test has and a server has not.
+        List(300) { n -> SyncCodec.info(0x22, ByteArray(16).also { it[0] = (n shr 8).toByte(); it[1] = n.toByte() }, byteArrayOf(0)) }
+            .forEach { phone.edit(it, "song", "Paper Lantern") }
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        val rows = server.rows.values.toList()
+        val left = zeroXor(rows.map { BigInteger(1, HuddleCrypto.hkdf(CODE_KEYS.head, ByteArray(0), it.id + SyncCodec.sha(it.blob).toByteArray(), 32)) })
+        server.hidden = { row -> rows.indexOf(row) in left }
+        refused()
+    }
+
+    /** The indices of a nonempty set of [vectors] whose XOR is zero, by Gaussian elimination over GF(2). */
+    private fun zeroXor(vectors: List<BigInteger>): Set<Int> {
+        val rows = ArrayList<Pair<BigInteger, BigInteger>>()
+        vectors.forEachIndexed { i, start ->
+            var vector = start
+            var mask = BigInteger.ONE.shiftLeft(i)
+            for ((pivot, pivotMask) in rows) if (vector.testBit(pivot.bitLength() - 1)) {
+                vector = vector.xor(pivot)
+                mask = mask.xor(pivotMask)
+            }
+            if (vector.signum() == 0) return vectors.indices.filter(mask::testBit).toSet()
+            rows += vector to mask
+            rows.sortByDescending { it.first.bitLength() }
+        }
+        error("no set of ${vectors.size} XORs to zero")
     }
 }
