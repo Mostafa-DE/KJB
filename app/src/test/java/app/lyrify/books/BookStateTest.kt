@@ -260,4 +260,15 @@ class BookStateTest {
         assertEquals(emptyList<Chapter>(), bookChapters(second, state))
         assertNull(state.entryOf(second)?.chaptersStamp)
     }
+
+    // Books audit, red until fixed
+
+    // Books audit U11: how many chapters were left out at the cap is kept in books.json with the chapters.
+    @Test
+    fun `the chapters left out at the cap are kept with the chapters`() {
+        val state = BookState().withChapters(single, "1:1", listOf(Chapter(0, 1_000, "One")), leftOut = 312)
+        assertEquals(312, state.entryOf(single)?.chaptersLeftOut)
+        assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
+        assertEquals(312, BooksJson.decode(BooksJson.encode(state))?.entryOf(single)?.chaptersLeftOut)
+    }
 }

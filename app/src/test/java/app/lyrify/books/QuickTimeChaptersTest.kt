@@ -1,6 +1,7 @@
 package app.lyrify.books
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +23,7 @@ class QuickTimeChaptersTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private fun read(file: File): List<Media3Chapter> = Files.newByteChannel(file.toPath()).use(::quickTimeChapters)
+    private fun read(file: File): List<Media3Chapter> = Files.newByteChannel(file.toPath()).use { quickTimeChapters(it).chapters }
 
     private fun read(bytes: ByteArray): List<Media3Chapter> = read(folder.newFile().apply { writeBytes(bytes) })
 
@@ -201,9 +202,9 @@ class QuickTimeChaptersTest {
     fun `a read that gives no bytes ends the read at once, and one that gives a byte at a time reads the whole book`() {
         val file = folder.newFile().apply { writeBytes(book(listOf(sample("Lantern One"), sample("Lantern Two")))) }
         // A channel may give 0 bytes a read; one that never gives more is not asked again and again.
-        val stalled = Files.newByteChannel(file.toPath()).use { Trickle(it, most = 0).run { quickTimeChapters(this) to reads } }
+        val stalled = Files.newByteChannel(file.toPath()).use { Trickle(it, most = 0).run { quickTimeChapters(this).chapters to reads } }
         assertEquals(emptyList<Media3Chapter>() to 1, stalled)
-        val trickled = Files.newByteChannel(file.toPath()).use { quickTimeChapters(Trickle(it, most = 1)) }
+        val trickled = Files.newByteChannel(file.toPath()).use { quickTimeChapters(Trickle(it, most = 1)).chapters }
         assertEquals(listOf("Lantern One", "Lantern Two"), trickled.map { it.title?.value })
     }
 
@@ -222,6 +223,46 @@ class QuickTimeChaptersTest {
             file.writeBytes(bytes)
             assertTrue(read(file).size <= 6)
         }
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B13: a title in UTF-16 without a byte order mark is read as text, not blanked at its first NUL.
+    @Test
+    fun `a UTF-16 title without a byte order mark reads as its text`() {
+        val samples = listOf(text("Chapter One".toByteArray(Charsets.UTF_16BE)), text("Chapter Two".toByteArray(Charsets.UTF_16LE)))
+        assertEquals(listOf("Chapter One", "Chapter Two"), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit B13: a title in a legacy 8-bit code page reads as its text: windows-1256 when it looks Arabic, else ISO-8859-1.
+    @Test
+    fun `an Arabic title in a legacy code page never shows replacement characters`() {
+        val samples = listOf(text("الفصل الأول".toByteArray(charset("windows-1256"))), text("Café à minuit".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals(listOf("الفصل الأول", "Café à minuit"), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit B14: the movie's own length, for a book whose MediaStore length is short.
+    @Test
+    fun `the movie's length is read from its mvhd, none when it says none`() {
+        val bytes = book(listOf(sample("Lantern One")))
+        assertNull(Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        patch(bytes, "mvhd", 12, 1_000)
+        patch(bytes, "mvhd", 16, 7_200_000)
+        assertEquals(7_200_000L, Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        patch(bytes, "mvhd", 16, 0xFFFF_FFFFL)
+        assertNull(Files.newByteChannel(folder.newFile().apply { writeBytes(bytes) }.toPath()).use { quickTimeChapters(it).durationMs })
+        val wide = box("moov", full("mvhd", 1, u64(0), u64(0), u32(600), u64(600L * 40 * 3_600), ByteArray(80)))
+        assertEquals(40 * 3_600_000L, Files.newByteChannel(folder.newFile().apply { writeBytes(wide) }.toPath()).use { quickTimeChapters(it).durationMs })
+    }
+
+    // Books audit U11: a chapter track read only to the cap says how many samples it holds in all.
+    @Test
+    fun `a chapter track past the cap says how many chapters it holds`() {
+        val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
+        val file = folder.newFile().apply { writeBytes(book(many, ticks = List(many.size) { TIMESCALE })) }
+        val read = Files.newByteChannel(file.toPath()).use(::quickTimeChapters)
+        assertEquals(BookState.MAX_CHAPTERS, read.chapters.size)
+        assertEquals(BookState.MAX_CHAPTERS + 50L, read.count)
     }
 }
 

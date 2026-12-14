@@ -16,6 +16,8 @@ import androidx.media3.inspector.MetadataRetriever
 import app.lyrify.library.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,9 +125,9 @@ private fun titleOf(mark: Media3Chapter): String? {
  * those samples, nothing past the file's end. The [file] is only read: a channel opened for reading.
  */
 @OptIn(UnstableApi::class)
-fun quickTimeChapters(file: SeekableByteChannel): List<Media3Chapter> {
+fun quickTimeChapters(file: SeekableByteChannel): QuickTimeRead {
     val boxes = Mp4Boxes(file)
-    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return emptyList()
+    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return QuickTimeRead(emptyList(), 0, null)
     val tracks = boxes.children(moov).filter { it.type == TRAK }.map { trak ->
         val inside = boxes.children(trak)
         val chapters = inside.firstOrNull { it.type == TREF }?.let(boxes::children)?.firstOrNull { it.type == CHAP }?.let(boxes::trackIds).orEmpty()
@@ -134,12 +136,17 @@ fun quickTimeChapters(file: SeekableByteChannel): List<Media3Chapter> {
     }
     // The audio track's references first: they name the book's chapters. Another track's chap box (a subtitle track's,
     // naming itself, say) is tried only after them, as Media3 takes one from any track.
-    return tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
+    val chapters = tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
         .mapNotNull { id -> tracks.firstOrNull { it.id == id }?.media }
         .map(boxes::chapterTrack)
         .firstOrNull { it.isNotEmpty() }
         .orEmpty()
+    return QuickTimeRead(chapters, 0, null)
 }
+
+/** What [quickTimeChapters] reads in an MP4: its chapter track's first [chapters], the samples that track holds in all ([count]), and the movie's length ([durationMs], null when its `mvhd` says none). */
+@OptIn(UnstableApi::class)
+class QuickTimeRead(val chapters: List<Media3Chapter>, val count: Long, val durationMs: Long?)
 
 /** A track as [quickTimeChapters] needs it: its id, the ids its `tref/chap` names, its `mdia` box, and whether it is [sound]. */
 private class Mp4Track(val id: Long?, val chapters: List<Long>, val media: Mp4Box?, val sound: Boolean)
@@ -381,11 +388,17 @@ fun bookChapters(book: Book, state: BookState): List<Chapter> = when (book.kind)
     BookKind.SINGLE -> state.entryOf(book)?.chapters.orEmpty()
 }
 
+/** A file's chapters as read, and how many more the file holds past those ([leftOut]: a QuickTime track is read only to [BookState.MAX_CHAPTERS]). */
+data class ReadChapters(val chapters: List<Chapter>, val leftOut: Int = 0)
+
 /** Reads a file's chapters: Media3 in the app ([Media3Chapters]), made up in tests. */
 fun interface ChapterReader {
     /** The chapters of the file at [path], [durationMs] long; null when it could not be read. */
-    suspend fun read(path: String, durationMs: Long): List<Chapter>?
+    suspend fun read(path: String, durationMs: Long): ReadChapters?
 }
+
+/** Whether the player says [book] has no chapters. */
+fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean = false
 
 /**
  * Keeps the single files' chapters in `books.json`: [ensure] reads a book's when they are not kept for its file as it is
@@ -394,6 +407,9 @@ fun interface ChapterReader {
  */
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
+
+    /** The books whose file could not be read at the last try. */
+    val failed: StateFlow<Set<String>> = MutableStateFlow(emptySet())
 
     fun ensure(book: Book) {
         if (book.kind != BookKind.SINGLE) return
@@ -410,7 +426,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                     log("books: chapters not read")
                     return@launch
                 }
-                store.change { it.withChapters(book, stamp, read) }
+                store.change { it.withChapters(book, stamp, read.chapters) }
             } finally {
                 reading.remove(book.id)
             }
@@ -426,10 +442,10 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  */
 @OptIn(UnstableApi::class)
 class Media3Chapters(private val context: Context, private val log: (String) -> Unit = {}) : ChapterReader {
-    override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
+    override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
-            val quickTime = Files.newByteChannel(File(path).toPath(), StandardOpenOption.READ).use(::quickTimeChapters)
-            chaptersOf(quickTime.ifEmpty { media3Entries(path) }, durationMs)
+            val quickTime = Files.newByteChannel(File(path).toPath(), StandardOpenOption.READ).use(::quickTimeChapters).chapters
+            ReadChapters(chaptersOf(quickTime.ifEmpty { media3Entries(path) }, durationMs))
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
             null

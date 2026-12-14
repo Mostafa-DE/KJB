@@ -72,6 +72,7 @@ data class BookEntry(
     val finished: Boolean = false,
     val chapters: List<Chapter>? = null,
     val chaptersStamp: String? = null,
+    val chaptersLeftOut: Int = 0,
 )
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
@@ -149,7 +150,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>): BookState =
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
         change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
