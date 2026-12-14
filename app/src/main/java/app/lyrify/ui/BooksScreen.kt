@@ -140,7 +140,7 @@ internal fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) 
     MenuRow(stringResource(if (holdsBook) R.string.book_not else R.string.book_mark), R.drawable.ic_auto_stories, onClick = {
         close()
         val own = folder.songs.map { it.path }
-        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook).withFiles(folder.songs) } }
+        scope.launch { toasts.markBooks(context, resources, marked = !holdsBook) { it.toggledFolder(folder.path, own, holdsBook).withFiles(folder.allSongs) } }
     })
 }
 

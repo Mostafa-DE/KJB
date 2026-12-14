@@ -129,7 +129,7 @@ fun QueueBook.toBookmark(path: String, positionMs: Long, library: Library?, now:
  * plays as the book, found by its key in [library] as [playingBook] does: also one saved under the book's id before PF10.
  */
 fun QueueBook.toChapter(book: BookNow, index: Int, library: Library?, now: Long): Switched =
-    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == book.book.id })
+    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key, it.current?.song?.path)?.id == book.book.id })
 
 /**
  * [switched], what a list's tap or a queue's song, Resume or Play from start made of this book of queues; or, when the song
@@ -238,8 +238,8 @@ data class PlayingBook(val book: Book, val partIndex: Int)
  */
 fun playingBook(queue: Queue?, library: Library?, uid: Long? = queue?.current?.uid): PlayingBook? {
     if (queue == null || !inBook(queue) || library == null) return null
-    val book = library.book(queue.source.key) ?: return null
     val path = queue.items.firstOrNull { it.uid == uid }?.song?.path ?: return null
+    val book = library.book(queue.source.key, path) ?: return null
     val part = book.parts.indexOfFirst { it.path == path }
     return if (part < 0) null else PlayingBook(book, part)
 }

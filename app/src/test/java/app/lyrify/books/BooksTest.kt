@@ -348,6 +348,9 @@ class BooksTest {
         assertEquals(listOf("Dune", "Quiet Orchard", "Tin Roof Tales"), booksOf(loose + tagged, BookMarks()).map { it.title })
         val album = (1..2).map { song("Audiobooks/Harbour Glass $it.mp3", album = "Harbour Glass") }
         assertEquals(album.map(::listOf), booksOf(album, BookMarks()).map { it.parts })
+        // Disc folders straight in the Audiobooks folder are not its files: each disc stays a book of its own, as in 4.6.0.
+        val discs = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/CD$disc/0$it.mp3", album = "Harbour Glass") } }
+        assertEquals(discs.chunked(2), booksOf(discs, BookMarks()).sortedBy { it.id }.map { it.parts })
     }
 
     // Council r1: an untagged spoken word file in a music folder of one album stays a book of its own.

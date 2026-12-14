@@ -135,6 +135,8 @@ object LibraryGraph {
     ).also {
         repository = it
         made.value = it
+        // Each read settles books.json in it: moved books and marks follow, 4.6.0's entries note their files.
+        BooksGraph.store(context).settle(it.state)
     }
 
     /** [next] put in place of the current library ([repository]; null: read again at its next use), answering the one it replaced: for tests. */

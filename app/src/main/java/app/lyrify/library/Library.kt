@@ -4,6 +4,7 @@ import app.lyrify.books.Book
 import app.lyrify.books.BookMarks
 import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
+import app.lyrify.books.folderBookId
 import app.lyrify.books.followedMarks
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
@@ -117,17 +118,31 @@ class Library private constructor(
     private val booksByOldId: Map<String, Book> = books.mapNotNull { book -> oldFolderBookId(book.id)?.let { it to book } }
         .groupBy({ it.first }, { it.second }).mapNotNull { (id, named) -> named.singleOrNull()?.let { id to it } }.toMap()
 
+    /**
+     * The books by the ids 4.6.0 gave their files ([folderBookId] of a file's own folder and album: a disc folder's, one
+     * without an album, an untagged folder's), each with every book that holds such a file now.
+     */
+    private val booksBy460Id: Map<String, List<Book>> = books.flatMap { book -> book.parts.map { id460(it) to book } }
+        .groupBy({ it.first }, { it.second }).mapValues { (_, held) -> held.distinct() }
+
     fun album(key: String): Album? = albumsByKey[key]
 
     /** The book whose part is the file at [path]; null for music. */
     fun bookOf(path: String): Book? = bookByPath[path]
 
     /**
-     * The book [id] names ([Book.id]), or the one it named before PF10: a lone file's path before its folder and album
-     * named it, or its folder and album as they were written then ([oldFolderBookId]); null when it is gone, or when those
-     * two name different books.
+     * The book [id] names ([Book.id]), or the one it named before: a lone file's path before its folder and album named
+     * it, its folder and album as written before PF10 ([oldFolderBookId]), or as 4.6.0 grouped them ([booksBy460Id]): the
+     * book holding those files now, or when they are in several, the one of the file at [path] that 4.6.0 had in it. Null
+     * when it is gone, or when those name different books.
      */
-    fun book(id: String): Book? = booksById[id] ?: listOfNotNull(bookByPath[id], booksByOldId[id]).distinct().singleOrNull()
+    fun book(id: String, path: String? = null): Book? {
+        booksById[id]?.let { return it }
+        val before = listOfNotNull(bookByPath[id], booksByOldId[id]).distinct()
+        if (before.isNotEmpty()) return before.singleOrNull()
+        val held = booksBy460Id[id] ?: return null
+        return held.singleOrNull() ?: path?.let(bookByPath::get)?.takeIf { book -> book.parts.any { it.path == path && id460(it) == id } }
+    }
 
     fun artist(name: String): Artist? = artistsByName[name]
 
@@ -422,6 +437,9 @@ private fun albumArtistOf(song: Song): String? = text(song.albumArtist) ?: text(
 
 /** A tag trimmed; null when blank. */
 private fun text(tag: String?): String? = tag?.trim()?.takeIf(String::isNotEmpty)
+
+/** The id 4.6.0 gave [song]'s book when it was a folder's: its own folder and its album ([Library.book]). */
+private fun id460(song: Song): String = folderBookId(song.path.substringBeforeLast('/'), text(song.album))
 
 /** Names in the phone's language order, case and accents second. A new one per call, so none is shared between threads. */
 private fun collator(): Collator = Collator.getInstance()

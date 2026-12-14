@@ -84,14 +84,9 @@ data class BookEntry(
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
 data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: BookMarks = BookMarks()) {
-    /** The entries by each part's path ("p"), id ("i"), and name and size ("n"), and by title ("t") for one without either, as 4.6.0 wrote them. */
-    private val index: Map<String, List<BookEntry>> by lazy {
-        books.values.flatMap { entry ->
-            val keys = entry.parts.flatMapIndexed { i, path ->
-                listOfNotNull("p$path", entry.partIds.getOrNull(i)?.let { "i$it" }, entry.partSizes.getOrNull(i)?.let { "n${path.substringAfterLast('/')}/$it" })
-            }
-            (if (entry.partIds.isEmpty() && entry.partSizes.isEmpty()) keys + "t${entry.title}" else keys).map { it to entry }
-        }.groupBy({ it.first }, { it.second })
+    /** The entries by each of their parts' paths. */
+    private val byPart: Map<String, List<BookEntry>> by lazy {
+        books.values.flatMap { entry -> entry.parts.map { it to entry } }.groupBy({ it.first }, { it.second })
     }
 
     /** [book]'s entry as it reads now ([found]). A single file's chapters only while they are that file's, as another file of its folder and album may stand in it now. */
@@ -101,21 +96,19 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * [book]'s entry, and the keys its next change writes over. Its own are under its id, or its id before PF10
      * ([oldFolderBookId]) when that holds one of its files. Pieces hold its files under other keys: a lone file's path, or
      * a book it was grouped in before. Those wholly inside it merge into it with its own: the one played last gives the
-     * place (in this book) and the speed, and it is finished only when every one was and they held all its files. One
-     * that holds other books' files too is split: the book of the file it was in keeps its place, the others start
-     * fresh; each at its speed, and finished when it was; it stays for those other books. With none of these, the one
-     * entry its files moved from ([followed]).
+     * place (in this book) and the speed, and it is finished when every one of them was (a file none held counts nothing).
+     * One that holds other books' files too is split: the book of the file it was in keeps its place, the others start
+     * fresh; each at its speed, and finished when it was; it stays for those other books.
      */
     private fun found(book: Book): Pair<BookEntry, List<String>>? {
         val paths = book.parts.map { it.path }
         val files = paths.toHashSet()
         val own = listOfNotNull(books[book.id], oldFolderBookId(book.id)?.let(books::get)?.takeIf { it.parts.any(files::contains) })
-        val pieces = (paths.mapNotNull(books::get) + paths.flatMap { index["p$it"].orEmpty() }).distinct() - own.toSet()
+        val pieces = (paths.mapNotNull(books::get) + paths.flatMap { byPart[it].orEmpty() }).distinct() - own.toSet()
         val (whole, split) = pieces.partition { it.parts.all(files::contains) }
-        val moved = if (own.isEmpty() && pieces.isEmpty()) followed(book) else null
-        val kept = (own + whole).ifEmpty { split + listOfNotNull(moved) }
+        val kept = (own + whole).ifEmpty { split }
         val entry = kept.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
-        val finished = kept.all { it.finished } && paths.all { path -> kept.any { path in it.parts || path == it.id } }
+        val finished = kept.all { it.finished }
         val pointed = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
         val read = when {
             kept == own -> entry
@@ -123,31 +116,55 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             else -> entry.copy(partPath = pointed?.takeIf(files::contains) ?: entry.partPath, finished = finished)
         }
         val chapters = book.kind != BookKind.SINGLE || read.parts == paths
-        val keys = listOf(book.id) + (own + whole).map { it.id } + paths + listOfNotNull(moved?.takeIf { it.parts.all(files::contains) }?.id)
-        return (if (chapters) read else read.copy(chapters = null, chaptersStamp = null)) to keys
+        return (if (chapters) read else read.copy(chapters = null, chaptersStamp = null)) to listOf(book.id) + (own + whole).map { it.id } + paths
     }
 
     /**
-     * The one entry [book]'s files moved or were renamed from, its parts on their paths now: by the files' ids on the same
-     * volume, else (no file of the book shares its name, [Book.twinned]) by their names and sizes, else, for an entry
-     * 4.6.0 wrote with neither, by its title, author and file names. Null when none is, or two are.
+     * This state as [library] reads it, at each read of the library ([BookStore.settle]). An entry 4.6.0 wrote gets its
+     * files' ids and sizes while they are all where it kept them, and a mark its files ([BookMarks.files]), so either
+     * follows a move later. An entry no book reads ([found]) goes to the one book its files moved to: the book with every
+     * file of it still on the phone, found by id or by name and size ([SongResolver.MOVED]), and no file of another entry;
+     * one with neither, as 4.6.0 wrote it, to the one book of its title, author and file names. A book two entries would
+     * go to takes none. Else it stays as it is.
      */
-    private fun followed(book: Book): BookEntry? {
-        val candidates = (book.parts.flatMap { listOfNotNull(it.ref.mediaStoreId?.let { id -> "i$id" }, "n${it.fileName}/${it.sizeBytes}") } + "t${book.title}")
-            .flatMap { index[it].orEmpty() }.distinct()
-        if (candidates.isEmpty()) return null
-        val resolver = SongResolver(book.parts)
-        fun located(entry: BookEntry, by: Set<FindBy>) =
-            entry.parts.mapIndexed { i, path -> resolver.find(SongClue(path, entry.partIds.getOrNull(i), sizeBytes = entry.partSizes.getOrNull(i)), by)?.path }
-        fun matching(by: FindBy) = candidates.filter { entry -> located(entry, setOf(by)).any { it != null } }
-        val names = book.parts.groupBy { it.fileName }
-        val legacy = candidates.filter { entry ->
-            entry.partIds.isEmpty() && entry.partSizes.isEmpty() && entry.title == book.title.take(MAX_TITLE) && entry.author == book.author?.take(MAX_TITLE) &&
-                entry.parts.map { it.substringAfterLast('/') }.sorted() == book.parts.map { it.fileName }.sorted()
+    fun settled(library: Library): BookState {
+        fun songsOf(entry: BookEntry, by: Set<FindBy>) =
+            entry.parts.mapIndexed { i, path -> library.resolver.find(SongClue(path, entry.partIds.getOrNull(i), sizeBytes = entry.partSizes.getOrNull(i)), by) }
+        val noted = books.mapValues { (_, entry) ->
+            val there = songsOf(entry, setOf(FindBy.PATH)).filterNotNull().takeIf { it.size == entry.parts.size && entry.partIds.isEmpty() && entry.partSizes.isEmpty() }
+            there?.let { songs -> entry.copy(partIds = songs.map { it.ref.mediaStoreId }.takeIf { ids -> ids.any { it != null } }.orEmpty(), partSizes = songs.map { it.sizeBytes }) } ?: entry
         }
-        val entry = matching(FindBy.ID_HINT).ifEmpty { if (book.twinned) emptyList() else matching(FindBy.NAME_AND_SIZE).ifEmpty { legacy } }.singleOrNull() ?: return null
-        val parts = located(entry, SongResolver.MOVED).zip(entry.parts) { now, was -> now ?: names[was.substringAfterLast('/')]?.singleOrNull()?.path?.takeIf { entry in legacy } ?: was }
-        return entry.copy(parts = parts, partPath = entry.partPath?.let { parts.getOrNull(entry.parts.indexOf(it)) ?: it })
+        val used = library.books.flatMapTo(HashSet()) { book -> listOf(book.id) + listOfNotNull(oldFolderBookId(book.id)) + book.parts.map { it.path } }
+        val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) }
+        val now = if (orphans.isEmpty()) emptyMap() else noted.values.associateWith { songsOf(it, setOf(FindBy.PATH) + SongResolver.MOVED) }
+        val claimed = now.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
+        val moves = orphans.mapNotNull { entry ->
+            val there = now.getValue(entry).filterNotNull()
+            val book = when {
+                there.isNotEmpty() -> there.map { library.bookOf(it.path) }.distinct().singleOrNull()
+                entry.partIds.isEmpty() && entry.partSizes.isEmpty() -> library.books.singleOrNull { book ->
+                    book.title.take(MAX_TITLE) == entry.title && book.author?.take(MAX_TITLE) == entry.author &&
+                        book.parts.map(Song::fileName).sorted() == entry.parts.map { it.substringAfterLast('/') }.sorted()
+                }
+                else -> null
+            }
+            book?.takeIf { found(it) == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } }?.let { it to entry }
+        }
+        val moved = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
+            val entry = entries.singleOrNull() ?: return@mapNotNull null
+            val songs = now.getValue(entry).takeIf { found -> found.any { it != null } } ?: entry.parts.map { path -> book.parts.firstOrNull { it.fileName == path.substringAfterLast('/') } }
+            val parts = songs.zip(entry.parts) { song, path -> song?.path ?: path }
+            entry.id to entry.copy(
+                id = book.id,
+                parts = parts,
+                partIds = songs.mapIndexed { i, song -> song?.ref?.mediaStoreId ?: entry.partIds.getOrNull(i) }.takeIf { ids -> ids.any { it != null } }.orEmpty(),
+                partSizes = songs.mapIndexed { i, song -> song?.sizeBytes ?: entry.partSizes.getOrNull(i) }.takeIf { sizes -> sizes.all { it != null } }?.filterNotNull().orEmpty(),
+                partPath = entry.partPath?.let { parts.getOrNull(entry.parts.indexOf(it)) ?: it },
+            )
+        }
+        val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
+        val files = if (named.all(marks.files::containsKey)) marks.files else marks.files + withFiles(library.all).marks.files.filterKeys { it !in marks.files }
+        return BookState(noted - moved.map { it.first }.toSet() + moved.map { (_, entry) -> entry.id to entry }, marks.copy(files = files))
     }
 
     /**
@@ -238,9 +255,6 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     /** The folder menu's book row on [folder] and its own songs ([ownPaths]): "Not a book" when it [holdsBook], else "Mark as book". */
     fun toggledFolder(folder: String, ownPaths: Collection<String>, holdsBook: Boolean): BookState = markFolder(folder, ownPaths, on = !holdsBook)
-
-    @Suppress("UNUSED_PARAMETER")
-    fun settled(library: Library): BookState = this
 
     /**
      * The files of [songs] noted under the marks that name them (their own, or their folder's, [folderMarks]), so those
@@ -627,8 +641,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun settle(library: Flow<LibraryState>) = Unit
+    /** At each read of [library] ([LibraryState.Ready]), the state settled in it ([BookState.settled]). */
+    fun settle(library: Flow<LibraryState>) {
+        scope.launch { library.collect { state -> (state as? LibraryState.Ready)?.let { ready -> change { it.settled(ready.library) } } } }
+    }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (BookState) -> BookState) {

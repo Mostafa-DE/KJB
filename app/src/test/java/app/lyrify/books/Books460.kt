@@ -84,7 +84,7 @@ object Books460 {
         assertEquals(BookStatus.NotStarted(orchard.durationMs), bookStatus(book(orchard), state))
         assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it)).speed })
         // Untagged files in a book's own folder: one book, as 4.6.0 had it.
-        assertEquals(night, book(night[0]).parts)
+        assertEquals(night.reversed(), book(night[0]).parts)
         assertEquals(true, state.entryOf(book(night[0]))?.finished)
         assertEquals(2f, state.speedOf(book(night[0])).speed)
 
