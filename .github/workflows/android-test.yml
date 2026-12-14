@@ -92,8 +92,11 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "$TASKS"
+          # Repository retries on resets, timeouts, 5xx, 408 and 429 (never a 404): 5 tries, 2 s backoff doubling.
           ./gradlew --continue --init-script .github/gradle/central-mirror.init.gradle.kts \
-            --init-script .github/gradle/test-forks.init.gradle.kts "${tasks[@]}"
+            --init-script .github/gradle/test-forks.init.gradle.kts \
+            -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000 \
+            -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000 "${tasks[@]}"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: >-
           env.ON_MAIN_PUSH == 'true' && matrix.part == 'app' && steps.gradle.outcome == 'success' &&
