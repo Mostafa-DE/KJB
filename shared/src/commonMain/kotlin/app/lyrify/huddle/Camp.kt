@@ -3302,16 +3302,15 @@ class Camp(
     /**
      * [move] in the Camp [campId] as this phone hears it (who moved), none of its [own], one seen before or past
      * [REACT_STALE_MS]: shown once its mover made no other for [MOVE_QUIET_MS], so a scrub shows where it ended, and a song
-     * change (a Next, a Previous or a pick) over a seek either side of it, but for one to the start: a Previous that started
-     * the song again, which a held Next it replaced must not outlive. Another mover's shows the one waiting at once. Under
-     * [lock].
+     * change (a Next, a Previous or a pick) over a seek either side of it, a drag to the start too (a Previous on a held
+     * Next goes as a Previous, Timeline.kt:384). Another mover's shows the one waiting at once. Under [lock].
      */
     private fun heardMove(campId: String, move: CampMove, own: String?) {
         val serverNow = serverNow() ?: return
         if (move.self == own || !firstSeen(move.id) || abs(serverNow - move.at) > REACT_STALE_MS) return
         val moment = CampMoment.Moved(campId, move.self, move.action, move.positionMs, move.song, move.asked)
         showing?.let { (waiting, timer) ->
-            if (waiting.self == move.self && waiting.action != CampAction.SEEK && move.action == CampAction.SEEK && move.positionMs != 0L) return
+            if (waiting.self == move.self && waiting.action != CampAction.SEEK && move.action == CampAction.SEEK) return
             timer.cancel()
             if (waiting.self != move.self) _moments.tryEmit(waiting)
         }
@@ -4944,7 +4943,7 @@ class Camp(
         private const val REACT_RIDE_MS: Long = 2_000
         private const val REACT_STALE_MS: Long = 5_000
 
-        /** Who moved: one mover's moves this close together show once, the last but a seek after a song change ([heardMove]). */
+        /** Who moved: one mover's moves this close together show once, the last, but a song change over any seek ([heardMove]). */
         private const val MOVE_QUIET_MS: Long = 1_500
         private const val REACT_SENDS = 270
         private const val REACT_SEND_MS: Long = 2_400

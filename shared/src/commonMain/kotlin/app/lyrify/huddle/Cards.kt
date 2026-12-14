@@ -378,7 +378,7 @@ class NowCover(val jpeg: ByteArray)
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
  * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi". From 4.7 (F2): a MEET_ASK's or a MEET's "wh" and "iv",
  * and a HEARD's that acks a MEET_ASK, a member's "mt". Who moved: a state's "mv" ("i" id, "r" time, "w" who, "a" a Next's, a
- * Previous' or a seek's action, "p" a seek's place, "s" a pick's song).
+ * Previous' or a seek's action, "p" a seek's place, "s" a pick's song, "q" who asked for a skip the host let go).
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
