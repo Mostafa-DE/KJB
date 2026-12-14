@@ -1,7 +1,9 @@
 package app.lyrify.books
 
+import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.player.Speed
+import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -38,6 +40,18 @@ class BookShelfTest {
         assertEquals(single, continueBook(books, state.finished(folder, now = 10)))
         assertEquals(listOf(folder, single, other), booksInOrder(books, state))
         assertEquals(listOf(single, folder, other), booksInOrder(books, state.withPlace(single, BookPlace(0, 2_000), now = 11)))
+    }
+
+    // Council r7 (J25): of books played at the same time, Continue is one with a place in it, not one at its start.
+    @Test
+    fun `Continue at a tie of played times takes the book with a place, the 4_6_0 split Audiobooks book's tales`() {
+        val library = Library.of(Books460.library, Settings())
+        val state = BooksJson.decode(Books460.json)!!.settled(library)
+        val orchard = library.bookOf(Books460.orchard.path)!!
+        val tales = library.bookOf(Books460.tales.path)!!
+        assertEquals(state.entryOf(orchard)?.lastPlayedAt, state.entryOf(tales)?.lastPlayedAt)
+        assertEquals(tales, continueBook(listOf(orchard, tales), state))
+        assertEquals(BookPlace(0, 900_000), state.placeOf(tales))
     }
 
     @Test
