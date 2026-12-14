@@ -3704,6 +3704,19 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
     }
 
     @Test
+    fun whoMovedTheSongSaysItInTheCampsRockWordsFromTheirFaceWithThePlaceAsThePlayerShowsIt() {
+        // Who moved: a Next, a Previous, a pick from the Camp queue or a seek, from the mover's face for a bubble's time.
+        val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
+        fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-auk" to auk)[self] }, compose.activity.resources)
+        assertEquals(CampNote("Auk skipped the track ⏭", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT)))
+        assertEquals(CampNote("Auk rewound to the last track ⏮", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.PREVIOUS)))
+        assertEquals(CampNote("Auk dropped in Paper Lantern", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", null, song = lantern)))
+        assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
+        assertEquals("past an hour, as the player's clock", "Auk jumped to 1:02:03", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 3_723_000))?.words)
+        assertNull("someone this phone never knew", note(CampMoment.Moved("camp-1", "s-moss", CampAction.NEXT)))
+    }
+
+    @Test
     fun aBubbleHangsUnderTheBandWithItsTailOnTheSendersFaceAndYoursOrOneNotShownAtTheEndOfTheFaces() {
         // 4.5 (design 5.2, the owner's mockup C): the newest bubble in place of the one before.
         val activity = compose.activity

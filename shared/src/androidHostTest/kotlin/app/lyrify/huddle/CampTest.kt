@@ -5078,6 +5078,71 @@ class CampTest {
         assertTrue(net["rook"].moments.isEmpty())
     }
 
+    /** Who moved the song as [name]'s phone told it (who moved): each mover, action, place and song's title. */
+    private fun Net.moved(name: String): List<List<Any?>> = moments<CampMoment.Moved>(name).map { listOf(it.self, it.action, it.positionMs, it.song?.title) }
+
+    @Test
+    fun `a Next, a seek, a Previous and a pick from the Camp queue show on every other phone named by who did it, never on their own (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val auk = net["auk"]
+        auk.camp.control(CampAction.NEXT)
+        wait(3_000)
+        auk.camp.control(CampAction.SEEK, 83_000)
+        wait(3_000)
+        auk.camp.control(CampAction.PREVIOUS)
+        wait(3_000)
+        assertTrue(auk.camp.pick("h-ferry", 0))
+        wait(3_000)
+        val told = listOf(
+            listOf("s-auk", CampAction.NEXT, 0L, null),
+            listOf("s-auk", CampAction.SEEK, 83_000L, null),
+            listOf("s-auk", CampAction.PREVIOUS, 0L, null),
+            listOf("s-auk", null, 0L, "Night Ferry"),
+        )
+        assertEquals(told, net.moved("kit"))
+        assertEquals("the host hears its members' moves", told, net.moved("wren"))
+        assertEquals("your own shows nothing", emptyList<List<Any?>>(), net.moved("auk"))
+        net["wren"].camp.control(CampAction.NEXT)
+        wait(3_000)
+        listOf("auk", "kit").forEach { assertEquals(it, listOf("s-wren", CampAction.NEXT, 0L, null), net.moved(it).last()) }
+        assertEquals(told, net.moved("wren"))
+        assertTrue(net["rook"].moments.isEmpty())
+    }
+
+    @Test
+    fun `a member's scrub shows once, where it ended, and a skip with a seek right after it shows the seek only (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val auk = net["auk"]
+        listOf(30_000L, 60_000L, 90_000L).forEach {
+            auk.camp.control(CampAction.SEEK, it)
+            wait(500)
+        }
+        wait(3_000)
+        assertEquals(listOf(listOf("s-auk", CampAction.SEEK, 90_000L, null)), net.moved("kit"))
+        auk.camp.control(CampAction.NEXT)
+        wait(700)
+        auk.camp.control(CampAction.SEEK, 20_000)
+        wait(3_000)
+        assertEquals(listOf("s-auk", CampAction.SEEK, 20_000L, null), net.moved("kit").drop(1).single())
+        assertEquals(net.moved("kit"), net.moved("wren"))
+    }
+
+    @Test
+    fun `a state that names no mover, as a KJB 4_6 host sends, moves the Camp as before and shows no one (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        kit.link.online = false
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(1_000)
+        val state = net.states("kit").last()
+        assertEquals("s-auk", state.moved?.self)
+        kit.camp.received(net.friend("kit", "wren"), state.copy(moved = null))
+        wait(3_000)
+        assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+        assertEquals(emptyList<List<Any?>>(), net.moved("kit"))
+        assertEquals("the host knows who", listOf("s-auk"), net.moved("wren").map { it.first() })
+    }
+
     @Test
     fun `lines go three at once a sender and one more each 2 s, on the sender and on the host`() = runTest {
         val net = camped(listOf("auk", "kit"))

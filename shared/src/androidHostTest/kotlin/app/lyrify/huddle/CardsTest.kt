@@ -977,6 +977,48 @@ class CardsTest {
         assertEquals(8_000, Messages.encode(social).size)
     }
 
+    // Who moved the song (who moved): the host's states name who skipped, went back, sought or picked, for a moment.
+
+    private fun move(action: CampAction?, positionMs: Long = 0, song: CardSong? = null) = CampMove("bW92ZS1vbmUtMTIzNDU2Nw", 1_000, auk, action, positionMs, song)
+
+    @Test
+    fun `a state names who moved the song last, a Next, a Previous, a seek with its place or a pick with its song, and a 4_6 phone reads it as it did, passing over the key (who moved)`() {
+        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell))) {
+            val state = social.copy(moved = moved)
+            assertEquals(state, Messages.decode(Messages.encode(state)))
+            assertEquals(setOf("mv"), qOf(state).keys - qOf(social).keys)
+            assertEquals(8_000, Messages.encode(state).size)
+        }
+        assertEquals(setOf("i", "r", "w", "a", "p"), (qOf(social.copy(moved = move(CampAction.SEEK, 83_000)))["mv"] as JsonObject).keys)
+        assertEquals(setOf("i", "r", "w", "s"), (qOf(social.copy(moved = move(null, song = bell)))["mv"] as JsonObject).keys)
+        // KJB 4.6 reads a state's own keys only (its Cards.kt is this one before "mv"): without the key, the state it reads.
+        fun as46(state: Message.CampState): Message? {
+            val box = Messages.encode(state)
+            val root = Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject
+            return Messages.decode(boxed(JsonObject(root + ("q" to JsonObject(qOf(state) - "mv"))).toString()))
+        }
+        assertEquals(social, as46(social.copy(moved = move(null, song = bell))))
+        assertEquals(social, as46(social.copy(moved = move(CampAction.SEEK, 83_000))))
+    }
+
+    @Test
+    fun `a move a KJB does not know, of no one, no time or a pick with no song, reads as none, never the state around it (who moved)`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
+        fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
+        assertEquals(move(CampAction.NEXT), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"next"}""").moved)
+        assertEquals(move(CampAction.SEEK, 83_000), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"seek","p":83000}""").moved)
+        for (odd in listOf(
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"shuffle"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"pause"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"a":"next"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","w":"$auk","a":"next"}""",
+            ""","mv":{"r":1000,"w":"$auk","a":"next"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"seek","p":-5}""",
+            ""","mv":"lots"""",
+        )) assertEquals(odd, state(""), state(odd))
+    }
+
     @Test
     fun `a dedication's note is one line of 60 characters at most, without the controls that reorder or hide text, never cutting an emoji (4_5)`() {
         val note = "  this solo\nis yours ‮too " + "🎸".repeat(40)

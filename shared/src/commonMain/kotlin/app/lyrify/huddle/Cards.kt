@@ -137,6 +137,13 @@ data class CampDedication(val to: String, val note: String? = null)
  */
 data class CampGone(val self: String, val bye: String? = null, val at: Long)
 
+/**
+ * Who moved a Camp's song for everyone, in its host's states for a moment (who moved): its random [id], when on the server's
+ * clock ([at]), who ([self], their [HuddleState.self]), and what: a Next, a Previous or a seek to [positionMs] ([action]),
+ * or none for a pick of [song] from the Camp queue.
+ */
+data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null)
+
 /** The host's answer to a member's suggestion (4.5, social): the suggestion ADD's message [id], and whether it was [added] (else Not now). */
 data class CampSuggestAnswer(val id: String, val added: Boolean)
 
@@ -238,7 +245,8 @@ sealed interface Message {
      * answer [k]; none from a host on its own queue. From a host on 4.5 (social; a KJB before passes over them): the song's
      * [dedication], everyone's [cues] of the last moments, the [gone] list, an ended Camp's [closing] line
      * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]). Whether members' asks to
-     * invite go out at once ([membersInvite], F1; a KJB before passes over it).
+     * invite go out at once ([membersInvite], F1; a KJB before passes over it). Who [moved] the song last (who moved; a KJB
+     * 4.6 passes over it).
      */
     data class CampState(
         override val id: String,
@@ -273,6 +281,7 @@ sealed interface Message {
         val closing: String? = null,
         val suggestAnswer: CampSuggestAnswer? = null,
         val membersInvite: Boolean = false,
+        val moved: CampMove? = null,
     ) : Message
 
     /**
