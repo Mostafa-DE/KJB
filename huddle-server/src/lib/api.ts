@@ -25,8 +25,8 @@ export const idSchema = z.string().length(43).regex(BASE64URL)
 /** A song file's id: 16 random bytes the server made, as base64url without padding. */
 export const fileIdSchema = z.string().length(22).regex(BASE64URL)
 
-/** 16 bytes as base64url without padding: a sync handle, item id or server device id. */
-export const syncIdSchema = z.string().length(22).regex(BASE64URL)
+/** A sync handle, item id or server device id: 16 bytes, the same shape as a song file's id. */
+export const syncIdSchema = fileIdSchema
 
 /** Ciphertext as base64url without padding (a length of 1 mod 4 cannot come from whole bytes). */
 export const dataSchema = z

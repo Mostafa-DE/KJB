@@ -6,10 +6,10 @@ import { ApiError, idSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 
 /** Kind `device`: its items carry the pushing device's id, which the devices bind into the item's AAD. */
-const DEVICE_KIND = 0x0b
+export const DEVICE_KIND = 0x0b
 
 /** An item's framing in a pull answer besides its sealed bytes: id, kind, key version, seq, write time, device, length. */
-export const PULLED_FRAME_BYTES = 57
+const PULLED_FRAME_BYTES = 57
 
 /** The device and account a token belongs to, or `401 signed_out`. */
 export async function signedInDevice(token: string | undefined) {
@@ -127,12 +127,12 @@ export async function pushItems(
 }
 
 /**
- * The account's items after a seq (a pull) or of these ids (`pull-items`), in seq order, as many as 1 MiB of answer
- * holds, with the account's seq and head read in the same snapshot, so a push committing meanwhile never shows a head
- * the items do not match.
+ * The binary answer (API.md, "Sync") of the account's items after a seq (a pull) or of these ids (`pull-items`), in seq
+ * order, as many as 1 MiB of answer holds, with the account's seq and head read in the same snapshot, so a push
+ * committing meanwhile never shows a head the items do not match.
  */
-export async function readItems(accountId: string, wanted: { after: number } | { ids: Buffer[] }) {
-  return db.transaction(
+export async function pullAnswer(accountId: string, wanted: { after: number } | { ids: Buffer[] }) {
+  const read = await db.transaction(
     async (tx) => {
       const [account] = await tx.select({ seq: syncAccounts.seq, head: syncAccounts.head }).from(syncAccounts).where(eq(syncAccounts.id, accountId))
       const page = tx.$with("page").as(
@@ -157,6 +157,29 @@ export async function readItems(accountId: string, wanted: { after: number } | {
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   )
+  const top = Buffer.alloc(13)
+  top.writeBigUInt64BE(BigInt(read.next))
+  top[8] = read.more ? 1 : 0
+  top.writeUInt32BE(read.items.length, 9)
+  const headLength = Buffer.alloc(4)
+  headLength.writeUInt32BE(read.head.length)
+  const answer = Buffer.concat([
+    top,
+    ...read.items.flatMap((entry) => {
+      const frame = Buffer.alloc(PULLED_FRAME_BYTES)
+      entry.itemId.copy(frame)
+      frame[16] = entry.kindCode
+      frame.writeUInt32BE(entry.keyVersion, 17)
+      frame.writeBigUInt64BE(BigInt(entry.seq), 21)
+      frame.writeBigUInt64BE(BigInt(entry.updatedAt.getTime()), 29)
+      if (entry.deviceId) Buffer.from(entry.deviceId, "base64url").copy(frame, 37)
+      frame.writeUInt32BE(entry.blob.length, 53)
+      return [frame, entry.blob]
+    }),
+    headLength,
+    read.head,
+  ])
+  return { answer, more: read.more, next: read.next }
 }
 
 /** A pull that reached the account's seq: the device and its account were seen now. */

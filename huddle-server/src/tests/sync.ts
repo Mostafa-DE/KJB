@@ -7,9 +7,6 @@ import { handleSyncPull } from "@/routes/api/v1/sync/pull"
 import { handleSyncPush } from "@/routes/api/v1/sync/push"
 import { apiRequest, call, randomIp } from "@/tests/api"
 
-/** Kind `device`, whose items the server marks with the pushing device's id. */
-export const DEVICE_KIND = 0x0b
-
 /** A sealed item of the largest padded size, 48 KiB, as `seal` gives it back. */
 export const FULL_ITEM_BYTES = 48 * 1024 + 29
 
