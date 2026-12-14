@@ -983,7 +983,7 @@ class CardsTest {
 
     @Test
     fun `a state names who moved the song last, a Next, a Previous, a seek with its place or a pick with its song, and a 4_6 phone reads it as it did, passing over the key (who moved)`() {
-        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell))) {
+        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell), move(CampAction.NEXT).copy(asked = "AAECAwQFBgcICQoLDA0ODw"))) {
             val state = social.copy(moved = moved)
             assertEquals(state, Messages.decode(Messages.encode(state)))
             assertEquals(setOf("mv"), qOf(state).keys - qOf(social).keys)
@@ -991,6 +991,7 @@ class CardsTest {
         }
         assertEquals(setOf("i", "r", "w", "a", "p"), (qOf(social.copy(moved = move(CampAction.SEEK, 83_000)))["mv"] as JsonObject).keys)
         assertEquals(setOf("i", "r", "w", "s"), (qOf(social.copy(moved = move(null, song = bell)))["mv"] as JsonObject).keys)
+        assertEquals(setOf("i", "r", "w", "a", "q"), (qOf(social.copy(moved = move(CampAction.NEXT).copy(asked = "AAECAwQFBgcICQoLDA0ODw")))["mv"] as JsonObject).keys)
         // KJB 4.6 reads a state's own keys only (its Cards.kt is this one before "mv"): without the key, the state it reads.
         fun as46(state: Message.CampState): Message? {
             val box = Messages.encode(state)
@@ -1003,8 +1004,8 @@ class CardsTest {
 
     @Test
     fun `KJB 4_6_0's own reader takes a new host's state with who moved as the same state without it, never failing on the key (who moved)`() {
-        // Camp460 is v4.6.0's state reader copied verbatim from the tag, not today's.
-        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell))) {
+        // Camp460 is v4.6.0's state reader copied verbatim from the tag, not today's: Messages.decode is never called on the box.
+        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell), move(CampAction.NEXT).copy(asked = "AAECAwQFBgcICQoLDA0ODw"))) {
             val box = Messages.encode(social.copy(moved = moved))
             assertTrue(box.decodeToString().contains(""""mv":{"""))
             assertEquals(social, Camp460.decode(box))
@@ -1032,6 +1033,8 @@ class CardsTest {
         fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
         assertEquals(move(CampAction.NEXT), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"next"}""").moved)
         assertEquals(move(CampAction.SEEK, 83_000), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"seek","p":83000}""").moved)
+        // One who asked that is no one: the skip as the host's own.
+        assertEquals(move(CampAction.NEXT), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"next","q":"no one"}""").moved)
         for (odd in listOf(
             ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"shuffle"}""",
             ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"pause"}""",

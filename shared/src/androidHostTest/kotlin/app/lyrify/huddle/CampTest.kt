@@ -5115,13 +5115,16 @@ class CampTest {
     }
 
     @Test
-    fun `a KJB 4_6_0 member's Next, its tap as 4_6_0 sends it, shows on the other phones named by them (who moved)`() = runTest {
+    fun `a KJB 4_6_0 member's Next, a CONTROL with only the fields 4_6_0 sends, shows on the other phones named by them (who moved)`() = runTest {
         val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
-        // KJB 4.6.0 speaks level 7 as this one does (Cards.kt:392 at v4.6.0), and who moved adds nothing to a signal: Auk's
-        // CONTROL is the one a 4.6.0 phone sends, and the host names it by the member it knows.
+        // KJB 4.6.0 speaks level 7 as this one does (Cards.kt:392 at v4.6.0) and writes a signal as this one does (Cards.kt has
+        // changed since in "mv" only): Auk's CONTROL holds what v4.6.0's control() puts in one (Camp.kt:2807 at v4.6.0) and
+        // nothing more, so the host gets a 4.6.0 member's tap.
         net["auk"].camp.control(CampAction.NEXT)
         wait(3_000)
-        assertEquals(1, net.signals(CampSignalType.CONTROL, to = "wren").size)
+        val tap = net.signals(CampSignalType.CONTROL, to = "wren").single().message as Message.CampSignal
+        assertEquals(Message.CampSignal(tap.id, tap.at, tap.campId, CampSignalType.CONTROL, action = tap.action, positionMs = tap.positionMs, seq = tap.seq, t = tap.t, a = tap.a, face = tap.face), tap)
+        assertEquals(tap, Messages.decode(Messages.encode(tap)))
         assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("kit"))
         assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("wren"))
     }
@@ -5236,7 +5239,7 @@ class CampTest {
     }
 
     @Test
-    fun `a skip the host lets a member have is the host's own Next to the others (who moved)`() = runTest {
+    fun `a skip the host lets a member have is the host's Next naming who asked, and none once they left (who moved)`() = runTest {
         val net = camped(listOf("auk", "kit"))
         net["kit"].camp.askSkip()
         runCurrent()
@@ -5244,7 +5247,34 @@ class CampTest {
         wait(3_000)
         assertEquals("h-bell", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash)
         listOf("auk", "kit").forEach { assertEquals(it, listOf(listOf("s-wren", CampAction.NEXT, 0L, null)), net.moved(it)) }
+        listOf("auk", "kit").forEach { assertEquals(it, listOf("s-kit"), net.moments<CampMoment.Moved>(it).map { moved -> moved.asked }) }
         assertEquals(emptyList<List<Any?>>(), net.moved("wren"))
+        // Kit asks and leaves before the host says yes: the skip is the host's alone.
+        wait(10_000)
+        net["kit"].camp.askSkip()
+        runCurrent()
+        net["kit"].camp.leave()
+        wait(1_000)
+        net["wren"].camp.answerSkip(true)
+        wait(3_000)
+        assertEquals(listOf(null), net.moments<CampMoment.Moved>("auk").drop(1).map { it.asked })
+        assertEquals("s-wren", net.moments<CampMoment.Moved>("auk").last().self)
+    }
+
+    @Test
+    fun `a Next held for its song's file then started again from the top by its mover shows the start again, never the skip it took back (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        kit.link.online = false
+        val state = net.states("kit").last()
+        val now = kit.camp.serverNow()!!
+        // The host's states as it folds Auk's Next, held while its song is not hashed (Timeline.kt:320), then Auk's Previous
+        // past 3 s, which starts the song again and takes the held Next back (Timeline.kt:447, 473): a seek to its start.
+        kit.camp.received(net.friend("kit", "wren"), state.copy(seq = state.seq + 1, moved = CampMove("bmV4dC1oZWxkLTEyMzQ1Njc", now, "s-auk", CampAction.NEXT)))
+        wait(300)
+        kit.camp.received(net.friend("kit", "wren"), state.copy(seq = state.seq + 2, moved = CampMove("dG9wLWFnYWluLTEyMzQ1Njc", now + 300, "s-auk", CampAction.SEEK)))
+        wait(3_000)
+        assertEquals(listOf(listOf("s-auk", CampAction.SEEK, 0L, null)), net.moved("kit"))
     }
 
     @Test

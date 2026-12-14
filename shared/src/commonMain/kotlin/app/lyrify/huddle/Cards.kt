@@ -142,7 +142,7 @@ data class CampGone(val self: String, val bye: String? = null, val at: Long)
  * clock ([at]), who ([self], their [HuddleState.self]), and what: a Next, a Previous or a seek to [positionMs] ([action]),
  * or none for a pick of [song] from the Camp queue.
  */
-data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null)
+data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null)
 
 /** The host's answer to a member's suggestion (4.5, social): the suggestion ADD's message [id], and whether it was [added] (else Not now). */
 data class CampSuggestAnswer(val id: String, val added: Boolean)

@@ -1147,7 +1147,7 @@ sealed interface CampMoment {
     data class Said(override val campId: String, val self: String?, val code: String) : CampMoment
 
     /** [self] moved the song for everyone ([CampMove]): a Next, a Previous, a seek to [positionMs], or a pick of [song] (no [action]); shown and never kept. */
-    data class Moved(override val campId: String, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null) : CampMoment
+    data class Moved(override val campId: String, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null) : CampMoment
 }
 
 /**

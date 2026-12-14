@@ -3713,11 +3713,16 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
     fun whoMovedTheSongSaysItInTheCampsRockWordsFromTheirFaceWithThePlaceAsThePlayerShowsIt() {
         // Who moved: a Next, a Previous, a pick from the Camp queue or a seek, from the mover's face for a bubble's time.
         val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
-        fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-auk" to auk)[self] }, compose.activity.resources)
+        val linnet = CampFace("Linnet", "f-linnet", you = false, host = false, away = false)
+        fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-auk" to auk, "s-linnet" to linnet)[self] }, compose.activity.resources)
         // TalkBack hears each, as a join; the name gives way in a narrow bubble before the words, a pick's title may be cut.
         assertEquals(CampNote("Auk skipped the track ⏭", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT)))
-        assertEquals(CampNote("Auk rewound to the last track ⏮", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.PREVIOUS)))
-        assertEquals(CampNote("Auk dropped in Paper Lantern", auk, 3_400, announce = true, name = "Auk", title = "Paper Lantern"), note(CampMoment.Moved("camp-1", "s-auk", null, song = lantern)))
+        assertEquals(CampNote("Auk spun it back a track ⏮", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.PREVIOUS)))
+        assertEquals(CampNote("Auk cued up Paper Lantern 🎸", auk, 3_400, announce = true, name = "Auk", title = "Paper Lantern"), note(CampMoment.Moved("camp-1", "s-auk", null, song = lantern)))
+        // A skip the host (Auk here) let a member have: theirs, from their face; yours as "You"; the host's for one unknown.
+        assertEquals(CampNote("Linnet called the skip ⏭", linnet, 3_400, announce = true, name = "Linnet"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT, asked = "s-linnet")))
+        assertEquals("You called the skip ⏭", note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT, asked = "s-wren"))?.words)
+        assertEquals(CampNote("Auk skipped the track ⏭", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.NEXT, asked = "s-moss")))
         assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
         // A Previous that started the song again comes as a seek to its start (Camp's fold), as a drag to 0:00 does.
         assertEquals(CampNote("Auk ran it back from the top 🔁", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 0)))
@@ -3803,7 +3808,7 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
             direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             // Two lines of every script and emoji a move's words can hold, each line as tall as theirs can be (an emoji's line
             // is taller than a plain one, 44 against 37 dp at 2x): no move's bubble is taller.
-            val two = bubble(CampNote("W \u0639 ⏭ ⏮ 🔁\nW \u0639 ⏭ ⏮ 🔁", kit, 3_400))
+            val two = bubble(CampNote("W \u0639 ⏭ ⏮ 🔁 🎸\nW \u0639 ⏭ ⏮ 🔁 🎸", kit, 3_400))
             for (face in listOf(long, arabic)) {
                 for (moment in listOf(
                     CampMoment.Moved("camp-1", face.key, CampAction.NEXT),
@@ -3813,14 +3818,14 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
                     CampMoment.Moved("camp-1", face.key, null, song = lantern.copy(title = "Paper Lantern (Live at the Harbour Hall, Extended Night Mix)")),
                 )) {
                     val note = note(moment)
-                    val did = note.words.removePrefix(face.name).removeSuffix(note.title.orEmpty())
+                    val did = note.words.removePrefix(face.name)
                     for (room in listOf(280.dp, 320.dp)) {
                         val px = with(density) { room.roundToPx() }
                         val words = campWords(note, measurer, style, px)
                         val whole = measurer.measure(words, style, constraints = Constraints(maxWidth = px))
                         // Cut only when the whole name leaves no room for what they did.
-                        assertTrue("right to left $rtl, $room: $words", words.startsWith(face.name.take(1)) && words.endsWith(did + note.title.orEmpty()) && (words == note.words || "…" in words))
-                        assertTrue("right to left $rtl, $room: what they did in two lines, $words", whole.getLineForOffset(words.length - note.title.orEmpty().length - 1) <= 1)
+                        assertTrue("right to left $rtl, $room: $words", words.startsWith(face.name.take(1)) && words.endsWith(did) && (words == note.words || "…" in words))
+                        assertTrue("right to left $rtl, $room: what they did in two lines, $words", whole.getLineForOffset((note.title?.let { words.lastIndexOf(it) } ?: words.length) - 1) <= 1)
                         if (note.title == null) assertTrue("right to left $rtl, $room: all of it in two lines, $words", whole.lineCount <= 2)
                     }
                     val box = bubble(note)
