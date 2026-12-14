@@ -297,6 +297,14 @@ class QuickTimeChaptersTest {
         assertEquals(titles.flatMap { listOf(it, it) } + "1. مقدمة", read(book(samples)).map { it.title?.value })
     }
 
+    // Books audit round 5: UTF-16 without a byte order mark with Latin-1 letters, and little-endian titles of one repeated letter.
+    @Test
+    fun `an accented or repeated-letter UTF-16 title without a byte order mark reads as its text in either byte order`() {
+        val titles = listOf("Größe", "Capítulo 1", "Café à minuit", "II", "III", "XX")
+        val samples = titles.flatMap { listOf(text(it.toByteArray(Charsets.UTF_16BE)), text(it.toByteArray(Charsets.UTF_16LE))) }
+        assertEquals(titles.flatMap { listOf(it, it) }, read(book(samples)).map { it.title?.value })
+    }
+
     // Books audit round 3: a line break, or bytes after a NUL, never make a UTF-8 title into UTF-16.
     @Test
     fun `common titles ending in a line break, or in a NUL and junk, read as they are`() {
