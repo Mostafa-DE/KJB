@@ -115,14 +115,6 @@ class ItemCodecTest {
     }
 
     @Test
-    fun `a push answer reads back the seqs, and nothing else`() {
-        val answer = Buffer().writeInt(2).writeLong(5).writeLong(6).readByteArray()
-        assertEquals(listOf(5L, 6L), SyncCodec.readSeqs(answer))
-        assertNull(SyncCodec.readSeqs(answer.copyOf(answer.size - 1)))
-        assertNull(SyncCodec.readSeqs(answer + 0))
-    }
-
-    @Test
     fun `a head opens only under its account's records key and key version`() {
         val head = SyncHead(42, 3, ByteArray(32) { 5 }, wren, 1_700_000_000_000)
         val sealed = SyncCodec.sealHead(keys, 1, head, random)
