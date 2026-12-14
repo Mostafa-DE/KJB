@@ -158,6 +158,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
     val opaque = ArrayList<PulledItem>()
     val sent = ArrayList<Outgoing>()
     var applies = 0
+    val applied = ArrayList<Long>()
     val log = ArrayList<String>()
     val token: ByteArray
     val serverDevice: ByteArray
@@ -209,6 +210,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
     override suspend fun apply(pull: SyncPull) {
         applies++
         pull.items.forEach { pulled ->
+            applied += pulled.item.seq
             items[pulled.item.id.toByteString()] = SyncCodec.sha(pulled.item.blob)
             pulled.elements?.let { merge(pulled.plain.info, it) } ?: opaque.add(pulled)
         }

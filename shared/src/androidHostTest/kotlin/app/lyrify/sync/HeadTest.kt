@@ -150,7 +150,7 @@ class HeadTest {
     }
 
     @Test
-    fun `an old blob sent with the current one is refused, so a compacted removal never comes back`() = runTest {
+    fun `an old blob sent before the current one is dropped, so a compacted removal never comes back`() = runTest {
         phone.edit(bucket(1), "favourite", "Paper Lantern")
         assertEquals(SyncResult.SYNCED, phone.sync())
         // The favourite was removed long ago and compaction dropped its tombstone: the item is empty now.
@@ -158,8 +158,30 @@ class HeadTest {
         phone.dirty += bucket(1).toByteString()
         assertEquals(SyncResult.SYNCED, phone.sync())
         server.replay = { rows -> listOf(server.history.first()) + rows }
-        refused()
+        assertEquals(SyncResult.SYNCED, tablet.sync())
+        assertEquals(listOf(2L), tablet.applied)
         assertNull(tablet.value(bucket(1), "favourite"))
+    }
+
+    @Test
+    fun `an item pushed again between two pages of a pull is applied once, as its newer copy`() = runTest {
+        phone.edit(bucket(1), "song", "Paper Lantern")
+        phone.edit(bucket(2), "song", "Harbour Glass")
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        server.pageItems = 1
+        var raced = false
+        server.before = { request ->
+            if (!raced && request.url.endsWith("/pull") && FakeSyncServer.after(request) == 1L) {
+                raced = true
+                phone.edit(bucket(1), "song", "Copper Moon")
+                assertEquals(SyncResult.SYNCED, phone.sync())
+            }
+            null
+        }
+        assertEquals(SyncResult.SYNCED, tablet.sync())
+        assertEquals(listOf(2L, 3L), tablet.applied)
+        assertEquals("Copper Moon", tablet.value(bucket(1), "song"))
+        assertEquals(3, tablet.verified)
     }
 
     @Test

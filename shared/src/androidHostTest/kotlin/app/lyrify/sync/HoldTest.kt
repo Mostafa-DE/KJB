@@ -104,12 +104,23 @@ class HoldTest {
             "unreadable" to """{"value":"d","stamp":"soon:$wren"}""",
             "nested" to """{"value":"e","stamp":"0:$wren","place":{"ms":5,"stamp":"$year:$wren"}}""",
             "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
+            "saved" to """{"value":"g","stamp":"0:$wren","saved_at":"$year:$wren"}""",
+            "emptied" to """{"value":"h","emptied":"$year:$wren"}""",
         ).forEach { (key, element) -> rook.library.getOrPut(bucket(1).toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
         rook.edit(bucket(1), "today", "Paper Lantern")
         assertEquals(SyncResult.SYNCED, rook.sync())
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals("Paper Lantern", phone.value(bucket(1), "today"))
-        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
+    }
+
+    @Test
+    fun `an emptied playlist chunk stamped a year ahead is held whole`() = runTest {
+        val chunk = SyncCodec.info(0x06, ByteArray(16), ByteArray(5))
+        server.stored(chunk, SyncCodec.plaintext(chunk, """{"emptied":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}""".encodeToByteArray()))
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals(setOf("emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertTrue(phone.library[chunk.toByteString()].isNullOrEmpty())
     }
 
     @Test
