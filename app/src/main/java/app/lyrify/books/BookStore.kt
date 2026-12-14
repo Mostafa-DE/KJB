@@ -642,7 +642,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     }
 
     /** At each read of [library] ([LibraryState.Ready]), the state settled in it ([BookState.settled]). */
-    fun settle(library: Flow<LibraryState>) {
+    fun settle(library: Flow<LibraryState>, work: CoroutineDispatcher = Dispatchers.Default) {
         scope.launch { library.collect { state -> (state as? LibraryState.Ready)?.let { ready -> change { it.settled(ready.library) } } } }
     }
 

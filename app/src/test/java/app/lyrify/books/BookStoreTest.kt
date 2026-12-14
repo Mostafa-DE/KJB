@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -248,6 +249,21 @@ class BookStoreTest {
         val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
         runCurrent()
         store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))))
+        runCurrent()
+        assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
+    }
+
+    // Council r2 (J7): the settle pass walks every book, so it is worked out off the main thread.
+    @Test
+    fun `a library read is settled off the main thread`() = runTest {
+        val rips = (1..2).map { song("Music/Rips/0$it.mp3", album = "Harbour Glass", id = 40L + it) }
+        val store = store(MemoryBooks(BookState(marks = BookMarks(folders = setOf("Music/Rips")))))
+        runCurrent()
+        val work = TestCoroutineScheduler()
+        store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(work))
+        runCurrent()
+        assertEquals(emptySet<String>(), store.state.value.marks.files.keys)
+        work.runCurrent()
         runCurrent()
         assertEquals(setOf("Music/Rips"), store.state.value.marks.files.keys)
     }

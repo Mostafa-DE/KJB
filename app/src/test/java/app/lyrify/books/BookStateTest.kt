@@ -335,6 +335,37 @@ class BookStateTest {
         assertEquals(BookPlace(), both.settled(shelf).placeOf(shelf.bookOf(mixed[0].path)!!))
     }
 
+    // Council r2 (J5): an entry follows only to a book of its own files, none other.
+    @Test
+    fun `an entry never follows into a book that holds files not its own`() {
+        val tales = (1..3).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it) }
+        val orchard = (1..2).map { song("Audiobooks/Quiet Orchard/$it.mp3", durationMs = 600_000, id = 80L + it) }
+        val state = BookState().withPlace(Library.of(tales + orchard, Settings()).bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1)
+        // Two files deleted, the third moved into a book never played; then all three moved in beside its files.
+        listOf(listOf(at(tales[2], "Audiobooks/Quiet Orchard/03.mp3")), tales.map { at(it, "Audiobooks/Quiet Orchard/${it.fileName}") }).forEach { moved ->
+            val now = Library.of(orchard + moved, Settings())
+            val settled = state.settled(now)
+            assertEquals(BookPlace(), settled.placeOf(now.bookOf(orchard[0].path)!!))
+            assertEquals(state.books, settled.books)
+        }
+    }
+
+    // Council r2 (J6): an entry of a volume not mounted now never follows, so a copy on another one never takes its state.
+    @Test
+    fun `an entry of an unmounted card never follows to a copy on the phone`() {
+        val card = "/storage/1234-ABCD/"
+        fun onCard(song: Song) = song.copy(ref = SongRef(card + song.path.removePrefix(VOLUME), song.ref.mediaStoreId))
+        val copy = (1..2).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 90L + it) }
+        val gone = (1..2).map { onCard(song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it)) }
+        val state = BookState().withPlace(Library.of(gone, Settings()).books.single(), BookPlace(1, 90_000), now = 1)
+        val unmounted = Library.of(copy, Settings())
+        assertEquals(BookPlace(), state.settled(unmounted).placeOf(unmounted.books.single()))
+        assertEquals(state.books, state.settled(unmounted).books)
+        // With the card mounted and the book gone from it, the copy is where it moved.
+        val mounted = Library.of(copy + onCard(song("Music/Harbour Glass/Paper Lantern.mp3", id = 99)), Settings())
+        assertEquals(BookPlace(1, 90_000), state.settled(mounted).placeOf(mounted.bookOf(copy[0].path)!!))
+    }
+
     // Council r1 (I6): books json from 4.6.0 notes its files' ids and sizes at the first read, so a move after the update
     // keeps the place, speed and finished; one moved before is found by its title, author and all its file names.
     @Test
@@ -374,7 +405,7 @@ class BookStateTest {
 
     // Council r1 (I7): a merged book is finished when every entry it is read from was; a part none of them had counts nothing.
     @Test
-    fun `a finished book that gains a part never played stays finished`() {
+    fun `a merged book is finished only when every piece of it was, a part never played counting as not finished`() {
         val discs = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc) } }
         val notes = song("Audiobooks/Lantern Road/CD2/notes.mp3")
         val state = BookState(
@@ -385,7 +416,19 @@ class BookStateTest {
         )
         val book = booksOf(discs + notes, BookMarks()).single()
         assertEquals(5, book.parts.size)
-        assertEquals(true, state.entryOf(book)?.finished)
+        // Council r2 (J2): the part never played is not finished, so neither is the book; at that part's start.
+        assertEquals(false, state.entryOf(book)?.finished)
+        assertEquals(BookPlace(book.parts.indexOf(notes), 0), state.placeOf(book))
+        // Disc 1 finished, disc 2 never played: at disc 2's start.
+        val road = booksOf(discs, BookMarks()).single()
+        val first = state.books.filterKeys { "CD1" in it }.let(::BookState)
+        assertEquals(false, first.entryOf(road)?.finished)
+        assertEquals(BookPlace(2, 0), first.placeOf(road))
+        // Disc 2 played and left unfinished, disc 1 finished after it: at disc 2's place.
+        val cd2 = "${VOLUME}Audiobooks/Lantern Road/CD2\u0000Lantern Road"
+        val left = BookState(first.books + (cd2 to BookEntry(cd2, "Lantern Road", "Kit Calloway", discs.drop(2).map { it.path }, BookPlace(1, 60_000), partPath = discs[3].path, lastPlayedAt = 0)))
+        assertEquals(false, left.entryOf(road)?.finished)
+        assertEquals(BookPlace(3, 60_000), left.placeOf(road))
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.

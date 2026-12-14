@@ -376,4 +376,36 @@ class BookPlaybackTest {
         val split = QueueBook().play(listOf(Books460.orchard, Books460.tales).map { it.ref }, 1, audiobooks, now = 1).book.current!!
         assertEquals(PlayingBook(library.bookOf(Books460.tales.path)!!, 0), playingBook(split, library))
     }
+
+    // Council r2 (J3): a 4.6.0 disc's queue played to its end leaves the book at its next disc, never finished.
+    @Test
+    fun `a v460 disc queue played to its end keeps the book at the next disc's start, not finished`() = runTest {
+        val library = Library.of(Books460.library, Settings())
+        val state = BooksJson.decode(Books460.json)!!.settled(library)
+        val lantern = library.bookOf(Books460.road[0].path)!!
+        val cd1 = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks/Lantern Road/CD1\u0000Lantern Road", "Lantern Road")
+        var queue = QueueBook().play(Books460.road.take(2).map { it.ref }, 1, cd1, now = 1).book.current!!
+        assertEquals(PlayingBook(lantern, 1), playingBook(queue, library))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state
+            override suspend fun save(state: BookState): Boolean = true
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
+        val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+        backgroundScope.launch { driver.run() }
+        runCurrent()
+        driver.songStarted(uid = 2, lap = false, natural = true)
+        driver.playingChanged(true)
+        port.positionMs = 1_799_000
+        // The end: the service parks the queue at its first song, paused, and later stops.
+        queue = QueueBook().play(Books460.road.take(2).map { it.ref }, 0, cd1, now = 1).book.current!!
+        port.positionMs = 0
+        driver.ended()
+        driver.songStarted(uid = 1, lap = false, natural = false)
+        driver.playingChanged(false)
+        driver.stopped()
+        runCurrent()
+        assertEquals(false, store.state.value.entryOf(lantern)?.finished)
+        assertEquals(BookPlace(2, 0), store.state.value.placeOf(lantern))
+    }
 }
