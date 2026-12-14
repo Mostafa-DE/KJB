@@ -6576,7 +6576,8 @@ class CampTest {
         runCurrent()
         assertEquals(listOf(null to "❤️"), auk.shown.map { it.self to it.emoji })
         assertEquals(listOf(null to "❤️"), net["wren"].shown.map { it.self to it.emoji })
-        assertEquals(listOf("s-auk", null), auk.view.state!!.members.sortedBy { it.name }.map { it.self })
+        // Two of the host's friends held s-auk at the joins, so it listed neither by it.
+        assertEquals(listOf(null, null), auk.view.state!!.members.sortedBy { it.name }.map { it.self })
     }
 
     @Test
@@ -6599,8 +6600,9 @@ class CampTest {
 
     @Test
     fun `a member listed as no one, who claims another member's self, leaves with no goodbye under it`() = runTest {
-        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs(null)) })
         val (wren, rook) = listOf("wren", "rook").map { net[it] }
+        net.change("wren", kitIs("s-auk"))
         assertTrue(net["kit"].camp.leave())
         wait(2_000)
         assertTrue(wren.view.state!!.members.none { it.name == "kit" })
@@ -6623,8 +6625,9 @@ class CampTest {
 
     @Test
     fun `a member listed as no one, who claims another member's self, gets none of their song credit, controls or friend requests`() = runTest {
-        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs(null)) })
         val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        net.change("wren", kitIs("s-auk"))
         kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"))
         assertEquals(CampSuggested.SENT, kit.camp.suggest(tinRoof))
         runCurrent()
@@ -6637,6 +6640,131 @@ class CampTest {
         wren.camp.received(net.friend("wren", "kit"), Message.CampSignal("m-meet", 0, camp(net), CampSignalType.MEET_ASK, who = "s-rook", code = "iv-1"))
         wait(1_000)
         assertEquals("their suggestion's credit, the song after their Next under Auk's controls, requests passed on", listOf(listOf(null), "h-lantern", emptyList<Any>()), listOf(credit, wren.view.state!!.hash, net.signals(CampSignalType.MEET, to = "rook")))
+    }
+
+    @Test
+    fun `a member who claims a friend's self before that friend joins is listed as no one, and so is the friend`() = runTest {
+        val net = camped(listOf("kit", "auk"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        assertTrue(kit.camp.react("❤️"))
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf(null, null), wren.view.state!!.members.sortedBy { it.name }.map { it.self })
+        assertEquals(listOf(null, null), auk.view.state!!.members.sortedBy { it.name }.map { it.self })
+        assertEquals(listOf(null to "❤️"), auk.shown.map { it.self to it.emoji })
+        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+    }
+
+    @Test
+    fun `a member listed as no one gets no self from a friend who left, and the friend's rejoin gives it to no one`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit, auk, rook) = listOf("wren", "kit", "auk", "rook").map { net[it] }
+        val hostListed = mutableListOf<String?>()
+        backgroundScope.launch { wren.camp.reactions.collect { hostListed += wren.view.state!!.members.single { it.name == "kit" }.self } }
+        net.change("wren", kitIs("s-auk"))
+        assertTrue(auk.camp.leave())
+        wait(2_000)
+        assertTrue(kit.camp.react("❤️"))
+        wait(2_000)
+        // Past Auk's two minutes on the gone list, two of the host's friends still hold s-auk.
+        wait(120_000)
+        assertTrue(kit.camp.react("🔥"))
+        wait(2_000)
+        assertTrue(auk.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(listOf<String?>(null, null), hostListed)
+        assertEquals(listOf(null to "❤️", null to "🔥"), rook.shown.map { it.self to it.emoji })
+        assertEquals(listOf(null, null, "s-rook"), rook.view.state!!.members.sortedBy { it.name }.map { it.self })
+    }
+
+    @Test
+    fun `the next host maps a listed self only to the one friend of its own that holds it`() = runTest {
+        val net = camped(listOf("kit", "auk", "rook"))
+        val rook = net["rook"]
+        net.change("rook", kitIs("s-auk"))
+        assertTrue(net["wren"].camp.leave("f-rook"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        // Two of Rook's friends hold Auk's self and none holds Kit's, so it keeps neither row.
+        assertEquals(emptyList<CampMember>(), rook.view.state!!.members)
+    }
+
+    @Test
+    fun `a member listed as no one takes no self off the gone list within its two minutes`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(net["auk"].camp.leave())
+        wait(2_000)
+        // Auk let the host go too, so only Kit's record holds s-auk.
+        net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
+        assertTrue(kit.camp.react("❤️"))
+        wait(2_000)
+        assertNull(wren.view.state!!.members.single { it.name == "kit" }.self)
+        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+    }
+
+    @Test
+    fun `a member listed as no one gets no self at a late fill that a member still listed by it holds`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        net["auk"].link.online = false
+        // The host lets go of Auk's record: till its next state finds Auk gone, Auk's row holds s-auk and only Kit's record does.
+        net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
+        assertTrue(kit.camp.react("❤️"))
+        runCurrent()
+        assertEquals(listOf(null to "❤️"), wren.shown.map { it.self to it.emoji })
+    }
+
+    @Test
+    fun `a member who joins gets no self that a member still listed by it holds`() = runTest {
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        assertTrue(kit.camp.leave())
+        wait(2_000)
+        net["auk"].link.online = false
+        net.change("wren") { huddle -> kitIs("s-auk")(huddle.copy(friends = huddle.friends.filter { it.name != "auk" })) }
+        assertTrue(kit.camp.join(camp(net)))
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertNull(wren.view.state!!.members.single { it.name == "kit" }.self)
+    }
+
+    @Test
+    fun `a member listed as no one is not handed over, and an Invite only Camp ends for them once the host is gone`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (auk, rook) = listOf("auk", "rook").map { net[it] }
+        assertTrue(net["wren"].camp.leave("f-rook"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        assertEquals("the twins, listed as no one, are dropped (the stated cost)", emptyList<CampMember>(), rook.view.state!!.members)
+        wait(Camp.GONE_MS)
+        assertEquals(CampPhase.ENDED, auk.view.phase)
+    }
+
+    @Test
+    fun `a member listed as no one first never keeps the next listed member from taking over`() = runTest {
+        val net = camped(listOf("kit", "auk"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (kit, auk) = listOf("kit", "auk").map { net[it] }
+        assertEquals(listOf(null, "s-auk"), auk.view.state!!.members.map { it.self })
+        net["wren"].link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, auk.view.phase)
+        assertNotEquals(CampPhase.HOSTING, kit.view.phase)
+    }
+
+    @Test
+    fun `a member listed as no one first among the stepped out never keeps the next stepped-out one from taking over`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs(null)) })
+        val (kit, rook) = listOf("kit", "rook").map { net[it] }
+        kit.camp.paused()
+        rook.camp.paused()
+        wait(1_000)
+        assertEquals(listOf("s-auk", null, "s-rook"), rook.view.state!!.members.map { it.self })
+        // Auk, the one listener, stops with the host.
+        listOf("wren", "auk").forEach { net[it].link.online = false }
+        wait(Camp.HAND_OVER_MS + Camp.DEFER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        assertNotEquals(CampPhase.HOSTING, kit.view.phase)
     }
 
     @Test

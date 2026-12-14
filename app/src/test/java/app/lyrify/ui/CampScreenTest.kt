@@ -368,6 +368,23 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a listed self that two of this phone's friends hold shows the listed name, no friend's face`() {
+        val twins = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(self = "s-auk") else it })
+        val auk = campFaces(host(state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))), twins)[1]
+        assertEquals(listOf("Auk", "s-auk", false), listOf(auk.name, auk.key, auk.canControl))
+    }
+
+    @Test
+    fun `a listed self that two of this phone's friends hold adds songs under the listed name with no friend's face, and Leave hands to neither`() {
+        val twins = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(self = "s-auk") else it })
+        val view = host(state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"))))
+        val adder = campAdder(view.state!!.copy(by = "s-auk"), view, twins)!!
+        assertEquals(listOf("Auk", "s-auk"), listOf(adder.name, adder.key))
+        assertEquals("Auk", campQueueRow(CampSong(bell, "h-bell", "s-auk"), view, twins, now = false, local = null).by)
+        assertEquals(emptyList<Friend>(), campHeirs(view, twins))
+    }
+
+    @Test
     fun `a reaction from a member who is not your friend shows their face, by the name the Camp gives them`() {
         val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
         val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))

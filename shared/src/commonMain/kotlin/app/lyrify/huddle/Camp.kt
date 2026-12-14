@@ -3228,13 +3228,14 @@ class Camp(
 
     /** A member's reactions to this phone's Camp: they float here, named by who sent them, and go on with the next states. */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
-        val host = link.huddle().self
+        val huddle = link.huddle()
         val (floats, cues) = lock.withLock {
             val v = _view.value
             val member = joined.firstOrNull { it.friendId == friend.id }
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId || member == null) return
-            // Named as the list names them, so every phone finds their face (campReactor); never by a self the host or another member holds.
-            val self = member.self ?: friend.self?.takeIf { known -> known != host && joined.none { it.self == known } }?.also { known ->
+            // Named as the list names them, so every phone finds their face (campReactor); never by a self the host, another member,
+            // another friend or one just gone holds.
+            val self = member.self ?: friend.self?.takeIf { known -> known != huddle.self && huddle.friends.count { it.self == known } == 1 && joined.none { it.self == known } && gone.none { it.self == known } }?.also { known ->
                 joined = joined.map { if (it.friendId == friend.id) it.copy(self = known) else it }
                 _view.update { it.copy(state = it.state?.let { state -> state.copy(members = listed(state.hash, nowMs())) }) }
                 change(player = false)
@@ -3558,7 +3559,7 @@ class Camp(
             if (friend.level >= Messages.LYRICS_LEVEL) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.NOT_IN) }
             return
         }
-        val host = link.huddle().self
+        val huddle = link.huddle()
         val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
@@ -3580,7 +3581,7 @@ class Camp(
                     }
                     if (joined.none { it.friendId == friend.id }) {
                         if (joined.size >= Messages.CAMP_MEMBERS_MAX) return
-                        joined = joined + Joined(friend.id, friend.shownName, friend.self?.takeIf { self -> self != host && joined.none { it.self == self } }, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
+                        joined = joined + Joined(friend.id, friend.shownName, friend.self?.takeIf { self -> self != huddle.self && huddle.friends.count { it.self == self } == 1 && joined.none { it.self == self } }, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
                     null
@@ -3706,7 +3707,7 @@ class Camp(
                 // Asked once for all of them; the first 10 at most, whatever the ADD holds (ma1), each the sender's, a
                 // dedication only as one may be made (design 2.3).
                 val songs = signal.songs.ifEmpty { listOf(CampSong(signal.song ?: return, signal.hash ?: return, favourite = signal.favourite, dedication = signal.dedication)) }
-                val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(member?.self, it.to, host) } == true }
+                val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(member?.self, it.to, huddle.self) } == true }
                 added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = member?.self, dedication = it.dedication?.takeIf { dedicates }) }, member!!.name)
             }
             CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return)
@@ -4094,8 +4095,9 @@ class Camp(
             val base = v.state ?: return
             if (v.phase !in MEMBER) return
             // One listed lost stays quiet here till heard, so no Found comes of the hand-over itself (design 2.6).
+            // Only to the one friend that holds a listed self: a self is not bound to who sends it, so twins name no one.
             joined = base.members.filter { it.self != huddle.self }.mapNotNull { member ->
-                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let {
+                huddle.friends.singleOrNull { it.self != null && it.self == member.self }?.let {
                     Joined(it.id, member.name, member.self, member.state, heardAt = if (member.lost) LONG_AGO else null, controls = member.controls, drink = member.drink, meets = it.level >= Messages.MEET_LEVEL)
                 }
             }
@@ -4506,9 +4508,10 @@ class Camp(
                         // it if it does (Q14): one listed ahead of it, or one named on a list from before its host put the
                         // listening ones first. Both host if that one's states miss it till then (the stated cost); a late
                         // listener is never a fallback, so one ahead stopping with the host leaves no host (R20's residual).
+                        // One listed as no one can never host, so the first with a self counts.
                         quiet >= HAND_OVER_MS && self != null && v.state != null && v.state.members.let { members ->
-                            val first = members.firstOrNull()?.self == self
-                            val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.state == CampMemberState.STEPPED_OUT }?.self == self
+                            val first = members.firstOrNull { it.self != null }?.self == self
+                            val defers = if (first) v.phase == CampPhase.STEPPED_OUT && members.any { it.self != self && it.state == CampMemberState.LISTENING } else members.firstOrNull { it.self != null && it.state == CampMemberState.STEPPED_OUT }?.self == self
                             first && !defers || defers && quiet >= HAND_OVER_MS + DEFER_MS
                         } -> take = true
                         (quiet >= WAITING_MS || pastWake(v.timeline, serverNow())) && !v.waiting -> _view.update { it.copy(waiting = true) }

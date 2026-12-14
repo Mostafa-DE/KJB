@@ -378,7 +378,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                 val camp = seen ?: return@trySend
                 val state = huddle.first()
                 val sent = reaction.self != null && reaction.self == state.self
-                val friend = state.friends.firstOrNull { !sent && it.self != null && it.self == reaction.self }?.id
+                val friend = state.friends.singleOrNull { !sent && it.self != null && it.self == reaction.self }?.id
                 log.keepReaction(KeptReaction(reaction.id, camp.campId, now, reaction.emoji, sent, friend, camp.hash))
             }
         }
