@@ -1250,7 +1250,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a member's ask brings a friend on KJB 4_4 into a Camp of mixed KJBs, in step with the others, and a 4_5 member's ask is never acked (F1)`() = runTest(timeout = 60.seconds) {
+    fun `a member's ask brings a friend on KJB 4_4 into a Camp of mixed KJBs, in step with the others, and a 4_5 member's ask is never acked`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lines = LINES + ("rook" to Line(60, 40, jitterMs = 20)), levels = mapOf("auk" to Messages.SOCIAL_LEVEL, "rook" to Messages.CAMP_LEVEL))
         val host = sim["wren"]
         backgroundScope.launch { sim["kit"].camp.bring(listOf("f-rook")) }
@@ -1272,7 +1272,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a member joining is in step with the host 2 s after its first sound, its put-on's landing dipped at once, never left to speed (fx6 item 7)`() = runTest(timeout = 60.seconds) {
+    fun `a member joining is in step with the host 2 s after its first sound, its put-on's landing dipped at once, never left to speed`() = runTest(timeout = 60.seconds) {
         // fx4's measure (fx6 item 7): a member's first put-on, its put-on lead not learnt yet, landed 400 ms behind, just
         // under a seek, and took 13 s of speed to come in step.
         val sim = camp(listOf(lanternTune, bellTune), startMs = 30_000, settleMs = 9_000)
@@ -1284,7 +1284,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a member whose main thread is busy across the host's start is sought under its hold and comes in in step with the host (fx6 item 6)`() = runTest(timeout = 60.seconds) {
+    fun `a member whose main thread is busy across the host's start is sought under its hold and comes in in step with the host`() = runTest(timeout = 60.seconds) {
         // Grok round 4: woken after the start, a held member was sought to the live place a seek's lead on, but under its hold it
         // sounds a start's time after its seek is ready too: it came in that much behind and drew the others up.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -1372,7 +1372,7 @@ class CampSimTest {
     // Council round 4: the host's own moves the Camp cannot name, its late speaker, and its Play after its own Pause
 
     @Test
-    fun `a host that taps a podcast plays it at once, never silent under a playing face, and its members play the Camp on (council round 4, P1, tl0 1260)`() = runTest(timeout = 60.seconds) {
+    fun `a host that taps a podcast plays it at once, never silent under a playing face, and its members play the Camp on`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Opus, Fable P1): the move was taken for a start no state ever named, so the host's player faded
         // out and waited for good. The podcast is no song of the Camp's: the host is away on it (tl2b).
         val sim = camp(listOf(lanternTune, talkTune, bellTune), startMs = 30_000)
@@ -1391,7 +1391,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's Next past a song whose audio it cannot read starts the song after it on every phone together, and no phone plays the song unread (council round 4, P1, tl0 1277)`() = runTest(timeout = 60.seconds) {
+    fun `a host's Next past a song whose audio it cannot read starts the song after it on every phone together, and no phone plays the song unread`() = runTest(timeout = 60.seconds) {
         // Council round 4: the host played the unread song alone, silent on its members. Its hash fails twice, so the song is
         // dropped like a removed one (section 4, lead call 2).
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, unreadable = setOf("h-bell"))
@@ -1422,7 +1422,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host whose speaker is late is heard in step with its members, and its Next starts with theirs (council round 4, Opus P2)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose speaker is late is heard in step with its members, and its Next starts with theirs`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Opus P2): the host's own "My speaker is late" counted for nothing on its own queue, so its members
         // played that much ahead of what its speaker played.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, lateMs = mapOf("wren" to 300L))
@@ -1469,7 +1469,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host back from its own Pause comes in at the Camp's place, never pulling its members back (council round 4, Fable P2-2)`() = runTest(timeout = 60.seconds) {
+    fun `a host back from its own Pause comes in at the Camp's place, never pulling its members back`() = runTest(timeout = 60.seconds) {
         // Council round 4 (Fable P2-2): the host's queue went to the Camp's place as it was at its Play, and sounded a seek's
         // time later, behind it: its next state pulled every member back by that much.
         val sim = camp(listOf(ferryTune, bellTune), startMs = 30_000)
@@ -1494,7 +1494,7 @@ class CampSimTest {
     // Council round 5: the host back from its own Pause onto a song it chose meanwhile, and the host as the slowest loader
 
     @Test
-    fun `a host that taps another song while paused on its own moves every phone to it at once, and its Play joins it at the live place (council round 5, Fable P1, 18_14)`() = runTest(timeout = 60.seconds) {
+    fun `a host that taps another song while paused on its own moves every phone to it at once, and its Play joins it at the live place`() = runTest(timeout = 60.seconds) {
         // 18.14 (lead call 1, tl2b): a paused host's tap is a tap as usual, so its members start Tin Roof together at the tap,
         // from its start; the host stays silent till its Play, which rejoins the Camp where it is (tl0 :1342 changed).
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 30_000)
@@ -1520,7 +1520,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host back from its own Pause after the Camp moved on a song plays the Camp's song at the live place, every phone with it (council round 5, Fable P1 guard)`() = runTest(timeout = 60.seconds) {
+    fun `a host back from its own Pause after the Camp moved on a song plays the Camp's song at the live place, every phone with it`() = runTest(timeout = 60.seconds) {
         // The Night Ferry ends 25 s into the run, while the host is paused: its Play goes to the bell, where the Camp is.
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
         val wren = sim["wren"]
@@ -1553,7 +1553,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host slower to load than its members starts its first Next on every phone together (council round 5, Opus F1)`() = runTest(timeout = 60.seconds) {
+    fun `a host slower to load than its members starts its first Next on every phone together`() = runTest(timeout = 60.seconds) {
         // Council round 5 (Opus F1): a host that never timed a load made its move a default 120 ms before its start, and its
         // 420 ms load sounded ~300 ms after it, its next state pulling its members back.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000, loads = SLOW_HOST)
@@ -1566,7 +1566,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `a host slower to load than its members starts its Next on every phone together after two Pauses and Plays of its own (council round 5, Opus F2, 18_14)`() = runTest(timeout = 60.seconds) {
+    fun `a host slower to load than its members starts its Next on every phone together after two Pauses and Plays of its own`() = runTest(timeout = 60.seconds) {
         // Council round 5 (Opus F2): each Resume for everyone's hold, a seek in the song playing that is ready at once, was
         // timed as a load and pulled the host's time to be ready down, so its next song change sounded late. No group pause
         // since 18.14: the host's own Play rejoins with such a seek.
@@ -1590,7 +1590,7 @@ class CampSimTest {
     // Council round 6: the host's load slower than the one it learnt, and the host back from its own Pause after its queue moved
 
     @Test
-    fun `a host whose third load is slower than its first two is held till it is loaded and comes in at the live place, never pulling its members back (council round 6, Fable F1)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose third load is slower than its first two is held till it is loaded and comes in at the live place, never pulling its members back`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Fable F1): the host's move, made its learnt time to be ready before its time to play, was let go
         // then while it still loaded, and sounded late from its start; its next state pulled every member back to it.
         // Its quick loads cold, so each one is timed as a load (Grok round 6: a warm one is not).
@@ -1610,7 +1610,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host whose time to be ready was lowered by quick loads makes a cold one, held till it is loaded and at the live place, never pulling its members back (council round 6, Opus F2)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose time to be ready was lowered by quick loads makes a cold one, held till it is loaded and at the live place, never pulling its members back`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Opus F2): quick loads lowered the host's learnt time to be ready (each a third of the way), and a
         // cold load after them sounded late from its start, pulling every member back.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune, lanternAgain), startMs = 30_000, loads = SLOW_HOST)
@@ -1635,7 +1635,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host whose Next went into a song already buffered still starts its next cold tap on every phone together (council round 6, Grok P2)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose Next went into a song already buffered still starts its next cold tap on every phone together`() = runTest(timeout = 60.seconds) {
         // Grok round 6 (P2): the warm Next was ready in tens of ms and taken at once as the host's time to be ready, so its
         // next cold load was made that late before its start and the host sounded it after its members.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000, loads = SLOW_HOST)
@@ -1676,7 +1676,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host that puts a song next while paused, the Camp moved on, plays the Camp's song at the live place, every phone with it (council round 6, Opus F1)`() = runTest(timeout = 60.seconds) {
+    fun `a host that puts a song next while paused, the Camp moved on, plays the Camp's song at the live place, every phone with it`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Opus F1): the host's Play looked for the Camp's song only at its queue's offset from its Pause; the
         // song put next took that place, so it resumed the ferry where it paused and pulled the whole Camp back to it.
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
@@ -1701,7 +1701,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host that drags the Camp's song above the one it paused on plays the Camp's song at the live place, every phone with it (Grok review of fx8, F2)`() = runTest(timeout = 60.seconds) {
+    fun `a host that drags the Camp's song above the one it paused on plays the Camp's song at the live place, every phone with it`() = runTest(timeout = 60.seconds) {
         // Grok review of fx8 (F2): the Camp's song moved before the paused one, its Play looked for it only after that one,
         // missed it, and resumed the ferry where it paused, pulling the whole Camp back to it.
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 215_000)
@@ -1723,7 +1723,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host whose player went on to the next song just before its own Pause plays it at the live place, every phone with it (council round 6, Opus F1)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose player went on to the next song just before its own Pause plays it at the live place, every phone with it`() = runTest(timeout = 60.seconds) {
         // Council round 6 (Opus F1): paused before its state named the bell, the host's Play looked for the bell one song past
         // the one it was on, missed it, and resumed the bell where it paused, pulling the whole Camp back to it.
         val sim = camp(listOf(ferryTune, bellTune, tinTune), startMs = 220_000)
@@ -1842,7 +1842,7 @@ class CampSimTest {
     private fun Sim.anyPlayed(hash: String, fromMs: Long, toMs: Long): Boolean = phones.values.any { phone -> phone.span(fromMs, toMs).any { it.hash == hash } }
 
     @Test
-    fun `a host's Next within its own music still starts on every phone together after its wait (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
+    fun `a host's Next within its own music still starts on every phone together after its wait`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         sim.run(3_000)
         val tap = sim.now
@@ -1857,7 +1857,7 @@ class CampSimTest {
         assertTrue("the host's second start with its members: $second", listOf("kit", "auk").all { abs(second.getValue(it)!!.atMs - host) <= SECOND_START_MS })
     }
     @Test
-    fun `a host back to its music after a podcast starts it on every phone together (council round 4, item 1 regression)`() = runTest(timeout = 60.seconds) {
+    fun `a host back to its music after a podcast starts it on every phone together`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, talkTune, bellTune, ferryTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
@@ -1877,7 +1877,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `a host whose songs take 2 s to read the first time still starts its Next on every phone together (council round 4, Grok review)`() = runTest(timeout = 60.seconds) {
+    fun `a host whose songs take 2 s to read the first time still starts its Next on every phone together`() = runTest(timeout = 60.seconds) {
         // Grok review: the 1.5 s backstop let the move go while its songs were still read, so the host started alone.
         val (sim, starts) = nextAfter { it["wren"].hashMs = 2_000 }
         assertWithHost(starts, first = true)
@@ -1888,7 +1888,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's second tap while its first one's songs are read is the only one any phone plays (council round 4, GPT P1)`() = runTest(timeout = 60.seconds) {
+    fun `a host's second tap while its first one's songs are read is the only one any phone plays`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune), startMs = 30_000)
         val wren = sim["wren"]
         wren.hashMs = 1_000
@@ -1904,7 +1904,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `a host's song removed while its tap's songs are read is never played, the song after it is (council round 4, Grok F2)`() = runTest(timeout = 60.seconds) {
+    fun `a host's song removed while its tap's songs are read is never played, the song after it is`() = runTest(timeout = 60.seconds) {
         // Grok review F2: the read of the removed song still in flight was stamped for the move, which kept its number.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune, lanternAgain), startMs = 30_000)
         val wren = sim["wren"]
@@ -1922,7 +1922,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's post of its Camp before answering late never takes a member out of its new Camp (council round 4, GPT P2)`() = runTest(timeout = 60.seconds) {
+    fun `a host's post of its Camp before answering late never takes a member out of its new Camp`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(ferryTune, bellTune, lanternTune), startMs = 30_000)
         val wren = sim["wren"]
         val kit = sim["kit"]
@@ -1952,7 +1952,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a Play while the host's Next waits leaves the Next to start on every phone together (council round 4, P3)`() = runTest(timeout = 60.seconds) {
+    fun `a Play while the host's Next waits leaves the Next to start on every phone together`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
@@ -1966,7 +1966,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `a host's read cut short once leaves its next Next to start on every phone together (council round 4, P3)`() = runTest(timeout = 60.seconds) {
+    fun `a host's read cut short once leaves its next Next to start on every phone together`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
@@ -1980,7 +1980,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `two states in a row a member got only when sent again leave the host's next Next as quick as before (council round 4, P3)`() = runTest(timeout = 60.seconds) {
+    fun `two states in a row a member got only when sent again leave the host's next Next as quick as before`() = runTest(timeout = 60.seconds) {
         // Council round 4 (P3): the second read as the host's clock stepped, so its wait for the resend counted as Kit's
         // time to come, and the host's next move waited that much longer for everyone.
         val sim = camp(listOf(ferryTune, bellTune, lanternTune), startMs = 30_000)
@@ -2003,7 +2003,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's tapped song removed during the wait plays the song after it in the queue, never the one after the song playing (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
+    fun `a host's tapped song removed during the wait plays the song after it in the queue, never the one after the song playing`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune, lanternAgain), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
@@ -2019,7 +2019,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's tapped song removed during the wait starts the song after it on every phone together, at full volume (fx6, fx5's finding)`() = runTest(timeout = 60.seconds) {
+    fun `a host's tapped song removed during the wait starts the song after it on every phone together, at full volume`() = runTest(timeout = 60.seconds) {
         // fx5's finding (council round 4): a member whose held move changed song at the same start came in at the host's place
         // but up from silence over its first ~120 ms, 180 to 220 ms after the host.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune, tinTune, lanternAgain), startMs = 30_000)
@@ -2035,7 +2035,7 @@ class CampSimTest {
         sim.assertSecondStart()
     }
     @Test
-    fun `a host's tapped last song removed during the wait lets the song playing play on, back up, on every phone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
+    fun `a host's tapped last song removed during the wait lets the song playing play on, back up, on every phone`() = runTest(timeout = 60.seconds) {
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
         val wren = sim["wren"]
         sim.run(3_000)
@@ -2053,7 +2053,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `a host's Next whose song is removed before its player hears of it plays the song after it, never the old song alone (council round 4, Grok item 7)`() = runTest(timeout = 60.seconds) {
+    fun `a host's Next whose song is removed before its player hears of it plays the song after it, never the old song alone`() = runTest(timeout = 60.seconds) {
         // Grok round 4: the turn ran before the queue's change reached the player, took the removed song for the one after
         // the song playing, found it gone, and let the move go.
         val sim = camp(listOf(lanternTune, bellTune, ferryTune), startMs = 30_000)
@@ -2786,7 +2786,7 @@ class CampSimTest {
     }
 
     @Test
-    fun `F2 sim, a sync that makes them friends while the lower holds the other's request, as its own take-back waits, drops it unseen (Grok P2)`() = runTest(timeout = 60.seconds) {
+    fun `F2 sim, a sync that makes them friends while the lower holds the other's request, as its own take-back waits, drops it unseen`() = runTest(timeout = 60.seconds) {
         val (wren, auk, kit) = camped()
         // Auk's request is never acked: Auk, the lower, gives up on it after ASK_TRIES, holding Wren's.
         server.holdBack = { box, data -> kit.signalIn(box, data)?.let { it.type == CampSignalType.HEARD && it.who == wren.self } == true }

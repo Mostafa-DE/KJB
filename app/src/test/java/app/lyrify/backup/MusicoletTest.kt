@@ -49,12 +49,12 @@ class MusicoletTest {
     }
 
     @Test
-    fun `a queue keeps its name (review panel-im1, finding 7)`() {
+    fun `a queue keeps its name`() {
         assertEquals("Queue one", (Musicolet.read(backup(standard()), db) as MusicoletRead.Read).bundle.queues.single().name)
     }
 
     @Test
-    fun `only a plain songs table is read, never a view, a virtual table or computed columns (finding 3)`() {
+    fun `only a plain songs table is read, never a view, a virtual table or computed columns`() {
         assertTrue(SongsTable.plain("table", "CREATE TABLE TABLE_SONGS ( COL_PATH TEXT primary key, COL_TITLE TEXT COLLATE NOCASE )"))
         assertFalse(SongsTable.plain("view", "CREATE VIEW TABLE_SONGS AS SELECT hex(randomblob(700000)) AS COL_PATH"))
         assertFalse(SongsTable.plain("table", "CREATE VIRTUAL TABLE TABLE_SONGS USING fts4(COL_PATH)"))
@@ -64,7 +64,7 @@ class MusicoletTest {
     }
 
     @Test
-    fun `a read of the songs table stops at a field too long, at too much text in all, and at its time (finding 3)`() {
+    fun `a read of the songs table stops at a field too long, at too much text in all, and at its time`() {
         var now = 0L
         val budget = TextBudget(maxField = 10, maxTotal = 25, deadline = 100) { now }
 

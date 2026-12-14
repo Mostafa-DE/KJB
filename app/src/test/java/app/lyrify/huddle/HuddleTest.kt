@@ -1603,7 +1603,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's (Grok review, ho1)`() = runTest {
+    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper", ahead = 5 * 60_000L)
         val (juniperOnWren, _) = friends(wren, juniper)
@@ -2350,7 +2350,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a profile a full mailbox refused never makes a card send try again or say not sent (b2 council r1)`() = runTest {
+    fun `a profile a full mailbox refused never makes a card send try again or say not sent`() = runTest {
         val logged = ArrayList<String>()
         val (wren, wrenState) = phone("Wren", log = { logged += it })
         val (juniper, _) = phone("Juniper")

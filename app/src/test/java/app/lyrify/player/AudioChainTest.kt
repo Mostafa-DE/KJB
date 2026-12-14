@@ -122,7 +122,7 @@ class AudioChainTest {
     }
 
     @Test
-    fun `offload stays off while a Camp is live, its speed and place kept by the player (council round 6, Fable F3)`() {
+    fun `offload stays off while a Camp is live, its speed and place kept by the player`() {
         val offloadOn = Settings(audio = AudioSettings(levelling = Levelling.OFF), advanced = AdvancedSettings(audioOffload = true))
         assertFalse(offloadWanted(offloadOn, EqSound(), camp = true))
     }

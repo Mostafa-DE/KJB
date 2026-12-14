@@ -1,30 +1,66 @@
 package app.lyrify.ui
 
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import app.lyrify.R
+import app.lyrify.data.LedgerState
 import app.lyrify.library.Album
 import app.lyrify.library.Artist
 import app.lyrify.library.Folder
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.Song
+import app.lyrify.library.SongsRead
 import app.lyrify.library.search.Hit
 import app.lyrify.library.search.LibraryHits
 import app.lyrify.library.search.LyricHit
 import app.lyrify.library.search.Match
 import app.lyrify.library.search.MatchKind
 import app.lyrify.library.song
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.stats.Target
 import app.lyrify.stats.TargetKind
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 
 /** Search's results as the page shows them: groups in order with counts, the first four, then View all. Made-up names only. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
 class SearchScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
     private val at = Match(MatchKind.WORD_START, 0, 1)
     private val songs = (1..6).map { song("Music/Harbour Glass/Lantern $it.mp3") }
     private val bell = song("Music/Night Ferry/Tide Bell.mp3")
@@ -92,16 +128,6 @@ class SearchScreenTest {
     @Test
     fun `a tapped song plays the song results, then the songs found only in lyrics`() {
         assertEquals(songs + bell, results.queue)
-    }
-
-    @Test
-    fun `song results are the library's song rows, with the song sheet, and lists go by the library's names`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        val strings = File("src/main/res/values/strings_search.xml").readText()
-
-        listOf("SongRow(", "sheets::openSong", "SongSheetsHost(sheets", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
-        assertFalse(screen.contains("private fun SongResult("))
-        assertFalse(strings.contains("search_list_"))
     }
 
     @Test
@@ -177,12 +203,6 @@ class SearchScreenTest {
     }
 
     @Test
-    fun `a recent search picked fills the field with the caret after its words, as an Edit tags suggestion does`() {
-        val screen = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        assertTrue(screen.contains("onPick = { query = TextFieldValue(it, TextRange(it.length)) }"))
-    }
-
-    @Test
     fun `the field takes the focus on the frame it attaches`() = runTest {
         var tries = 0
         assertTrue(openAndFocus(frame = { yield() }) { ++tries == 3 })
@@ -194,5 +214,40 @@ class SearchScreenTest {
         var tries = 0
         assertFalse(openAndFocus(frame = { yield() }) { tries++; false })
         assertEquals(60, tries)
+    }
+
+    @Test
+    fun `a song result's more opens the song sheet, on Search and on its View all`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val source = object : LibrarySource {
+            override fun read() = SongsRead.Songs(songs)
+            override fun stamp(): String? = "1"
+            override val changes = emptyFlow<Unit>()
+        }
+        val before = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        val more = hasContentDescription(compose.activity.getString(R.string.lib_more_for, "Lantern 1"))
+        val sheet = hasText(compose.activity.getString(R.string.player_menu_go_to))
+        var all by mutableStateOf(false)
+        try {
+            compose.setContent {
+                val nav = remember { Navigator(NavState.start(DockTab.SEARCH)) }
+                val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
+                CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) {
+                    if (all) SearchAllPage(Page.SearchAll(SearchGroup.SONGS, "lantern")) else SearchPage()
+                }
+            }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasSetTextAction()).performTextInput("lantern")
+            for (page in listOf("Search", "View all")) {
+                compose.waitUntil(10_000) { compose.onAllNodes(sheet).fetchSemanticsNodes().isEmpty() && compose.onAllNodes(more).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(more).performClick()
+                compose.waitForIdle()
+                compose.onNode(sheet).assertExists(page)
+                compose.runOnIdle { all = true }
+            }
+        } finally {
+            LibraryGraph.putRepository(before)
+            scope.cancel()
+        }
     }
 }

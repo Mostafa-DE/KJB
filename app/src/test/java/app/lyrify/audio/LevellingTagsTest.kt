@@ -355,7 +355,7 @@ class LevellingTagsTest {
     }
 
     @Test
-    fun `at a gapless join the levelling gain glides to the next song's, so the wave has no step there, and a new stream starts at its own (Opus P3-3)`() {
+    fun `at a gapless join the levelling gain glides to the next song's, so the wave has no step there, and a new stream starts at its own`() {
         // Council c9 round 3 (Opus P3-3): the bands and the limiter go on across a join, but levelling snapped to the next
         // song's gain on its first frame, a step in a wave that does not pass through zero there.
         val quiet = SongLevels(ReplayGainTags(trackGainDb = -6f, trackPeak = 0.25f), albumInOrder = false)

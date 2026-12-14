@@ -327,14 +327,14 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `an APE tag with a header is not part of the payload, as before the move to shared (A6b council r1, Grok P3-1)`() {
+    fun `an APE tag with a header is not part of the payload, as before the move to shared`() {
         val tag = TagFixtures.ape(mapOf("Title" to "Paper Lantern", "Artist" to "Kit Calloway"), header = true)
         val bytes = mp3(id3v2("TIT2 Paper Lantern".encodeToByteArray()), mp3Audio(frames = 40), v1 = tag + id3v1())
         assertEquals(Payload(AudioFormat.MP3, "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12"), payload("ape header.mp3", bytes))
     }
 
     @Test
-    fun `an mdat with a 64-bit size hashes as before the move to shared (A6b council r1, Opus P3-1)`() {
+    fun `an mdat with a 64-bit size hashes as before the move to shared`() {
         // co64.m4a's audio and chunks behind a 16-byte mdat header (size 1, then the size in 8 bytes).
         val plain = m4a(moovFirst = false, offsetShift = 8)
         val bytes = plain.copyOf(24) + Buffer().writeInt(1).write("mdat".encodeToByteArray()).writeLong(16L + 3_000).readByteArray() + plain.copyOfRange(32, plain.size)
@@ -345,7 +345,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `a chunk in the second mdat is placed after the first one's audio, as before the move to shared (A6b council r1, Opus P3-2)`() {
+    fun `a chunk in the second mdat is placed after the first one's audio, as before the move to shared`() {
         // two-mdat.m4a with its chunks 1,008 bytes on: the last one starts the second mdat, place 3,000.
         val bytes = m4a(offsetShift = 1_008) + TagFixtures.box("mdat", Random(8).nextBytes(500))
         assertEquals(
@@ -355,7 +355,7 @@ class PayloadHashTest {
     }
 
     @Test
-    fun `a song whose file name holds a backslash is read at its own path (A6b council r1, Opus P2-1)`() {
+    fun `a song whose file name holds a backslash is read at its own path`() {
         val bytes = TagFixtures.edges().getValue("id3.mp3")
         val path = file("AC\\DC - Thunder.mp3", bytes).toPath()
         val payload = Payload(AudioFormat.MP3, "f768af51942150af3675725a10b50f186c48b19a5336688e29b3f14524c8ff12")

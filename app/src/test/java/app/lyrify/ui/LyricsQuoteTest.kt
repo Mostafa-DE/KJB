@@ -1,11 +1,13 @@
 package app.lyrify.ui
 
+import android.os.Looper
 import android.text.Selection
 import android.text.Spannable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,9 +25,14 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibrarySource
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.LrcFormat
+import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -35,6 +42,12 @@ import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,6 +55,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -147,15 +161,20 @@ class LyricsQuoteTest {
 
     private var playing by mutableStateOf<PlayerUi?>(null)
 
-    /** The player's lyrics panel for [first], then whatever [playing] is set to; "Birch Field" has no lyrics to be found. */
+    /** The player's lyrics panel for [first], then whatever [playing] is set to. */
     private fun setPanel(first: PlayerUi) {
         playing = first
+        setLyrics { LyricsPanel(playing!!, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+    }
+
+    /** [view] in the shell's locals; "Birch Field" has no lyrics to be found. */
+    private fun setLyrics(view: @Composable () -> Unit) {
         val ledger = LedgerState(entries = mapOf(paths.getValue(Kind.NONE) to LedgerEntry(paths.getValue(Kind.NONE), "Birch Field", durationMs = 200_000, status = LyricsStatus.NOT_FOUND, updatedAt = 1)))
         compose.setContent {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             val lyrics = LyricsUi(ledger, PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
             CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme { LyricsPanel(playing!!, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+                LyrifyTheme(content = view)
             }
         }
     }
@@ -204,13 +223,49 @@ class LyricsQuoteTest {
     }
 
     @Test
-    fun bothLyricsViewsKeepQuotesCardAboveTheirKindsOfLyrics() {
-        // The player's lyrics panel and full screen lyrics: one card each, outside `when (lyrics)`.
-        for ((file, start) in listOf("PlayerScreen.kt" to "internal fun LyricsPanel(", "LyricsViews.kt" to "fun FullLyricsView(")) {
-            val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("quote.value?.let { QuoteSheet(it) { quote.value = null } }"))
-            assertTrue(file, body.indexOf("val quote = remember { mutableStateOf<Quote?>(null) }") in 0 until body.indexOf("when ("))
+    fun fullLyricsKeepQuotesCardOpenWithItsSongWhenTheNextSongsLyricsAreAnotherKindUntilItIsClosed() {
+        // Full lyrics follow the app's player, which tells a book's part from a song once the library is read: a player
+        // made on this library, the app's own put back after.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val source = object : LibrarySource {
+            override fun read() = SongsRead.Songs(library.all)
+            override fun stamp(): String? = "1"
+            override val changes = emptyFlow<Unit>()
         }
-        assertTrue("the text no longer keeps its own card", "QuoteSheet(" !in File("src/main/java/app/lyrify/ui/LyricsSelection.kt").readText().substringAfter("internal fun SelectableLyrics(").substringBefore("\n}\n"))
+        val libraryBefore = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope))
+        val player = PlayerGraph::class.java.getDeclaredField("connection").apply { isAccessible = true }
+        val playerBefore = player.get(null)
+        player.set(null, null)
+        try {
+            val core = PlayerGraph.core(compose.activity)
+            compose.waitUntil(30_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                core.ready.value
+            }
+            fun play(kind: Kind) = compose.runOnUiThread { core.change { QueueBook().play(Kind.entries.map { SongRef(paths.getValue(it)) }, kind.ordinal, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+            play(Kind.SYNCED)
+            setLyrics { FullLyricsView() }
+            for ((from, to) in listOf(Kind.SYNCED to Kind.PLAIN, Kind.PLAIN to Kind.SYNCED)) {
+                val step = "${from.name} to ${to.name}"
+                play(from)
+                compose.waitUntil(10_000) { shows(from) }
+                quote(from)
+                compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists(step)
+
+                play(to)
+                compose.waitUntil(10_000) { shows(to) }
+                // Still open, with the first song's words.
+                compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists(step)
+                compose.onNodeWithText(firstLines.getValue(from)).assertExists(step)
+
+                compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+                compose.waitForIdle()
+                compose.onNodeWithText(words(R.string.lyrics_quote)).assertDoesNotExist()
+            }
+        } finally {
+            player.set(null, playerBefore)
+            LibraryGraph.putRepository(libraryBefore)
+            scope.cancel()
+        }
     }
 }
