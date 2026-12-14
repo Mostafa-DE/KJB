@@ -141,6 +141,17 @@ class SettleTest {
     }
 
     @Test
+    fun `a complete book read partly by OCR gets its hash under its OCR layer`() {
+        val shelved = mutableListOf<TextHash>()
+        book(stored = PAGES)
+        val pages = ReadingService.cached(out).map { if (it.page == 1) it.copy(source = PageSource.OCR, layer = Ocr.LAYER) else it }
+        GZIPOutputStream(out.outputStream()).bufferedWriter().use { it.write(Json.encodeToString(ReadingService.PAGES, pages)) }
+        assertEquals(emptyList<Asked>(), settled(ENDED, store = { shelved += it; true }))
+        assertEquals(listOf(Ocr.LAYER), shelved.map { it.layer })
+        assertFalse(StateFiles.book(out).exists())
+    }
+
+    @Test
     fun `only the background book is owed a run, and none while a reader shows a book`() {
         book(stored = 1)
         StateFiles.write(StateFiles.readingBook(context.filesDir), String.serializer(), "other")
