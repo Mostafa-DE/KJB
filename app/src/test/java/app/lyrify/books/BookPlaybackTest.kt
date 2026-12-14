@@ -1,18 +1,26 @@
 package app.lyrify.books
 
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.QueueStorage
+import app.lyrify.player.Repeat
 import app.lyrify.player.SkipAmounts
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -344,5 +352,58 @@ class BookPlaybackTest {
         runCurrent()
         assertEquals(BookPlace(0, 42_000), run.store.state.value.placeOf(book))
         assertEquals(SongRef(parts[0].path, null), parts[0].ref)
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B2: Start over on the book loaded in the player is not undone by its next pause.
+    @Test
+    fun `Start over on the book playing holds through the next pause`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 300_000
+        advanceTimeBy(15_100)
+        runCurrent()
+        assertEquals(BookPlace(1, 300_000), run.store.state.value.placeOf(book))
+        run.store.change { it.startOver(book) }
+        run.driver.playingChanged(false)
+        runCurrent()
+        assertEquals(BookPlace(), run.store.state.value.placeOf(book))
+    }
+
+    // Books audit B2: Mark finished on the book loaded in the player stays finished after its next pause.
+    @Test
+    fun `Mark finished on the book playing stays finished through the next pause`() = runTest {
+        val run = driving()
+        run.playing = PlayingBook(book, 1)
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 300_000
+        advanceTimeBy(15_100)
+        runCurrent()
+        run.store.change { it.markFinished(book) }
+        run.driver.playingChanged(false)
+        runCurrent()
+        assertEquals(true, run.store.state.value.entryOf(book)?.finished)
+    }
+
+    // Books audit B11: a book restored on a cold start plays at its own speed while the library is still read.
+    @Test
+    fun `a book's queue plays at the book's speed while the library is read`() = runTest {
+        val core = PlayerCore(object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = bookQueue() to Repeat.OFF
+            override suspend fun saveBook(book: QueueBook): Boolean = true
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }, backgroundScope, wall = { 300 })
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState().withSpeed(book, Speed(1.8f))
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val loading = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        runCurrent()
+        assertTrue(inBook(core.book.value.current))
+        assertEquals(Speed(1.8f), bookSpeeds(core, loading, store).first())
     }
 }

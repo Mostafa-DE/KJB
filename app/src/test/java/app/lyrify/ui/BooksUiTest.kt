@@ -64,4 +64,13 @@ class BooksUiTest {
         assertFalse(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains('\u2014'))
         File("src/main/java/app/lyrify/books").listFiles().orEmpty().forEach { assertFalse(it.name, it.readText().contains('\u2014')) }
     }
+
+    // Books audit, red until fixed
+
+    // Books audit B1: Previous chapter in a book without chapters jumps to 0:00, and that is saved as the place at once.
+    @Test
+    fun `Previous chapter in a book without chapters never jumps to the start of the file`() {
+        val step = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun chapterStep(").substringBefore("\n}\n")
+        assertFalse(step, step.contains("else if (!forward) connection.seekTo(0)"))
+    }
 }

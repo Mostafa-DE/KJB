@@ -207,4 +207,40 @@ class BookChaptersTest {
         assertTrue(bookChapters(single, store.state.value).isEmpty())
         assertNull(store.state.value.entryOf(single)?.chaptersStamp)
     }
+
+    // Books audit, red until fixed
+
+    // Books audit B12: a chapter whose stated end runs past the next start ends there, so End of chapter stops there.
+    @Test
+    fun `a chapter end past the next chapter's start ends at that start, and End of chapter stops there`() {
+        val entries = listOf<Metadata.Entry>(
+            Media3Chapter.Builder().setStartTimeMs(0).setEndTimeMs(C.TIME_UNSET).build(),
+            Media3Chapter.Builder().setStartTimeMs(4_000).setEndTimeMs(99_000).build(),
+            Media3Chapter.Builder().setStartTimeMs(8_000).setEndTimeMs(C.TIME_UNSET).build(),
+        )
+        val read = chaptersOf(entries, 12_000)
+        assertEquals(8_000L, read[1].endMs)
+        assertEquals(8_000L, sleepToChapterEnd(read, 5_000)?.endMs)
+    }
+
+    // Books audit B10: with 200 books kept, a new file's chapters are kept too, not read again at every visit.
+    @Test
+    fun `with 200 books kept a new file's chapters are read once`() = runTest {
+        val shelf = (1..BookState.MAX_BOOKS).fold(BookState()) { state, n ->
+            val book = booksOf(listOf(song("Audiobooks/Shelf $n.m4b")), BookMarks()).single()
+            state.withChapters(book, "1:1", listOf(Chapter(0, 1_000, null)))
+        }
+        var reads = 0
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = shelf
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        val chapters = BookChapters(store, { _, durationMs -> reads++; listOf(Chapter(0, durationMs, "Chapter One")) }, scope)
+        chapters.ensure(single)
+        scope.runCurrent()
+        chapters.ensure(single)
+        scope.runCurrent()
+        assertEquals(1, reads)
+    }
 }

@@ -223,6 +223,23 @@ class QuickTimeChaptersTest {
             assertTrue(read(file).size <= 6)
         }
     }
+
+    // Books audit, red until fixed
+
+    // Books audit B13: a title in UTF-16 without a byte order mark is read as text, not blanked at its first NUL.
+    @Test
+    fun `a UTF-16 title without a byte order mark reads as its text`() {
+        val samples = listOf(text("Chapter One".toByteArray(Charsets.UTF_16BE)))
+        assertEquals(listOf("Chapter One"), read(book(samples)).map { it.title?.value })
+    }
+
+    // Books audit B13: an Arabic title in a legacy 8-bit code page never shows as replacement characters.
+    @Test
+    fun `an Arabic title in a legacy code page never shows replacement characters`() {
+        val samples = listOf(text("الفصل الأول".toByteArray(charset("windows-1256"))))
+        val title = read(book(samples)).single().title?.value
+        assertTrue("title: $title", title == null || '\uFFFD' !in title)
+    }
 }
 
 /**

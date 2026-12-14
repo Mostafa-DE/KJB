@@ -260,4 +260,31 @@ class BookStateTest {
         assertEquals(emptyList<Chapter>(), bookChapters(second, state))
         assertNull(state.entryOf(second)?.chaptersStamp)
     }
+
+    // Books audit, red until fixed
+
+    // Books audit B3: a book whose file or folder moved keeps its place and speed.
+    @Test
+    fun `a book moved to another folder keeps its place and its speed`() {
+        val before = booksOf(listOf(song("Download/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
+        val after = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), BookMarks()).single()
+        val state = BookState().withPlace(before, BookPlace(0, 7_800_000), now = 1).withSpeed(before, Speed(1.5f))
+        assertEquals(BookPlace(0, 7_800_000), state.placeOf(after))
+        assertEquals(Speed(1.5f), state.speedOf(after))
+
+        val tales = { folder: String -> booksOf((1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof Tales", durationMs = 600_000, id = 80L + it) }, BookMarks()).single() }
+        val played = BookState().withPlace(tales("Tin Roof Tales"), BookPlace(2, 90_000), now = 1)
+        assertEquals(BookPlace(2, 90_000), played.placeOf(tales("Tin Roof Tales (2019)")))
+    }
+
+    // Books audit B10: past 200 kept entries, Mark finished on a book never played still holds.
+    @Test
+    fun `Mark finished on a book never played holds with 200 books kept`() {
+        val shelf = (1..BookState.MAX_BOOKS).fold(BookState()) { state, n ->
+            val book = booksOf(listOf(song("Audiobooks/Shelf $n.m4b")), BookMarks()).single()
+            state.withChapters(book, "1:1", listOf(Chapter(0, 1_000, null)))
+        }
+        val fresh = booksOf(listOf(song("Audiobooks/Quiet Orchard.m4b")), BookMarks()).single()
+        assertEquals(true, shelf.markFinished(fresh).entryOf(fresh)?.finished)
+    }
 }

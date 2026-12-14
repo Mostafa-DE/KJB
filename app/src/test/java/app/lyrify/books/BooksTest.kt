@@ -6,8 +6,10 @@ import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** What makes a book, how books group, their chapters and where a listener is in one. Made-up names only. */
 class BooksTest {
@@ -232,5 +234,73 @@ class BooksTest {
         assertEquals(0 to 1, hoursAndMinutes(30_000))
         assertEquals(0 to 0, hoursAndMinutes(0))
         assertEquals(9 to 4, hoursAndMinutes(32_640_000))
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit B4: disc folders of one book are one book, disc 1 then disc 2.
+    @Test
+    fun `a book in disc folders is one book, its discs in order`() {
+        val cd1 = (1..2).map { song("Audiobooks/Lantern Road/CD1/0$it.mp3", album = "Lantern Road", track = it, disc = 1) }
+        val cd2 = (1..2).map { song("Audiobooks/Lantern Road/CD2/0$it.mp3", album = "Lantern Road", track = it, disc = 2) }
+        val books = booksOf(cd2 + cd1, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(cd1 + cd2, books.single().parts)
+    }
+
+    // Books audit B5: numbered m4b parts of one album in one folder play on as one book.
+    @Test
+    fun `numbered m4b parts of one album in a book's folder are one book`() {
+        val parts = listOf("Part 1.m4b", "Part 2.m4b").map { song("Audiobooks/Lantern Keeper/$it", album = "Lantern Keeper") }
+        val books = booksOf(parts, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(parts, books.single().parts)
+    }
+
+    // Books audit B6: a part with a blank album tag stays in its folder's book.
+    @Test
+    fun `a part with no album tag in a folder of one album stays in that book`() {
+        val tagged = (1..2).map { song("Audiobooks/Lantern Keeper/0$it.mp3", album = "Lantern Keeper") }
+        val blank = song("Audiobooks/Lantern Keeper/03.mp3", album = null)
+        val books = booksOf(tagged + blank, BookMarks())
+        assertEquals(1, books.size)
+        assertEquals(tagged + blank, books.single().parts)
+    }
+
+    // Books audit B7: two untagged single-file books side by side in Audiobooks stay two books.
+    @Test
+    fun `two untagged books side by side in Audiobooks are two books`() {
+        val orchard = song("Audiobooks/Quiet Orchard.mp3", durationMs = 36_000_000)
+        val tales = song("Audiobooks/Tin Roof Tales.mp3", durationMs = 30_000_000)
+        val books = booksOf(listOf(orchard, tales), BookMarks())
+        assertEquals(listOf("Quiet Orchard", "Tin Roof Tales"), books.map { it.title })
+    }
+
+    // Books audit B8: one part without a track number keeps the track order of the others.
+    @Test
+    fun `one part without a track number keeps the others in track order`() {
+        val arrival = song("Audiobooks/Folder Book/Arrival.mp3", album = "Folder Book", track = 2)
+        val departure = song("Audiobooks/Folder Book/Departure.mp3", album = "Folder Book", track = 1)
+        val notes = song("Audiobooks/Folder Book/notes.mp3", album = "Folder Book")
+        val order = partOrder(listOf(arrival, departure, notes)).map { it.fileName }
+        assertTrue(order.toString(), order.indexOf("Departure.mp3") < order.indexOf("Arrival.mp3"))
+    }
+
+    // Books audit B9: Roman numerals in untagged part names order by value.
+    @Test
+    fun `parts named with Roman numerals play in number order`() {
+        val names = listOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X").map { "Part $it.mp3" }
+        val parts = names.shuffled(Random(1)).map { song("Audiobooks/Folder Book/$it", album = "Folder Book") }
+        assertEquals(names, partOrder(parts).map { it.fileName })
+    }
+
+    // Books audit B15: Previous before the first chapter mark goes to the start, never forward to that mark.
+    @Test
+    fun `Previous before the first chapter mark never jumps forward to it`() {
+        val book = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", durationMs = 60_000)), BookMarks()).single()
+        val chapters = listOf(Chapter(10_000, 30_000, "One"), Chapter(30_000, 60_000, "Two"))
+        val now = BookNow(book, 0, chapters, chapterAt(chapters, 2_000), 2_000)
+        val target = previousChapter(now)
+        assertNull("Previous at 0:02 goes to chapter ${target?.let { chapters[it].startMs }}", target)
     }
 }
