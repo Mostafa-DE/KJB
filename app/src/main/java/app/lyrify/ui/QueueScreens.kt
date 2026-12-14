@@ -700,8 +700,6 @@ private fun OneQueuePage(id: String) {
     val camp = rememberCamp()
     val view = rememberCampView()
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(queue?.items, reorder)
     var dialog by remember { mutableStateOf<QueueDialog?>(null) }
     // Save as playlist saves the songs the page showed as it opened, though the Camp moves on or ends meanwhile.
     var saving by remember { mutableStateOf<Queue?>(null) }
@@ -709,6 +707,8 @@ private fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
+    val reorder = remember(list) { Reorder(list::keepPlace) }
+    SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
     LaunchedEffect(list, queue != null) {
@@ -785,6 +785,7 @@ private fun OneQueuePage(id: String) {
         // A long queue has the handle (item 146) below the pinned buttons, its bubble counting songs: Autoplay's card
         // among them is not one.
         val shownSongs = reorder.shown(queue)
+        EdgeScroll(list, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }, pinned = "buttons") { dy, row -> reorder.drag(queue, dy, row) }
         val cut = if (playing) autoplayCut(queue, shownSongs) else null
         IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
             LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
@@ -1013,8 +1014,6 @@ fun QueueSheet(onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(book.current?.items, reorder)
     val doubleTaps = rememberDoubleTaps()
     // Its songs' "⋯" (the song sheet), over the player.
     val sheets = rememberSongSheets()
@@ -1033,6 +1032,9 @@ fun QueueSheet(onClose: () -> Unit) {
         val labels = remember(context, book) { queueLabels(context, book) }
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
+        val reorder = remember(list) { Reorder(list::keepPlace) }
+        SettleReorder(queue.items, reorder)
+        EdgeScroll(list, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row -> reorder.drag(queue, dy, row) }
         LazyColumn(Modifier.weight(1f), state = list) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
@@ -1195,17 +1197,21 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Flo
  * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
  * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once
- * another song plays); the held row follows the finger, [offset] px from its place, lifted. Let go, it settles into its
- * place and the queue as it is then moves it after the song it was let go under, so a song added or taken out meanwhile
- * (a friend's in a Camp, another row's Take out) moves no other; the order shown stays until the queue's own order is the
- * same, or a moment has passed.
+ * another song plays); the held row follows the finger, [offset] px from its place, lifted, while the list scrolls under it
+ * near its edges ([EdgeScroll]). Let go, it settles into its place and the queue as it is then moves it after the song it
+ * was let go under, so a song added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other;
+ * the order shown stays until the queue's own order is the same, or a moment has passed.
  */
 @Stable
-internal class Reorder {
+internal class Reorder(private val keepPlace: () -> Unit = {}) {
     var order: List<QueueItem>? by mutableStateOf(null)
         private set
 
     var held: Long? by mutableStateOf(null)
+        private set
+
+    /** The finger is on the [held] row: false once let go, as it settles, so the list stops scrolling under it. */
+    var holding: Boolean by mutableStateOf(false)
         private set
 
     var offset: Float by mutableFloatStateOf(0f)
@@ -1219,6 +1225,7 @@ internal class Reorder {
         order = queue.items
         this.places = places
         held = uid
+        holding = true
         offset = 0f
     }
 
@@ -1230,7 +1237,10 @@ internal class Reorder {
         val within = places(queue).let { it.first..minOf(it.last, list.lastIndex) }
         if (at !in within) return
         val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row)
-        if (to + within.first != at) order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }
+        if (to + within.first != at) {
+            keepPlace()
+            order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }
+        }
         offset = left
     }
 
@@ -1239,6 +1249,7 @@ internal class Reorder {
      * another row was taken meanwhile, which it then leaves held.
      */
     suspend fun drop(now: Queue, move: (Int, Int) -> Unit) {
+        holding = false
         val uid = held ?: return
         val from = now.items.indexOfFirst { it.uid == uid }
         val here = now.items.mapTo(HashSet()) { it.uid }

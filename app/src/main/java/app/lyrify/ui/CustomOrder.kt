@@ -305,13 +305,17 @@ fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
 
 /**
  * How far a list scrolls this frame while a held row is near its edges: back while the row's [top] is within [edge] px
- * of the list's [start], on while its [bottom] is within [edge] of its [end], faster the closer, up to [most] px. Zero
- * anywhere else.
+ * of the list's [start], on while its [bottom] is within [edge] of its [end], faster the closer, up to [most] px at the
+ * edge and past it. Zero anywhere else.
  */
-fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float, most: Float): Float = when {
-    top < start + edge -> -most * ((start + edge - top) / edge).coerceAtMost(1f)
-    bottom > end - edge -> most * ((bottom - (end - edge)) / edge).coerceAtMost(1f)
-    else -> 0f
+fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float, most: Float): Float {
+    val depth = when {
+        top < start + edge -> -((start + edge - top) / edge).coerceAtMost(1f)
+        bottom > end - edge -> ((bottom - (end - edge)) / edge).coerceAtMost(1f)
+        else -> 0f
+    }
+    // Cubed: slow near the edge's inner border for a move of a few places, the full speed for a long list only deep in it.
+    return most * depth * depth * depth
 }
 
 /**
@@ -503,7 +507,7 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
     val reorder = remember(state, haptics, entries) {
         SongReorder(
             tick = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
-            keepPlace = { state.requestScrollToItem(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset) },
+            keepPlace = state::keepPlace,
             store = { order ->
                 val at = rows()
                 val songs = entries.arrange(order.map { at[it] })
@@ -515,20 +519,50 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
             },
         )
     }
+    EdgeScroll(state, { reorder.heldKey.takeIf { reorder.held != null } }, { reorder.offset }) { dy, row -> reorder.drag(dy, row) }
+    return reorder
+}
+
+/** Keeps the list where it is through a change of its order, which would otherwise keep its first row in view and jump. */
+fun LazyListState.keepPlace() = requestScrollToItem(firstVisibleItemIndex, firstVisibleItemScrollOffset)
+
+/**
+ * While the row keyed [held] is held, [offset] px from its place, [state]'s list scrolls near the edges of its room
+ * ([edgeStep]), the top one under the header keyed [pinned] (a queue page's buttons, pinned over its songs). The row
+ * stays under the finger: what the list scrolls is its [drag] too, a place being its row and the gap to the next. The
+ * list stops as the row is let go, at either end, or once the row is out of the edges. Every reorderable list's: a
+ * custom order's ([rememberSongReorder]) and a queue's ([Reorder]).
+ */
+@Composable
+fun EdgeScroll(state: LazyListState, held: () -> Any?, offset: () -> Float, pinned: Any? = null, drag: (dy: Float, row: Float) -> Unit) {
     val density = LocalDensity.current
-    val holding = reorder.held != null
-    LaunchedEffect(reorder, holding) {
-        if (!holding) return@LaunchedEffect
+    val key = held()
+    val holder by rememberUpdatedState(held)
+    val shift by rememberUpdatedState(offset)
+    val moved by rememberUpdatedState(drag)
+    LaunchedEffect(state, key) {
+        if (key == null) return@LaunchedEffect
         val edge = with(density) { SCROLL_EDGE.toPx() }
         val fastest = with(density) { SCROLL_FASTEST.toPx() }
         var last = withFrameNanos { it }
+        // The first row shown, grabbed to move it down a place, must not send the list flying up (edgeStep's lifted).
+        var lifted: Float? = null
+        var found = false
         while (true) {
             val now = withFrameNanos { it }
+            // Read at once, not at the next composition: a frame after the row is let go would scroll the list on.
+            if (holder() != key) break
             val seconds = (now - last) / 1_000_000_000f
             last = now
             val info = state.layoutInfo
-            val row = info.visibleItemsInfo.firstOrNull { it.key == reorder.heldKey } ?: continue
-            val step = edgeStep(info, row, reorder.offset, edge, fastest * seconds)
+            val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
+            val top = pinned?.let { header -> info.visibleItemsInfo.firstOrNull { it.key == header } }?.let { it.offset + it.size } ?: 0
+            if (!found) {
+                found = true
+                lifted = row.offset + shift()
+            }
+            if (edgeStep(info, row, shift(), edge, 1f, top.toFloat()) == 0f) lifted = null
+            val step = edgeStep(info, row, shift(), edge, fastest * seconds, top.toFloat(), lifted)
             if (step == 0f) continue
             val scrolled = try {
                 state.scrollBy(step)
@@ -537,21 +571,24 @@ fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: (
                 coroutineContext.ensureActive()
                 0f
             }
-            if (scrolled != 0f) reorder.drag(scrolled, row.size.toFloat())
+            if (scrolled != 0f) moved(scrolled, (row.size + info.mainAxisItemSpacing).toFloat())
         }
     }
-    return reorder
 }
 
 /**
  * How far the list of [info] scrolls this frame for its held [row], [offset] px from its place ([edgeScroll]): near the
- * edges of the room the bars leave it. The rows' offsets start where the list's content does, after its padding at the
- * start (the top bar: Compose places them that far down, [LazyListLayoutInfo.viewportStartOffset] being minus it), so
- * that room runs from 0 to the end of the viewport less the padding at the end (the Now bar and the dock).
+ * edges of the room the bars leave it, from [top] down. The rows' offsets start where the list's content does, after its
+ * padding at the start (the top bar: Compose places them that far down, [LazyListLayoutInfo.viewportStartOffset] being
+ * minus it), so that room runs from 0, or [top] under a header pinned over the rows, to the end of the viewport less the
+ * padding at the end (the Now bar and the dock). A row [lifted] inside an edge (its offset then, till it first leaves
+ * the edge) scrolls toward it only as it goes deeper than that, as if the edge began there.
  */
 fun edgeStep(info: LazyListLayoutInfo, row: LazyListItemInfo, offset: Float, edge: Float, most: Float, top: Float = 0f, lifted: Float? = null): Float {
-    val top = row.offset + offset
-    return edgeScroll(top, top + row.size, 0f, (info.viewportEndOffset - info.afterContentPadding).toFloat(), edge, most)
+    val at = row.offset + offset
+    val end = (info.viewportEndOffset - info.afterContentPadding).toFloat()
+    val start = lifted?.let { minOf(top, it - edge) } ?: top
+    return edgeScroll(at, at + row.size, start, lifted?.let { maxOf(end, it + row.size + edge) } ?: end, edge, most)
 }
 
 /**
@@ -658,9 +695,12 @@ const val CHECK_TAG: String = "song check"
 const val LIFT_SCALE: Float = 0.03f
 val LIFT = 8.dp
 
-/** Within this of a list's edge a held row scrolls it, at most this fast a second (deepest in the edge). */
+/**
+ * Within this of a list's edge a held row scrolls it, at most this fast a second (at the edge and past it): 500 queue rows
+ * of 60 dp in 6 seconds.
+ */
 internal val SCROLL_EDGE = 64.dp
-internal val SCROLL_FASTEST = 900.dp
+internal val SCROLL_FASTEST = 5000.dp
 
 /** The handle's test tag: it is no TalkBack stop, so device tests find it by this. */
 const val HANDLE_TAG: String = "song handle"
