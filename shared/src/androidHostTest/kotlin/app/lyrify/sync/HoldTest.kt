@@ -106,12 +106,14 @@ class HoldTest {
             "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
             "saved" to """{"value":"g","stamp":"0:$wren","saved_at":"$year:$wren"}""",
             "emptied" to """{"value":"h","emptied":"$year:$wren"}""",
+            "place" to """{"value":"i","stamp":"0:$wren","savedAt":"$year:$wren"}""",
+            "ink" to """{"value":"j","deletedStamp":"$year:$wren"}""",
         ).forEach { (key, element) -> rook.library.getOrPut(bucket(1).toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
         rook.edit(bucket(1), "today", "Paper Lantern")
         assertEquals(SyncResult.SYNCED, rook.sync())
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals("Paper Lantern", phone.value(bucket(1), "today"))
-        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "emptied", "place", "ink"), phone.held.values.flatMap { it.elements.keys }.toSet())
     }
 
     @Test
@@ -121,6 +123,15 @@ class HoldTest {
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals(setOf("emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
         assertTrue(phone.library[chunk.toByteString()].isNullOrEmpty())
+    }
+
+    @Test
+    fun `a row sent whole with its stamps map a year ahead is held whole, its fields with it`() = runTest {
+        val record = SyncCodec.info(0x01, ByteArray(16), ByteArray(5))
+        server.stored(record, SyncCodec.plaintext(record, """{"title":"Harbour Glass","stamps":{"title":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}}""".encodeToByteArray()))
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertEquals(setOf("title", "stamps"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertTrue(phone.library[record.toByteString()].isNullOrEmpty())
     }
 
     @Test

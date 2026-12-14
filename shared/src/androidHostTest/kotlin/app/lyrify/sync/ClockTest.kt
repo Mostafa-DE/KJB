@@ -3,6 +3,8 @@ package app.lyrify.sync
 import app.lyrify.huddle.ClockSample
 import app.lyrify.reading.DAY_MS
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -115,5 +117,23 @@ class ClockTest {
             assertNull(phone.clock.state)
         }
         assertEquals(0, server.pushes().size)
+    }
+
+    @Test
+    fun `a stamp whose floor came from a sample a day ahead, re-stamped after one a day behind, is never past now`() = runTest {
+        phone.sample = { ClockSample(phone.ticks(), (server.now + DAY_MS).toDouble(), phone.ticks()) }
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        phone.online = false
+        phone.reboot()
+        server.now += HOUR_MS
+        phone.edit(bucket(1), "theme", "dark")
+        phone.edit(bucket(2), "font", "serif")
+        phone.online = true
+        phone.sample = { ClockSample(phone.ticks(), (server.now - DAY_MS).toDouble(), phone.ticks()) }
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        val stamps = phone.sent.map { it.elements.values.single().jsonObject.getValue("stamp").jsonPrimitive.content.substringBefore(':').toLong() }
+        assertEquals(2, stamps.size)
+        assertTrue(stamps.all { it <= phone.clock.now() })
+        assertEquals(1, phone.log.count { "past now" in it })
     }
 }
