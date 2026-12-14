@@ -181,6 +181,7 @@ class SyncLoop(
     private val http: HttpPort,
     private val binding: SyncBinding,
     private val store: SyncStore,
+    private val wholeKinds: Set<Byte>,
     private val clock: SyncClock,
     private val sample: suspend () -> ClockSample?,
     private val random: SecureRandom,

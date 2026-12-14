@@ -158,6 +158,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
     val opaque = ArrayList<PulledItem>()
     val sent = ArrayList<Outgoing>()
     var applies = 0
+    var wholeKinds: Set<Byte> = WHOLE_KINDS
     val applied = ArrayList<Long>()
     val log = ArrayList<String>()
     val token: ByteArray
@@ -255,7 +256,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
 
     private fun newLoop(): SyncLoop {
         val http = HttpPort { request -> if (online) server.exchange(request) else HttpAnswer.Failed("offline") }
-        return SyncLoop("sync.example.org", "KJB test", http, SyncBinding(token, serverDevice, CODE_KEYS, 1), this, clock, { if (online) sample() else null }, SecureRandom(), log::add)
+        return SyncLoop("sync.example.org", "KJB test", http, SyncBinding(token, serverDevice, CODE_KEYS, 1), this, wholeKinds, clock, { if (online) sample() else null }, SecureRandom(), log::add)
     }
 
     companion object {
@@ -264,4 +265,7 @@ class FakeDevice(val server: FakeSyncServer, private val id: ShelfId, var wallSk
 }
 
 /** Wren's devices, each with its own KJB device id. */
+/** The tests' whole-payload kinds: a shelf record (0x01), and a playlist's manifest and chunks (0x05). */
+val WHOLE_KINDS: Set<Byte> = setOf(0x01, 0x05)
+
 fun wrens(server: FakeSyncServer, count: Int): List<FakeDevice> = List(count) { FakeDevice(server, ShelfId("%032x".format(it + 1))) }

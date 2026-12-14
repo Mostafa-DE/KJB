@@ -93,7 +93,7 @@ class HoldTest {
     }
 
     @Test
-    fun `stamps the merge would read as far ahead are held, wherever they sit and however they are written`() = runTest {
+    fun `stamps at an element's own stamp fields are held when far ahead, however written, and stamps elsewhere are not`() = runTest {
         val year = T0 + 365 * DAY_MS
         val wren = "0".repeat(31) + "1"
         assertEquals(SyncResult.SYNCED, rook.sync())
@@ -102,23 +102,48 @@ class HoldTest {
             "upper" to """{"value":"b","stamp":"$year:${"A".repeat(32)}"}""",
             "short" to """{"value":"c","stamp":"$year:${"a".repeat(31)}"}""",
             "unreadable" to """{"value":"d","stamp":"soon:$wren"}""",
+            // No row nests a stamp in a sub-object: a place is its own row (Shelf.kt:117-126).
             "nested" to """{"value":"e","stamp":"0:$wren","place":{"ms":5,"stamp":"$year:$wren"}}""",
+            // `stamps` is a map of field stamps (ShelfStore.kt:458), never a list.
             "bookmarks" to """{"value":"f","stamps":["0:$wren","$year:$wren"]}""",
+            // `saved_at` is ShelfStore's column; JSON keys are the model's names, mapped to columns (ShelfStore.kt:76-84).
             "saved" to """{"value":"g","stamp":"0:$wren","saved_at":"$year:$wren"}""",
-            "chunk" to """{"value":"h","emptied":"$year:$wren"}""",
+            // A user may name an element `emptied` (a favourite folder); `emptied` is only an emptied chunk's payload (3.5).
+            "emptied" to """{"value":"h","emptied":"$year:$wren"}""",
             "place" to """{"value":"i","stamp":"0:$wren","savedAt":"$year:$wren"}""",
             "ink" to """{"value":"j","deletedStamp":"$year:$wren"}""",
+            // A place that never moved has no `savedAt` (Shelf.kt:121).
+            "unmoved" to """{"value":"k","stamp":"0:$wren","savedAt":null}""",
         ).forEach { (key, element) -> rook.library.getOrPut(bucket(1).toByteString()) { LinkedHashMap() }[key] = Json.parseToJsonElement(element).jsonObject }
         rook.edit(bucket(1), "today", "Paper Lantern")
         assertEquals(SyncResult.SYNCED, rook.sync())
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals("Paper Lantern", phone.value(bucket(1), "today"))
-        assertEquals(setOf("digits19", "upper", "short", "unreadable", "nested", "bookmarks", "saved", "chunk", "place", "ink"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(setOf("digits19", "upper", "short", "unreadable", "place", "ink"), phone.held.values.flatMap { it.elements.keys }.toSet())
+        assertEquals(listOf("e", "f", "g", "h", "k"), listOf("nested", "bookmarks", "saved", "emptied", "unmoved").map { phone.value(bucket(1), it) })
+    }
+
+    @Test
+    fun `user content named like a stamp field syncs and is never held`() = runTest {
+        // Every caller names its whole-payload kinds; with none, every item is held per element.
+        phone.wholeKinds = emptySet()
+        val collections = SyncCodec.info(0x23, ByteArray(16), ByteArray(5))
+        val settings = SyncCodec.info(0x21, ByteArray(16), ByteArray(5))
+        val names = listOf("stamp", "stamps", "saved_at", "savedAt", "deletedStamp", "emptied")
+        names.forEach { rook.edit(bucket(1), it, "Kit's $it") }
+        listOf("stamp", "emptied").forEach { rook.edit(collections, it, "FOLDER") }
+        rook.edit(settings, "stamp", "dark")
+        assertEquals(SyncResult.SYNCED, rook.sync())
+        assertEquals(SyncResult.SYNCED, phone.sync())
+        assertTrue(phone.held.isEmpty())
+        assertEquals(names.map { "Kit's $it" }, names.map { phone.value(bucket(1), it) })
+        assertEquals(listOf("FOLDER", "FOLDER"), listOf("stamp", "emptied").map { phone.value(collections, it) })
+        assertEquals("dark", phone.value(settings, "stamp"))
     }
 
     @Test
     fun `an emptied playlist chunk stamped a year ahead is held whole`() = runTest {
-        val chunk = SyncCodec.info(0x06, ByteArray(16), ByteArray(5))
+        val chunk = SyncCodec.info(0x05, ByteArray(16), byteArrayOf(1, 0, 0, 0, 0))
         server.stored(chunk, SyncCodec.plaintext(chunk, """{"emptied":"${T0 + 365 * DAY_MS}:${"0".repeat(31)}1"}""".encodeToByteArray()))
         assertEquals(SyncResult.SYNCED, phone.sync())
         assertEquals(setOf("emptied"), phone.held.values.flatMap { it.elements.keys }.toSet())
