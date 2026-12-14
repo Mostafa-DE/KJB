@@ -1002,6 +1002,31 @@ class CardsTest {
     }
 
     @Test
+    fun `KJB 4_6_0's own reader takes a new host's state with who moved as the same state without it, never failing on the key (who moved)`() {
+        // Camp460 is v4.6.0's state reader copied verbatim from the tag, not today's.
+        for (moved in listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell))) {
+            val box = Messages.encode(social.copy(moved = moved))
+            assertTrue(box.decodeToString().contains(""""mv":{"""))
+            assertEquals(social, Camp460.decode(box))
+            assertEquals(Camp460.decode(Messages.encode(social)), Camp460.decode(box))
+        }
+    }
+
+    @Test
+    fun `who moved shows only what the wire cleaned, the mover's name as every Camp name and a pick's title as every song's (who moved)`() {
+        val raw = "\u202EAuk\u0007\u2066 " + "x".repeat(300)
+        val sent = social.copy(members = listOf(CampMember(raw, CampMemberState.LISTENING, self = auk)), moved = move(null, song = bell.copy(title = raw)))
+        val read = Messages.decode(Messages.encode(sent)) as Message.CampState
+        val marks = "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
+        val name = read.members.single().name
+        assertEquals("capped as every name", Invites.NAME_MAX, name.length)
+        assertTrue(name, name.startsWith("Auk x") && name.none { it.isISOControl() || it in marks })
+        val title = read.moved!!.song!!.title
+        assertEquals("capped as every song's tags", Messages.TEXT_MAX, title.length)
+        assertTrue(title, title.startsWith("Auk x") && title.none { it.isISOControl() || it in marks })
+    }
+
+    @Test
     fun `a move a KJB does not know, of no one, no time or a pick with no song, reads as none, never the state around it (who moved)`() {
         val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
         fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState

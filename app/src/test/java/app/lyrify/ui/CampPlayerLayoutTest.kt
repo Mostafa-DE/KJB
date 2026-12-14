@@ -148,6 +148,7 @@ import android.view.WindowInsets
 import androidx.compose.ui.Alignment
 import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMoment
+import app.lyrify.huddle.CampMove
 import app.lyrify.huddle.CampDedication
 import app.lyrify.huddle.HuddleState
 import androidx.compose.ui.test.performTextInput
@@ -3714,6 +3715,49 @@ internal class CampPlayerMomentsTest : CampPlayerFixtures() {
         assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
         assertEquals("past an hour, as the player's clock", "Auk jumped to 1:02:03", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 3_723_000))?.words)
         assertNull("someone this phone never knew", note(CampMoment.Moved("camp-1", "s-moss", CampAction.NEXT)))
+    }
+
+    @Test
+    fun whoMovedWithTheLongestNameAndTitleOffTheWireStaysInItsBubbleUnderTheBandAtMostTwoLinesWithNoMarkThatReordersIt() {
+        // The name and a pick's title as a member's state brings them (Cards.kt cleans and caps both); the bubble's words
+        // are two lines at most, cut with an ellipsis (CampBubble).
+        val activity = compose.activity
+        val raw = "\u202EAuk\u0007\u2066 " + "x".repeat(300)
+        val wire = Messages.decode(
+            Messages.encode(
+                Message.CampState(
+                    "m1", 1, "Y2FtcC1vbmUtMTIzNDU2Nw", 3, 1_000, 0, true, lantern, "h-lantern",
+                    members = listOf(CampMember(raw, CampMemberState.LISTENING, self = "AAECAwQFBgcICQoLDA0ODw")),
+                    moved = CampMove("bW92ZS1vbmUtMTIzNDU2Nw", 1_000, "AAECAwQFBgcICQoLDA0ODw", null, song = lantern.copy(title = raw)),
+                ),
+            ),
+        ) as Message.CampState
+        val long = CampFace(wire.members.single().name, "s-long", you = false, host = false, away = false)
+        val kit = CampFace("Kit", "s-kit", you = false, host = false, away = false)
+        fun note(moment: CampMoment) = campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-long" to long, "s-kit" to kit)[self] }, activity.resources)!!
+        var shown by mutableStateOf<IndexedValue<CampNote>?>(null)
+        compose.setContent {
+            Shell(1f) {
+                Box(Modifier.width(360.dp).testTag(BAND)) {
+                    CampBand(activity.getString(R.string.camp_yours), CampSync.Live(3), activity.getString(R.string.camp_control_you), "", faces(0) + listOf(long, kit), onClose = {}, onSettings = {}, onMembers = {}, note = shown)
+                }
+            }
+        }
+        fun bubble(note: CampNote): Rect {
+            shown = IndexedValue((shown?.index ?: 0) + 1, note)
+            compose.waitForIdle()
+            return compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).getBoundsInRoot().let { Rect(it.left.value, it.top.value, it.right.value, it.bottom.value) }
+        }
+        val one = bubble(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)))
+        val marks = "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
+        for (moment in listOf(CampMoment.Moved("camp-1", "s-long", CampAction.NEXT), CampMoment.Moved("camp-1", "s-long", null, song = wire.moved!!.song))) {
+            val words = note(moment).words
+            assertTrue(words, words.startsWith("Auk x") && words.none { it.isISOControl() || it in marks })
+            val box = bubble(note(moment))
+            assertTrue("in the width: $box", box.left >= 0f && box.right <= 360f)
+            // One line of labelLarge is 20 sp: a second at most, never a third.
+            assertTrue("two lines at most: $box against one line's $one", box.height <= one.height + 20.5f)
+        }
     }
 
     @Test

@@ -5110,6 +5110,18 @@ class CampTest {
     }
 
     @Test
+    fun `a KJB 4_6_0 member's Next, its tap as 4_6_0 sends it, shows on the other phones named by them (who moved)`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        // KJB 4.6.0 speaks level 7 as this one does (Cards.kt:392 at v4.6.0), and who moved adds nothing to a signal: Auk's
+        // CONTROL is the one a 4.6.0 phone sends, and the host names it by the member it knows.
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(3_000)
+        assertEquals(1, net.signals(CampSignalType.CONTROL, to = "wren").size)
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("kit"))
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("wren"))
+    }
+
+    @Test
     fun `a member's scrub shows once, where it ended, and a skip with a seek right after it shows the seek only (who moved)`() = runTest {
         val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
         val auk = net["auk"]
@@ -5136,10 +5148,11 @@ class CampTest {
         wait(1_000)
         val state = net.states("kit").last()
         assertEquals("s-auk", state.moved?.self)
+        val before = net["kit"].moments.size
         kit.camp.received(net.friend("kit", "wren"), state.copy(moved = null))
         wait(3_000)
         assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
-        assertEquals(emptyList<List<Any?>>(), net.moved("kit"))
+        assertEquals("no notice of any kind", before, net["kit"].moments.size)
         assertEquals("the host knows who", listOf("s-auk"), net.moved("wren").map { it.first() })
     }
 
