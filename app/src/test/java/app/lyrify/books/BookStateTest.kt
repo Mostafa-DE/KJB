@@ -593,7 +593,7 @@ class BookStateTest {
     @Test
     fun `a file renamed with a new id that now sorts before the parts it passed keeps the place, past another entry's file`() {
         val parts = listOf("01", "02").map { song("Audiobooks/Opening Book/$it.mp3", album = "Opening Book", id = 30L + it.toLong()) }
-        val intro = song("Audiobooks/Opening Book/000 Intro.mp3", album = "Opening Book", id = 39)
+        val intro = song("Audiobooks/Opening Book/00 Intro.mp3", album = "Opening Book", id = 39)
         val old = BookEntry("old", "Opening Book", "Kit Calloway", parts.map { it.path }, BookPlace(1, 300_000), parts[1].path, lastPlayedAt = 2, partIds = listOf(31L, 32L), partSizes = parts.map { it.sizeBytes })
         val renamed = at(parts[1], "Audiobooks/Opening Book/00 Opening.mp3", 990)
         val book = booksOf(listOf(parts[0], renamed), BookMarks()).single()
@@ -601,6 +601,7 @@ class BookStateTest {
         // v4.6.0's placeOf on this: passed 01 and 02, the first part not passed is 00 Opening, new to it: (0, 300000).
         assertEquals(BookPlace(0, 300_000), BookState(mapOf("old" to old)).placeOf(book))
         val withIntro = booksOf(listOf(intro, parts[0], renamed), BookMarks()).single()
+        assertEquals(listOf(intro, renamed, parts[0]), withIntro.parts)
         val state = BookState(mapOf("old" to old, "intro" to BookEntry("intro", "Intro", parts = listOf(intro.path), lastPlayedAt = 1, finished = true)))
         assertEquals(BookPlace(withIntro.parts.indexOf(renamed), 300_000), state.placeOf(withIntro))
         assertEquals(renamed.path, state.entryOf(withIntro)?.partPath)
