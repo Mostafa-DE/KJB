@@ -101,9 +101,10 @@ fun chaptersOf(entries: List<Metadata.Entry>, durationMs: Long): List<Chapter> {
     val ordered = marks.sortedWith(compareBy<Media3Chapter> { it.startTimeMs.coerceAtLeast(0) }.thenBy { (it as? ChapterFrame)?.chapterId?.let { id -> toc?.get(id) } ?: Int.MAX_VALUE })
         .filter { inFile(it.startTimeMs, durationMs) }
         .distinctBy { it.startTimeMs.coerceAtLeast(0) to titleOf(it) }
-    return ordered.mapIndexed { at, mark ->
+    val starts = ordered.map { it.startTimeMs.coerceAtLeast(0) }.distinct()
+    return ordered.map { mark ->
         val start = mark.startTimeMs.coerceAtLeast(0)
-        val next = ordered.subList(at + 1, ordered.size).firstOrNull { it.startTimeMs > start }?.startTimeMs
+        val next = starts.getOrNull(starts.binarySearch(start) + 1)
         val end = listOfNotNull(mark.endTimeMs.takeIf { it != C.TIME_UNSET && it > start }, next).minOrNull() ?: durationMs
         Chapter(start, endIn(end, start, durationMs), titleOf(mark))
     }
