@@ -311,21 +311,22 @@ class SongRowsTest {
         fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f)
 
         assertEquals(0f, step(300))
-        // The row's middle at the top bar's foot, and at the Now bar's top: the most; halfway there, an eighth of it.
-        assertEquals(-10f, step(-30))
-        assertEquals(-1.25f, step(10))
-        assertEquals(1.25f, step(630))
-        assertEquals(10f, step(670))
+        // The row's middle at the top bar's foot, and at the Now bar's top (a pixel inside): the most; halfway there, an
+        // eighth of it.
+        assertEquals(-10f, step(-29))
+        assertEquals(-1.25f, step(11))
+        assertEquals(1.25f, step(629))
+        assertEquals(10f, step(669))
     }
 
     @Test
     fun `under buttons pinned over the rows the auto-scroll's top edge starts at their foot`() {
         // A queue page's Resume and Play from start stay pinned over its songs, here their first 150 px.
-        val info = layout(size = 1000, before = 0, after = 0)
-        fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f, top = 150f)
+        val info = layout(size = 1000, before = 0, after = 0, rows = listOf(row(0, key = "buttons", size = 150)))
+        fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f, pinned = "buttons")
 
         assertEquals(0f, step(250))
-        assertEquals(-1.25f, step(160))
+        assertEquals(-1.25f, step(161))
         assertEquals(-10f, step(120))
         assertEquals(-10f, step(100))
         assertEquals(10f, step(970))
@@ -361,6 +362,12 @@ class SongRowsTest {
         assertEquals(-20f, finger.follow(-30f))
         assertEquals(60f, finger.up)
         assertEquals(240f, finger.down)
+
+        // Lifted with its middle over the room's top (most of it hidden), the row comes into the room as the finger moves.
+        finger.lift(10f..300f)
+        assertEquals(10f, finger.follow(-5f))
+        assertEquals(0f, finger.follow(-5f))
+        assertEquals(10f, finger.up)
 
         // Lifted again, nothing counts yet; with no room known the row goes with the finger.
         finger.lift(null)
@@ -467,11 +474,11 @@ class SongRowsTest {
     }
 
     /** A held row 60 px tall at [offset] in its list's layout. */
-    private fun row(offset: Int): LazyListItemInfo = object : LazyListItemInfo {
+    private fun row(offset: Int, key: Any = "row", size: Int = 60): LazyListItemInfo = object : LazyListItemInfo {
         override val index: Int = 3
-        override val key: Any = "row"
+        override val key: Any = key
         override val offset: Int = offset
-        override val size: Int = 60
+        override val size: Int = size
     }
 
     private companion object {

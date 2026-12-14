@@ -102,6 +102,7 @@ import app.lyrify.player.Switched
 import app.lyrify.player.pickedSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -311,12 +312,12 @@ class ReorderHandleTest {
         val before = order()
         val toward = if (bottom) 1f else -1f
         // Where the row is drawn as it is let go.
-        fun hold(dy: Float, ms: Long): Float {
+        fun hold(dy: Float, moves: Int, ms: Long): Float {
             val from = handle().center
             compose.mainClock.autoAdvance = false
             compose.onRoot().performTouchInput {
                 down(from)
-                repeat(6) { moveBy(Offset(0f, dy * viewConfiguration.touchSlop / 2)) }
+                repeat(moves) { moveBy(Offset(0f, dy * viewConfiguration.touchSlop / 2)) }
             }
             Snapshot.sendApplyNotifications()
             compose.mainClock.advanceTimeBy(ms)
@@ -326,14 +327,16 @@ class ReorderHandleTest {
             settle()
             return drawn
         }
-        hold(-toward, 1_000)
+        // Past the drag's slop, short of half a row.
+        hold(-toward, 3, 1_000)
         assertEquals(before, order())
         assertEquals(shown, top(), 1f)
-        // Let go mid-ride, more than a row a frame: it takes the place it was drawn over, within half a row.
-        val drawn = hold(toward, 300)
+        // Let go mid-ride, more than a row a frame: it takes the place it was drawn over, within half the row as lifted.
+        val drawn = hold(toward, 6, 300)
         assertNotEquals(before, order())
-        assertEquals(drawn, top(), size / 2)
-        hold(toward, 3_000)
+        assertEquals(drawn, top(), size * (1 + LIFT_SCALE) / 2)
+        list.performScrollToNode(at)
+        hold(toward, 6, 3_000)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -1396,8 +1399,8 @@ class ReorderHandleTest {
             val title = "Shore Song ${at + 1}"
             val described = "$title, Kit Calloway, 3 minutes 20 seconds"
             liftPartlyHidden(hasContentDescription(described), { row(title) }, SONG_ROW, hidden, bottom, ::order) {
-                val shown = row(title).fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
-                compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().single { it.positionInRoot.y + it.size.height / 2f in shown }.boundsInRoot
+                val middle = row(title).fetchSemanticsNode().let { it.positionInRoot.y + it.size.height / 2f }
+                compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().minBy { abs(it.positionInRoot.y + it.size.height / 2f - middle) }.boundsInRoot
             }
             val moved = songs[at].ref
             assertEquals(if (bottom) before - moved + moved else listOf(moved) + (before - moved), order())
