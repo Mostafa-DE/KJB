@@ -446,6 +446,8 @@ class BooksTest {
         // One file moved into a music folder and the other gone, or both into it: Favourites stays music.
         assertTrue(Library.of(favourites + moved(rips[0], "Music/Favourites/01.mp3"), Settings(), marks).books.isEmpty())
         assertTrue(Library.of(favourites + rips.map { moved(it, "Music/Favourites/${it.fileName}") }, Settings(), marks).books.isEmpty())
+        // One file moved to a folder of its own, the other gone: Rips only emptied, its mark stays there.
+        assertTrue(Library.of(listOf(moved(rips[0], "Music/Saved/01.mp3")), Settings(), marks).books.isEmpty())
         // Both to a folder of their own: the mark goes with them.
         assertEquals(1, Library.of(rips.map { moved(it, "Music/Kept/${it.fileName}") }, Settings(), marks).books.size)
         // A disc folder's mark goes to the disc folder, never the folder above it with its other files.
