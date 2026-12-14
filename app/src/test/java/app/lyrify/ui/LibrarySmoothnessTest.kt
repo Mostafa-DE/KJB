@@ -98,6 +98,7 @@ import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.ListPeriod
 import app.lyrify.settings.ListSort
@@ -105,6 +106,7 @@ import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
+import app.lyrify.settings.ThemeChoice
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.PlayStats
 import app.lyrify.stats.SongPlays
@@ -477,11 +479,14 @@ class LibrarySmoothnessTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aFavouriteSongsRowDrawsTheCoralHeartAndSaysFavouriteAndAnotherSongsRowNeither() {
         val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(songs[0].ref)), ledgerState = mutableStateOf(LedgerState()))
+        var theme by mutableStateOf(ThemeChoice.LIGHT)
         var heart = Color.Unspecified
         compose.setContent {
-            heart = LocalBrandColors.current.highlight
             Shell(remember { mutableStateOf(LedgerState()) }) {
-                Column(Modifier.width(300.dp)) { songs.take(2).forEach { SongRow(it, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+                LyrifyTheme(DisplaySettings(theme)) {
+                    heart = LocalBrandColors.current.highlight
+                    Column(Modifier.width(300.dp)) { songs.take(2).forEach { SongRow(it, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+                }
             }
         }
         compose.waitForIdle()
@@ -489,18 +494,54 @@ class LibrarySmoothnessTest {
         fun row(title: String) = compose.onNodeWithContentDescription("$title, ", substring = true)
         assertEquals("Kit made-up song 1, Made-up artist, $favourite, 3 minutes 20 seconds", row("Kit made-up song 1").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
         assertEquals("Kit made-up song 2, Made-up artist, 3 minutes 20 seconds", row("Kit made-up song 2").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
-        // Past the cover (8 + 48 + 14 dp), a song not playing has no other coral: its title and artist are in the inks.
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
-        val px = compose.activity.resources.displayMetrics.density
-        val coral = heart.toArgb()
-        fun coralPixels(title: String): Int {
-            val bounds = row(title).getBoundsInRoot()
-            val xs = ((bounds.left + 70.dp).value * px).toInt() until (bounds.right.value * px).toInt()
-            val ys = (bounds.top.value * px).toInt() until (bounds.bottom.value * px).toInt()
-            return ys.sumOf { y -> xs.count { x -> listOf(16, 8, 0).all { shift -> abs((image.getPixel(x, y) shr shift and 0xFF) - (coral shr shift and 0xFF)) <= 6 } } }
+        for (choice in listOf(ThemeChoice.LIGHT, ThemeChoice.DARK)) {
+            compose.runOnUiThread { theme = choice }
+            compose.waitForIdle()
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            assertTrue("the heart drawn, $choice", coralPixels(image, row("Kit made-up song 1").getBoundsInRoot(), heart).isNotEmpty())
+            assertEquals("no heart drawn, $choice", 0, coralPixels(image, row("Kit made-up song 2").getBoundsInRoot(), heart).size)
         }
-        assertTrue("the heart drawn", coralPixels("Kit made-up song 1") > 0)
-        assertEquals("no heart drawn", 0, coralPixels("Kit made-up song 2"))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun atFontScaleTwoOnANarrowPhoneTheHeartStaysWholeInsideTheRowAndTheArtistAndNoteGiveWay() {
+        val song = made("Kit made-up song 1").copy(artist = "Kit made-up artist with a name far too long for one line of any phone")
+        val ledger = mutableStateOf(LedgerState().put(synced(song)))
+        val ui = LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(song.ref)), ledgerState = ledger)
+        var scale by mutableStateOf(1f)
+        var heart = Color.Unspecified
+        compose.setContent {
+            Shell(ledger) {
+                LyrifyTheme {
+                    heart = LocalBrandColors.current.highlight
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = scale)) {
+                        Column(Modifier.width(320.dp)) { SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}, note = "12 plays") }
+                    }
+                }
+            }
+        }
+        val px = compose.activity.resources.displayMetrics.density
+        // The heart's drawn box, and the row's, in pixels.
+        fun drawn(): Pair<android.graphics.Rect, android.graphics.Rect> {
+            compose.waitForIdle()
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            val bounds = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true).getBoundsInRoot()
+            val coral = coralPixels(image, bounds, heart)
+            assertTrue("the heart drawn at font scale $scale", coral.isNotEmpty())
+            // Past the column's 320 dp nothing is drawn: every pixel there is the one at its top.
+            val past = (320.dp.value * px).toInt() until image.width
+            assertTrue("drawn past the row at font scale $scale", (0 until image.height).all { y -> past.all { x -> image.getPixel(x, y) == image.getPixel(past.first, 0) } })
+            val row = android.graphics.Rect((bounds.left.value * px).toInt(), (bounds.top.value * px).toInt(), (bounds.right.value * px).toInt(), (bounds.bottom.value * px).toInt())
+            return android.graphics.Rect(coral.minOf { it.first }, coral.minOf { it.second }, coral.maxOf { it.first } + 1, coral.maxOf { it.second } + 1) to row
+        }
+        val (roomy, _) = drawn()
+        compose.runOnUiThread { scale = 2f }
+        val (cramped, row) = drawn()
+        // The same 14 dp heart as with room to spare, all of it inside the row: the artist and the note gave way.
+        assertEquals("the heart's width", roomy.width(), cramped.width())
+        assertEquals("the heart's height", roomy.height(), cramped.height())
+        assertTrue("$cramped in $row", row.contains(cramped))
     }
 
     @Test
@@ -510,24 +551,42 @@ class LibrarySmoothnessTest {
         val favourites = LibraryGraph.favourites(activity)
         val had = runBlocking { favourites.songs.first() }.any { it.path == songs[0].path }
         assertTrue(runBlocking { favourites.setSongs(listOf(songs[0].ref), true) })
-        val favourite = activity.getString(R.string.lib_favourite)
-        // Each row shown by its title, and whether TalkBack hears it is a favourite.
-        fun said() = compose.onAllNodesWithContentDescription("Kit made-up song", substring = true).fetchSemanticsNodes()
-            .map { it.config[SemanticsProperties.ContentDescription].first() }
-            .filter { it.startsWith("Kit made-up song") }
-            .associate { it.substringBefore(",") to it.contains(", $favourite, ") }
         var page by mutableStateOf<Page.CollectionPages>(Page.Album(Library.of(songs, Settings()).albums.single().key))
         try {
             compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { CollectionPage(page) } }
             for (next in listOf(null, Page.Artist("Made-up artist"))) {
                 if (next != null) compose.runOnUiThread { page = next }
                 compose.waitForIdle()
-                compose.waitUntil(10_000) { said().keys.containsAll(listOf("Kit made-up song 1", "Kit made-up song 2")) }
-                val shown = said()
+                compose.waitUntil(10_000) { favouriteRows().keys.containsAll(listOf("Kit made-up song 1", "Kit made-up song 2")) }
+                val shown = favouriteRows()
                 assertEquals("$page", shown.keys.associateWith { it == "Kit made-up song 1" }, shown)
             }
         } finally {
             if (!had) runBlocking { favourites.setSongs(listOf(songs[0].ref), false) }
+        }
+    }
+
+    @Test
+    fun aSongFavouritedWhileItsListIsOpenGetsItsHeartAndLosesItWhenUnfavourited() {
+        val favourites = LibraryGraph.favourites(compose.activity)
+        val had = runBlocking { favourites.songs.first() }.any { it.path == songs[1].path }
+        assertTrue(runBlocking { favourites.setSongs(listOf(songs[1].ref), false) })
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    val ui = rememberLibraryUi() ?: return@Shell
+                    SongListFrame(ui, songs, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }) { list -> songRows(list) }
+                }
+            }
+            compose.waitUntil(10_000) { favouriteRows().keys.containsAll(listOf("Kit made-up song 1", "Kit made-up song 2")) }
+            assertEquals(false, favouriteRows()["Kit made-up song 2"])
+            assertTrue(runBlocking { favourites.setSongs(listOf(songs[1].ref), true) })
+            compose.waitUntil(5_000) { favouriteRows()["Kit made-up song 2"] == true }
+            assertEquals(false, favouriteRows()["Kit made-up song 1"])
+            assertTrue(runBlocking { favourites.setSongs(listOf(songs[1].ref), false) })
+            compose.waitUntil(5_000) { favouriteRows()["Kit made-up song 2"] == false }
+        } finally {
+            runBlocking { favourites.setSongs(listOf(songs[1].ref), had) }
         }
     }
 
@@ -1369,6 +1428,24 @@ class LibrarySmoothnessTest {
         override fun get(key: String): LedgerEntry? = super.get(key).also { if (Throwable().stackTrace.any { "filterCounts" in it.methodName }) compared() }
 
         override fun hashCode(): Int = super.hashCode()
+    }
+
+    /** The song rows shown, by their titles, and whether TalkBack hears each is a favourite. */
+    private fun favouriteRows(): Map<String, Boolean> {
+        val favourite = compose.activity.getString(R.string.lib_favourite)
+        return compose.onAllNodesWithContentDescription("Kit made-up song", substring = true).fetchSemanticsNodes()
+            .map { it.config[SemanticsProperties.ContentDescription].first() }
+            .filter { it.startsWith("Kit made-up song") }
+            .associate { it.substringBefore(",") to (favourite in it.split(", ")) }
+    }
+
+    /** The pixels of [image] in [color] in a row's [bounds] past its cover (8 + 48 + 14 dp), as x to y. */
+    private fun coralPixels(image: android.graphics.Bitmap, bounds: androidx.compose.ui.unit.DpRect, color: Color): List<Pair<Int, Int>> {
+        val px = compose.activity.resources.displayMetrics.density
+        val coral = color.toArgb()
+        val xs = ((bounds.left + 70.dp).value * px).toInt() until (bounds.right.value * px).toInt()
+        val ys = (bounds.top.value * px).toInt() until (bounds.bottom.value * px).toInt()
+        return ys.flatMap { y -> xs.filter { x -> listOf(16, 8, 0).all { shift -> abs((image.getPixel(x, y) shr shift and 0xFF) - (coral shr shift and 0xFF)) <= 6 } }.map { it to y } }
     }
 
     /** The song rows shown, top first, by their titles. */
