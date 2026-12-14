@@ -11,13 +11,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import app.lyrify.reading.Ocr
 import app.lyrify.reading.PageSource
 import app.lyrify.reading.PageText
 import app.lyrify.reading.PageWords
@@ -52,12 +57,12 @@ class ReaderPagesTest {
     private val look = mutableStateOf(ReaderLook())
     private var drawn: ReaderLook? = null
 
-    private fun pages(zoom: Float = 1f): LazyListState {
+    private fun pages(zoom: Float = 1f, texts: Map<Int, PageText> = (0 until 3).associateWith(::page)): LazyListState {
         lateinit var list: LazyListState
         compose.setContent {
             list = rememberLazyListState()
             LyrifyTheme {
-                ReaderPages(3, null, (0 until 3).associateWith(::page), list, PaddingValues(), null, emptyMap(), emptyList(), look.value, remember { mutableFloatStateOf(zoom) }, TITLE, { touches++ }, { selected = it }, {})
+                ReaderPages(3, null, texts, list, PaddingValues(), null, emptyMap(), emptyList(), look.value, remember { mutableFloatStateOf(zoom) }, TITLE, { touches++ }, { selected = it }, {})
                 SideEffect { drawn = look.value }
             }
         }
@@ -107,11 +112,20 @@ class ReaderPagesTest {
     }
 
     @Test
+    fun `an OCR page under the confidence line says its text may be imperfect, and a surer one does not`() {
+        val ocr = page(0).copy(source = PageSource.OCR, layer = Ocr.LAYER)
+        pages(texts = mapOf(0 to ocr.copy(confidence = Ocr.IMPERFECT - 0.1f), 1 to ocr.copy(page = 1, confidence = Ocr.IMPERFECT + 0.05f), 2 to page(2)))
+        compose.onAllNodesWithText("Text may be imperfect").assertCountEquals(1)
+        compose.onNodeWithText("Text may be imperfect").assertIsDisplayed()
+    }
+
+    @Test
     fun `the reader's writes outlive a turn of the phone, and its session is written when it shows`() {
         // Robolectric draws no PDF page, so the reader itself runs on a phone (ReaderDeviceTest); here, its source.
         val reader = File("src/main/java/app/lyrify/ui/ReaderScreen.kt").readText().substringAfter("private fun ReaderBook(").substringBefore("\n}\n")
         assertEquals(emptyList<String>(), Regex("scope\\.launch \\{\\s*(ShelfGraph\\.change|settings\\.put)").findAll(reader).map { it.value }.toList())
-        assertEquals(4, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put|placeWrites\\.withLock)").findAll(reader).count())
+        // The fifth: a whole read's text hash (3.2).
+        assertEquals(5, Regex("Lyrify\\.background\\.launch \\{ (ShelfGraph\\.change|settings\\.put|placeWrites\\.withLock)").findAll(reader).count())
         // The cache read again when a read ends runs on a scope that is still alive, not the effect's, which has ended.
         val ended = reader.substringAfter("override fun ended(").substringBefore("\n            }\n")
         assertTrue(ended.contains("Lyrify.background.launch {"))
