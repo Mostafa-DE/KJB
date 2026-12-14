@@ -204,7 +204,6 @@ class SyncLoop(
         var sealedHead: ByteArray?
         var gathered = 0L
         var last = state.pulledTo
-        val ids = HashSet<ByteString>()
         do {
             val ask = JsonObject(mapOf(TOKEN to JsonPrimitive(HuddleCrypto.encode(binding.token)), AFTER to JsonPrimitive(next)))
             val answer = call(PULL, ask.toString().encodeToByteArray(), mapOf(CONTENT_TYPE to JSON_TYPE)) ?: return quiet(PULL)
@@ -219,8 +218,7 @@ class SyncLoop(
             // With more set a page ends at its last item (huddle-server/API.md), so the next ask moves on.
             if (page.more && page.next != page.items.lastOrNull()?.seq) return paused("a page that does not end at its last item")
             for (item in page.items) {
-                // The head counts each id once, so an old blob beside the current one would reach the merge unchecked.
-                if (item.seq <= last || !ids.add(item.id.toByteString())) return paused("an item out of order or twice")
+                if (item.seq <= last) return paused("an item out of order")
                 last = item.seq
             }
             items += page.items
@@ -228,7 +226,9 @@ class SyncLoop(
             next = page.next
         } while (page.more)
         if (last > next) return paused("an item past the pull's last seq")
-        val copy = state.items + items.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
+        // An id twice is another device's push between pages, or an old blob: only the newest copy is checked and applied.
+        val latest = items.asReversed().distinctBy { it.id.toByteString() }.asReversed()
+        val copy = state.items + latest.associate { it.id.toByteString() to SyncCodec.sha(it.blob) }
         val head = sealedHead?.let { SyncCodec.openHead(binding.keys, binding.keyVersion, it) }
         val whole = if (sealedHead == null) {
             next == 0L && state.verified == 0L && copy.isEmpty()
@@ -244,7 +244,7 @@ class SyncLoop(
             if (later.isNotEmpty()) hold[id] = HeldItem(item.info, later)
             HeldItem(item.info, now).takeIf { now.isNotEmpty() }
         }
-        val pulled = items.map { item ->
+        val pulled = latest.map { item ->
             val plain = SyncCodec.open(binding.keys, item) ?: return paused("an item that does not open")
             val elements = plain.payload.takeIf { plain.format == SyncCodec.FORMAT }?.let { if (it.isEmpty()) JsonObject(emptyMap()) else jsonObject(it.decodeToString()) }
                 ?: return@map PulledItem(item, plain, null)
@@ -297,24 +297,24 @@ class SyncLoop(
 
     /**
      * [elements] split into those whose newest stamp is past [limit], a day ahead, and the rest (5.3). A payload with a
-     * stamp of its own, as a playlist manifest has, is held or applied whole.
+     * stamp of its own, as a playlist manifest or an emptied chunk has, is held or applied whole.
      */
     private fun split(elements: JsonObject, limit: Long): Pair<JsonObject, JsonObject> {
         val none = JsonObject(emptyMap())
-        if (elements[STAMP] is JsonPrimitive) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
+        if (elements.any { (name, value) -> name in STAMP_KEYS && value is JsonPrimitive }) return if ((newest(elements) ?: Long.MIN_VALUE) > limit) elements to none else none to elements
         val (later, now) = elements.entries.partition { (_, element) -> (newest(element) ?: Long.MIN_VALUE) > limit }
         return JsonObject(later.associate { it.toPair() }) to JsonObject(now.associate { it.toPair() })
     }
 
     /**
-     * The newest `at` of every `stamp` and `stamps` text anywhere in [element], read as `ShelfStore.stampOf` reads it
+     * The newest `at` of every stamp text under [STAMP_KEYS] anywhere in [element], read as `ShelfStore.stampOf` reads it
      * (app/.../ShelfStore.kt:500, out of :shared's reach); one it cannot read counts as the far future, so it is held.
      */
     private fun newest(element: JsonElement, key: String? = null): Long? = when (element) {
-        is JsonObject -> element.entries.mapNotNull { (name, value) -> newest(value, if (key == STAMPS) STAMPS else name) }.maxOrNull()
+        is JsonObject -> element.entries.mapNotNull { (name, value) -> newest(value, if (key in STAMP_KEYS) key else name) }.maxOrNull()
         is JsonArray -> element.mapNotNull { newest(it, key) }.maxOrNull()
         JsonNull -> null
-        is JsonPrimitive -> if (key != STAMP && key != STAMPS) null else element.takeIf { it.isString }?.content?.substringBefore(':')?.toLongOrNull() ?: Long.MAX_VALUE
+        is JsonPrimitive -> if (key !in STAMP_KEYS) null else element.takeIf { it.isString }?.content?.substringBefore(':')?.toLongOrNull() ?: Long.MAX_VALUE
     }
 
     private fun bug(what: String): SyncResult {
@@ -412,8 +412,6 @@ class SyncLoop(
         private const val ACCOUNT_FULL = "account_full"
         private const val RETRY_AFTER = "retry-after"
         private const val ERROR = "error"
-        private const val STAMP = "stamp"
-        private const val STAMPS = "stamps"
         private const val MIB = 1024 * 1024
         private const val TIMEOUT_MS = 15_000
         private const val OK = 200
@@ -427,5 +425,8 @@ class SyncLoop(
         private const val SERVICE_UNAVAILABLE = 503
         private const val INSUFFICIENT_STORAGE = 507
         private val REDIRECTS = 300..399
+
+        /** Every field a merge reads as a stamp: ShelfStore's `stamp`, `stamps` and `saved_at`, and an emptied chunk's (3.5). */
+        private val STAMP_KEYS = setOf("stamp", "stamps", "saved_at", "emptied")
     }
 }
