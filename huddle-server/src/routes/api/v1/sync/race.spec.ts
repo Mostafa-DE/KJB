@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { eq } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
-import { deleteIdleSync } from "@/data-access/sync"
+import { completePull, deleteIdleSync } from "@/data-access/sync"
 import { db } from "@/db"
 import { syncAccounts, syncDevices, syncItems } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
@@ -96,7 +96,9 @@ describe.skipIf(notOnRealPostgres)("retention: a join while the cleanup runs", (
       settled = true
     })
     for (let waited = 0; !settled; waited += 10) {
-      const { rows } = await db.$client.query("select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock'")
+      const { rows } = await db.$client.query(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
       if (rows[0].waiting > 0) break
       if (waited > 5000) throw new Error("the cleanup never reached the account")
       await sleep(10)
@@ -107,5 +109,39 @@ describe.skipIf(notOnRealPostgres)("retention: a join while the cleanup runs", (
 
     expect(await db.$count(syncAccounts, eq(syncAccounts.id, account.id))).toBe(1)
     expect(await db.$count(syncDevices, eq(syncDevices.accountId, account.id))).toBe(1)
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("lock order: a device's final pull while its push holds the account", () => {
+  it("waits for the push instead of deadlocking with it", async () => {
+    const account = await seedAccount()
+    const device = await join(account)
+    // A push in flight: it holds the account row, and writes the device row last.
+    const pushing = await db.$client.connect()
+    await pushing.query("begin")
+    await pushing.query("select id from sync_accounts where id = $1 for update", [account.id])
+
+    let settled = false
+    const completing = completePull({ id: device.device, accountId: account.id, lineageId: account.lineageId }, 0).finally(() => {
+      settled = true
+    })
+    for (let waited = 0; !settled; waited += 10) {
+      const { rows } = await db.$client.query(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+      if (rows[0].waiting > 0) break
+      if (waited > 5000) throw new Error("the pull never waited on the push")
+      await sleep(10)
+    }
+    const pushed = pushing.query("update sync_devices set pulled_to = 0 where id = $1", [device.device]).then(
+      () => "written",
+      (error: { code?: string }) => error.code,
+    )
+    const pushOutcome = await pushed
+    await pushing.query(pushOutcome === "written" ? "commit" : "rollback")
+    pushing.release()
+
+    expect(pushOutcome).toBe("written")
+    await expect(completing).resolves.toBeUndefined()
   })
 })
