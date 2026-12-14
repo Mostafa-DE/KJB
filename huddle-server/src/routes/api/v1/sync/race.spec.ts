@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 import { eq } from "drizzle-orm"
 import { describe, expect, it, vi } from "vitest"
-import { completePull, deleteIdleSync, setOwner } from "@/data-access/sync"
+import { completePull, deleteIdleSync, makeScriptPass, pushItems, setOwner } from "@/data-access/sync"
 import { db, storageKey } from "@/db"
 import { syncAccounts, syncDevices, syncItems, syncPasses, syncResetEvents } from "@/db/schema"
 import { LIMITS } from "@/lib/limits"
@@ -29,6 +29,35 @@ describe.skipIf(notOnRealPostgres)("SeqRaceTest: pushes to one account at once",
     const [row] = await db.select({ seq: syncAccounts.seq }).from(syncAccounts)
     expect(row.seq).toBe(2)
     expect((await db.select({ seq: syncItems.seq }).from(syncItems)).map((entry) => entry.seq).sort()).toEqual([1, 2])
+  })
+})
+
+describe.skipIf(notOnRealPostgres)("SeqRaceTest: two pushes from one seq, both inside their transactions", () => {
+  it("lets the second see the first's seq and refuse with pull_first", async () => {
+    const account = await seedAccount()
+    const devices = [await join(account), await join(account)]
+    // Holds the items table, so each push stops at its first read of items, after it has read the account.
+    const blocker = await db.$client.connect()
+    await blocker.query("begin")
+    await blocker.query("lock table sync_items in access exclusive mode")
+
+    const pushing = devices.map((device) =>
+      pushItems({ id: device.device, accountId: account.id, lineageId: account.lineageId }, 0, [item()], Buffer.from("head")),
+    )
+    for (let waited = 0; ; waited += 10) {
+      const { rows } = await db.$client.query(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()",
+      )
+      if (rows[0].waiting >= 2) break
+      if (waited > 5000) throw new Error("the pushes never both waited")
+      await sleep(10)
+    }
+    await blocker.query("commit")
+    blocker.release()
+    const pushed = await Promise.all(pushing)
+
+    expect(pushed.map((answer) => answer.outcome).sort()).toEqual(["pull_first", "pushed"])
+    expect(await db.$count(syncItems)).toBe(1)
   })
 })
 
@@ -203,11 +232,13 @@ describe.skipIf(notOnRealPostgres)("ResetTest: resets at once", () => {
 })
 
 describe.skipIf(notOnRealPostgres)("PassTest: passes at once at 9 this month", () => {
-  it("makes exactly one more and refuses the others with 429", async () => {
+  it("makes exactly one more from the owner's devices and the owner script together, and refuses the others with 429", async () => {
     const owner = await bootstrapOwner()
     for (let i = 1; i < LIMITS.syncPassesPerMonth; i++) await makePass(owner)
+    const fromDevice = () => call(handleSyncPass, { handle: owner.handle, auth: owner.auth })
+    const fromScript = () => makeScriptPass().then(() => ({ status: 200 }), (error: { status: number }) => ({ status: error.status }))
 
-    const made = await Promise.all(Array.from({ length: 4 }, () => call(handleSyncPass, { handle: owner.handle, auth: owner.auth })))
+    const made = await Promise.all([fromDevice(), fromScript(), fromDevice(), fromScript()])
 
     expect(made.map((answer) => answer.status).sort()).toEqual([200, 429, 429, 429])
     expect(await db.$count(syncPasses)).toBe(LIMITS.syncPassesPerMonth)
