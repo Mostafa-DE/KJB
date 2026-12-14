@@ -23,7 +23,8 @@ import java.io.InputStream
  * use through its ToUnicode map, unmapped.pdf has no Unicode for its letters (U+FFFD), nospace.pdf none for its
  * spaces, cid-space.pdf none for the blank space glyph of its composite font, cjk-partial.pdf maps one letter of a
  * predefined CMap's font; spaceline.pdf has a row of space glyphs above its words; broken.pdf has a font that cannot load on its second page and a JPEG 2000 image on its third; forms.pdf is
- * a scan whose layer is in presentation forms, outlined.pdf a page of filled paths with no glyphs. Then the book page's
+ * a scan whose layer is in presentation forms, outlined.pdf a page of filled paths with no glyphs, spacescan.pdf a scan
+ * whose invisible layer is only spaces. Then the book page's
  * override, the layer check (the lead's rulings on P3-3 and P3-4), and r295 2d's locks.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -117,6 +118,16 @@ class PageSourceTest {
         assertTrue(PdfText.layerOk(listOf(arabic + "Ελληνικά κείμενα εδώ", "كتب ورين رسالة طويلة إلى صديقه عن الكتاب الذي قرأه أمس في المكتبة الكبيرة مع أصدقائه Wren Auk")))
         assertTrue(PdfText.layerOk(listOf(arabic + "ﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪ")))
         assertTrue(PdfText.layerOk(listOf(arabic, arabic, arabic, "".repeat(10))))
+        // A supplementary plane's private use counts once a code point, as the BMP's does.
+        assertFalse(PdfText.layerOk(listOf(arabic + "\uDB80\uDC00".repeat(4))))
+    }
+
+    @Test
+    fun `a scan whose layer is only spaces is a picture, read by OCR`() {
+        // spacescan.pdf (the lane's own): a grey image over the whole page, then invisible text of spaces only (S2a item g).
+        val page = load("spacescan").use { PdfText.read(it, 0, { true }) }
+        assertEquals(PageSource.OCR to emptyList<TextLine>(), page.source to page.lines)
+        assertEquals(null, load("spacescan").use { PdfText.scanText(it, 0) })
     }
 
     @Test
@@ -141,7 +152,8 @@ class PageSourceTest {
         assertEquals(PdfText.Refusal.DRM, refusal { PdfText.open(drm.inputStream(), drm.size.toLong()) })
         assertEquals(PdfText.Refusal.TOO_BIG, refusal { PdfText.open(open.inputStream(), 301L * 1024 * 1024) })
         assertEquals(PdfText.Refusal.UNREADABLE, refusal { PdfText.open("not a PDF".byteInputStream(), 9) })
-        for (error in listOf(IllegalStateException("Kit"), NoClassDefFoundError("Kit"))) {
+        // A stack overflow while PdfBox loads (deep nesting, S2a item b) is unreadable too.
+        for (error in listOf(IllegalStateException("Kit"), NoClassDefFoundError("Kit"), StackOverflowError("Kit"))) {
             assertEquals(PdfText.Refusal.UNREADABLE, refusal { PdfText.open(object : InputStream() { override fun read(): Int = throw error }, 9) })
         }
     }

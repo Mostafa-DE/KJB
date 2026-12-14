@@ -244,7 +244,7 @@ class SettingsStoreTest {
             """"playerUi":{"showLyrics":true,"flipHintShown":true,"recentQueueHintShown":true},""" +
             """"backup":{"automatic":true,"folderUri":"content://com.android.externalstorage.documents/tree/primary%3ABackups","made":["primary:Backups/KJB backup 2026-11-10.zip"]},""" +
             """"advanced":{"gaplessPlayback":false,"audioOffload":true,"notificationButtons":"SHUFFLE_REPEAT","levellingBoostDb":-4,"keepAlbumsGapless":false},""" +
-            """"nav":{"favouritesTab":"ARTISTS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{"LYRICS":true,"PLAYBACK":false},"recapSeen":"2026-10","recapRead":null,"recapDue":false},""" +
+            """"nav":{"favouritesTab":"ARTISTS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"arabicOcrDeclined":false,"settingsSections":{"LYRICS":true,"PLAYBACK":false},"recapSeen":"2026-10","recapRead":null,"recapDue":false},""" +
             """"display":{"theme":"DARK","pureBlack":true,"dock":[{"tab":"FAVOURITES","shown":true},{"tab":"LIBRARY","shown":true},{"tab":"QUEUES","shown":true},{"tab":"PLAYLISTS","shown":false},{"tab":"BOOKS","shown":true},{"tab":"DOWNLOADS","shown":false},{"tab":"TOOLS","shown":false},{"tab":"INSIGHTS","shown":true},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true}],"dockStyle":"SLIM","hideDockOnScroll":true},""" +
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
@@ -259,7 +259,7 @@ class SettingsStoreTest {
             """"playerUi":{"showLyrics":false,"flipHintShown":false,"recentQueueHintShown":false},""" +
             """"backup":{"automatic":false,"folderUri":null,"made":[]},""" +
             """"advanced":{"gaplessPlayback":true,"audioOffload":false,"notificationButtons":"FAVOURITE","levellingBoostDb":0,"keepAlbumsGapless":true},""" +
-            """"nav":{"favouritesTab":"SONGS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"settingsSections":{},"recapSeen":null,"recapRead":null,"recapDue":false},""" +
+            """"nav":{"favouritesTab":"SONGS","setupDone":false,"tourSeen":false,"whatsNewSeen":0,"notificationsDenied":false,"notificationDenials":0,"huddleNotificationsAsked":false,"arabicOcrDeclined":false,"settingsSections":{},"recapSeen":null,"recapRead":null,"recapDue":false},""" +
             """"display":{"theme":"SYSTEM","pureBlack":false,"dock":[{"tab":"LIBRARY","shown":true},{"tab":"PLAYLISTS","shown":true},{"tab":"QUEUES","shown":false},{"tab":"FAVOURITES","shown":false},{"tab":"DOWNLOADS","shown":false},{"tab":"BOOKS","shown":false},{"tab":"INSIGHTS","shown":false},{"tab":"HUDDLE","shown":false},{"tab":"SEARCH","shown":true},{"tab":"TOOLS","shown":true}],"dockStyle":"STANDARD","hideDockOnScroll":false},""" +
             """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
             """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
@@ -481,6 +481,16 @@ class SettingsStoreTest {
         assertFalse(nav("""{"lastTab":"TOOLS"}""")?.huddleNotificationsAsked ?: true)
         val asked = Settings(nav = NavSettings(huddleNotificationsAsked = true))
         assertTrue(SettingsJson.decode(SettingsJson.encode(asked))!!.nav.huddleNotificationsAsked)
+    }
+
+    @Test
+    fun `a no to the Arabic set is remembered, and a file from before it has said nothing`() {
+        fun nav(json: String) = SettingsJson.decode("""{"nav":$json}""")?.nav
+
+        assertTrue(nav("""{"arabicOcrDeclined":true}""")?.arabicOcrDeclined == true)
+        assertFalse(nav("""{"lastTab":"TOOLS"}""")?.arabicOcrDeclined ?: true)
+        val declined = Settings(nav = NavSettings(arabicOcrDeclined = true))
+        assertTrue(SettingsJson.decode(SettingsJson.encode(declined))!!.nav.arabicOcrDeclined)
     }
 
     @Test

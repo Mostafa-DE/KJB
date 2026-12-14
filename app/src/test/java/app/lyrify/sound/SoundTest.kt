@@ -102,7 +102,7 @@ class SoundTest {
     }
 
     /** A server that answers every request with [bytes] bytes of zeros: the right size, not the right file. */
-    private class Zeros(uri: URI, private val bytes: Long) : HttpURLConnection(uri.toURL()) {
+    internal class Zeros(uri: URI, private val bytes: Long) : HttpURLConnection(uri.toURL()) {
         override fun getResponseCode(): Int = HTTP_OK
 
         override fun getHeaderField(name: String?): String? = null

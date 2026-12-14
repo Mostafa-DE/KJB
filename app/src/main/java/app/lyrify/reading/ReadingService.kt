@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -13,44 +15,65 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import androidx.core.os.BundleCompat
 import app.lyrify.LOG_TAG
 import app.lyrify.ai.api.Wire
+import app.lyrify.models.ModelStore
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
+import java.io.Closeable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 5.4: the reader's PDF text, in its own process (`:reading`, the manifest), so a hostile or huge PDF can only kill
- * that process. KJB binds it and sends [READ] with a read-only file descriptor, the output path, the page shown and the
- * book page's override; it replies [PAGE] with each page's [PageText] JSON as it is read (arg1 the page), then [DONE]
- * or [FAILED] with a [PdfText.Refusal]. As AiService's results: a page longer than [Wire.RESULT_PART_CHARS] comes with
- * no text, and KJB asks for it in [PART]s (arg1 the page, arg2 the part), each answered with [Wire.part] of it, so no
- * burst fills KJB's binder buffer. Replies name no book: each [READ] needs its own replyTo, and a [PART] is answered
- * from the book read last. A READ that asks [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text
- * when it would not fit one reply), and with [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ] lets the
- * one before finish its page, write and stop. When KJB's process dies, the book finishes its page, writes and the
- * service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and times
- * only.
+ * that process. KJB binds it and sends [READ] with a read-only file descriptor, the output path, the page shown, the
+ * book page's override and, once they are here, the OCR [MODELS] folder and the pages the person turned ([TURNS]); it
+ * replies [PAGE] with each page's [PageText] JSON as it is read (arg1 the page), then [DONE] (with 3.2's text hash when
+ * the book was read whole by KJB's own reading) or [FAILED] with a [PdfText.Refusal]. A page PdfText leaves to OCR is
+ * read by [Ocr] when the models are given. As AiService's results: a page longer than [Wire.RESULT_PART_CHARS] comes
+ * with no text, and KJB asks for it in [PART]s (arg1 the page, arg2 the part), each answered to the PART's own replyTo
+ * with [Wire.part] of it, or with no text when that replyTo is not the current book's. A READ that asks
+ * [WITH_CONTENTS] gets the file's outline first ([CONTENTS], JSON, no text when it would not fit one reply), and with
+ * [NO_PAGES] only that, then [DONE]. [SHOW] moves a page to the front. One book at a time on one thread: a new [READ]
+ * lets the one before finish its page, write and stop. When KJB's process dies, the book finishes its page, writes and
+ * the service stops. It writes only the path it is given, beside and swapped in once it decodes; it logs counts and
+ * times only.
  */
 class ReadingService : Service() {
     private val worker = HandlerThread("reading").apply { start() }
     private val messenger = Messenger(Handler(Looper.getMainLooper()) { message -> handle(message); true })
     private var book: Book? = null
+
+    /** OCR's nets for a models folder, and a book's pages drawn for them; a test gives its own. */
+    internal var nets: (File) -> Ocr.Nets = ::OcrNets
+    internal var images: (ParcelFileDescriptor) -> PageImages = ::RenderedPages
+
+    /** The nets of the models folder last used, on the worker thread only. */
+    private var loaded: Pair<File, Ocr.Nets>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +86,7 @@ class ReadingService : Service() {
 
     override fun onDestroy() {
         book?.stop = true
+        Handler(worker.looper).post { (loaded?.second as? AutoCloseable)?.close() }
         worker.quitSafely()
         super.onDestroy()
     }
@@ -74,7 +98,8 @@ class ReadingService : Service() {
                 val fd = BundleCompat.getParcelable(data, FD, ParcelFileDescriptor::class.java) ?: return
                 val replyTo = message.replyTo ?: return fd.close()
                 book?.stop = true
-                val next = Book(fd, File(data.getString(OUT).orEmpty()), message.arg1, PdfText.Override.entries[message.arg2], replyTo, data.getBoolean(WITH_CONTENTS), data.getBoolean(NO_PAGES))
+                val turns = data.getIntArray(TURNS)?.toList()?.chunked(2)?.associate { (page, quarter) -> page to quarter }.orEmpty()
+                val next = Book(fd, File(data.getString(OUT).orEmpty()), message.arg1, PdfText.Override.entries[message.arg2], replyTo, data.getBoolean(WITH_CONTENTS), data.getBoolean(NO_PAGES), data.getString(MODELS)?.let(::File), turns)
                 book = next
                 try {
                     replyTo.binder.linkToDeath(next.death, 0)
@@ -84,7 +109,30 @@ class ReadingService : Service() {
                 Handler(worker.looper).post { next.read() }
             }
             SHOW -> book?.show(message.arg1)
-            PART -> book?.part(message.arg1, message.arg2)
+            PART -> {
+                val asker = message.replyTo ?: return
+                val current = book
+                if (current?.replyTo == asker) return current.part(message.arg1, message.arg2)
+                // A pull of a read that is no longer the book's: answered with no text, as IAiAddon.result answers an unknown job.
+                try {
+                    asker.send(Message.obtain(null, PART, message.arg1, message.arg2).apply { data = Bundle() })
+                } catch (e: RemoteException) {
+                    Log.w(LOG_TAG, "reading: an old pull not answered (${e.javaClass.simpleName})")
+                }
+            }
+        }
+    }
+
+    /** The nets for [folder], loaded once and kept for the next book; null when they do not load (the book goes on without OCR). */
+    private fun netsFor(folder: File): Ocr.Nets? {
+        loaded?.takeIf { it.first == folder }?.let { return it.second }
+        (loaded?.second as? AutoCloseable)?.close()
+        loaded = null
+        return try {
+            nets(folder).also { loaded = folder to it }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "reading: the OCR models did not load (${e.javaClass.simpleName})")
+            null
         }
     }
 
@@ -93,9 +141,11 @@ class ReadingService : Service() {
         private val out: File,
         private val first: Int,
         private val override: PdfText.Override,
-        private val replyTo: Messenger,
+        val replyTo: Messenger,
         private val withContents: Boolean,
         private val noPages: Boolean,
+        private val models: File?,
+        private val turns: Map<Int, Int>,
     ) {
         @Volatile var stop = false
 
@@ -110,7 +160,16 @@ class ReadingService : Service() {
             orphaned = true
         }
         private val queue = ArrayDeque<Int>()
+
+        /** The pages as KJB's own reading has them, written to [out]; and the pages read as the person turned them, only sent. */
         private val pages = sortedMapOf<Int, PageText>()
+        private val turned = HashMap<Int, PageText>()
+
+        /** The layer check's OCR of a scan page, which is that page's own reading when the layer fails. */
+        private val checked = HashMap<Int, PageText>()
+
+        /** Where the page in flight is noted, so a page that ends `:reading` (out of memory) is not reached again (S2a item a). */
+        private val marker = File(out.path + ".page")
 
         fun show(page: Int) = synchronized(queue) {
             if (queue.remove(page)) queue.addFirst(page)
@@ -118,9 +177,17 @@ class ReadingService : Service() {
 
         /** Part [part] of page [index]'s JSON, as AiService's IAiAddon.result serves a long result; no text for a page not read. */
         fun part(index: Int, part: Int) =
-            reply(PART, index, part, Bundle().apply { putString(TEXT, synchronized(pages) { pages[index] }?.let { Wire.part(JSON.encodeToString(PageText.serializer(), it), part) }) })
+            reply(PART, index, part, Bundle().apply { putString(TEXT, synchronized(pages) { turned[index] ?: pages[index] }?.let { Wire.part(JSON.encodeToString(PageText.serializer(), it), part) }) })
 
         fun read() {
+            // PdfRenderer draws OCR's pages from its own copy of the file: PdfBox's stream closes the one given.
+            val copy = try {
+                models?.let { fd.dup() }
+            } catch (e: IOException) {
+                Log.w(LOG_TAG, "reading: no copy of the book for OCR (${e.javaClass.simpleName})")
+                null
+            }
+            var drawn: PageImages? = null
             try {
                 val started = SystemClock.elapsedRealtime()
                 val document = try {
@@ -140,33 +207,123 @@ class ReadingService : Service() {
                         reply(CONTENTS, data = Bundle().apply { putString(TEXT, JSON.encodeToString(CONTENTS_LIST, fits)) })
                     }
                     if (noPages) return reply(DONE)
+                    val ocr = models?.takeIf { copy != null }?.let(::netsFor)
+                    fun ocred(index: Int, read: PageText, quarter: Int?): PageText = try {
+                        val nets = checkNotNull(ocr)
+                        val image = (drawn ?: images(checkNotNull(copy)).also { drawn = it }).page(index)
+                        Ocr.page(nets, image, index, read.width, read.height, quarter, System.nanoTime() + Ocr.PAGE_NANOS)
+                    } catch (e: Exception) {
+                        // Too slow, a page PdfRenderer cannot draw, a net that fails: read, with no text.
+                        Log.w(LOG_TAG, "reading: page ${index + 1} not read by OCR (${e.javaClass.simpleName})")
+                        PageText(index, read.width, read.height, 0, PageSource.OCR, Ocr.LAYER, lines = emptyList())
+                    }
                     // The pages a read before left in [out] stay, and only the others are read: the text never shrinks.
+                    // An OCR page waits for the models, and one read by other models is kept (design F, one copy).
                     synchronized(pages) { cached(out).forEach { pages[it.page] = it } }
-                    synchronized(queue) { queue += order(document.numberOfPages, first).filter { it !in pages } }
+                    val crashed = marker.takeIf { it.isFile }?.readText()?.split(' ')?.takeIf { it.size == 2 }?.let { (page, stage) -> page.toIntOrNull()?.let { it to stage } }
+                    crashed?.let { (page, stage) ->
+                        Log.w(LOG_TAG, "reading: page ${page + 1} ended the last read ($stage)")
+                        val size = synchronized(pages) { pages[page] }
+                        if (stage == STAGE_OCR) synchronized(pages) { pages[page] = PageText(page, size?.width ?: 0f, size?.height ?: 0f, 0, PageSource.OCR, Ocr.LAYER, lines = emptyList()) }
+                    }
+                    fun unread(index: Int): Boolean {
+                        val page = synchronized(pages) { pages[index] } ?: return true
+                        return Ocr.waits(page, ocr != null, index in turns)
+                    }
+                    StateFiles.sweep(out)
+                    StateFiles.read(StateFiles.nuqta(out), NuqtaState.serializer())?.let { state ->
+                        // From the disk alone: a page stored waiting is unread whether or not this run's OCR loaded.
+                        state.atStart { index -> synchronized(pages) { pages[index] }?.let { Ocr.waits(it, models = true) } ?: true }.takeIf { it != state }?.let { StateFiles.write(StateFiles.nuqta(out), NuqtaState.serializer(), it) }
+                    }
+                    synchronized(queue) { queue += order(document.numberOfPages, first).filter { it < document.numberOfPages && unread(it) } }
+                    // A page left to OCR unwalked keeps its own box, which a looping page tree still has (S2a item k).
+                    fun unwalked(index: Int) = runCatching { document.getPage(index).mediaBox }.getOrNull()
+                        .let { box -> PageText(index, box?.width ?: 0f, box?.height ?: 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList()) }
                     var fresh = 0
-                    val layerOk by lazy { PdfText.layerOk((0 until document.numberOfPages).asSequence().mapNotNull { PdfText.scanText(document, it) }.take(3).toList()) }
+                    // Any stored decision stands, whatever layer made it.
+                    val layerOk by lazy { StateFiles.read(StateFiles.layerCheck(out), LayerCheck.serializer())?.kept ?: checkLayer(document, ocr?.let { ::ocred }) }
                     while (!stop) {
                         val index = synchronized(queue) { queue.removeFirstOrNull() } ?: break
-                        val page = try {
-                            PdfText.read(document, index, { layerOk }, override)
-                        } catch (e: Throwable) {
-                            // PdfText leaves a page PdfBox fails on to OCR; this is for its page tree and the layout after. A
-                            // stack overflow (deep nesting, a looping page tree) ends only its page; out of memory ends :reading.
-                            if (e !is Exception && e !is LinkageError && e !is StackOverflowError) throw e
-                            Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
-                            PageText(index, 0f, 0f, 0, PageSource.OCR, PdfText.LAYER, lines = emptyList())
+                        var page = synchronized(pages) { pages[index] }
+                        if (page == null) {
+                            note(index, STAGE_WALK)
+                            page = if (crashed == index to STAGE_WALK) {
+                                unwalked(index)
+                            } else {
+                                try {
+                                    // The check's OCR notes its own pages; this page is the one in flight again after it.
+                                    PdfText.read(document, index, { layerOk.also { note(index, STAGE_WALK) } }, override)
+                                } catch (e: Throwable) {
+                                    // PdfText leaves a page PdfBox fails on to OCR; this is for its page tree and the layout after. A
+                                    // stack overflow (deep nesting, a looping page tree) ends only its page; out of memory ends :reading.
+                                    if (e !is Exception && e !is LinkageError && e !is StackOverflowError) throw e
+                                    if (e is StackOverflowError) PdfText.overflowed = true
+                                    Log.w(LOG_TAG, "reading: page ${index + 1} to OCR (${e.javaClass.simpleName})")
+                                    unwalked(index)
+                                }
+                            }
+                        }
+                        if (Ocr.waits(page, ocr != null)) {
+                            note(index, STAGE_OCR)
+                            page = checked.remove(index) ?: ocred(index, page, null)
                         }
                         synchronized(pages) { pages[index] = page }
-                        reply(PAGE, index, data = Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), page).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
+                        val sent = turns[index]?.takeIf { ocr != null && page.source == PageSource.OCR && crashed != index to STAGE_TURN }?.let { quarter ->
+                            note(index, STAGE_TURN)
+                            ocred(index, page, quarter).also { synchronized(pages) { turned[index] = it } }
+                        } ?: page
+                        reply(PAGE, index, data = Bundle().apply { putString(TEXT, JSON.encodeToString(PageText.serializer(), sent).takeIf { it.length <= Wire.RESULT_PART_CHARS }) })
                         if (++fresh == 1 || fresh % WRITE_EVERY == 0) write()
                     }
-                    val written = fresh == 0 || write()
+                    // A page the marker named is written too, so the next read does not reach it either.
+                    val written = fresh == 0 && crashed == null || write()
+                    if (written) marker.delete()
                     Log.i(LOG_TAG, "reading: ${pages.size} of ${document.numberOfPages} pages in ${SystemClock.elapsedRealtime() - started} ms")
-                    if (unsent || !written) reply(FAILED, PdfText.Refusal.RETRY.ordinal) else if (queue.isEmpty()) reply(DONE)
+                    val hash = if (override == PdfText.Override.NONE) synchronized(pages) { textHashWithOcr(pages, document.numberOfPages) } else null
+                    if (unsent || !written) {
+                        reply(FAILED, PdfText.Refusal.RETRY.ordinal)
+                    } else if (queue.isEmpty()) {
+                        reply(DONE, data = hash?.let { (layer, sha, letters) -> Bundle().apply { putString(LAYER, layer); putString(HASH, sha); putLong(LETTERS, letters) } })
+                    }
                 }
             } finally {
-                replyTo.binder.unlinkToDeath(death, 0)
+                drawn?.close()
+                copy?.close()
                 if (orphaned) stopSelf()
+                // A class whose initializer overflowed stays broken for the life of the process: `:reading` is begun again.
+                if (PdfText.overflowed) Process.killProcess(Process.myPid())
+                replyTo.binder.unlinkToDeath(death, 0)
+            }
+        }
+
+        /**
+         * 5.3's layer check on the book's first three scan pages within its first [LAYER_PAGES] (Opus P3-1's bound): the
+         * file's side (PdfText.layerOk), and with the models KJB's OCR of the same pages, which must agree within CER 15%
+         * with no line reversed. A decision OCR made is stored in `.layercheck`.
+         */
+        private fun checkLayer(document: PDDocument, ocred: ((Int, PageText, Int?) -> PageText)?): Boolean {
+            val scans = (0 until minOf(document.numberOfPages, LAYER_PAGES)).asSequence().mapNotNull { i -> PdfText.scanText(document, i)?.let { i to it } }.take(3).toList()
+            val (kept, record) = decideLayer(scans, ocred?.let { ocr ->
+                { i: Int ->
+                    val layer = PdfText.read(document, i, { true }, PdfText.Override.FILE)
+                    // A page read by OCR before (or one whose OCR ended `:reading`) is not drawn again.
+                    val read = synchronized(pages) { pages[i] }?.takeIf { it.source == PageSource.OCR && !Ocr.waits(it, models = true) } ?: run {
+                        note(i, STAGE_OCR)
+                        ocr(i, layer, null).also { checked[i] = it }
+                    }
+                    Ocr.agrees(layer, read)
+                }
+            })
+            record?.let { StateFiles.write(StateFiles.layerCheck(out), LayerCheck.serializer(), it) }
+            return kept
+        }
+
+        private fun note(index: Int, stage: String) {
+            try {
+                out.parentFile?.mkdirs()
+                marker.writeText("$index $stage")
+            } catch (e: IOException) {
+                Log.w(LOG_TAG, "reading: page ${index + 1} not noted (${e.javaClass.simpleName})")
             }
         }
 
@@ -178,7 +335,8 @@ class ReadingService : Service() {
                 out.parentFile?.mkdirs()
                 // A name of its own in the same folder: two reads of one book never write one temp file.
                 next = File.createTempFile(out.name, ".new", out.parentFile)
-                GZIPOutputStream(next.outputStream()).bufferedWriter().use { it.write(JSON.encodeToString(PAGES, pages.values.toList())) }
+                val all = synchronized(pages) { pages.values.toList() }
+                GZIPOutputStream(next.outputStream()).bufferedWriter().use { it.write(JSON.encodeToString(PAGES, all)) }
                 GZIPInputStream(next.inputStream()).buffered().use { JSON.decodeFromStream(PAGES, it) }
                 if (!next.renameTo(out)) throw IOException("rename")
                 true
@@ -201,6 +359,31 @@ class ReadingService : Service() {
         }
     }
 
+    /** A book's pages drawn for OCR (6.2 step 1). */
+    internal interface PageImages : Closeable {
+        fun page(index: Int): Ocr.Rgb
+    }
+
+    /** Through PdfRenderer, the reader's own renderer: the page as shown, its long side [Ocr.RENDER_SIDE] pixels, on white. */
+    private class RenderedPages(fd: ParcelFileDescriptor) : PageImages {
+        private val renderer = PdfRenderer(fd)
+
+        override fun page(index: Int): Ocr.Rgb = renderer.openPage(index).use { open ->
+            val scale = Ocr.RENDER_SIDE.toFloat() / max(open.width, open.height).coerceAtLeast(1)
+            val bitmap = createBitmap((open.width * scale).roundToInt().coerceAtLeast(1), (open.height * scale).roundToInt().coerceAtLeast(1))
+            try {
+                bitmap.eraseColor(Color.WHITE)
+                open.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val pixels = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+                Ocr.rgb(bitmap.width, bitmap.height, pixels)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        override fun close() = renderer.close()
+    }
+
     companion object {
         const val READ = 1
         const val SHOW = 2
@@ -217,12 +400,22 @@ class ReadingService : Service() {
         const val WITH_CONTENTS = "contents"
         const val NO_PAGES = "noPages"
 
+        /** A READ's OCR models folder, and the person's turns as pairs of page and quarter (Rotate page). */
+        const val MODELS = "models"
+        const val TURNS = "turns"
+
+        /** DONE's text hash (3.2). */
+        const val LAYER = "layer"
+        const val HASH = "hash"
+        const val LETTERS = "letters"
+
         /** 5.4's order: the page shown first, then forward, then the rest. */
         fun order(count: Int, first: Int): List<Int> = (first.coerceIn(0, count) until count) + (0 until first.coerceIn(0, count))
 
         /**
-         * 3.2's text hash of a book read whole ([pages] of [count]): its layer, the SHA-256 of the folded words of every page
-         * in order, one space apart, and the letters in them; null while a page is not read or is OCR's (none before S3).
+         * Read-along's 3.2 text hash of a book read whole ([pages] of [count]): the text layer, the SHA-256 of the folded
+         * words of every page in order, one space apart, and the letters in them; null while a page is not read or is OCR's.
+         * With no OCR page it is [textHashWithOcr]'s.
          */
         fun textHash(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
             val all = (0 until count).map { pages[it] ?: return null }
@@ -231,6 +424,24 @@ class ReadingService : Service() {
             val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }
             return Triple(PdfText.LAYER, sha, letters(folded).toLong())
         }
+
+        /**
+         * 3.2's text hash of a book KJB's own reading has read whole ([pages] of [count]): its layer (the one OCR layer
+         * its OCR pages were read under, the text layer with none), the SHA-256 of the folded words of every page in
+         * order, one space apart, and the letters in them; null while a page is not read or waits, or while two OCR
+         * layers read the book.
+         */
+        fun textHashWithOcr(pages: Map<Int, PageText>, count: Int): Triple<String, String, Long>? {
+            val all = (0 until count).map { pages[it] ?: return null }
+            val layers = all.filter { it.source == PageSource.OCR }.map { it.layer }.toSet()
+            if (all.any { Ocr.waits(it, models = true) } || layers.size > 1) return null
+            val folded = foldText(all.flatMap { page -> page.lines.flatMap { it.words } }.joinToString(" ") { it.text }).text
+            val sha = MessageDigest.getInstance("SHA-256").digest(folded.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+            return Triple(layers.singleOrNull() ?: PdfText.LAYER, sha, letters(folded).toLong())
+        }
+
+        /** Where the reader's text of the part keyed [key] (`sha256:<hex>`) is kept: files/shelf/text/<fileSha>-<layer>.json.gz (5.4). */
+        fun textFile(filesDir: File, key: String): File = File(filesDir, "shelf/text/${key.substringAfterLast(':')}-${PdfText.LAYER}.json.gz")
 
         /** The pages written to [out] so far, decoded as the file streams in; none when there is no file or it does not decode. */
         @OptIn(ExperimentalSerializationApi::class)
@@ -242,12 +453,123 @@ class ReadingService : Service() {
             emptyList()
         }
 
+        /**
+         * The layer check from the window's scan pages [scans] (index and file text) and, with OCR, whether OCR
+         * [agrees] on each: kept or not, and the record to store only when OCR decided; a file-side drop or a window
+         * with no scan page stores nothing.
+         */
+        internal fun decideLayer(scans: List<Pair<Int, String>>, agrees: ((Int) -> Boolean)?): Pair<Boolean, LayerCheck?> = when {
+            !PdfText.layerOk(scans.map { it.second }) -> false to null
+            agrees == null || scans.isEmpty() -> true to null
+            else -> scans.all { (i, _) -> agrees(i) }.let { kept -> kept to LayerCheck(kept, Ocr.LAYER) }
+        }
+
         private const val WRITE_EVERY = 25
+        private const val LAYER_PAGES = 30
+        private const val STAGE_WALK = "walk"
+        private const val STAGE_OCR = "ocr"
+        private const val STAGE_TURN = "turn"
         internal val JSON = Json { ignoreUnknownKeys = true }
         internal val PAGES = ListSerializer(PageText.serializer())
         internal val CONTENTS_LIST = ListSerializer(Contents.serializer())
     }
 }
+
+/**
+ * `:reading`'s state files beside a book's text file (design F): `.nuqta`, the Nuqta read's tries and counts, and
+ * `.layercheck`, the layer check's result. Each is written whole to `<file>.part`, synced and renamed over the file, so
+ * a death leaves the old file or the new one.
+ */
+internal object StateFiles {
+    fun nuqta(out: File) = File(out.path + ".nuqta")
+
+    fun layerCheck(out: File) = File(out.path + ".layercheck")
+
+    fun book(out: File) = File(out.path + ".book")
+
+    fun stopped(out: File) = File(out.path + ".stopped")
+
+    fun window(filesDir: File) = File(filesDir, "shelf/text/reading-window")
+
+    fun readingBook(filesDir: File) = File(filesDir, "shelf/text/reading-book")
+
+    fun <T> write(file: File, serializer: KSerializer<T>, value: T): Boolean {
+        val part = File(file.path + ModelStore.PART)
+        return try {
+            file.parentFile?.mkdirs()
+            FileOutputStream(part).use { stream ->
+                stream.write(ReadingService.JSON.encodeToString(serializer, value).encodeToByteArray())
+                stream.fd.sync()
+            }
+            Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            true
+        } catch (e: IOException) {
+            Log.w(LOG_TAG, "reading: ${file.name} not written (${e.javaClass.simpleName})")
+            part.delete()
+            false
+        }
+    }
+
+    /** None when there is no file; an unreadable one is none too, logged and left in place for a person to look at. */
+    fun <T> read(file: File, serializer: KSerializer<T>): T? = try {
+        if (file.isFile) ReadingService.JSON.decodeFromString(serializer, file.readText()) else null
+    } catch (e: IOException) {
+        null.also { Log.w(LOG_TAG, "reading: ${file.name} not read (${e.javaClass.simpleName})") }
+    } catch (e: IllegalArgumentException) {
+        null.also { Log.w(LOG_TAG, "reading: ${file.name} not read (${e.javaClass.simpleName})") }
+    }
+
+    /** Deletes the parts a death left of the files `:reading` writes for [out]; the main process's own are not touched. */
+    fun sweep(out: File) = listOf(nuqta(out), layerCheck(out)).map { File(it.path + ModelStore.PART) }.filter { it.exists() }.forEach { part ->
+        if (!part.delete()) Log.w(LOG_TAG, "reading: ${part.name} not deleted")
+    }
+}
+
+/** A book's `.nuqta` (design F, "The book's state file"): the plain Nuqta read in flight, the book's tries and each page's counts. */
+@Serializable
+internal data class NuqtaState(
+    val inFlight: InFlight? = null,
+    val readTries: Int = 0,
+    val startTries: Int = 0,
+    val firstStartTry: Long? = null,
+    val pages: Map<Int, PageCounts> = emptyMap(),
+) {
+    /** The page being read and its start by `System.currentTimeMillis`, the clock ApplicationExitInfo's timestamps use. */
+    @Serializable
+    data class InFlight(val page: Int, val startedAt: Long)
+
+    /** A page's 10-minute (and hang) stops and counted kills, cleared when the page is written. */
+    @Serializable
+    data class PageCounts(val stops: Int = 0, val kills: Int = 0)
+
+    /** S3's start rule, from the disk alone: an entry whose page is no longer unread is cleared, counting nothing. */
+    fun atStart(unread: (Int) -> Boolean): NuqtaState = if (inFlight != null && !unread(inFlight.page)) copy(inFlight = null) else this
+}
+
+/** A book's `.book`, settle's file (design F, "What it reads"): the worker's input, the PDF's size and time, the last refusal, the runs that wrote no page. */
+@Serializable
+internal data class BookState(
+    val file: String,
+    val key: String,
+    val title: String,
+    val record: String,
+    val pages: Int,
+    val pdfBytes: Long,
+    val pdfModified: Long,
+    val refusal: PdfText.Refusal? = null,
+    val emptyRuns: Int = 0,
+)
+
+/**
+ * The worker's foreground window (design F, "Android's foreground time"): when it first ran in the foreground after 24
+ * hours or more, and whether Android's 6 hours ran out in it.
+ */
+@Serializable
+internal data class ForegroundWindow(val start: Long, val spent: Boolean = false)
+
+/** A book's `.layercheck` (design E8): the check's result and the layer it was decided under. Any record decides. */
+@Serializable
+internal data class LayerCheck(val kept: Boolean, val layer: String)
 
 /**
  * KJB's side of [ReadingService] (5.4), one book at a time on the main looper: it binds the service, sends READ with the
@@ -264,11 +586,16 @@ internal class ReadingClient(
     private val silenceMs: Long = PdfText.PAGE_NANOS / 1_000_000 + SILENCE_MARGIN_MS,
     private val background: Boolean = false,
 ) {
-    /** What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null when the book was read. */
+    /**
+     * What a read gives, on the main thread: the file's outline first, each page as it comes, then its end, [failed] null
+     * when the book was read, after 3.2's text hash when KJB's own reading has read it whole.
+     */
     interface Reader {
         fun contents(entries: List<Contents>)
 
         fun page(text: PageText)
+
+        fun hashed(layer: String, hash: String, letters: Long) = Unit
 
         fun ended(failed: PdfText.Refusal?)
     }
@@ -299,10 +626,13 @@ internal class ReadingClient(
         override fun onNullBinding(name: ComponentName) = onServiceDisconnected(name)
     }
 
-    /** Reads [file]'s outline and, with [pages], its text into [out] for [reader], the page [first] first, ending the read before. */
-    fun read(file: File, out: File, first: Int, pages: Boolean, reader: Reader) {
+    /**
+     * Reads [file]'s outline and, with [pages], its text into [out] for [reader], the page [first] first, ending the read
+     * before; with the OCR [models] folder its scanned pages too, those the person turned ([turns]) as turned.
+     */
+    fun read(file: File, out: File, first: Int, pages: Boolean, reader: Reader, models: File? = null, turns: Map<Int, Int> = emptyMap()) {
         current?.drop()
-        val next = Read(file, out, first, pages, reader)
+        val next = Read(file, out, first, pages, reader, models, turns)
         current = next
         if (!bound) bound = context.bindService(Intent(context, ReadingService::class.java), connection, Context.BIND_AUTO_CREATE)
         if (!bound) next.end(PdfText.Refusal.RETRY) else if (service != null) next.send()
@@ -323,7 +653,15 @@ internal class ReadingClient(
         bound = false
     }
 
-    private inner class Read(private val file: File, private val into: File, private val first: Int, private val pages: Boolean, private val reader: Reader) {
+    private inner class Read(
+        private val file: File,
+        private val into: File,
+        private val first: Int,
+        private val pages: Boolean,
+        private val reader: Reader,
+        private val models: File?,
+        private val turns: Map<Int, Int>,
+    ) {
         private val replies = Messenger(Handler(Looper.getMainLooper()) { message ->
             handle(message)
             true
@@ -351,7 +689,20 @@ internal class ReadingClient(
                 return end(PdfText.Refusal.UNREADABLE)
             }
             // The message carries its own copy of the descriptor.
-            fd.use { post(Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply { data = Bundle().apply { putParcelable(ReadingService.FD, it); putString(ReadingService.OUT, into.path); putBoolean(ReadingService.WITH_CONTENTS, true); putBoolean(ReadingService.NO_PAGES, !pages) } }) }
+            fd.use {
+                post(
+                    Message.obtain(null, ReadingService.READ, first, PdfText.Override.NONE.ordinal).apply {
+                        data = Bundle().apply {
+                            putParcelable(ReadingService.FD, it)
+                            putString(ReadingService.OUT, into.path)
+                            putBoolean(ReadingService.WITH_CONTENTS, true)
+                            putBoolean(ReadingService.NO_PAGES, !pages)
+                            models?.let { folder -> putString(ReadingService.MODELS, folder.path) }
+                            putIntArray(ReadingService.TURNS, turns.flatMap { (page, quarter) -> listOf(page, quarter) }.toIntArray())
+                        }
+                    },
+                )
+            }
         }
 
         fun post(request: Message) {
@@ -397,6 +748,7 @@ internal class ReadingClient(
                 }
                 ReadingService.DONE -> {
                     done = true
+                    message.data?.getString(ReadingService.HASH)?.let { hash -> reader.hashed(message.data.getString(ReadingService.LAYER).orEmpty(), hash, message.data.getLong(ReadingService.LETTERS)) }
                     if (pulls.isEmpty()) end(if (lost) PdfText.Refusal.RETRY else null)
                 }
                 ReadingService.FAILED -> end(PdfText.Refusal.entries.getOrElse(message.arg1) { PdfText.Refusal.RETRY })

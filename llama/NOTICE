@@ -1,0 +1,9 @@
+KJB :llama
+
+The thread choice in src/main/java/app/lyrify/llama/Nuqta.kt (the fast cores, at 75% or more of the highest max
+frequency, 2 to 6) and the reader's strip cuts follow the Nuqta app, nuqta-ocr
+(https://github.com/SalahAlHaismawi/nuqta-ocr, commit 7993ea46) by Salah AlHaismawi, Apache License 2.0.
+No code from it is copied here.
+
+llama.cpp b13171 (src/main/cpp/llama.cpp), MIT License, Copyright (c) 2023-2026 The ggml authors; its licence is
+src/main/cpp/llama.cpp/LICENSE.

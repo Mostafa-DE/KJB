@@ -18,6 +18,8 @@ rootProject.name = "Lyrify"
 include(":app")
 // TagLib for the tag writer (tags/), a vendored native module.
 include(":taglib")
+// Nuqta, the reader's Arabic page reader, on llama.cpp, a vendored native module used by reading/ only.
+include(":llama")
 // The Baseline Profile's generator and the startup and scroll benchmarks, run on the phone (baselineprofile/).
 include(":baselineprofile")
 // The AI add-on, its own APK (KJB AI, app.lyrify.ai) that KJB installs and binds (lyrify-bench handoff/ai-addon-design.md),

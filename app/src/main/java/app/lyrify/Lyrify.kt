@@ -31,6 +31,7 @@ import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerGraph
 import app.lyrify.reading.ReadAlong
+import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.settings.SettingsRepository
 import app.lyrify.settings.SettingsStore
@@ -111,6 +112,11 @@ class LyrifyApplication : Application(), Configuration.Provider {
             ShelfGraph.start(this)
             // A book removed while KJB ended during Remove's toast has its read-along files forgotten now (r4).
             Lyrify.background.launch { ReadAlong.forgetRemoved(this@LyrifyApplication) }
+            // Once it holds the shelf, settle asks for the background book's run and each complete book's hash (reader S4).
+            Lyrify.background.launch {
+                ShelfGraph.shelf.first { it != null }
+                ReadingWork.processStarted(this@LyrifyApplication)
+            }
         }
     }
 }

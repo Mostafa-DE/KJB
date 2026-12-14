@@ -64,6 +64,7 @@ import app.lyrify.media.NowPlaying
 import app.lyrify.player.PlayerGraph
 import app.lyrify.reading.PDF_TYPE
 import app.lyrify.reading.ReadAlong
+import app.lyrify.reading.ReadingWork
 import app.lyrify.reading.ShelfGraph
 import app.lyrify.addon.Addon
 import app.lyrify.addon.AddonDownloads
@@ -167,6 +168,8 @@ class MainActivity : ComponentActivity() {
         ShelfGraph.front(this)
         // Read-along's model that did not load on this phone is tried again from here (its "can't start" line).
         ReadAlong.modelFailed.value = false
+        // Reader S4: KJB at the front gets Android's 6 hours of background reading back.
+        Lyrify.background.launch { ReadingWork.activityStarted(applicationContext) }
     }
 
     override fun onStop() {
