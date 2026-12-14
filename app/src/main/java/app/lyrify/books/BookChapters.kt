@@ -354,13 +354,12 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
 }
 
 /**
- * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark, or without one when the bytes read
- * as UTF-8 with control characters (a NUL before the end among them) and as UTF-16 of one byte order with only letters,
- * digits, marks, spaces and punctuation, most of them in one block of 256 (one script), the order with more so; else UTF-8
- * (its own mark dropped), and bytes that are no UTF-8 in the
- * 8-bit code page they look like, windows-1256 when they hold an Arabic word there, else windows-1252. Never a
- * replacement character, nor blank for text in any of them. Only a title [cut] at [Mp4Boxes.MAX_TEXT_BYTES] may end in
- * part of a UTF-8 character.
+ * A chapter sample's text, up to a NUL and trimmed: UTF-16 after its byte order mark; else UTF-8 (its own mark dropped),
+ * or UTF-16 without a mark when that UTF-8 has control characters (a NUL before the end among them) and a byte order
+ * gives only letters, digits, marks, spaces and punctuation, most in one block of 256 (one script; the one more so when
+ * both do). Bytes that are no UTF-8 are in the 8-bit code page they look like: windows-1256 when they hold an Arabic word
+ * there, else windows-1252. Never a replacement character, nor blank for text in any of them. Only a title [cut] at
+ * [Mp4Boxes.MAX_TEXT_BYTES] may end in part of a UTF-8 character.
  */
 private fun chapterText(bytes: ByteArray, cut: Boolean): String {
     fun marked(vararg mark: Int) = bytes.size >= mark.size && mark.indices.all { bytes[it].toInt() and 0xFF == mark[it] }
