@@ -61,9 +61,11 @@ class BookChaptersTest {
     }
 
     @Test
-    fun `Ogg chapters are capped`() {
+    fun `Ogg chapters are all read, and the book keeps the cap`() {
         val many = (1..BookState.MAX_CHAPTERS + 20).flatMap { n -> listOf("CHAPTER%04d".format(n) to "00:00:%02d.000".format(n % 60)) }
-        assertEquals(BookState.MAX_CHAPTERS, oggChapters(many, 60_000).size)
+        val read = oggChapters(many, 60_000)
+        assertEquals(BookState.MAX_CHAPTERS + 20, read.size)
+        assertEquals(BookState.MAX_CHAPTERS, BookState().withChapters(single, "1:1", read).entryOf(single)!!.chapters!!.size)
     }
 
     @Test

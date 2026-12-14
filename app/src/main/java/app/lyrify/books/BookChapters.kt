@@ -42,8 +42,8 @@ import androidx.media3.extractor.metadata.Chapter as Media3Chapter
  * Ogg Vorbis and Opus chapters from the file's comments ([comments], key and value as written): `CHAPTER001` is a start
  * as `HH:MM:SS.mmm` and `CHAPTER001NAME` its title. The number only orders them, from 000 (ffmpeg) or 001 (the Vorbis
  * convention); a chapter whose time cannot be read, or that starts past the end of the file, is left out, the rest kept.
- * Each ends where the next starts, the last at [durationMs] (0 when unknown: then nothing is left out by time). At most
- * [BookState.MAX_CHAPTERS].
+ * Each ends where the next starts, the last at [durationMs] (0 when unknown: then nothing is left out by time). Every
+ * one: the book keeps [BookState.MAX_CHAPTERS] and counts the rest ([BookState.withChapters]).
  */
 fun oggChapters(comments: List<Pair<String, String>>, durationMs: Long): List<Chapter> {
     val starts = HashMap<Int, Long>()
@@ -53,7 +53,7 @@ fun oggChapters(comments: List<Pair<String, String>>, durationMs: Long): List<Ch
         val number = match.groupValues[1].toIntOrNull() ?: return@forEach
         if (match.groupValues[2].isEmpty()) chapterTime(value)?.let { starts[number] = it } else names[number] = value
     }
-    val ordered = starts.entries.sortedWith(compareBy<Map.Entry<Int, Long>> { it.value }.thenBy { it.key }).filter { inFile(it.value, durationMs) }.take(BookState.MAX_CHAPTERS)
+    val ordered = starts.entries.sortedWith(compareBy<Map.Entry<Int, Long>> { it.value }.thenBy { it.key }).filter { inFile(it.value, durationMs) }
     return ordered.mapIndexed { at, (number, start) ->
         val end = ordered.getOrNull(at + 1)?.value ?: durationMs
         Chapter(start, endIn(end, start, durationMs), names[number]?.trim()?.takeIf(String::isNotEmpty))
@@ -98,7 +98,6 @@ fun chaptersOf(entries: List<Metadata.Entry>, durationMs: Long): List<Chapter> {
     val ordered = marks.sortedWith(compareBy<Media3Chapter> { it.startTimeMs.coerceAtLeast(0) }.thenBy { (it as? ChapterFrame)?.chapterId?.let { id -> toc?.get(id) } ?: Int.MAX_VALUE })
         .filter { inFile(it.startTimeMs, durationMs) }
         .distinctBy { it.startTimeMs.coerceAtLeast(0) to titleOf(it) }
-        .take(BookState.MAX_CHAPTERS)
     return ordered.mapIndexed { at, mark ->
         val start = mark.startTimeMs.coerceAtLeast(0)
         val next = ordered.subList(at + 1, ordered.size).firstOrNull { it.startTimeMs > start }?.startTimeMs
@@ -120,7 +119,7 @@ private fun titleOf(mark: Media3Chapter): String? {
  * `moov/trak/tref/chap` box names, the audio track's first, one chapter a sample, starting at its `stts` time in that
  * track's own `mdhd` timescale and lasting its duration; the sample's place from `stsz` or `stz2`, `stsc` and `stco` or
  * `co64`; its text a 16-bit length, then UTF-8 or UTF-16, or a legacy 8-bit code page ([chapterText]). As Media3 chapters, so [chaptersOf]
- * orders and limits them as any other. Media3's MetadataRetriever never gives these: it reads an MP4 without sample
+ * orders them as any other. Media3's MetadataRetriever never gives these: it reads an MP4 without sample
  * tables, and Media3 reads a chapter track only with every track's table built (a 6 h book's half million audio samples)
  * and its text as UTF-8 only. Empty for a file that is no MP4 or has no such track. Bounded for any file: at most
  * [BookState.MAX_CHAPTERS] samples and [Mp4Boxes.MAX_BOXES] box headers, every table read only as far as its box and
@@ -139,12 +138,11 @@ fun quickTimeChapters(file: SeekableByteChannel): QuickTimeRead {
     }
     // The audio track's references first: they name the book's chapters. Another track's chap box (a subtitle track's,
     // naming itself, say) is tried only after them, as Media3 takes one from any track.
-    val chapters = tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
+    val chapterTrack = tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
         .mapNotNull { id -> tracks.firstOrNull { it.id == id }?.media }
-        .map(boxes::chapterTrack)
-        .firstOrNull { it.isNotEmpty() }
-        .orEmpty()
-    return QuickTimeRead(chapters, 0, top.firstOrNull { it.type == MVHD }?.let(boxes::lengthMs))
+        .map { media -> media to boxes.chapterTrack(media) }
+        .firstOrNull { (_, chapters) -> chapters.isNotEmpty() }
+    return QuickTimeRead(chapterTrack?.second.orEmpty(), chapterTrack?.first?.let(boxes::sampleCount) ?: 0, top.firstOrNull { it.type == MVHD }?.let(boxes::lengthMs))
 }
 
 /** What [quickTimeChapters] reads in an MP4: its chapter track's first [chapters], the samples that track holds in all ([count]), and the movie's length ([durationMs], null when its `mvhd` says none). */
@@ -229,6 +227,12 @@ private class Mp4Boxes(private val file: SeekableByteChannel) {
                 .setTitle(text.takeIf(String::isNotEmpty)?.let { Label(null, it) })
                 .build()
         }
+    }
+
+    /** How many samples the track whose `mdia` is [media] holds, as its `stsz` or `stz2` says; 0 without either. */
+    fun sampleCount(media: Mp4Box): Long {
+        val tables = children(media).firstOrNull { it.type == MINF }?.let(::children)?.firstOrNull { it.type == STBL }?.let(::children) ?: return 0
+        return tables.firstOrNull { it.type == STSZ || it.type == STZ2 }?.let { body(it, 8, 4) }?.u32(0) ?: 0
     }
 
     /** An `mdhd`'s timescale, after the creation and change times of its version. */
@@ -460,7 +464,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                     log("books: chapters not read")
                     return@launch
                 }
-                store.change { it.withChapters(book, stamp, read.chapters) }
+                store.change { it.withChapters(book, stamp, read.chapters, read.leftOut) }
             } finally {
                 reading.remove(book.id)
             }
@@ -480,7 +484,11 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
     override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
             val mp4 = Files.newByteChannel(File(path).toPath(), StandardOpenOption.READ).use(::quickTimeChapters)
-            ReadChapters(if (mp4.chapters.isNotEmpty()) chaptersOf(mp4.chapters, mp4.durationMs ?: durationMs) else media3Chapters(path, durationMs))
+            if (mp4.chapters.isEmpty()) {
+                ReadChapters(media3Chapters(path, durationMs))
+            } else {
+                ReadChapters(chaptersOf(mp4.chapters, mp4.durationMs ?: durationMs), (mp4.count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+            }
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
             null

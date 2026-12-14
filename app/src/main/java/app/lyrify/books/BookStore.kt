@@ -58,7 +58,8 @@ import java.nio.file.StandardOpenOption
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
  * backup and for a book whose files moved. The place is part [place] at its position, the part known by its path
  * ([partPath]) first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a
- * single file's as read, kept while [chaptersStamp] (its size and change time) holds.
+ * single file's as read, kept while [chaptersStamp] (its size and change time) holds, and [chaptersLeftOut] how many more it
+ * has past [BookState.MAX_CHAPTERS].
  */
 data class BookEntry(
     val id: String,
@@ -86,7 +87,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun entryOf(book: Book): BookEntry? {
         val entry = keysOf(book).mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
         val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
-        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
+        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0)
     }
 
     /**
@@ -149,9 +150,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
-    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
+    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]): those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read. */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
-        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
+        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -298,6 +299,7 @@ object BooksJson {
             put(FINISHED_KEY, JsonPrimitive(entry.finished))
             entry.chapters?.let { chapters -> put(CHAPTERS_KEY, JsonArray(chapters.map(::chapter))) }
             entry.chaptersStamp?.let { put(CHAPTERS_STAMP_KEY, JsonPrimitive(it)) }
+            entry.chaptersLeftOut.takeIf { it > 0 }?.let { put(CHAPTERS_LEFT_OUT_KEY, JsonPrimitive(it)) }
         },
     )
 
@@ -319,6 +321,7 @@ object BooksJson {
             finished = stored[FINISHED_KEY]?.number()?.booleanOrNull ?: false,
             chapters = chapters?.let(BookState::capped),
             chaptersStamp = stored[CHAPTERS_STAMP_KEY]?.text(),
+            chaptersLeftOut = stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0,
         )
     }
 
@@ -377,6 +380,7 @@ object BooksJson {
     private const val FINISHED_KEY: String = "finished"
     private const val CHAPTERS_KEY: String = "chapters"
     private const val CHAPTERS_STAMP_KEY: String = "chaptersStamp"
+    private const val CHAPTERS_LEFT_OUT_KEY: String = "chaptersLeftOut"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }

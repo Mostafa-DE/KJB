@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -613,13 +614,14 @@ internal fun ChapterTicks(ui: PlayerUi) {
 
 /**
  * "Chapters", from the player: a row per chapter with its number, title and start, a check on those heard, the one
- * playing highlighted and in view. A tap plays it.
+ * playing highlighted and in view. A tap plays it. Past the cap, the last row says how many more there are.
  */
 @Composable
 internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val connection = remember(context) { PlayerGraph.connection(context) }
     val now = rememberBookNow(ui) ?: return onDismiss()
+    val leftOut = rememberBooks().entryOf(now.book)?.chaptersLeftOut ?: 0
     val scroll = rememberScrollState()
     val row = with(LocalDensity.current) { CHAPTER_ROW.toPx() }
     // The chapter playing in view when the sheet opens.
@@ -654,6 +656,9 @@ internal fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
                     Box(Modifier.size(18.dp))
                 }
             }
+        }
+        if (leftOut > 0) {
+            Text(pluralStringResource(R.plurals.book_chapters_left_out, leftOut, leftOut), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
         }
     }
 }
