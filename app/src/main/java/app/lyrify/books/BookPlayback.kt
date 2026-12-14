@@ -308,7 +308,7 @@ class BookDriver(
     private var current: PlayingBook? = null
     private var lastMs: Long = 0
 
-    /** The queue ended: the service parking it (a pause, its first song, a stop) is no place in the book, till the next play. */
+    /** The queue ended: the service parking it (a pause, a seek to its first song, a stop) is no place in the book, till the next play. */
     private var parked = false
 
     /** Runs until cancelled. */
@@ -351,6 +351,7 @@ class BookDriver(
 
     /** The user jumped inside the part playing, to [toMs] (a chapter, 30 s): kept at once, so nothing after it loses it. */
     fun seeked(toMs: Long) {
+        if (parked) return
         val now = seen() ?: return
         current = now
         lastMs = toMs
