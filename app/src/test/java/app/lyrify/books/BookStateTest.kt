@@ -485,6 +485,7 @@ class BookStateTest {
         assertEquals(2, steps.parts.size)
         assertEquals(true, state.entryOf(steps)?.finished)
         assertEquals(BookPlace(), state.placeOf(steps))
+        assertEquals(listOf(steps.id), state.withPlace(steps, BookPlace(1, 5_000), now = 1).books.keys.filter { "Harbour Steps" in it })
         // Lantern Road at 420000 ms in CD2's second file: that file renamed.
         val cd2 = songs.single { it.path == Books460.road[3].path }
         val road = Library.of(songs - cd2 + at(cd2, "Audiobooks/Lantern Road/CD2/02 Harbour.mp3"), Settings()).bookOf(Books460.road[0].path)!!
@@ -511,6 +512,12 @@ class BookStateTest {
         assertEquals(true, BookState().markFinished(book).entryOf(renamed)?.finished)
         val playing = BookState().withPlace(book, BookPlace(0, 60_000), now = 1)
         assertEquals(BookPlace(renamed.parts.indexOfFirst { "01 Harbour" in it.path }, 60_000), playing.placeOf(renamed))
+        // CD1's 01.mp3 moved up with its id and CD2's deleted: that one is found nowhere, so a new file may be it.
+        val moved = booksOf(listOf(at(road[0], "Audiobooks/Lantern Road/01.mp3"), road[1], road[3], song("Audiobooks/Lantern Road/CD2/03.mp3", album = "Lantern Road", track = 3, disc = 2)), BookMarks()).single()
+        assertEquals(true, BookState().markFinished(book).entryOf(moved)?.finished)
+        // The file it was in renamed, and a new file before it: the place follows the renamed one.
+        val later = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/02 Harbour.mp3") + song("Audiobooks/Lantern Road/CD1/03.mp3", album = "Lantern Road", track = 3, disc = 1), BookMarks()).single()
+        assertEquals(BookPlace(later.parts.indexOfFirst { "02 Harbour" in it.path }, 420_000), BookState().withPlace(book, BookPlace(3, 420_000), now = 1).placeOf(later))
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
