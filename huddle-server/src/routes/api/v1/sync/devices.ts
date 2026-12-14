@@ -3,7 +3,7 @@ import { z } from "zod"
 import { listDevices, signedInDevice } from "@/data-access/sync"
 import { apiRoute, idSchema, json } from "@/lib/api"
 
-/** The devices of the caller's account, longest unseen first; the phone names them from their sealed `device` items. */
+/** The devices of the caller's account; the phone names them from their sealed `device` items. */
 export const handleSyncDevices = apiRoute(z.object({ token: idSchema }), async ({ token }) => {
   const device = await signedInDevice(token)
   const devices = await listDevices(device.accountId)

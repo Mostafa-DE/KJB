@@ -107,15 +107,17 @@ describe("POST /api/v1/sync/open", () => {
       sealedOf.set(device.device, own)
       expect((await push(device.token, seq, pushBody([own]))).status).toBe(200)
     }
-    // The first device pulls last, so the longest unseen are the second, third and fourth.
-    advanceClock(1000)
-    await pull(devices[0].token)
+    // Unseen longest: the eighth, then the fifth, then the ninth, an order neither joins nor row order give.
+    const unseen = [devices[7], devices[4], devices[8]]
+    for (const [daysAgo, device] of unseen.map((device, index) => [3 - index, device] as const)) {
+      await db.update(syncDevices).set({ lastPulled: new Date(Date.now() - daysAgo * DAY_MS) }).where(eq(syncDevices.id, device.device))
+    }
 
     const refused = await call(handleSyncOpen, { handle: account.handle, auth: account.auth })
 
     expect(refused.status).toBe(409)
     expect(refused.body.error).toBe("too_many_devices")
-    expect(refused.body.devices.map((entry: { id: string }) => entry.id)).toEqual(devices.slice(1, 4).map((device) => device.device))
+    expect(refused.body.devices.map((entry: { id: string }) => entry.id)).toEqual(unseen.map((device) => device.device))
     for (const entry of refused.body.devices as Array<{ id: string; lastPulled: number; item: { id: string; keyVersion: number; data: string } }>) {
       const [row] = await db.select().from(syncDevices).where(eq(syncDevices.id, entry.id))
       expect(entry.lastPulled).toBe(row.lastPulled.getTime())

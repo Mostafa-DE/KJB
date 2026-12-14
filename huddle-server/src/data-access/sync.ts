@@ -166,13 +166,12 @@ export async function completePull(device: Awaited<ReturnType<typeof signedInDev
   await db.update(syncAccounts).set({ lastPulled: now }).where(eq(syncAccounts.id, device.accountId))
 }
 
-/** The account's devices, longest unseen first. */
+/** The account's devices. */
 export function listDevices(accountId: string) {
   return db
     .select({ id: syncDevices.id, createdAt: syncDevices.createdAt, lastPulled: syncDevices.lastPulled })
     .from(syncDevices)
     .where(eq(syncDevices.accountId, accountId))
-    .orderBy(asc(syncDevices.lastPulled))
 }
 
 let lastSyncCheck = { at: Number.NEGATIVE_INFINITY, full: false }
