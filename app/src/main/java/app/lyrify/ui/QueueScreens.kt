@@ -707,7 +707,7 @@ private fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
-    val reorder = remember(list) { Reorder(list::keepPlace) }
+    val reorder = remember(list) { Reorder(list::keepPlace) { list.travel(it, pinned = "buttons") } }
     SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
@@ -1032,7 +1032,7 @@ fun QueueSheet(onClose: () -> Unit) {
         val labels = remember(context, book) { queueLabels(context, book) }
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
-        val reorder = remember(list) { Reorder(list::keepPlace) }
+        val reorder = remember(list) { Reorder(list::keepPlace) { list.travel(it) } }
         SettleReorder(queue.items, reorder)
         EdgeScroll(list, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row -> reorder.drag(queue, dy, row) }
         LazyColumn(Modifier.weight(1f), state = list) {
@@ -1203,7 +1203,7 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float): Pair<Int, Flo
  * the order shown stays until the queue's own order is the same, or a moment has passed.
  */
 @Stable
-internal class Reorder(private val keepPlace: () -> Unit = {}) {
+internal class Reorder(private val keepPlace: () -> Unit = {}, private val travel: (uid: Long) -> ClosedFloatingPointRange<Float>? = { null }) {
     var order: List<QueueItem>? by mutableStateOf(null)
         private set
 
@@ -1217,6 +1217,11 @@ internal class Reorder(private val keepPlace: () -> Unit = {}) {
     var offset: Float by mutableFloatStateOf(0f)
         private set
 
+    /** How far the finger may move the held row from where it was lifted ([travel]), and has. */
+    private var room: ClosedFloatingPointRange<Float>? = null
+
+    private var moved = 0f
+
     private var places: (Queue) -> IntRange = { it.items.indices }
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
@@ -1227,6 +1232,15 @@ internal class Reorder(private val keepPlace: () -> Unit = {}) {
         held = uid
         holding = true
         offset = 0f
+        room = travel(uid)
+        moved = 0f
+    }
+
+    /** The finger moved the held row [dy] px: as [drag], no further than the list keeps the row laid out. */
+    fun follow(queue: Queue, dy: Float, row: Float) {
+        val step = room?.let { (moved + dy).coerceIn(it) - moved } ?: dy
+        moved += step
+        drag(queue, step, row)
     }
 
     /** The held row moved [dy] px with the finger, each row [row] px tall, in [queue] as it is now. */
@@ -1499,7 +1513,7 @@ internal fun QueueHandle(
                     },
                     onDragEnd = { drop() },
                     onDragCancel = { drop() },
-                ) { _, amount -> reorder.drag(latest, amount.y, row()) }
+                ) { _, amount -> reorder.follow(latest, amount.y, row()) }
             },
     ) { Icon(painterResource(R.drawable.ic_drag_indicator), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)) }
 }
