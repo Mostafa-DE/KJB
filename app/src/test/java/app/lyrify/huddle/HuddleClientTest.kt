@@ -339,7 +339,7 @@ class HuddleClientTest {
     }
 
     @Test
-    fun `a later inbox page that gets no answer keeps the pages read, as the server already let their plays go`() = runTest {
+    fun `a later inbox page that gets no answer keeps the pages read`() = runTest {
         val huddle = client(
             Answer(200, """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[{"id":"3","kind":"play","data":"YQ","sentAt":1}],"more":true}]}"""),
             Answer(0, fails = true),

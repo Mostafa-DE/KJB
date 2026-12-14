@@ -774,10 +774,10 @@ class HuddleSocketTest {
         again.say(ready)
         again.say(play)
         again.say("""{"t":"synced"}""")
-        withTimeoutOrNull(2_000) {
-            while ((history.plays(juniperOnWren.id, 0, 10)?.size ?: 0) < 2) delay(20)
-        }
+        // Read once Huddle acks the box: the play it dropped by its id.
+        val acked = generateSequence { again.frames.poll(3, TimeUnit.SECONDS) }.firstOrNull { it.text("t") == "ack" }
         back.cancel()
+        assertNotNull("the play handed again was read", acked)
         assertEquals(listOf(lantern), history.plays(juniperOnWren.id, 0, 10)?.map { it.song })
     }
 
@@ -937,7 +937,7 @@ class HuddleSocketTest {
     }
 
     @Test(timeout = 30_000)
-    fun `the socket port answers a ping only once the text before it was handled, and no ping after its own close`() {
+    fun `the socket port answers a ping only once the text before it was handled, and none once its own Close went out`() {
         // D12: huddle-server lets a play pushed to a KJB 4.6.0 phone go at its pong to a ping sent after the push.
         ServerSocket(0).use { raw ->
             val accepted = LinkedBlockingQueue<Socket>()

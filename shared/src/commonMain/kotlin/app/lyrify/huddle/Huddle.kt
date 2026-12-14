@@ -211,7 +211,7 @@ class Huddle(
 
     init {
         // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
-        // socket took: [HuddleSocket.waiting]): the server let it go as it pushed it (council c2 round 2, Grok).
+        // socket took: [HuddleSocket.waiting]): an older server let it go as it pushed it (council c2 round 2, Grok).
         socket?.let { link -> scope.launch { link.lingered.collect { if (it > 0) fetch(0) } } }
     }
 
@@ -1200,8 +1200,8 @@ class Huddle(
             if (friends.isEmpty()) return true
             val boxes = friends.map { it.inBox }
             // Held outside [one]: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
-            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it. Not
-            // held once KJB left the link: the linger keep waits behind this read.
+            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play an older server let go as it pushed it.
+            // Not held once KJB left the link: the linger keep waits behind this read.
             val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, if (socket?.wanted == false) 0 else waitMs)?.let { read ->
                 val took = socket?.waiting(boxes, readTo).orEmpty()
                 (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }

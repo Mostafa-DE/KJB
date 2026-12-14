@@ -128,8 +128,8 @@ class HuddleSocket(
     private val _lingered = MutableStateFlow(0L)
 
     /**
-     * Counted at each play that came while the socket lingers ([close]): the server let it go as it pushed it and no read
-     * is held, so Huddle keeps it at once, never only here in memory, where a process Android ends would lose it.
+     * Counted at each play that came while the socket lingers ([close]): no read is held, so Huddle keeps it at once, never
+     * only here in memory, where a process Android ends would lose it (and an older server let it go as it pushed it).
      */
     val lingered: StateFlow<Long> = _lingered.asStateFlow()
 
@@ -265,15 +265,15 @@ class HuddleSocket(
         }
         synchronized(lock) {
             if (fellBack || (held != null && socket !== held && asked.all { news[it].isNullOrEmpty() })) return null
-            // Kept here until Huddle's next read says it kept them ([watch]): the server let a play go as it pushed it.
+            // Kept here until Huddle's next read says it kept them ([watch]).
             return asked.mapNotNull { box -> news[box]?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() }?.let { box to it } }.toMap()
         }
     }
 
     /**
      * What came on this link for [boxes] and Huddle has not kept yet ([after], by box, the newest seq it kept), for a read
-     * by HTTP while [inbox] answers none (KJB left, the socket closed or coming back): a play the server let go as it pushed
-     * it is only here (council c2, Grok). What Huddle kept goes.
+     * by HTTP while [inbox] answers none (KJB left, the socket closed or coming back): a play an older server let go as it
+     * pushed it is only here (council c2, Grok). What Huddle kept goes.
      */
     fun waiting(boxes: List<String>, after: Map<String, Long>): Map<String, List<Posted>> = synchronized(lock) {
         boxes.distinct().mapNotNull { box ->
@@ -497,8 +497,8 @@ class HuddleSocket(
                     }
                     MSGS -> {
                         val box = frame.text(MAILBOX) ?: return
-                        // Read on or not, a box let go meanwhile is not waited for.
-                        reading -= box
+                        // Read on or not, a box let go meanwhile is not waited for; one the leaving link hands answers no read.
+                        if (link === socket) reading -= box
                         if (box !in boxes) return
                         val serverNow = frame.long(NOW)
                         val came = news.getOrPut(box) { ArrayList() }

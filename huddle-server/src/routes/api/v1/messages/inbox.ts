@@ -11,6 +11,9 @@ export const inboxSchema = z.object({
     .max(LIMITS.inboxMailboxes)
     .refine(eachMailboxOnce),
   wait: z.number().int().min(0).optional(),
+  // The kinds this phone acks besides cards: `["plays"]` from the KJB after 4.6.0. Anything else reads as none, never a
+  // bad request (D12).
+  acks: z.array(z.string()).optional().catch(undefined),
 })
 
 /**
@@ -20,7 +23,7 @@ export const inboxSchema = z.object({
  */
 export const handleInbox = apiRoute(
   inboxSchema,
-  async ({ mailboxes, wait = 0 }, ip, signal) => {
+  async ({ mailboxes, wait = 0, acks }, ip, signal) => {
     const until = Date.now() + Math.min(wait, LIMITS.inboxWaitMs)
     let holds = wait > 0
     try {
@@ -45,7 +48,9 @@ export const handleInbox = apiRoute(
         )
       : null
     try {
-      await deleteReadPlays(mailboxes)
+      // A phone that acks plays asks the next page after the last id of the one before, before it kept it: only its ack
+      // lets them go.
+      if (acks?.includes("plays") !== true) await deleteReadPlays(mailboxes)
       for (;;) {
         // A phone already gone gets nothing read.
         if (signal.aborted) {

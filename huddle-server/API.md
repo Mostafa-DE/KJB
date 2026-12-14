@@ -189,7 +189,7 @@ Message kinds and how long the server keeps them:
 |---|---|---|---|
 | `card` | A song, album or playlist, with an optional note | 65,536 bytes | Until acknowledged or deleted; 30 days at most |
 | `profile` | The sender's display name, and from KJB 4.3 their photo if they added one (a small JPEG, 128 px at most) | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
-| `play` | One live listening event | 2,048 bytes | Until a read's `after` or an `ack` covers it; 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
+| `play` | One live listening event | 2,048 bytes | Until an `ack` covers it; for a phone that acks no plays (no `acks: ["plays"]`), also until a read's `after` covers it or, on a socket, its pong to a ping after the push. 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
 | `now` | What the sender's player does now (playing, paused or stopped, where in the song), and from KJB 4.3 when this stretch of playing began or when playing last stopped, and the id of the Camp the sender is in while friends can join it or ask to, sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
 | `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
 | `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
@@ -246,12 +246,17 @@ One call reads all of a phone's incoming mailboxes.
   "mailboxes": [
     { "mailbox": "<id>", "after": "1730" },
     { "mailbox": "<id>" }
-  ]
+  ],
+  "acks": ["plays"]
 }
 ```
 
 Up to 64 mailboxes, each at most once. `after` is optional: only messages with a larger id are returned; without it
 every waiting message comes back.
+
+`acks` is optional: the kinds this phone acks besides cards, profiles and signals. `["plays"]` (the KJB after 4.6.0)
+means its plays go only at its `ack` or their expiry, never at a read's `after`: it asks a next page after the last id
+of the one before, before it kept it. Missing, or anything else, means none, never a bad request.
 
 `wait` is optional, in milliseconds (longer is cut to 25,000): when nothing waits in any asked mailbox, the server
 holds the read until a message is sent into one of them, the time is up, or the phone goes, and then answers as below
@@ -281,9 +286,11 @@ when its wait ends gets nothing read. `200`:
 - At most 100 messages per mailbox and about 1 MiB of data per response. `more: true` means there is more: call again
   with `after` set to the last id you got (or without `after` if that mailbox returned nothing this time). Once an
   answer is full, the mailboxes after it come back with no messages, and `more` says whether any wait.
-- A play stays on the server until a read with `after` at or past its id (`inbox`, or a socket's `hello`, `boxes` or
-  `read`) or an `ack` covers it, so a play whose answer or push never reached the phone comes again in its next read.
-  Two reads without such an `after` both get it; the phone drops one it has by its id. Cards, profiles and signals stay
+- A play stays on the server until an `ack` covers it. For a phone that acks no plays (no `acks: ["plays"]` in `inbox`
+  or the socket's `hello`), also until a read with `after` at or past its id (`inbox`, or a socket's `hello`, `boxes` or
+  `read`) covers it, or on a socket its pong to a ping after the push. So a play whose answer or push never reached the
+  phone, or that it read but did not keep, comes again in its next read. Two reads that do not cover it both get it;
+  the phone drops one it has by its id. Cards, profiles and signals stay
   until `ack`. A now
   or a Camp state stays the newest until a newer one replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
   a read with `after` at the last id it got finds only a newer one, so a held read with it waits for the next change.
@@ -363,7 +370,7 @@ As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only in
 
 | `t` | Fields | Answer |
 |---|---|---|
-| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters), `acks?` (the kinds this phone acks besides cards, profiles and signals: `["plays"]` from the KJB after 4.6.0; missing, or anything else, means none) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
+| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters), `acks?` (as `inbox`'s `acks`: `["plays"]` from the KJB after 4.6.0, whose plays then go only at its `ack`; missing, or anything else, means none) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
 | `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
 | `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
 | `send` | `r`, `mailbox`, `kind`, `data`, `wake?`, as `messages/send` | `sent {r, id, sentAt, expiresAt, wake?}` (`wake` as in "Wake-ups"), or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
@@ -389,16 +396,17 @@ The phone ignores a frame type it does not know.
 
 After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
 read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
-one socket. A pushed play stays on the server until the phone's own `after` or `ack` covers it, never the socket's
-cursor: one pushed into a socket that was closing or dead comes again in the next replay or read. A phone whose
-`hello` has no `acks` with `"plays"` (KJB 4.6.0 and before) acks no plays, so a play pushed to it also goes at its pong
-to the next ping after the push (within about 25 to 35 s): the phone read the frames before that ping, and one that
-closed or is gone answers none. A now
+one socket. A pushed play stays on the server until the phone's `ack` covers it, never the socket's cursor: one pushed
+into a socket that was closing or dead comes again in the next replay or read. A phone whose `hello` has no `acks`
+with `"plays"` (KJB 4.6.0 and before) acks no plays, so a play pushed to it also goes at its own `after` or its pong to
+a ping sent after the push. The server sends such a ping about 1 s after a push (one waiting at a time), so this takes
+about 1 to 2 s: the phone read the frames before that ping, and one that closed or is gone answers none. A now
 or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
 `read` after its last id. Answers come in the order of the frames.
 
-To resume after a reconnect, `hello` passes the phone's own cursor (the last id it kept from each mailbox) as `after`:
-what landed meanwhile comes in the replay, nothing kept comes again.
+To resume after a reconnect, `hello` passes the phone's cursor (the last id this socket got from each mailbox, kept or
+not yet) as `after`: what landed meanwhile comes in the replay. For a phone that acks plays it deletes nothing, so a
+play it got but had not kept yet stays until its `ack`.
 
 ### Liveness and closing
 
@@ -554,8 +562,9 @@ parts are deleted.
 - KJB not in front: no checks in v1 (no push, no background work). Plays and nows still go from the player as they
   happen, screen off or not.
 - After `inbox`: store, then one `messages/ack` call up to the last message read in each mailbox that returned a card,
-  a profile, a play or one that does not open (KJB 4.6.0 and before ack no plays: those stay until a read's `after`
-  covers them or they expire). A play the server hands again is dropped by its id. Nows need no ack: a now stays
+  a profile, a play or one that does not open, once kept: each read says `acks: ["plays"]`, so a play read but not kept
+  comes again (KJB 4.6.0 and before ack no plays: those go at a read's `after`, a pong to a ping after a push, or their
+  expiry). A play the server hands again is dropped by its id. Nows need no ack: a now stays
   until a newer one replaces it.
 - Sending: one `messages/send` per friend (each friend has their own mailbox and their own sealed copy). Plays and nows
   go to the friends the user shares with, unless "Listen privately" is on. A play goes once 10 s of the song were
