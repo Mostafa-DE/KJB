@@ -762,6 +762,39 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookPlace(1, 60_000), store.state.value.playPlaceOf(again.only(), again))
     }
 
+    // BookReplayTest seeds 76139, 1284: the kept file renamed with its id, then a partial scan hid a sibling. The entry joins
+    // by ids alone (M6) only when nothing holds it back, and the absent sibling did, so the renamed file read as a new book.
+    @Test
+    fun `M6 a stored file absent in this scan never holds back a join by ids, so the renamed kept file keeps its place`() {
+        val parts = (1..3).map { song("Audiobooks/Copper Stair/Copper Stair Part $it.m4b", album = "Copper Stair", durationMs = 3_600_000, id = 60L + it) }
+        val two = lib(parts.take(2))
+        val written = BookState().withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two)
+        val renamed = parts[1].copy(ref = SongRef(parts[1].path.replace("Part 2.m4b", "Part 2 r0.m4b"), 62))
+        val now = Library.of(listOf(renamed), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == parts[0].path || it == renamed.path })
+        assertRead(written.settled(now).read(now), on(now.only(), renamed, 851_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M6 the player resumes a renamed kept file while a partial scan hides a sibling, through the store`() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Copper Stair/Copper Stair Part $it.m4b", album = "Copper Stair", durationMs = 3_600_000, id = 60L + it) }
+        val two = lib(parts.take(2))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(two))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(two.only(), on(two.only(), parts[1], 851_000), NOW, two) }
+        val renamed = parts[1].copy(ref = SongRef(parts[1].path.replace("Part 2.m4b", "Part 2 r0.m4b"), 62))
+        val now = Library.of(listOf(renamed), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == parts[0].path || it == renamed.path })
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(on(now.only(), renamed, 851_000), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
