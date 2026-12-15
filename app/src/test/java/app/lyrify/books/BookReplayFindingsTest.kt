@@ -636,6 +636,52 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(full.only(), parts[0], 1_299_000), store.state.value.playPlaceOf(full.only(), full))
     }
 
+    // BookReplayTest seed 92166: a finish written while a partial scan hid most of CD2 put the listed track 2 before the hidden
+    // track 1 in the stored list. Gone later, track 2's bookmark anchored before track 1, a carried path's guessed place.
+    @Test
+    fun `BM a carried path's place in the stored list never anchors a gone track's bookmark`() {
+        val all = listOf("CD1/birch" to 1, "CD1/heron" to 2, "CD2/grove" to 1, "CD2/birch" to 2, "CD2/heron" to 3, "CD2/amber" to 4, "CD3/cedar" to 1, "CD3/ember" to 2).mapIndexed { i, (name, track) ->
+            song("Audiobooks/Lantern Road/$name.mp3", album = "Lantern Road", track = track, disc = name[2].digitToInt(), id = i + 1L, durationMs = 1_800_000)
+        }
+        val (birch, cedar) = all[3] to all[6]
+        val first = lib(all - birch - cedar)
+        val hidden = lib(listOf(all[0], birch, cedar))
+        val written = BookState().withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first).settled(hidden).markFinished(hidden.only(), NOW + 1, hidden)
+        val (songs, mark) = SongState().withBookmark(birch.ref, 521_000, "Quote")!!
+        val now = lib(all - birch)
+        val state = written.settled(now).markFinished(now.only(), NOW + 2, now).settled(now)
+        assertEquals(cedar.path to 0L, songs.marksOf(now.only().parts.first().path, now.only(), now, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BM the book sheet never shows a gone track's bookmark on an earlier track a carried path was guessed after, through the store`() = runTest {
+        val all = listOf("CD1/birch" to 1, "CD1/heron" to 2, "CD2/grove" to 1, "CD2/birch" to 2, "CD2/heron" to 3, "CD2/amber" to 4, "CD3/cedar" to 1, "CD3/ember" to 2).mapIndexed { i, (name, track) ->
+            song("Audiobooks/Lantern Road/$name.mp3", album = "Lantern Road", track = track, disc = name[2].digitToInt(), id = i + 1L, durationMs = 1_800_000)
+        }
+        val (birch, cedar) = all[3] to all[6]
+        val first = lib(all - birch - cedar)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(first))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(first.only(), on(first.only(), all[0], 213_000), NOW, first) }
+        val hidden = lib(listOf(all[0], birch, cedar))
+        reads.value = LibraryState.Ready(hidden)
+        runCurrent()
+        store.change { it.markFinished(hidden.only(), NOW + 1, hidden) }
+        val (songs, mark) = SongState().withBookmark(birch.ref, 521_000, "Quote")!!
+        val now = lib(all - birch)
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        store.change { it.markFinished(now.only(), NOW + 2, now) }
+        assertEquals(cedar.path, songs.marksOf(now.only().parts.first().path, now.only(), now, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
