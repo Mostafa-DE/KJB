@@ -653,7 +653,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val sizes = clues.map { it.sizeBytes }.takeIf { sizes -> sizes.any { it != null } }.orEmpty()
         val keptAt = written.place.copy(partIndex = parts.indexOf(written.partPath).takeIf { it >= 0 } ?: written.place.partIndex)
         // The chapters of a single file this id holds stay while that file is carried, as a read checks their stamp (principle 1).
-        val chapters = merged?.takeIf { book.kind == BookKind.SINGLE && written.chapters == null && it.chapters != null && parts.size > 1 } ?: written
+        val chapters = merged?.takeIf { book.kind == BookKind.SINGLE && written.chapters == null && it.chapters != null && parts.size > 1 }
+            // As do a file's chapters still its own on an entry this write replaces or removes (default (b)).
+            ?: ordered.firstOrNull { other ->
+                written.chapters == null && (other === merged || other.id in removed) && book.parts.any { it.path in other.parts && other.chaptersStamp == chaptersStamp(it) }
+            }
+            ?: written
         copy(
             books = keepNewest(
                 books - removed + copies + (
