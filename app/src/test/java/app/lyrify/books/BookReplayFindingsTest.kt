@@ -366,13 +366,13 @@ class BookReplayFindingsTest : BookMergeRows() {
     }
 
     // BookReplayTest seed 51810: a partial scan left only files alike by name and tags on the phone's own volume, so the
-    // restore saw the move under Spoken/ only from the SD card's songs and found no disc file of the book.
+    // restore matched no song and so saw no move: it found no disc file of the book under Spoken/.
     @Test
-    fun `I4 a restore under a new folder finds a disc book's files alike by name when only the SD card's songs show the move`() {
+    fun `I4 a restore under a new folder finds a disc book's files alike by name when no song shows the move`() {
         val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
         val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
         val old = lib(steps + card)
-        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray(), piece(card, at = card[1], ms = 30_000, played = 20)).settled(old)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
         runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
@@ -382,11 +382,11 @@ class BookReplayFindingsTest : BookMergeRows() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `I4 a disc book restored under a new folder shows Finished on its card when only the SD card's songs show the move, through the store`() = runTest {
+    fun `I4 a disc book restored under a new folder shows Finished on its card when no song shows the move, through the store`() = runTest {
         val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
         val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
         val old = lib(steps + card)
-        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray(), piece(card, at = card[1], ms = 30_000, played = 20)).settled(old)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
         RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" })
