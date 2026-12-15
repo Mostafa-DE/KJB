@@ -324,6 +324,47 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(now.only(), renamed, 22_000), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // BookReplayTest seed 10153 (also 7018, 32436): a set part's chapters, read while a partial scan left it alone, were
+    // on its own entry, which the set's next write removed (all its files listed) without keeping them.
+    @Test
+    fun `I3 a set part's chapters read while it was alone stay after a write to the set`() {
+        val set = (1..2).map { song("Audiobooks/Saga/Saga Part $it.m4b", title = "Saga Part $it", album = "Saga", id = it.toLong(), durationMs = 3_600_000) }
+        val full = lib(set)
+        val alone = lib(set.take(1))
+        val chapters = listOf(Chapter(0, 1_800_000, "One"), Chapter(1_800_000, 3_600_000, "Two"))
+        val read = BookState().withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full).settled(alone)
+            .withChapters(alone.only(), chaptersStamp(set[0]), chapters, alone)
+        val played = read.settled(full).withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full).settled(alone)
+        assertEquals(chapters, bookChapters(alone.only(), played, alone))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `I3 the player keeps a set part's chapters read while it was alone after a write to the set, through the store`() = runTest {
+        val set = (1..2).map { song("Audiobooks/Saga/Saga Part $it.m4b", title = "Saga Part $it", album = "Saga", id = it.toLong(), durationMs = 3_600_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val full = lib(set)
+        val alone = lib(set.take(1))
+        val chapters = listOf(Chapter(0, 1_800_000, "One"), Chapter(1_800_000, 3_600_000, "Two"))
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), set[0], 549_000), NOW, full) }
+        reads.value = LibraryState.Ready(alone)
+        runCurrent()
+        store.change { it.withChapters(alone.only(), chaptersStamp(set[0]), chapters, alone) }
+        reads.value = LibraryState.Ready(full)
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), set[0], 1_007_000), NOW + 60_000, full) }
+        reads.value = LibraryState.Ready(alone)
+        runCurrent()
+        assertEquals(chapters, bookNow(alone.only(), 0, 0, store.state.value, alone).chapters)
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
