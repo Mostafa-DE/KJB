@@ -864,7 +864,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // The phone's media index built again numbers its files anew: an id a deleted book noted is another book's file now.
     @Test
     fun `M6 a deleted book's entry never joins a book whose own entry holds the file that has its id now`() {
-        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
         val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
         val both = lib(a + b)
         val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both)
@@ -875,7 +875,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `M6 the player resumes a book at its own place when one of its files has a deleted book's id now, through the store`() = runTest {
-        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
         val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
         val both = lib(a + b)
         val store = BookStore(object : BookStorage {
@@ -892,6 +892,64 @@ class BookReplayFindingsTest : BookMergeRows() {
         reads.value = LibraryState.Ready(anew)
         runCurrent()
         assertEquals(BookPlace(1, 100_000), store.state.value.playPlaceOf(anew.only(), anew))
+    }
+
+    // The same book's own entries never block each other: a part listened to as a book of its own, deleted, then the set's
+    // Part 2 renamed onto that path while Part 1 is out of the scan. The set's later place is the file's.
+    @Test
+    fun `M6 a part's own older entry at the renamed path never keeps the set's later place out`() {
+        val parts = (1..2).map { song("Audiobooks/Copper Stair/Copper Stair Part $it.m4b", album = "Copper Stair", durationMs = 3_600_000, id = 60L + it).copy(sizeBytes = 5_000L + it) }
+        val old = song("Audiobooks/Copper Stair/Copper Stair 2.m4b", title = "Copper Stair Part 2", album = "Copper Stair", durationMs = 3_600_000, id = 70).copy(sizeBytes = 7_000)
+        val renamed = parts[1].copy(ref = SongRef(old.path, 62))
+        val (single, set, now) = Triple(lib(listOf(old)), lib(parts), lib(listOf(renamed)))
+        val written = BookState().withPlace(single.only(), BookPlace(0, 90_000), NOW, single).withPlace(set.only(), on(set.only(), parts[1], 851_000), NOW + 1, set)
+        assertRead(written.settled(now).read(now), BookPlace(0, 851_000), kind = PlaceKind.DIRECT)
+    }
+
+    // The index built again gave every file of a book the ids a deleted book of as many files noted: nothing moved.
+    @Test
+    fun `M9 a deleted book never follows as a set onto files their own entry holds at their size, whatever ids they have now`() {
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
+        val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
+        val both = lib(a + b)
+        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).finished(both.bookOf(a[0].path)!!, NOW + 1, both)
+        val anew = lib((1..3).map { night("B", it, it.toLong()) })
+        assertRead(written.settled(anew).read(anew), BookPlace(1, 100_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M9 a book whose files have a deleted finished book's ids now is not Finished on its card and plays from its own place, through the store`() = runTest {
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000).copy(sizeBytes = (if (half == "A") 1_000L else 2_000L) + n)
+        val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
+        val both = lib(a + b)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both) }
+        store.change { it.finished(both.bookOf(a[0].path)!!, NOW + 1, both) }
+        val anew = lib((1..3).map { night("B", it, it.toLong()) })
+        reads.value = LibraryState.Ready(anew)
+        runCurrent()
+        assertEquals(BookPlace(1, 100_000), store.state.value.playPlaceOf(anew.only(), anew))
+        assertTrue(bookStatus(anew.only(), store.state.value, anew) is BookStatus.Listening)
+    }
+
+    // A book copied, the copy listened to, the first one deleted and the copy's folder renamed to its name: the entry left at
+    // those paths noted the same sizes, so the copy's entry, played last, still follows; as it does with no size noted.
+    @Test
+    fun `M9 the newest entry still follows its files onto paths an older entry of the book was left at`() {
+        fun tin(folder: String, id: Long) = (1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof", id = id + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) }
+        val (first, copy, now) = Triple(lib(tin("Tin Roof", 0)), lib(tin("Tin Roof copy", 20)), lib(tin("Tin Roof", 20)))
+        val written = BookState().withPlace(first.only(), BookPlace(0, 60_000), NOW, first).withPlace(copy.only(), BookPlace(2, 90_000), NOW + 1, copy)
+        assertRead(written.settled(now).read(now), BookPlace(2, 90_000), kind = PlaceKind.DIRECT)
+        val unknown = written.copy(books = written.books.mapValues { (_, entry) -> entry.copy(partSizes = emptyList()) })
+        assertRead(unknown.settled(now).read(now), BookPlace(2, 90_000), kind = PlaceKind.DIRECT)
     }
 
     private companion object {
