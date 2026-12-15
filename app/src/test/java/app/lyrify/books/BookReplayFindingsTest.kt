@@ -683,6 +683,36 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(cedar.path, songs.marksOf(now.only().parts.first().path, now.only(), now, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
     }
 
+    // BookReplayTest seed 68080: a split part marked finished superseded the set's entry; a seek on the rejoined set then
+    // superseded the part's. Split again, the part's old finish hid the newer seek and the part read Finished at its start.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `W15 the player resumes a split part at the set's newer seek, not its older finish, through the store`() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Paper Moon/Paper Moon Part $it.m4b", album = "Paper Moon", durationMs = 3_600_000, id = 4L + it) }
+        val full = lib(parts)
+        val split = lib(listOf(parts[2]))
+        val rejoined = lib(parts.drop(1))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 192_000), NOW, full) }
+        reads.value = LibraryState.Ready(split)
+        runCurrent()
+        store.change { it.withChapters(split.only(), chaptersStamp(parts[2]), listOf(Chapter(0, 3_600_000, "One")), split, 1) }
+        store.change { it.markFinished(split.only(), NOW + 1, split) }
+        reads.value = LibraryState.Ready(rejoined)
+        runCurrent()
+        store.change { it.withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), NOW + 2, rejoined) }
+        reads.value = LibraryState.Ready(split)
+        runCurrent()
+        assertEquals(on(split.only(), parts[2], 1_041_000), store.state.value.playPlaceOf(split.only(), split))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L

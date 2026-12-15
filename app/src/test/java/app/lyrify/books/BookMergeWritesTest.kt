@@ -948,6 +948,19 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
+    fun `W15 a write to a rejoined set takes its id out of a split part's supersedes, so the part reads the set's newer place`() {
+        val parts = (1..3).map { song("Audiobooks/Paper Moon/Paper Moon Part $it.m4b", album = "Paper Moon", durationMs = 3_600_000, id = 4L + it) }
+        val full = lib(parts)
+        val split = lib(listOf(parts[2]))
+        val rejoined = lib(parts.drop(1))
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 192_000), 10, full).settled(split)
+            .withChapters(split.only(), chaptersStamp(parts[2]), listOf(Chapter(0, 3_600_000, "One")), split, 1).markFinished(split.only(), 20, split)
+            .settled(rejoined).withPlace(rejoined.only(), on(rejoined.only(), parts[2], 1_041_000), 30, rejoined).settled(split)
+        assertTrue(state.books.values.none { a -> state.books.values.any { b -> a.id in b.supersedes && b.id in a.supersedes } })
+        assertRead(state.read(split), on(split.only(), parts[2], 1_041_000), kind = PlaceKind.DIRECT)
+    }
+
+    @Test
     fun `W14 a speed change or a CD1 progress write while CD2 is away carries CD2's paths, and CD2 back reads as before`() {
         val cd1 = disc(1)
         val cd2 = disc(2)
