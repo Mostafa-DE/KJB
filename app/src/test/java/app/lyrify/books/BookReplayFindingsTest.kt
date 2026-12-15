@@ -597,6 +597,45 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertNull(store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // BookReplayTest seeds 12270 and 10456: a set split by a partial scan; one part played on, then a speed change on the
+    // other copied the set's older place with a newer write time. Rejoined, the read took that older place, on heard audio.
+    @Test
+    fun `E1 the place piece is the one played last, not the one written last`() {
+        val parts = (1..2).map { song("Audiobooks/Glass Tide/Glass Tide Part $it.m4b", album = "Glass Tide", durationMs = 3_600_000, id = 13L + it) }
+        val full = lib(parts)
+        val (second, third) = parts.map { lib(listOf(it)) }
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full).settled(second)
+            .withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second).settled(third)
+            .withSpeed(third.only(), Speed(0.75f), NOW + 2, third).settled(full)
+        assertRead(state.read(full), on(full.only(), parts[0], 1_299_000))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `E1 the player resumes where a split part was played last after a speed change on the other, through the store`() = runTest {
+        val parts = (1..2).map { song("Audiobooks/Glass Tide/Glass Tide Part $it.m4b", album = "Glass Tide", durationMs = 3_600_000, id = 13L + it) }
+        val full = lib(parts)
+        val (second, third) = parts.map { lib(listOf(it)) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), parts[0], 668_000), NOW, full) }
+        reads.value = LibraryState.Ready(second)
+        runCurrent()
+        store.change { it.withPlace(second.only(), on(second.only(), parts[0], 1_299_000), NOW + 1, second) }
+        reads.value = LibraryState.Ready(third)
+        runCurrent()
+        store.change { it.withSpeed(third.only(), Speed(0.75f), NOW + 2, third) }
+        reads.value = LibraryState.Ready(full)
+        runCurrent()
+        assertEquals(on(full.only(), parts[0], 1_299_000), store.state.value.playPlaceOf(full.only(), full))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
