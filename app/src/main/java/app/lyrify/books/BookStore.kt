@@ -487,7 +487,14 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) && entry.parts.all { SongResolver.volumeOf(it) in library.mounted } }
         // Read from the disk only for an entry about to move, on the volumes its [left] paths leave: a partial scan proves nothing, the disk does (Words, MOUNTED).
         fun gone(entry: BookEntry, left: Collection<String>) = left.mapTo(HashSet(), SongResolver::volumeOf).let { volumes -> entry.parts.none { SongResolver.volumeOf(it) in volumes && library.onDisk(it) } }
-        val now = if (orphans.isEmpty()) emptyMap() else noted.values.associateWith { songsOf(it, setOf(FindBy.PATH) + SongResolver.MOVED) }
+        // As in a read (M4): a file found by its path or id is no other's by name and size, and one two would take so is neither's.
+        val now = if (orphans.isEmpty()) emptyMap() else noted.values.associateWith { entry ->
+            val sure = songsOf(entry, setOf(FindBy.PATH, FindBy.ID_HINT))
+            val taken = sure.toSet()
+            val alike = songsOf(entry, setOf(FindBy.NAME_AND_SIZE)).zip(sure) { song, own -> song.takeIf { own == null && it !in taken } }
+            val wanted = alike.groupingBy { it }.eachCount()
+            sure.zip(alike) { own, song -> own ?: song.takeIf { wanted[it] == 1 } }
+        }
         val claimed = now.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
         val moves = orphans.mapNotNull { entry ->
             val there = now.getValue(entry).filterNotNull()
