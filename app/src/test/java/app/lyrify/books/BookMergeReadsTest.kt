@@ -69,7 +69,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(113, rows.size)
+        assertEquals(114, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }
@@ -1075,6 +1075,18 @@ class BookMergeReadsTest : BookMergeRows() {
         val none = MemoryStores()
         runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), twice).apply(setOf(Section.BOOKS), none, newId = { "u" }) }
         assertTrue(none.books.books.isEmpty())
+    }
+
+    @Test
+    fun `M14 a file not listed is its twin at the same path on another volume, of the same size, at the same second`() {
+        val phone = (1..3).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) }
+        val card = phone.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10 + it.ref.mediaStoreId!!)) }
+        val written = lib(card).let { BookState().withPlace(it.only(), BookPlace(1, 90_000), 1, it) }
+        val copy = lib(phone)
+        assertRead(written.settled(copy).read(copy), BookPlace(1, 90_000), kind = PlaceKind.DIRECT)
+        assertEquals(written.books, written.settled(copy).books)
+        val other = lib(phone.map { it.copy(sizeBytes = it.sizeBytes + 500) })
+        assertRead(written.settled(other).read(other), BookPlace())
     }
 
     @Test
