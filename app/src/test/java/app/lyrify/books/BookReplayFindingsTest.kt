@@ -365,6 +365,42 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(chapters, bookNow(alone.only(), 0, 0, store.state.value, alone).chapters)
     }
 
+    // BookReplayTest seed 51810: a partial scan left only files alike by name and tags on the phone's own volume, so the
+    // restore saw the move under Spoken/ only from the SD card's songs and found no disc file of the book.
+    @Test
+    fun `I4 a restore under a new folder finds a disc book's files alike by name when only the SD card's songs show the move`() {
+        val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
+        val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
+        val old = lib(steps + card)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
+        val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        val new = lib(moved)
+        assertEquals(true to 10L, stores.books.settled(new).readOf(new.bookOf(moved[0].path)!!, new).let { it.finished to it.playedAt })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `I4 a disc book restored under a new folder shows Finished on its card when only the SD card's songs show the move, through the store`() = runTest {
+        val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
+        val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
+        val old = lib(steps + card)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
+        val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
+        val stores = MemoryStores()
+        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = stores.books
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val new = lib(moved)
+        store.settle(MutableStateFlow<LibraryState>(LibraryState.Ready(new)), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(BookStatus.Finished, bookStatus(new.bookOf(moved[0].path)!!, store.state.value, new))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
