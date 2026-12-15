@@ -1130,6 +1130,28 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookPlace(2, 0), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // M13: a path a write carried is one of the entry's parts too, so on a song of this phone it stops the move. One a move
+    // left in carried alone (settled() moves the parts only) holds no file, so it stops nothing and claims nothing.
+    @Test
+    fun `M13 a written entry's carried path never claims another book's song on the phone`() {
+        val (played, card, id) = cardBooks()
+        val without = lib(card.filter { !it.path.endsWith("b02.mp3") })
+        val stored = played.markFinished(without.bookOf(card[0].path)!!, NOW + 1, without)
+        val entry = stored.books.getValue(id)
+        assertEquals(setOf(card[1].path), entry.carried)
+        val another = song("Audiobooks/Glass Tide/b02.mp3", title = "Copper Stair", album = "Copper Stair", id = 50, durationMs = 900_000)
+        val here = listOf(song("Audiobooks/Lantern Keeper.m4b", id = 40), song("Audiobooks/Paper Moon.m4b", id = 41), another)
+        val phone = lib(here)
+        val alone = stored.copy(books = stored.books + (id to entry.copy(parts = entry.parts.take(1), partIds = emptyList(), partSizes = emptyList())))
+        val (kept, moved) = restored(stored, card, here) to restored(alone, card, here)
+        assertEquals(entry.parts to entry.carried, kept.books[id]?.let { it.parts to it.carried })
+        assertEquals(listOf(another.path.replace("b02", "b01")), moved.books[id.replace("/storage/BBBB-2222/", VOLUME)]?.parts)
+        for (state in listOf(kept, moved)) {
+            val read = state.settled(phone).readOf(phone.bookOf(another.path)!!, phone)
+            assertEquals(listOf(BookPlace(), false, null), listOf(read.place, read.finished, read.playedAt))
+        }
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
