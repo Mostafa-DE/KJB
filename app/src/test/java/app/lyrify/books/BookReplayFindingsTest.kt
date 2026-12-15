@@ -446,6 +446,36 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(moved[5].path, songs.marksOf(full.only().parts.first().path, full.only(), full, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
     }
 
+    // BookReplayTest seed 94297: Mark finished while a partial scan listed one file of a folder book; restored onto a phone
+    // with only another file of that folder, the entry, with no file there, covered that file as a move-up (G1 (c)).
+    @Test
+    fun `G1 a finished entry with no file today covers no file of its book folder`() {
+        val tide = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
+        val one = lib(listOf(tide[1]))
+        val finished = BookState().settled(one).markFinished(one.only(), NOW, one)
+        val other = lib(listOf(tide[3]))
+        assertEquals(false, finished.settled(other).readOf(other.only(), other).finished)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `G1 a book restored with none of its finished entry's files shows Not started on its card, through the restore and the store`() = runTest {
+        val tide = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
+        val one = lib(listOf(tide[1]))
+        val stores = MemoryStores()
+        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState().settled(one).markFinished(one.only(), NOW, one)), one.all)), listOf(tide[3]))
+            .apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = stores.books
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val other = lib(listOf(tide[3]))
+        store.settle(MutableStateFlow<LibraryState>(LibraryState.Ready(other)), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertEquals(BookStatus.NotStarted(200_000), bookStatus(other.only(), store.state.value, other))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
