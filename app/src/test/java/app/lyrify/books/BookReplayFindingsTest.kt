@@ -17,8 +17,14 @@ import app.lyrify.player.followLibrary
 import app.lyrify.player.marksOf
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What BookReplayTest found beyond the council's four blockers, one row each, through the real callers. */
@@ -51,9 +57,9 @@ class BookReplayFindingsTest : BookMergeRows() {
     fun `W7 H1 a speed write on one half of a v460 split while the other half's file is away leaves that half its own speed`() {
         val library = Library.of(Books460.library, Settings(), BookMarks())
         val orchard = library.bookOf(Books460.orchard.path)!!
-        val set = checkNotNull(BooksJson.decode(Books460.json)).settled(library).withSpeed(orchard, Speed(2f), 100, library)
+        val set = checkNotNull(BooksJson.decode(Books460.json)).settled(library).withSpeed(orchard, Speed(2f), NOW, library)
         val away = Library.of(Books460.library - Books460.orchard, Settings(), BookMarks())
-        val tales = set.settled(away).withSpeed(away.bookOf(Books460.tales.path)!!, Speed(1.5f), 200, away)
+        val tales = set.settled(away).withSpeed(away.bookOf(Books460.tales.path)!!, Speed(1.5f), NOW + 60_000, away)
         assertEquals(Speed(2f), tales.settled(library).readOf(orchard, library).speed)
     }
 
@@ -122,5 +128,67 @@ class BookReplayFindingsTest : BookMergeRows() {
         val books = listOf(moved, listOf(up) + moved.drop(1), listOf(up) + moved.drop(4)).fold(played) { state, songs -> state.settled(lib(songs, settings = skip)) }
         val now = lib(listOf(up) + moved.drop(4), settings = skip)
         assertRead(books.read(now), on(now.only(), up, 316_000), kind = PlaceKind.DIRECT)
+    }
+
+    // BookReplayTest seed 9732 (also 16608, 24425): each loose file was alone in a partial scan in turn.
+    @Test
+    fun `G1 a loose Audiobooks book marked finished stays finished after another loose book there is played, each left out of a scan in turn`() {
+        val full = lib(Books460.library)
+        val noTales = lib(Books460.library - Books460.tales)
+        val noOrchard = lib(Books460.library - Books460.orchard)
+        val marked = checkNotNull(BooksJson.decode(Books460.json)).settled(full).settled(noTales)
+            .let { it.markFinished(noTales.bookOf(Books460.orchard.path)!!, NOW, noTales) }
+        val played = marked.settled(noOrchard).let { it.withPlace(noOrchard.bookOf(Books460.tales.path)!!, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard) }
+        val back = played.settled(full)
+        assertEquals("full scan", true, back.readOf(full.bookOf(Books460.orchard.path)!!, full).finished)
+        assertEquals("Tin Roof Tales deleted", true, back.settled(noTales).readOf(noTales.bookOf(Books460.orchard.path)!!, noTales).finished)
+    }
+
+    // J1, M1: a loose untagged file alone in the Audiobooks folder is a book of its own, so a write on it never lands on another's.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M1 a loose untagged file left alone in the Audiobooks folder by a partial scan keeps its own path as its book id, through the store`() = runTest {
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = checkNotNull(BooksJson.decode(Books460.json))
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val noTales = lib(Books460.library - Books460.tales)
+        val noOrchard = lib(Books460.library - Books460.orchard)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(noTales))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        val orchard = noTales.bookOf(Books460.orchard.path)!!
+        assertEquals(Books460.orchard.path, orchard.id)
+        store.change { it.markFinished(orchard, NOW, noTales) }
+        reads.value = LibraryState.Ready(noOrchard)
+        runCurrent()
+        val tales = noOrchard.bookOf(Books460.tales.path)!!
+        assertEquals(Books460.tales.path, tales.id)
+        store.change { it.withPlace(tales, BookPlace(0, 2_926_000), NOW + 60_000, noOrchard) }
+        reads.value = LibraryState.Ready(noTales)
+        runCurrent()
+        assertTrue(store.state.value.readOf(noTales.bookOf(Books460.orchard.path)!!, noTales).finished)
+    }
+
+    // BookReplayTest seed 24425: a write on one loose book never deletes the merged entry of another whose files a scan left out.
+    @Test
+    fun `G1 a moved loose book marked finished stays finished after a play on a loose book its entry carries, while a scan leaves it out`() {
+        val loose = listOf("Paper Moon", "Paper Moon Tales", "Paper Moon Notes").mapIndexed { i, name -> song("Audiobooks/$name.mp3", genre = "Audiobook", id = 1L + i, durationMs = 3_600_000) }
+        val (key, entry) = piece(loose, played = 5, finished = true, id = folderBookId("${VOLUME}Audiobooks", null))
+        val moved = song("Audiobooks m0/Paper Moon.mp3", genre = "Audiobook", id = 1, durationMs = 3_600_000)
+        val alone = lib(listOf(moved))
+        val marked = listOf(lib(loose), lib(loose.take(1)), alone).fold(state(key to entry.copy(partIds = emptyList(), partSizes = emptyList()))) { books, library -> books.settled(library) }
+            .markFinished(alone.only(), NOW, alone)
+        val tales = lib(listOf(loose[1]))
+        val read = marked.settled(tales).withChapters(tales.only(), chaptersStamp(loose[1]), listOf(Chapter(0, 1_800_000, "One"), Chapter(1_800_000, 3_600_000, "Two")), tales, 1)
+        val played = read.withPlace(tales.only(), BookPlace(0, 3_043_000), NOW + 60_000, tales)
+        val back = lib(listOf(moved, loose[1]))
+        assertTrue(played.settled(back).readOf(back.bookOf(moved.path)!!, back).finished)
+    }
+
+    private companion object {
+        /** After every time Books460 and [piece] store, as a write of the user's is. */
+        const val NOW: Long = 1_900_000_000_000L
     }
 }
