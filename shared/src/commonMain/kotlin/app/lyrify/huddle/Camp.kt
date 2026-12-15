@@ -2283,20 +2283,24 @@ class Camp(
     /**
      * Whether no phone would sound a Camp song now (state table 2c, Rule D, the iPhone's host): paused for everyone, or the
      * host's state ([fold] shows each change in it at once) places none now ([campPlace]): run out, a boundary wait, a
-     * removed song, past the last. Never its `playing`, which a Timeline that ran out still sends.
+     * removed song, past the last. Never its `playing`, which a Timeline that ran out still sends. Not while the server's
+     * time is unknown. Under [lock].
      */
-    suspend fun silentForAll(): Boolean = lock.withLock { pausedAll || _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) } } == null }
+    internal fun silentForAll(): Boolean = pausedAll || serverNow()?.let { now -> _view.value.state?.let { campPlace(it, now) } == null } == true
 
     /**
      * The host's members listening now (state table 2c, Rule D), by friend id: listed LISTENING and not quiet for
-     * [QUIET_HERES] HEREs, as [listed] shows them, the newest HERE first and those with none yet last.
+     * [QUIET_HERES] HEREs, as [listed] shows them, the newest HERE first and those with none yet last. Under [lock].
      */
-    suspend fun listeningNow(): List<String> = lock.withLock {
+    internal fun listeningNow(): List<String> {
         val now = nowMs()
         val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
-        joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
+        return joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
             .sortedByDescending { it.heardAt ?: Long.MIN_VALUE }.map { it.friendId }
     }
+
+    /** Whether the Camp plays for nobody now (Rule D): silent for everyone, or no member listening. Under [lock]. */
+    private fun idle(): Boolean = silentForAll() || listeningNow().isEmpty()
 
     /** This Timeline's Camp queue rows at [serverNow] (tl3): from the song it names on, taken-out ones left out. */
     private fun Timeline.rows(serverNow: Long?): List<Timeline.Entry> = (serverNow?.let { rebased(it) } ?: this).let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone } }
@@ -2340,9 +2344,10 @@ class Camp(
      * The host's End for everyone: a last state with `ended` to the members, an END to every friend invited; it plays on with
      * the Camp's songs ([playsOn]), and its [closing] line (4.5, social, [Messages.CAMP_CLOSERS]) with them. A member leaves.
      * While its gate holds after a freeze it ends on this phone alone, nothing sent (F-26): an END is obeyed from anyone,
-     * the members of a host that took over meanwhile too.
+     * the members of a host that took over meanwhile too. [whenIdle] (Rule D), a host's only if its Camp is [idle] as the
+     * ended state is made, under one [lock]: else it hosts on, nothing sent.
      */
-    suspend fun end(closing: String? = null) {
+    suspend fun end(closing: String? = null, whenIdle: Boolean = false) {
         gapCheck()
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
@@ -2350,7 +2355,7 @@ class Camp(
         }
         var tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
         val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
-        if (tell) sendState(ended = true, closing = line)
+        if (tell) sendState(ended = true, closing = line, whenIdle = whenIdle)
         // Frozen in those posts, a gate that holds now keeps the ENDs in too.
         gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
@@ -2358,6 +2363,7 @@ class Camp(
         val (campId, told) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING) return
+            if (whenIdle && v.state?.ended != true && !idle()) return
             if (gate?.holds == true) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
@@ -4348,8 +4354,9 @@ class Camp(
      * moved, sends a [change]; any other state (a heartbeat, a reaction's) leaves a change waiting its [COALESCE_MS] to go
      * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
+     * [whenIdle], an [ended] one only while the Camp is [idle].
      */
-    private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null) {
+    private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false) {
         gapCheck()
         if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
         val huddle = link.huddle()
@@ -4369,6 +4376,7 @@ class Camp(
                 val v = _view.value
                 // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
                 if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
+                if (whenIdle && !idle()) return
                 // Moved onto its Timeline while its player was read: the next send goes from the Timeline (tl2a Grok review). The
                 // End goes all the same, the last state.
                 if (own && !ended && !(v.ownQueue && v.away == null)) {

@@ -692,7 +692,7 @@ class CampDriver(
         latched = true
         heldSince = null
         withContext(NonCancellable) {
-            if (!hostingNow) camp.leave() else if (camp.silentForAll() || camp.listeningNow().isEmpty()) camp.end()
+            if (hostingNow) camp.end(whenIdle = true) else camp.leave()
         }
     }
 
