@@ -421,7 +421,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 return readable.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) } ?: (BookPlace(next, heard[next] ?: 0) to PlaceKind.FALLBACK)
             }
             readable.firstOrNull()?.let { return it }
-            val passed = pieces.flatMapTo(HashSet()) { entry -> entry.parts.take(entry.parts.indexOf(keptOf(entry)) + 1).mapNotNull(::today) + files(entry) }
+            val passed = pieces.flatMapTo(HashSet()) { entry ->
+                val kept = keptOf(entry)
+                val stored = entry.parts.indexOf(kept)
+                // A kept file past the stored list (M8) has passed every file from its piece's first one here to where it sits.
+                val before = if (stored >= 0 || kept == null) entry.parts.take(stored + 1).mapNotNull(::today) else entry.parts.mapNotNull(::today).minOrNull()?.let { first -> parts.indices.filter { it >= first && it < at(entry, kept) } }.orEmpty()
+                before + files(entry)
+            }
             parts.indices.firstOrNull { it !in passed && it !in covered }?.let { return BookPlace(it) to PlaceKind.FALLBACK }
             val end = parts.indices.lastOrNull { discOf(parts[it].path) == disc } ?: parts.lastIndex
             return BookPlace(end, parts[end].durationMs.coerceAtLeast(0)) to PlaceKind.END_SHOWN
