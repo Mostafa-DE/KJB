@@ -390,7 +390,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * Where [path], a stored file of [entry], sits in book order: at its file today, else a half step before the file it sorts
-         * before: in its disc by name, or by track before the next file of [entry]'s list still here; a gone disc by disc order.
+         * before: in its disc by name, or by track before the next file of [entry]'s list still here and not carried (its place there is a guess); a gone disc by disc order.
          */
         fun at(entry: BookEntry, path: String?): Double {
             path ?: return Double.MAX_VALUE
@@ -402,7 +402,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
             val next = when {
                 disc.isEmpty() -> parts.indexOfFirst { discs.compare(it.path.substringBeforeLast('/'), dir) > 0 }.takeIf { it >= 0 }
-                !path.endsWith(M4B, ignoreCase = true) && disc.all { parts[it].track != null } && path in entry.parts -> entry.parts.drop(entry.parts.indexOf(path) + 1).firstNotNullOfOrNull { p -> today(p)?.takeIf { it in disc } }
+                !path.endsWith(M4B, ignoreCase = true) && disc.all { parts[it].track != null } && path in entry.parts -> entry.parts.drop(entry.parts.indexOf(path) + 1).firstNotNullOfOrNull { p -> today(p)?.takeIf { it in disc && p !in entry.carried } }
                 else -> disc.firstOrNull { naturalCompare(path.substringAfterLast('/'), parts[it].fileName) < 0 }
             }
             return next?.let { it - 0.5 } ?: ((disc.lastOrNull() ?: parts.lastIndex) + 0.5)
