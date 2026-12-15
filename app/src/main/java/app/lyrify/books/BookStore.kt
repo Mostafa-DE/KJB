@@ -212,8 +212,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** The entries read here: by key or a file here, by their ids alone when all their files moved from this book's folder or a disc folder in it (M6), or as a moved set (M9). */
         private val entries: List<BookEntry> = (
             near + byIds.filter { entry ->
-                // A carried path not found never holds the entry back, as in M9 (M10).
-                entry.parts.filter { it !in entry.carried || it in moved }.let { own -> own.isNotEmpty() && own.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } }
+                // A carried path not found, or a path absent in this scan, never holds the entry back (M6, M10).
+                entry.parts.filter { (it !in entry.carried && it in listed) || it in moved }.let { own -> own.isNotEmpty() && own.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } }
             } + follows.keys
             ).distinct()
 
