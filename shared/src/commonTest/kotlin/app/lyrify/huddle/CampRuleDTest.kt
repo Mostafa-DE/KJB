@@ -8,6 +8,8 @@ import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -367,6 +369,78 @@ class CampRuleDTest {
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.LEAVE).map { it.from })
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    @Test
+    fun `Rule D at a host's cap reads a member's resume that came in the last ms before it with no send between and keeps its Camp`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        listOf("wren", "kit").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(2_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        val wren = sim.drivers.getValue("wren")
+        val turns = sim.follows.getValue("wren").applied
+        wren.front(false)
+        // The turn that holds it starts the cap's count.
+        val before = turns.size
+        repeat(5_000) { if (turns.size == before) wait(1) }
+        val heldAt = currentTime
+        wait(heldAt + CampDriver.HOLD_CAP_MS - 1 - currentTime)
+        assertTrue(wren.held)
+        assertEquals(emptyList(), sim["wren"].camp.listeningNow())
+        val sends = sim.net.sent.count { it.from == "wren" }
+        val state = sim["wren"].view.state
+        sim["kit"].camp.rejoin()
+        runCurrent()
+        assertEquals(1, sim.net.signals(CampSignalType.REJOIN, "wren").size)
+        advanceTimeBy(1)
+        assertTrue(wren.held, "no turn since")
+        assertEquals(sends, sim.net.sent.count { it.from == "wren" }, "no send since")
+        assertTrue(state === sim["wren"].view.state)
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        assertFalse(wren.held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `Rule D at a host's cap reads a member's pause that came in the last ms before it with no send between and ends its Camp`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        val wren = sim.drivers.getValue("wren")
+        val turns = sim.follows.getValue("wren").applied
+        wren.front(false)
+        val before = turns.size
+        repeat(5_000) { if (turns.size == before) wait(1) }
+        val heldAt = currentTime
+        wait(heldAt + CampDriver.HOLD_CAP_MS - 1 - currentTime)
+        assertTrue(wren.held)
+        assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+        val sends = sim.net.sent.count { it.from == "wren" }
+        val state = sim["wren"].view.state
+        sim.follows.getValue("kit").pause()
+        sim.stirred.getValue("kit").value++
+        runCurrent()
+        assertEquals(1, sim.net.signals(CampSignalType.STEP_OUT, "wren").size)
+        advanceTimeBy(1)
+        assertTrue(wren.held, "no turn since")
+        assertEquals(sends, sim.net.sent.count { it.from == "wren" }, "no send since")
+        assertTrue(state === sim["wren"].view.state)
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        assertFalse(wren.held, "the cap")
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test
