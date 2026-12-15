@@ -1642,6 +1642,17 @@ class Camp(
     private var checkedBoot = 0L
     private var gate: Gate? = null
 
+    /** Rule D's hand-over under way ([handOver]); and when ([bootMs]) the host's member set last changed, for its step 0. */
+    private var handing: Handing? = null
+    private var membersAt = 0L
+
+    /**
+     * Camps this phone ended by its state at S + 1000 (Rule D, step 4), whose INVITEs [invited] drops for the process's life;
+     * and the Camps this iPhone left, each with the senders of a state still listing it that got one LEAVE back ([heard]).
+     */
+    private val endedIds = HashSet<String>()
+    private val leftIds = HashMap<String, Set<String>>()
+
     /**
      * When (the clock since boot) the server last answered this phone's clock sample, and when a hand-over's due time last
      * asked it for one ([tick]): a member takes the Camp over only while it hears the server itself (fx3 item 6).
@@ -1707,6 +1718,7 @@ class Camp(
      */
     private var joined: List<Joined> = emptyList()
         set(value) {
+            if (value.map { it.friendId } != field.map { it.friendId }) membersAt = bootMs()
             field = value
             relays.keys.retainAll { (from, to) -> value.any { it.friendId == from } && value.any { it.self == to } }
             keptAsks.keys.retainAll { (from, to) -> value.any { it.friendId == from } && value.any { it.self == to } }
@@ -2010,8 +2022,8 @@ class Camp(
         var asking = emptyList<String>()
         val v = lock.withLock {
             val v = _view.value
-            // Held by its gate after a freeze (F-26): no change, whose ENDs and INVITEs would be posts.
-            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return v.phase != CampPhase.HOSTING
+            // Held by its gate after a freeze (F-26), or handing over (S-19): no change, whose ENDs and INVITEs would be posts.
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true || handing != null) return v.phase != CampPhase.HOSTING
             val was = rules.join
             // An open Camp's invite carries its song: with none playing (a book), who can join stays as it was.
             if (join != CampJoin.INVITE && v.state?.song == null) join = was
@@ -2144,7 +2156,7 @@ class Camp(
         var added = false
         val (campId, song, at) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING || gate?.holds == true) return false
+            if (v.phase != CampPhase.HOSTING || gate?.holds == true || handing != null) return false
             val song = v.state?.song ?: return false
             added = friendId !in invited
             invited = invited + friendId
@@ -2166,6 +2178,7 @@ class Camp(
             val v = _view.value
             val invite = v.invites.firstOrNull { it.campId == campId } ?: return false
             if (v.phase in LIVE || !campJoins(invite, huddle)) return false
+            leftIds -= campId
             reset()
             clock.clear()
             joinedAt = nowMs()
@@ -2191,7 +2204,7 @@ class Camp(
         val friend = link.huddle().friends.firstOrNull { it.id == friendId } ?: return
         val (campId, admit) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING || v.knocks.none { it.friendId == friendId } || gate?.holds == true) return
+            if (v.phase != CampPhase.HOSTING || v.knocks.none { it.friendId == friendId } || gate?.holds == true || handing != null) return
             knockUntil -= friendId
             _view.update { it.copy(knocks = it.knocks.filterNot { knock -> knock.friendId == friendId }) }
             // A full Camp has no room: Not now.
@@ -2214,7 +2227,7 @@ class Camp(
         val friend = link.huddle().friends.firstOrNull { it.id == friendId } ?: return false
         if (on && friend.level < Messages.LYRICS_LEVEL) return false
         lock.withLock {
-            if (_view.value.phase != CampPhase.HOSTING || joined.none { it.friendId == friendId }) return false
+            if (_view.value.phase != CampPhase.HOSTING || joined.none { it.friendId == friendId } || handing != null) return false
             joined = joined.map { if (it.friendId == friendId) it.copy(controls = on) else it }
             _view.update { it.copy(state = it.state?.let { state -> state.copy(members = listed(state.hash, nowMs())) }) }
         }
@@ -2243,7 +2256,7 @@ class Camp(
         val goodbye = bye?.takeIf { it in Messages.CAMP_BYES }
         if (v.phase == CampPhase.HOSTING && handTo == null) {
             end()
-            return true
+            return _view.value.phase != CampPhase.HOSTING
         }
         val campId = v.campId ?: return true
         val huddle = link.huddle()
@@ -2254,7 +2267,8 @@ class Camp(
             if (now.phase !in LIVE || now.campId != campId) return true
             // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp; nor
             // while its gate holds after a freeze (F-26), its HAND_OVER a post.
-            if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true)) return false
+            if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true || handing != null)) return false
+            if (now.phase != CampPhase.HOSTING && resumeGapMs != null) leftIds[campId] = emptySet()
             rest = playsOn()
             keepIn = now.takeIf { it.away == StepOut.OWN }
             stop()
@@ -2300,8 +2314,90 @@ class Camp(
             .sortedByDescending { it.heardAt ?: Long.MIN_VALUE }.map { it.friendId }
     }
 
-    /** Rule D's hand-over (state table 2c). */
-    suspend fun handOver(to: String): Boolean = false
+    /** How long ([bootMs]) the host's member set has stood unchanged, for Rule D's step 0 (state table 2c). */
+    internal suspend fun membersSteadyMs(): Long = lock.withLock { bootMs() - membersAt }
+
+    /**
+     * Rule D's hand-over, an iPhone host's (state table 2c, steps 1 to 4): to [to], or to the next member listening now if
+     * [to] left meanwhile, else the Camp ends. One HAND_OVER, then one exit ([handed]). Returns once that exit is done;
+     * false on Android, when not hosting, or while a hand-over runs.
+     */
+    suspend fun handOver(to: String): Boolean {
+        gapCheck()
+        if (resumeGapMs == null) return false
+        val next = listeningNow()
+        val h = lock.withLock {
+            val v = _view.value
+            if (v.phase != CampPhase.HOSTING || handing != null) return false
+            val target = (listOf(to) + next).firstOrNull { id -> joined.any { it.friendId == id } }
+            if (target == null || gate?.holds == true) return@withLock null
+            Handing(target, v.state?.seq ?: seq, bootMs(), v.campId!!).also { h ->
+                handing = h
+                _view.update { it.copy(handing = true) }
+                // On the clock since boot: a call's freeze counts (case 12).
+                h.timer = scope.launch {
+                    while (bootMs() - h.at < ACK_WAIT_MS) delay(h.at + ACK_WAIT_MS - bootMs())
+                    withContext(NonCancellable) { handed() }
+                }
+            }
+        }
+        if (h == null) {
+            end()
+            return true
+        }
+        log("camp: handing over")
+        link.post(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        h.done.await()
+        return true
+    }
+
+    /**
+     * Rule D's one exit from a hand-over: an INVITE of its Camp ([invite]), the target's LEAVE ([left]), its timer, the
+     * gate's sync answered, or after a freeze the user's End or Leave ([local]). An INVITE above S lets go ([invited]
+     * demotes; false). After a freeze, once past [ACK_WAIT_MS] with the sync answered (or [local]), the Camp ends here
+     * alone with nothing posted. Else an INVITE at or below S, the LEAVE or the timer end it for all by the state at
+     * S + 1000. An INVITE meanwhile goes through [invited] after. False when no hand-over of that Camp runs.
+     */
+    private suspend fun handed(invite: Pair<Friend, Message.CampSignal>? = null, left: Boolean = false, local: Boolean = false): Boolean {
+        gapCheck()
+        val tell = lock.withLock {
+            val h = handing?.takeIf { invite == null || it.campId == invite.second.campId } ?: return false
+            if (invite != null) {
+                if (!h.ending && (invite.second.seq ?: -1) > h.seq) return false
+                h.aside = invite
+            }
+            val past = bootMs() - h.at >= ACK_WAIT_MS
+            when {
+                h.ending || h.thawed && (!past || !h.synced && !local) || !h.thawed && invite == null && !left && !past -> return true
+                else -> {
+                    h.ending = true
+                    if (!h.thawed) seq = h.seq + 999
+                    !h.thawed
+                }
+            }
+        }
+        if (tell) sendState(ended = true)
+        var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
+        var keepIn: CampView? = null
+        val (h, told) = lock.withLock {
+            val h = handing ?: return true
+            val v = _view.value
+            // Its id kept only for the state at S + 1000 that went: else an INVITE of this Camp still shows.
+            val posted = tell && v.state?.let { it.ended && it.seq > h.seq } == true
+            if (posted) endedIds += h.campId
+            rest = playsOn()
+            keepIn = v.takeIf { it.away == StepOut.OWN }
+            stop()
+            files.ended()
+            _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList(), skipAsks = emptyList(), suggestions = emptyList()) }
+            h to if (posted) invited + opened - joined.map { it.friendId }.toSet() else emptySet()
+        }
+        playOn(rest, keepIn)
+        log(if (tell) "camp: handed over, ended" else "camp: handed over, ended here")
+        told.forEach { friend -> link.post(friend) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.END) } }
+        h.aside?.let { (friend, signal) -> invited(friend, signal) }
+        return true
+    }
 
     /** This Timeline's Camp queue rows at [serverNow] (tl3): from the song it names on, taken-out ones left out. */
     private fun Timeline.rows(serverNow: Long?): List<Timeline.Entry> = (serverNow?.let { rebased(it) } ?: this).let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone } }
@@ -2351,6 +2447,11 @@ class Camp(
         gapCheck()
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
+            return
+        }
+        // Handing over (S-19): only after a freeze does End end it, here alone.
+        if (lock.withLock { handing != null }) {
+            handed(local = true)
             return
         }
         var tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
@@ -2411,7 +2512,7 @@ class Camp(
         val (campId, told) = lock.withLock {
             val v = _view.value
             val hosting = v.phase == CampPhase.HOSTING && (why == StepOut.PAUSED || !v.ownQueue)
-            if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
+            if (!hosting && v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT || hosting && handing != null) return false
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.STEPPED_OUT, away = if (it.away == StepOut.OWN) StepOut.OWN else why) }
             // The host's own music is its latest pick: a car pick still reading loses its token.
             if (hosting && why == StepOut.OWN) {
@@ -2440,7 +2541,7 @@ class Camp(
         val (campId, told, place) = lock.withLock {
             val v = _view.value
             val hosting = v.phase == CampPhase.HOSTING
-            if (if (hosting) v.away == null else v.phase != CampPhase.STEPPED_OUT) return
+            if (if (hosting) v.away == null || handing != null else v.phase != CampPhase.STEPPED_OUT) return
             _view.update { it.copy(phase = if (hosting) it.phase else CampPhase.LISTENING, away = null) }
             rejoinedAt = nowMs()
             // The timeline's song now, as far into the host's queue as it was when the host went away; past it, the host's
@@ -2498,7 +2599,7 @@ class Camp(
         val huddle = link.huddle()
         val moment = lock.withLock {
             val v = _view.value
-            if (v.phase !in LIVE || v.phase == CampPhase.JOINING || !campSocial(v, huddle)) return false
+            if (v.phase !in LIVE || v.phase == CampPhase.JOINING || !campSocial(v, huddle) || handing != null) return false
             val serverNow = serverNow() ?: return false
             if (!cueRoom(code, huddle.self, serverNow, serverNow)) return false
             val cue = CampCue(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), code, serverNow, huddle.self)
@@ -2716,7 +2817,7 @@ class Camp(
         val huddle = link.huddle()
         val self = huddle.self
         val reaction = lock.withLock {
-            if (_view.value.phase !in LIVE || _view.value.phase == CampPhase.JOINING) return false
+            if (_view.value.phase !in LIVE || _view.value.phase == CampPhase.JOINING || handing != null) return false
             if (emoji in Messages.CAMP_HEARTS && !campSocial(_view.value, huddle)) return false
             val at = serverNow() ?: return false
             if (!taps.take(nowMs())) return false
@@ -3049,7 +3150,7 @@ class Camp(
      */
     suspend fun pauseForEveryone() {
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PAUSE)
-        if (!_view.value.ownQueue) return
+        if (!_view.value.ownQueue || _view.value.handing) return
         val own = lock.withLock {
             pausedAll = true
             _view.value.ownQueue && _view.value.away == null
@@ -3102,6 +3203,10 @@ class Camp(
                 }
             }
             this.gate = gate
+            handing?.let {
+                it.thawed = true
+                it.synced = false
+            }
             log("camp: back from a freeze")
             // In its job's context, so what its sync hands on is known as this gate's ([heard]).
             scope.launch(gate) {
@@ -3119,6 +3224,10 @@ class Camp(
                     val v = _view.value
                     if (v.phase == CampPhase.HOSTING) {
                         when {
+                            handing != null -> {
+                                handing?.synced = true
+                                scope.launch { handed() }
+                            }
                             !gate.holds -> this@Camp.gate = null
                             boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
                             else -> gate.until = boot + WAITING_MS
@@ -3165,7 +3274,7 @@ class Camp(
      */
     suspend fun resumeForEveryone() {
         if (_view.value.phase != CampPhase.HOSTING) return control(CampAction.PLAY)
-        if (!_view.value.ownQueue) return
+        if (!_view.value.ownQueue || _view.value.handing) return
         val own = lock.withLock {
             pausedAll = false
             resample()
@@ -3277,6 +3386,11 @@ class Camp(
     private suspend fun heard(friend: Friend, state: Message.CampState) {
         val huddle = link.huddle()
         val own = huddle.self
+        // A Camp this iPhone left, a live state of it still listing it (a host that took over from a list with it): one LEAVE back.
+        if (lock.withLock { leftIds[state.campId]?.takeIf { friend.id !in it && !state.ended && state.members.any { member -> member.self == own } }?.also { leftIds[state.campId] = it + friend.id } } != null) {
+            link.post(friend.id) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.LEAVE) }
+            return
+        }
         var resend = emptyList<CampSong>()
         var lateHere: Message.CampSignal? = null
         val floats = lock.withLock {
@@ -3633,7 +3747,9 @@ class Camp(
      */
     private suspend fun invited(friend: Friend, signal: Message.CampSignal) {
         val invite = CampInvite(signal.campId ?: return, friend.id, friend.shownName, signal.song ?: return, signal.startedAt ?: return, signal.join)
+        if (lock.withLock { handing?.campId } == invite.campId && handed(friend to signal)) return
         val keeps = lock.withLock {
+            if (invite.campId in endedIds) return
             val v = _view.value
             val own = v.phase == CampPhase.HOSTING && v.campId == invite.campId
             val behind = signal.seq?.takeIf { own && it <= (v.state?.seq ?: -1) }
@@ -3761,6 +3877,8 @@ class Camp(
             if (friend.level >= Messages.LYRICS_LEVEL) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.NOT_IN) }
             return
         }
+        // Handing over (S-19): a JOIN waits unanswered, nothing changes the Camp; a HERE still lands.
+        if (signal.type != CampSignalType.HERE && signal.type != CampSignalType.LEAVE && lock.withLock { handing != null }) return
         val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
@@ -3817,6 +3935,7 @@ class Camp(
                     _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
                 }
                 changed(player = false)
+                if (lock.withLock { handing?.to } == friend.id) handed(left = true)
             }
             CampSignalType.STEP_OUT, CampSignalType.REJOIN -> {
                 val state = if (signal.type == CampSignalType.STEP_OUT) CampMemberState.STEPPED_OUT else CampMemberState.LISTENING
@@ -4047,6 +4166,7 @@ class Camp(
      */
     private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
         val going = lock.withLock {
+            if (handing != null) return false
             val line = written() ?: return false
             val serverNow = serverNow() ?: return true
             val command = make(line, serverNow) ?: return true
@@ -4356,7 +4476,7 @@ class Camp(
      */
     private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null) {
         gapCheck()
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true || handing?.let { !it.ending || !ended } == true }) return
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
@@ -4827,7 +4947,7 @@ class Camp(
             while (true) {
                 // A host its gate holds after a freeze sends no heartbeat, so the one overdue would bring a tick each ms (F-26).
                 // Read outside the lock: only how long to wait, so a stale read costs one tick.
-                delay(if (_view.value.phase == CampPhase.HOSTING && gate?.holds != true) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
+                delay(if (_view.value.phase == CampPhase.HOSTING && gate?.holds != true && handing == null) (lastSent + HEARTBEAT_MS - nowMs()).coerceIn(1, TICK_MS) else TICK_MS)
                 tick()
             }
         }
@@ -4909,6 +5029,12 @@ class Camp(
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
         gate = null
+        handing?.let { h ->
+            h.timer?.cancel()
+            h.done.complete(Unit)
+            handing = null
+            _view.update { it.copy(handing = false) }
+        }
         keptAsks.clear()
         rollBack()
         sampling?.cancel()
@@ -5002,6 +5128,20 @@ class Camp(
     }
 
     private fun nowMs(): Long = ticks() / 1_000_000
+
+    /**
+     * Rule D's hand-over ([handOver]) to [to] from the last state's [seq] (S), its HAND_OVER at [at] ([bootMs]): [thawed]
+     * once a freeze showed in the wait, [synced] once that gate's sync answered, [ending] once its exit is decided; an
+     * INVITE that came meanwhile ([aside]).
+     */
+    private class Handing(val to: String, val seq: Long, val at: Long, val campId: String) {
+        var thawed = false
+        var synced = false
+        var ending = false
+        var aside: Pair<Friend, Message.CampSignal>? = null
+        var timer: Job? = null
+        val done = CompletableDeferred<Unit>()
+    }
 
     /**
      * Closed from [resumed] ([since], on [bootMs]) till its own sync answers (F-26): it [holds] a host's sends, or a member's
