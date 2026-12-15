@@ -69,7 +69,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(111, rows.size)
+        assertEquals(113, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }
@@ -1061,6 +1061,19 @@ class BookMergeReadsTest : BookMergeRows() {
         val none = MemoryStores()
         runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), twice).apply(setOf(Section.BOOKS), none, newId = { "u" }) }
         assertTrue(none.books.books.isEmpty())
+    }
+
+    @Test
+    fun `M13 a restored written entry with none of its files here goes along the one move its book's other songs show`() {
+        val old = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) } + song("Audiobooks/Lantern Keeper.m4b", id = 40)
+        val card = old.map { it.copy(ref = SongRef(it.path.replace("/storage/emulated/0/", "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
+        val listed = lib(listOf(card[1], card[4]))
+        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), 10, listed).markFinished(listed.bookOf(card[1].path)!!, 11, listed)
+        val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        val new = lib(phone)
+        assertEquals(true, stores.books.settled(new).readOf(new.bookOf(phone[0].path)!!, new).finished)
     }
 
     @Test
