@@ -19,11 +19,13 @@ import app.lyrify.books.Chapter
 import app.lyrify.books.bookNow
 import app.lyrify.books.bookSource
 import app.lyrify.books.booksOf
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
 import app.lyrify.player.Repeat
+import app.lyrify.settings.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -62,11 +64,12 @@ class BookCoverDeviceTest {
 
     private fun cover() {
         val book = booksOf(listOf(orchard), BookMarks()).single()
-        val chapters = BookState().withChapters(book, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")))
+        val library = Library.of(listOf(orchard), Settings())
+        val chapters = BookState().withChapters(book, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")), library)
         val queues = QueueBook().play(listOf(orchard.ref), 0, bookSource(book), now = 1).book.place(0, 400_000)
         val queue = queues.current!!
         val ui = PlayerUi(queues, queue, queue.current!!, song = orchard, playing = false, positionMs = 400_000, at = 0, speed = 1f, durationMs = orchard.durationMs, repeat = Repeat.OFF, library = null)
-        val now = bookNow(book, 0, 400_000, chapters)
+        val now = bookNow(book, 0, 400_000, chapters, library)
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
