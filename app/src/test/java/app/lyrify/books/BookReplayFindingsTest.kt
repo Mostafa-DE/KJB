@@ -795,6 +795,56 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(now.only(), renamed, 851_000), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // BookReplayTest seed 51511: a finished book, 02 and 03 hidden by a partial scan, moved to the card and back. Its entry
+    // carries 02 and 03 on internal storage, back on the disk there, which held it on the card it left for good.
+    @Test
+    fun `M11 a carried file on the disk the book moves back to never holds its entry on the card it left`() {
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val home = (1..3).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000) }
+        val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
+        val back = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 20L + i)) }
+        fun first(files: List<Song>, also: String? = null) = Library.of(files.take(1), Settings(), volumes = volumes, onDisk = { path -> path == also || files.any { it.path == path } })
+        val (full, partial) = Library.of(home, Settings()) to first(home)
+        val again = BookState().finished(full.only(), NOW, full).withChapters(partial.only(), chaptersStamp(home[0]), listOf(Chapter(0, 1_000, "One")), partial)
+            .settled(first(card)).settled(first(back))
+        assertRead(again.read(first(back)), BookPlace(), finished = true)
+        assertEquals(listOf(Chapter(0, 1_000, "One")), bookChapters(first(back).only(), again, first(back)))
+        // A carried file still on the card it would leave holds it there: the disk shows no move.
+        val whole = Library.of(card, Settings())
+        val written = BookState().withPlace(whole.only(), BookPlace(0, 60_000), NOW, whole).withSpeed(first(card).only(), Speed(1.5f), NOW + 1, first(card))
+        assertEquals(written.books.keys, written.settled(first(back, also = card[1].path)).books.keys)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M11 the player resumes a book moved to the card and back while a partial scan hides its later files, through the library read and the store`() = runTest {
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val home = (1..3).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000) }
+        val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
+        val back = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 20L + i)) }
+        fun read(files: List<Song>, listed: Int = 1) = SongsRead.Songs(files.take(listed), volumes) { path -> files.any { it.path == path } }
+        val source = FakeLibrarySource(read(home, listed = 3))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LibraryRepository(source, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        store.settle(repository.state, dispatcher)
+        runCurrent()
+        fun library() = (repository.state.value as LibraryState.Ready).library
+        store.change { it.withPlace(library().only(), BookPlace(0, 60_000), NOW, library()) }
+        for (files in listOf(home, card, back)) {
+            source.result = read(files)
+            repository.refresh()
+            runCurrent()
+            if (files === home) store.change { it.withSpeed(library().only(), Speed(1.5f), NOW + 1, library()) }
+        }
+        assertEquals(BookPlace(0, 60_000), store.state.value.playPlaceOf(library().only(), library()))
+        assertEquals(1.5f, store.state.value.speedOf(library().only(), library()).speed)
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
