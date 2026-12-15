@@ -2251,8 +2251,8 @@ class Camp(
             val now = _view.value
             if (now.phase !in LIVE || now.campId != campId) return true
             // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp; nor
-            // while its gate holds after a freeze (F-26), its HAND_OVER a post.
-            if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true)) return false
+            // while its gate holds after a freeze (F-26), its HAND_OVER a post, or once its End is on its way.
+            if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true || now.state?.ended == true)) return false
             rest = playsOn()
             keepIn = now.takeIf { it.away == StepOut.OWN }
             stop()
@@ -2345,25 +2345,26 @@ class Camp(
      * the Camp's songs ([playsOn]), and its [closing] line (4.5, social, [Messages.CAMP_CLOSERS]) with them. A member leaves.
      * While its gate holds after a freeze it ends on this phone alone, nothing sent (F-26): an END is obeyed from anyone,
      * the members of a host that took over meanwhile too. [whenIdle] (Rule D), a host's only if its Camp is [idle] as the
-     * ended state is made, under one [lock]: else it hosts on, nothing sent.
+     * ended state is made, under one [lock], or just after: else it hosts on, nothing sent. Once that state is made nothing
+     * calls the end off, its caller's own end (the sheet it was tapped on gone) neither.
      */
-    suspend fun end(closing: String? = null, whenIdle: Boolean = false) {
+    suspend fun end(closing: String? = null, whenIdle: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
         if (_view.value.phase != CampPhase.HOSTING) {
             leave()
-            return
+            return@withContext
         }
         var tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
         val line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
-        if (tell) sendState(ended = true, closing = line, whenIdle = whenIdle)
+        val stamped = tell && sendState(ended = true, closing = line, whenIdle = whenIdle)
         // Frozen in those posts, a gate that holds now keeps the ENDs in too.
         gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         val (campId, told) = lock.withLock {
             val v = _view.value
-            if (v.phase != CampPhase.HOSTING) return
-            if (whenIdle && v.state?.ended != true && !idle()) return
+            if (v.phase != CampPhase.HOSTING) return@withContext
+            if (whenIdle && !stamped && !idle()) return@withContext
             if (gate?.holds == true) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
@@ -2375,7 +2376,7 @@ class Camp(
         playOn(rest, keepIn)
         log(if (tell) "camp: ended, ${told.size} told" else "camp: ended here")
         line?.let { _moments.tryEmit(CampMoment.Closed(campId, it)) }
-        if (!tell) return
+        if (!tell) return@withContext
         // Out of the live loop, its own beat keeps the gap check's baseline while no gap shows: a post frozen till a member could
         // have taken over stops the rest, as an END would end that member's Camp, and slow posts do not (F-26).
         val beat = resumeGapMs?.let { gap ->
@@ -2393,7 +2394,7 @@ class Camp(
         }
         try {
             told.forEach { friend ->
-                if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return
+                if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return@withContext
                 link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
             }
         } finally {
@@ -2805,8 +2806,7 @@ class Camp(
             if (found.isEmpty()) return false
             // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
             _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
-            insert(found.map { it.first })
-            return true
+            return insert(found.map { it.first })
         }
         val state = v.state ?: return false
         if (v.phase != CampPhase.LISTENING && v.phase != CampPhase.STEPPED_OUT) return false
@@ -4047,7 +4047,7 @@ class Camp(
     /**
      * The command [make] makes of this host's Timeline at the server's time now, folded (tl2a, section 3) and shown here at
      * once, sent within [COALESCE_MS]: a move's start leaves that too, and a [startLead]. The host's own tap with no state
-     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue.
+     * on its way goes at once, its start only the lead on (sync441). Nothing for none. False on its own queue, or once it ended ([written]).
      */
     private suspend fun fold(make: (Timeline, Long) -> Timeline.Command?): Boolean {
         val going = lock.withLock {
@@ -4081,8 +4081,8 @@ class Camp(
         return true
     }
 
-    /** The Timeline this host writes (18.27 item 2); null for none. Under [lock]. */
-    private fun written(): Timeline? = line?.takeIf { _view.value.let { it.phase == CampPhase.HOSTING && !it.ownQueue } }
+    /** The Timeline this host writes (18.27 item 2); null for none, and once its ended state is made, the last. Under [lock]. */
+    private fun written(): Timeline? = line?.takeIf { _view.value.let { it.phase == CampPhase.HOSTING && !it.ownQueue && it.state?.ended != true } }
 
     /**
      * This host's Timeline rebuilt from [base], the last state it holds, sent by the host [from] (5.2): its entry ids, kept,
@@ -4170,11 +4170,10 @@ class Camp(
     /**
      * [songs] after the song playing and earlier additions, in their order, on this host's timeline, in one change. On a
      * timeline that ran out (no song playing), the first plays from now and the rest follow it, as songs added to a queue
-     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1).
+     * that ended play (cs1 item 11). A host away stays away till its own Play or Rejoin (18.14 item 1). As [fold] answers.
      */
-    private suspend fun insert(songs: List<CampSong>) {
+    private suspend fun insert(songs: List<CampSong>): Boolean =
         fold { _, _ -> Timeline.Command.Add(songs.map { Timeline.Entry(0, it.song, it.hash, it.by, it.favourite, dedication = it.dedication) }, next = true) }
-    }
 
     /**
      * A member's additions ([songs], in their order, from one ADD): the host's copy of each goes after earlier additions;
@@ -4242,8 +4241,8 @@ class Camp(
             _view.update { view -> view.copy(addedBy = view.addedBy + songs.filter { it.first.hash != playing }.flatMap { (song, copy) -> listOf(song.hash to song, copy.path to song) }) }
             player?.playNext(songs.map { it.second }, ranOut())
             changed()
-        } else {
-            insert(songs.map { it.first })
+        } else if (!insert(songs.map { it.first })) {
+            return
         }
         _said.tryEmit(CampSaid.Added(name, songs.first().first.song, songs.size - 1))
     }
@@ -4357,11 +4356,11 @@ class Camp(
      * moved, sends a [change]; any other state (a heartbeat, a reaction's) leaves a change waiting its [COALESCE_MS] to go
      * as itself. One at a time from its read of the player ([sending]), so the newest read has the highest seq. A member
      * whose KJB reads as before 4.4 (an older one installed over it) cannot stay (ss1): it is out, and told the Camp is over.
-     * [whenIdle], an [ended] one only while the Camp is [idle].
+     * [whenIdle], an [ended] one only while the Camp is [idle]. Whether this call made the [ended] state, the Camp's last.
      */
-    private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false) {
+    private suspend fun sendState(ended: Boolean = false, change: Boolean = false, closing: String? = null, whenIdle: Boolean = false): Boolean {
         gapCheck()
-        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
+        if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return false
         val huddle = link.huddle()
         val levels = huddle.friends.associate { it.id to it.level }
         var out = emptyList<String>()
@@ -4378,16 +4377,16 @@ class Camp(
             lock.withLock {
                 val v = _view.value
                 // End's state is the last: one on its way (a reaction's, a change's) never goes after it.
-                if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return
-                if (whenIdle && !idle()) return
+                if (v.phase != CampPhase.HOSTING || v.state?.ended == true) return false
+                if (whenIdle && !idle()) return false
                 // Moved onto its Timeline while its player was read: the next send goes from the Timeline (tl2a Grok review). The
                 // End goes all the same, the last state.
                 if (own && !ended && !(v.ownQueue && v.away == null)) {
                     again = true
-                    return
+                    return false
                 }
-                val serverNow = serverNow() ?: return
-                val base = v.state ?: return
+                val serverNow = serverNow() ?: return false
+                val base = v.state ?: return false
                 // A read of a move of the host's own that another move overtook, that started, or whose song left the queue
                 // for the one after it (the same move, Grok F2), while its songs were hashed (GPT P1): never stamped nor
                 // sent; the change after it goes right after. A read of no move is never held back (one taken meanwhile
@@ -4395,7 +4394,7 @@ class Camp(
                 if (now?.move != null && player?.waitingMove() != now.move to now.moveUid) {
                     again = true
                     moved = true
-                    return
+                    return false
                 }
                 // A change of the host's while its player loads the song (cs1 item 4): it goes once the music moves, from
                 // there, or as it is after [STALL_MS]; meanwhile the members play on from the last state. Its own move waiting
@@ -4403,7 +4402,7 @@ class Camp(
                 if (change && !ended && now?.buffering == true && now.move == null && nowMs() - (movedAt ?: nowMs()) < STALL_MS) {
                     again = true
                     moved = true
-                    return
+                    return false
                 }
                 if (change) movedAt = null
                 out = joined.map { it.friendId }.filter { (levels[it] ?: Messages.CAMP_LEVEL) < Messages.CAMP_LEVEL }
@@ -4546,13 +4545,14 @@ class Camp(
             }
         }
         if (ended) posts.joinAll()
-        if (out.isEmpty()) return
+        if (out.isEmpty()) return ended
         // Frozen in those posts or in an END before, a gate that holds now keeps the rest in (F-26).
         out.forEach { friend ->
             gapCheck()
-            if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return
+            if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return ended
             link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) }
         }
+        return ended
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */

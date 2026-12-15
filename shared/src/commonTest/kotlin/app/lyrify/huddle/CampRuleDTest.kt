@@ -7,9 +7,12 @@ import app.lyrify.huddle.CampSim.Companion.playing
 import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
+import app.lyrify.settings.CampSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -685,5 +688,198 @@ class CampRuleDTest {
         wait(60_000)
         members.forEach { assertEquals(CampPhase.ENDED, sim[it].view.phase) }
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    /** Wren held to its cap, its Camp idle: its end stamped with auk told, kit's ended state 5 s on its way. */
+    private suspend fun TestScope.ending(sim: CampSim) {
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(sim.drivers.getValue("wren").held)
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        assertTrue(sim["kit"].view.phase in Camp.LIVE, "not told yet")
+    }
+
+    /** The end [ending] stamped stood: Wren's Camp still as stamped, then ENDED on every phone, each member sent its END. */
+    private fun TestScope.ended(sim: CampSim) {
+        assertEquals(true, sim["wren"].view.state?.ended, "nothing folds once the ended state is stamped")
+        wait(15_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(listOf("auk", "kit"), sim.net.signals(CampSignalType.END).map { it.to }.sorted())
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.states("kit").last().ended, "no state after the ended one")
+    }
+
+    @Test
+    fun `T-A11-17 a member's tap while a host's ended state is on its way to it never keeps the Camp`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        sim["wren"].camp.changeRules(CampSettings(control = CampControl.EVERYONE))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        ending(sim)
+        sim["kit"].camp.control(CampAction.SEEK, 30_000)
+        wait(1_000)
+        assertEquals(1, sim.net.signals(CampSignalType.CONTROL, "wren").size)
+        ended(sim)
+    }
+
+    @Test
+    fun `T-A11-17 a member's add while a host's ended state is on its way to it never keeps the Camp nor says it was added`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        sim["wren"].camp.changeRules(CampSettings(membersAdd = true))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        sim["kit"].player.songs = mapOf(refs[1].path to CampSong(bell, "h-bell"))
+        ending(sim)
+        assertTrue(sim["kit"].camp.add(listOf(refs[1])))
+        wait(1_000)
+        assertEquals(1, sim.net.signals(CampSignalType.ADD, "wren").size)
+        ended(sim)
+        assertTrue(sim["wren"].said.none { it is CampSaid.Added }, "${sim["wren"].said}")
+    }
+
+    @Test
+    fun `T-A11-17 a member back in the Camp while a host's ended state is on its way to it never keeps the Camp`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        sim["wren"].camp.changeRules(CampSettings(control = CampControl.EVERYONE))
+        listOf("wren", "kit", "auk").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(2_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        ending(sim)
+        sim["kit"].camp.rejoin()
+        wait(500)
+        assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+        sim["kit"].camp.control(CampAction.SEEK, 30_000)
+        wait(500)
+        ended(sim)
+    }
+
+    @Test
+    fun `T-A11-17 a song read while a host's ended state is on its way never keeps the Camp`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList()), songMs = mapOf(refs[1].path to 60 * 60_000L))
+        // With no player its next song is never read: the Camp waits at the end of the first.
+        sim["wren"].camp.attach(null)
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.silentForAll())
+        assertFalse(sim["wren"].camp.ranOutAt(), "a song is still to come")
+        ending(sim)
+        sim["wren"].player.songMs = mapOf(refs[1].path to 1_000)
+        sim["wren"].player.songs = mapOf(refs[1].path to CampSong(bell, "h-bell"))
+        sim["wren"].camp.attach(sim["wren"].player)
+        wait(2_000)
+        assertTrue("h-bell" in sim["wren"].view.copies, "read")
+        ended(sim)
+    }
+
+    @Test
+    fun `T-A11-17 a Camp kept as its ended state was to be stamped and idle just after it ends with ENDs alone`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        listOf("wren", "kit").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(2_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(sim.drivers.getValue("wren").held)
+        advanceTimeBy(1)
+        sim["wren"].link.atHuddle = {
+            sim["kit"].camp.rejoin()
+            yield()
+            assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+            // Out again as the stamp is weighed, under the lock: heard right after it, before the end's second look.
+            sim.net.atTicks["wren"] = {
+                backgroundScope.launch { sim["kit"].camp.stepOut(StepOut.PAUSED) }
+                runCurrent()
+            }
+        }
+        turn(sim)
+        assertTrue(sim.net.atTicks.isEmpty())
+        wait(1_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.states("kit").none { it.ended }, "declined at the stamp")
+        assertEquals(1, sim.net.signals(CampSignalType.END, "kit").size)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    /** Wren's own End of a Camp playing to kit and auk, anyone controlling, kit's ended state 5 s on its way. */
+    private suspend fun TestScope.userEnds(): Pair<CampSim, Job> {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].camp.changeRules(CampSettings(control = CampControl.EVERYONE))
+        wait(1_000)
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        val end = backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        return sim to end
+    }
+
+    @Test
+    fun `a tap while the host's own End is on its way moves nothing on the host`() = runTest {
+        val (sim) = userEnds()
+        val stamped = sim["wren"].view.state
+        val on = sim.follows.getValue("wren").queue?.source
+        sim["kit"].camp.control(CampAction.NEXT)
+        wait(500)
+        assertEquals(stamped, sim["wren"].view.state, "a member's")
+        sim["wren"].camp.control(CampAction.NEXT)
+        assertFalse(sim["wren"].camp.add(listOf(refs[0])))
+        wait(2_000)
+        assertEquals(stamped, sim["wren"].view.state, "its own")
+        assertEquals(on, sim.follows.getValue("wren").queue?.source)
+        ended(sim)
+        assertEquals(refs.take(2), sim["wren"].player.nexts.last(), "it plays on from the song it ended on")
+    }
+
+    @Test
+    fun `a Camp whose End is on its way is handed to no one`() = runTest {
+        val (sim) = userEnds()
+        assertFalse(sim["wren"].camp.leave("f-kit"))
+        ended(sim)
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    @Test
+    fun `the host's End goes through though the screen it was tapped on is gone before its posts are`() = runTest {
+        val (sim, end) = userEnds()
+        end.cancel()
+        wait(1_000)
+        ended(sim)
+    }
+
+    @Test
+    fun `T-A11-17 a host's cap while its own End is on its way leaves the Camp to that End and its closing line`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        val closing = Messages.CAMP_CLOSERS.first()
+        backgroundScope.launch { sim["wren"].camp.end(closing) }
+        runCurrent()
+        assertTrue(sim.drivers.getValue("wren").held)
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "its own End's to end")
+        wait(15_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(listOf<String?>(closing), sim.net.signals(CampSignalType.END, "kit").map { (it.message as Message.CampSignal).closing })
+        assertEquals(1, sim["wren"].moments.count { it is CampMoment.Closed })
     }
 }
