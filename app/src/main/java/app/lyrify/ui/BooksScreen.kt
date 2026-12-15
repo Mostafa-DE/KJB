@@ -161,6 +161,8 @@ internal fun rememberBooks(): BookState {
  * opens; false, nothing played, at an end shown only ([playPlaceOf]), for the missing-part notice ([MissingPartSheet]).
  */
 internal fun play(connection: PlayerConnection, book: Book, state: BookState, library: Library?, nav: Navigator): Boolean {
+    // The book page's library is null only before the first read, when it shows no book.
+    library ?: return false
     val place = state.playPlaceOf(book, library) ?: return false
     connection.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
     nav.show(FullScreen.Player)
@@ -375,7 +377,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, library: Library, me
     // Remove's toast and its Undo outlive the sheet and the book page.
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, library)
+    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, library, state)
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     var readAlong by remember { mutableStateOf(false) }
     if (readAlong && members != null && view != null) {

@@ -407,9 +407,9 @@ private const val MIN_SPEED: Float = 0.1f
 
 /** What [book]'s card says ([BookStatus]) as [library] reads it: finished, never played, or where it is with the time left at its speed. */
 fun bookStatus(book: Book, state: BookState, library: Library): BookStatus {
-    val entry = state.entryOf(book, library)
-    if (entry?.finished == true) return BookStatus.Finished
-    if (entry?.lastPlayedAt == null) return BookStatus.NotStarted(book.durationMs)
+    val read = state.readOf(book, library)
+    if (read.finished) return BookStatus.Finished
+    if (!read.started) return BookStatus.NotStarted(book.durationMs)
     val chapters = bookChapters(book, state, library)
     val at = bookMs(book, state.placeOf(book, library))
     val total = book.durationMs

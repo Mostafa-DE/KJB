@@ -38,23 +38,23 @@ class BookReplayTest : BookMergeRows() {
         val runs = (System.getProperty("books.replay") ?: System.getenv("KJB_BOOKS_REPLAY"))?.toIntOrNull() ?: RUNS
         val first = System.getenv("KJB_BOOKS_REPLAY_SEED")?.toLongOrNull() ?: 1L
         val found = LinkedHashMap<String, Long>()
-        val counts = HashMap<String, Int>()
+        val seeds = HashMap<String, MutableList<Long>>()
         val started = System.nanoTime()
         for (seed in first until first + runs) {
             val failure = Replay(seed).run(null).failure ?: continue
-            counts.merge(failure.sig, 1, Int::plus)
+            seeds.getOrPut(failure.sig) { ArrayList() } += seed
             found.putIfAbsent(failure.sig, seed)
         }
         val ran = "$runs sequences of $STEPS steps from seed $first in ${(System.nanoTime() - started) / 1_000_000} ms"
         println("BookReplayTest: $ran")
         if (found.isEmpty()) return
-        val report = found.entries.take(MAX_SHOWN).joinToString("\n\n") { (sig, seed) -> shrunk(seed, sig, counts.getValue(sig), runs) }
+        val report = found.entries.take(MAX_SHOWN).joinToString("\n\n") { (sig, seed) -> shrunk(seed, sig, seeds.getValue(sig), runs) }
         println(report)
         fail("$ran: ${found.size} kinds of failure\n\n$report")
     }
 
     /** [sig] as [seed] first failed it, its op list cut down (delta debugging) while it still fails the same way. */
-    private fun shrunk(seed: Long, sig: String, count: Int, runs: Int): String {
+    private fun shrunk(seed: Long, sig: String, all: List<Long>, runs: Int): String {
         val whole = Replay(seed).run(null)
         var ops = whole.ops
         fun fails(list: List<Op>) = Replay(seed).run(list).failure?.sig == sig
@@ -73,7 +73,7 @@ class BookReplayTest : BookMergeRows() {
             }
         }
         val last = Replay(seed).run(ops)
-        return "$sig: seed $seed, ${whole.ops.size} steps shrunk to ${ops.size} ($count of $runs sequences)\n" +
+        return "$sig: seed $seed, ${whole.ops.size} steps shrunk to ${ops.size} (${all.size} of $runs sequences: seeds ${all.take(MAX_SEEDS).joinToString()})\n" +
             last.lines.joinToString("\n") { "  $it" } + "\n  => ${last.failure?.detail}"
     }
 
@@ -131,9 +131,9 @@ class BookReplayTest : BookMergeRows() {
 
         // The phone
 
-        private fun add(root: String, rel: String, title: String, album: String?, track: Int?, disc: Int?, ms: Long): Song {
+        private fun add(root: String, rel: String, title: String, album: String?, track: Int?, disc: Int?, ms: Long, size: Long? = null): Song {
             val uid = nextUid++
-            val base = song(rel, title = title, album = album, track = track, disc = disc, durationMs = ms, genre = "Audiobook", addedAt = T0).copy(sizeBytes = 1_000_000L + uid * 7_919L)
+            val base = song(rel, title = title, album = album, track = track, disc = disc, durationMs = ms, genre = "Audiobook", addedAt = T0).copy(sizeBytes = size ?: (1_000_000L + uid * 7_919L))
             return Disk(uid, root, rel, nextId++, base).also { disks[uid] = it }.song()
         }
 
@@ -141,12 +141,13 @@ class BookReplayTest : BookMergeRows() {
         private fun shape(title: String, root: String) {
             val dir = "Audiobooks/$title"
             val old = rnd.nextInt(5) < 2
-            when (rnd.nextInt(20)) {
+            when (rnd.nextInt(24)) {
                 in 0..2 -> old460(old, listOf((1..3 + rnd.nextInt(5)).map { add(root, "$dir/%02d.mp3".format(it), "$title $it", title, null, null, 600_000) }))
                 in 3..5 -> old460(old, listOf((1..2 + rnd.nextInt(2)).map { add(root, "$dir/%02d.mp3".format(it), "$title $it", title, null, null, 600_000) }))
                 in 6..9 -> {
                     val tracked = rnd.nextBoolean()
-                    old460(old, (1..2 + rnd.nextInt(3)).map { d -> (1..2 + rnd.nextInt(4)).map { k -> add(root, "$dir/CD$d/%02d.mp3".format(k), "$title $d-$k", title, k.takeIf { tracked }, d.takeIf { tracked }, 600_000) } })
+                    // Sized by track, as rips of one length per track are: a name and size repeat across discs (M4).
+                    old460(old, (1..2 + rnd.nextInt(3)).map { d -> (1..2 + rnd.nextInt(4)).map { k -> add(root, "$dir/CD$d/%02d.mp3".format(k), "$title $d-$k", title, k.takeIf { tracked }, d.takeIf { tracked }, 600_000, 1_000_000L + k * 7_919L) } })
                 }
                 // Track tags that do not follow the file names: the disc plays in track order (Words, Book order).
                 in 10..12 -> old460(
@@ -161,6 +162,9 @@ class BookReplayTest : BookMergeRows() {
                 17, 18 -> listOf("A", "B").forEach { half ->
                     old460(old, listOf((1..2 + rnd.nextInt(3)).map { add(root, "$dir/${half.lowercase()}%02d.mp3".format(it), "$title $half$it", "$title $half", null, null, 600_000) }))
                 }
+                // Untagged files straight in Audiobooks, each a book today, under one 4.6.0 entry (Books460's "Audiobooks").
+                20, 21 -> old460(true, listOf(listOf("", " Tales", " Notes").take(2 + rnd.nextInt(2)).map { add(root, "Audiobooks/$title$it.mp3", "$title$it", null, null, null, 3_600_000) }))
+                22, 23 -> old460(old, listOf((1..2).map { add(root, "$dir/%02d.mp3".format(it), "$title $it", title, null, null, 600_000) }))
                 else -> (1..505 + rnd.nextInt(20)).forEach { add(root, "$dir/%03d.mp3".format(it), "$title $it", title, null, null, 60_000) }
             }
         }
@@ -282,11 +286,13 @@ class BookReplayTest : BookMergeRows() {
             } ?: "Start over: no book"
             Kind.CHAPTERS -> library.books.filter { it.kind == BookKind.SINGLE }.pick(r)?.let { book ->
                 val file = book.parts.single()
-                val count = 1 + r.nextInt(4)
+                // A file's chapters are the same at each read of the same stamp.
+                val stamp = chaptersStamp(file)
+                val count = 1 + Math.floorMod(stamp.hashCode(), 4)
                 val chapters = (0 until count).map { Chapter(file.durationMs * it / count, file.durationMs * (it + 1) / count, "Chapter ${it + 1}") }
-                val leftOut = r.nextInt(3)
+                val leftOut = Math.floorMod(stamp.hashCode() / 4, 3)
                 val before = logicalOf(book)?.let { known[it].acted } == true
-                state = state.withChapters(book, chaptersStamp(file), chapters, library, leftOut)
+                state = state.withChapters(book, stamp, chapters, library, leftOut)
                 acted(book, finished = null, place = false, act = false)?.let { k -> if (before) k.chapters = KeptChapters(book.id, file.path, BookState.capped(chapters), leftOut) }
                 "Chapters read for ${short(file.path)}: $count, $leftOut left out"
             } ?: "Chapters: no single file"
@@ -389,6 +395,27 @@ class BookReplayTest : BookMergeRows() {
             }
             if (!(book.id == k.speedId && k.speedWith.entries.containsAll(files.entries))) k.speed = null
             if (place) k.heard = null
+            // A write stores today's book order, and "passed" is read by that stored list (rule N, rule B): a file stays
+            // heard only while it is before the kept file both as played and as stored, when the app still knows that file
+            // (M2, or M4's move up out of its disc); the paths it stores are what the app knows next.
+            k.heard?.let { heard ->
+                val at = book.parts.indexOfFirst { uid(it) == heard.uid }
+                val then = heard.files[heard.uid]?.first
+                val movedUp = then != null && then.substringAfterLast('/') == book.parts.getOrNull(at)?.fileName && then.substringBeforeLast('/').substringBeforeLast('/') == book.parts[at].path.substringBeforeLast('/')
+                if (at >= 0 && (movedUp || !unknown(heard, book.parts[at]))) k.heard = heard.copy(
+                    before = heard.before intersect book.parts.take(at).mapTo(HashSet(), ::uid),
+                    files = heard.files + book.parts.associate { uid(it) to (it.path to it.ref.mediaStoreId) },
+                )
+                // A kept file not here sits where its stored path sorts among today's (Words: "A gone file sits where its
+                // stored path would sort"; W1 carries it there).
+                val gone = disks.getValue(heard.uid)
+                if (at < 0 && then != null && then.startsWith(gone.root)) {
+                    val sorted = Library.of(book.parts + gone.copy(rel = then.removePrefix(gone.root)).song(), Settings(library = LibrarySettings(foldersToSkip = skip)), state.marks).bookOf(then)?.parts
+                    if (sorted != null && sorted.size == book.parts.size + 1) {
+                        k.heard = heard.copy(before = heard.before intersect sorted.takeWhile { it.path != then }.mapTo(HashSet(), ::uid))
+                    }
+                }
+            }
             if (act) k.acted = true
             return k
         }
@@ -514,11 +541,15 @@ class BookReplayTest : BookMergeRows() {
 
         private fun show(seen: Seen) = "${short(disks.getValue(seen.uid).path)} at ${seen.ms / 1000}s ${seen.kind}, finished ${seen.finished}, ${seen.speed.speed}x, played ${seen.playedAt}"
 
-        /** I4's sameness: finished, speed and started alike; when started and unfinished, the same file and second. */
+        /**
+         * I4's sameness: finished, speed and started alike; when started and unfinished, and the old phone read a stored
+         * place (DIRECT), the same file and second. A FALLBACK or END_SHOWN place is derived from what is absent, not
+         * stored (Place kinds; rule B: "A rule-B place is display only: no write stores it by itself").
+         */
         private fun sameRead(then: Seen, now: Seen?): Boolean {
             now ?: return false
             if (then.finished != now.finished || then.speed != now.speed || (then.playedAt == null) != (now.playedAt == null)) return false
-            return then.finished || then.playedAt == null || then.uid == now.uid && then.ms == now.ms
+            return then.finished || then.playedAt == null || then.kind != PlaceKind.DIRECT || then.uid == now.uid && then.ms == now.ms
         }
 
         // The invariants, after every step
@@ -531,7 +562,7 @@ class BookReplayTest : BookMergeRows() {
                 val read = state.readOf(book, library)
                 (heardFloor(k, book, read) ?: finishedHolds(k, book, read) ?: speedHolds(k, book, read) ?: chaptersHold(k, book))?.let { return it }
             }
-            marks.forEach { mark -> bookmarkHolds(mark)?.let { return it } }
+            marks.toList().forEach { mark -> bookmarkHolds(mark)?.let { return it } }
             return returnsAsBefore(kind, written)
         }
 
@@ -548,7 +579,7 @@ class BookReplayTest : BookMergeRows() {
 
         /**
          * I1, the heard floor (M8, rule N, E10 to E21, X7, default (b)): with no Start over since, a read that plays
-         * (not finished, not END_SHOWN) never lands on a file before the last real place in book order then, nor on that
+         * (not finished, not END_SHOWN) never lands on a file before the last real place in book order as the last write stored it, nor on that
          * file before its second. Not a jump: a DIRECT read at that very second on a file at another path than then (a
          * guess the rows allow: M4, rule N's stand-in, E3, E13), and any read on a file at another path than then that
          * M2 does not find (its id kept with its name or its folder): M3 reads it as a deletion, V5 as a new book.
@@ -559,11 +590,8 @@ class BookReplayTest : BookMergeRows() {
             val on = book.parts[read.place.partIndex]
             val at = uid(on)
             val back = at in heard.before || at == heard.uid && read.place.positionMs < heard.ms
-            val then = heard.files[at]
-            val guess = read.kind == PlaceKind.DIRECT && read.place.positionMs == heard.ms && then?.first != on.path
-            val unknown = then == null || then.first != on.path &&
-                (then.second != byPath.getValue(on.path).id || then.first.substringAfterLast('/') != on.path.substringAfterLast('/') && then.first.substringBeforeLast('/') != on.path.substringBeforeLast('/'))
-            if (!back || guess || unknown) return null
+            val guess = read.kind == PlaceKind.DIRECT && read.place.positionMs == heard.ms && heard.files[at]?.first != on.path
+            if (!back || guess || unknown(heard, on)) return null
             return Failure("I1 heard floor: a read lands on heard audio, ${read.kind}", "book ${book.title} reads ${where(book, read.place)} ${read.kind}; last place ${short(disks.getValue(heard.uid).path)} at ${heard.ms / 1000}s")
         }
 
@@ -575,6 +603,12 @@ class BookReplayTest : BookMergeRows() {
             val finished = k.finished ?: return null
             if (book.id != k.finishedId || !k.finishedWith.entries.containsAll(filesOf(book).entries) || read.finished == finished) return null
             return Failure(if (finished) "I2 Finished flips to unfinished with no act of the user" else "I2 a read sets Finished", "book ${book.title} reads finished ${read.finished}")
+        }
+
+        /** Whether [file] is not the file the app knew at the last place: another path that M2 does not find (its id kept with its name or its folder). */
+        private fun unknown(heard: Heard, file: Song): Boolean {
+            val then = heard.files[uid(file)] ?: return true
+            return then.first != file.path && (then.second != file.ref.mediaStoreId || then.first.substringAfterLast('/') != file.fileName && then.first.substringBeforeLast('/') != file.path.substringBeforeLast('/'))
         }
 
         /** I3 for the speed (H1, W5): the speed the user set stays while the book holds no file it did not hold then. */
@@ -600,13 +634,27 @@ class BookReplayTest : BookMergeRows() {
         /**
          * I3 for bookmarks (J40, MK3, MK4: an SD card taken out loses nothing): a bookmark is never deleted while its file
          * is on the phone as it was (at its path, with its id: shown, hidden or absent); one whose file is deleted, in a
-         * disc ordered by track whose piece's stored list holds it, shows at rule BM's anchor: never on an earlier track
-         * of that disc.
+         * disc ordered by track whose piece's stored list holds it (no carried path after it), shows at rule BM's anchor:
+         * never on an earlier track of that disc.
+         *
+         * Except a file the scan does not list while nothing the app holds shows it was a book's: no books.json entry
+         * lists it, no book mark covers it, no file of a book shares its book folder, and its volume is mounted. Its
+         * bookmark goes as a song's does, for good: MK4 "Tools > Bookmarks: as in 4.6.0", J40 "Tools > Bookmarks stays as in
+         * 4.6.0", and BookMergeWritesTest's `MK4 a library read keeps a gone part's bookmark on its stored path and
+         * second, and drops a gone song's as before`.
          */
         private fun bookmarkHolds(mark: Marked): Failure? {
             val d = disks.getValue(mark.uid)
             if (!d.deleted && d.path == mark.path && d.id == mark.fileId) {
                 if (songs.bookmarks.values.any { list -> list.any { it.id == mark.id } }) return null
+                val books = library.books.flatMap { it.parts }.mapNotNull { byPath[it.path] }
+                val held = d.path in byPath || d.root in pulled || state.books.values.any { d.path in it.parts } ||
+                    d.path in state.marks.songs || d.rel.substringBeforeLast('/') in state.marks.folders ||
+                    books.any { it.root == d.root && topOf(it) == topOf(d) }
+                if (!held) {
+                    marks.remove(mark)
+                    return null
+                }
                 val why = when {
                     d.root in pulled -> "its SD card out"
                     d.uid in unlisted -> "not listed by a partial scan"
@@ -621,7 +669,9 @@ class BookReplayTest : BookMergeRows() {
             val dir = mark.path.substringBeforeLast('/')
             val disc = book.parts.filter { it.path.substringBeforeLast('/') == dir }
             if (d.path != mark.path || mark.track == null || disc.isEmpty() || disc.any { it.track == null } || state.books.values.none { mark.path in it.parts }) return null
-            val shown = songs.marksOf(book.parts.first().path, book, library).firstOrNull { it.stored?.mark?.id == mark.id } ?: return null
+            // It sits before the next existing file of its entry's stored list (Words), and a carried path sits where its path sorts (W1).
+            if (state.books.values.any { entry -> mark.path in entry.parts && entry.parts.drop(entry.parts.indexOf(mark.path) + 1).any { it in entry.carried } }) return null
+            val shown = songs.marksOf(book.parts.first().path, book, library, state).firstOrNull { it.stored?.mark?.id == mark.id } ?: return null
             val on = book.parts.first { it.path == shown.song.path }
             val end = on == book.parts.last() && shown.mark.positionMs == on.durationMs
             if (end || on.path.substringBeforeLast('/') != dir || on.disc != mark.disc || (on.track ?: 0) > mark.track) return null
@@ -652,6 +702,7 @@ class BookReplayTest : BookMergeRows() {
         val TRACE: Boolean = System.getenv("KJB_BOOKS_REPLAY_TRACE") != null
         const val STEPS: Int = 30
         const val MAX_SHOWN: Int = 12
+        const val MAX_SEEDS: Int = 20
         const val T0: Long = 1_800_000_100_000L
         const val CARD: String = "/storage/AAAA-1111/"
         const val OTHER_CARD: String = "/storage/BBBB-2222/"
@@ -668,8 +719,8 @@ class BookReplayTest : BookMergeRows() {
     }
 
     private enum class Kind(val weight: Int) {
-        PLAY(14), SEEK(8), SPEED(5), FINISH(4), START_OVER(2), CHAPTERS(6), BOOKMARK(6), STALE(2),
-        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(4), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3),
+        PLAY(14), SEEK(8), SPEED(5), FINISH(4), START_OVER(2), CHAPTERS(9), BOOKMARK(6), STALE(2),
+        HIDE(5), UNHIDE(4), PULL(3), RETURN(3), PARTIAL(8), RESCAN(4), EMPTY(2), DELETE(9), RENAME(5), MOVE(4), RESTORE(3),
     }
 
     /** One step, its targets drawn from [seed] against the phone as it is then, so a shorter list still replays. */

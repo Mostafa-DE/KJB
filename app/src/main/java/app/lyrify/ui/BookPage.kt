@@ -99,7 +99,7 @@ fun BookPageView(view: FullScreen.BookPage) {
             onMenu = { if (book != null) menu = true else scope.launch { toasts.removeFromShelf(resources, members, forget = { ReadAlong.forget(context, members) }) { ShelfGraph.change(context, change = it) } } },
             onListen = { if (!play(connection, it, state, library, nav)) missing = it },
             bookmarks = { book ->
-                val marks = extras.marksOf(book.parts.first().path, book, library)
+                val marks = extras.marksOf(book.parts.first().path, book, library, state)
                 if (marks.isNotEmpty()) {
                     SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(top = 16.dp, bottom = 4.dp))
                     BookmarkList(marks, book) { at ->

@@ -65,7 +65,7 @@ fun bookSource(book: Book): QueueSource = QueueSource(SourceKind.BOOK, book.id, 
 // the Books tab does, so a book always plays as a book. A song reached by playing on in a queue of music stays as it is.
 
 /** Where Play on [book] starts: its place as read with [library] ([BookState.readOf]); null at an end shown only, where Play plays nothing (X8). */
-fun BookState.playPlaceOf(book: Book, library: Library?): BookPlace? = readOf(book, library).takeIf { it.kind != PlaceKind.END_SHOWN }?.place
+fun BookState.playPlaceOf(book: Book, library: Library): BookPlace? = readOf(book, library).takeIf { it.kind != PlaceKind.END_SHOWN }?.place
 
 /** Where a book started from one of its files plays from: [book] at [place]. */
 data class BookStart(val book: Book, val place: BookPlace)
@@ -164,7 +164,7 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
     val known = library ?: return null
     val book = known.bookOf(path) ?: return null
     val heardHere = (state.entryOf(book, known)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
-    val place = state.playPlaceOf(book, library)?.takeIf { !heardHere } ?: BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
+    val place = state.playPlaceOf(book, known)?.takeIf { !heardHere } ?: BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
     return playBookAt(BookStart(book, place), now)
 }
 
@@ -366,7 +366,7 @@ class BookDriver(
         val now = seen() ?: return
         current = now
         lastMs = toMs
-        write { state, known -> state.withPlace(now.book, BookPlace(now.partIndex, toMs), clock(), known) }
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, toMs), clock(), known) }
     }
 
     /**
@@ -385,8 +385,8 @@ class BookDriver(
     private fun keep() {
         if (parked) return
         val now = playing() ?: return
-        val at = BookPlace(now.partIndex, port.positionMs)
-        write { state, known -> state.withPlace(now.book, at, clock(), known) }
+        val ms = port.positionMs
+        write(now) { state, at, known -> state.withPlace(at.book, BookPlace(at.partIndex, ms), clock(), known) }
     }
 
     /** Notes the part playing and where. */
@@ -405,20 +405,25 @@ class BookDriver(
 
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
-        val book = left.book
-        write { state, known ->
+        write(left) { state, at, known ->
             when {
-                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock(), known)
-                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock(), known)
-                else -> state.finished(book, clock(), known)
+                !natural -> state.withPlace(at.book, BookPlace(at.partIndex, atMs), clock(), known)
+                at.partIndex < at.book.parts.lastIndex -> state.withPlace(at.book, BookPlace(at.partIndex + 1, 0), clock(), known)
+                else -> state.finished(at.book, clock(), known)
             }
         }
     }
 
-    /** [change] kept, read in the library: [playing] names a book only once the library is read, so it is there. */
-    private fun write(change: (BookState, Library) -> BookState) {
+    /**
+     * [change] kept, read in the library, on [part]'s book and part as the library has them now: a book read before
+     * one of its parts went away would fold that part's entry (W1, J42). Nothing when that part is gone too. [playing]
+     * names a book only once the library is read, so it is there.
+     */
+    private fun write(part: PlayingBook, change: (BookState, PlayingBook, Library) -> BookState) {
         val known = library() ?: return
-        store.change { change(it, known) }
+        val path = part.book.parts[part.partIndex].path
+        val book = known.bookOf(path)?.takeIf { it.id == part.book.id } ?: return
+        store.change { change(it, PlayingBook(book, book.parts.indexOfFirst { it.path == path }), known) }
     }
 
     private companion object {

@@ -7,12 +7,15 @@ import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.Section
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
+import app.lyrify.library.song
 import app.lyrify.player.SongState
 import app.lyrify.player.Speed
 import app.lyrify.player.followLibrary
 import app.lyrify.player.marksOf
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -29,7 +32,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(listOf(mark), out.bookmarksOf(card[2].path))
         val back = lib(card + other)
         val book = back.bookOf(card[0].path)!!
-        assertEquals(listOf(card[2].path to 60_000L), out.followLibrary(LibraryState.Ready(back), BookState()).marksOf(card[0].path, book, back).map { it.song.path to it.mark.positionMs })
+        assertEquals(listOf(card[2].path to 60_000L), out.followLibrary(LibraryState.Ready(back), BookState()).marksOf(card[0].path, book, back, BookState()).map { it.song.path to it.mark.positionMs })
     }
 
     @Test
@@ -52,5 +55,72 @@ class BookReplayFindingsTest : BookMergeRows() {
         val away = Library.of(Books460.library - Books460.orchard, Settings(), BookMarks())
         val tales = set.settled(away).withSpeed(away.bookOf(Books460.tales.path)!!, Speed(1.5f), 200, away)
         assertEquals(Speed(2f), tales.settled(library).readOf(orchard, library).speed)
+    }
+
+    @Test
+    fun `M2 a lone disc file moved up out of its disc with the same id keeps its place while another disc's entry is away`() {
+        val cd1 = disc(1, tracks = 2)
+        val cd2 = disc(2, tracks = 2)
+        val here = lib(listOf(cd1[1]))
+        val book = here.only()
+        val played = state(piece(cd2, at = cd2[0], ms = 5_000, played = 5)).settled(here).withPlace(book, on(book, cd1[1], 699_000), 100, here)
+        val up = song("Audiobooks/Lantern Road/02.mp3", album = "Lantern Road", track = 2, disc = 1, id = cd1[1].ref.mediaStoreId, durationMs = 1_800_000)
+        val moved = lib(listOf(up))
+        assertRead(played.settled(moved).read(moved), on(moved.only(), up, 699_000), kind = PlaceKind.DIRECT)
+    }
+
+    @Test
+    fun `a single file's chapters stay stored when another file of its folder, alone today, is written under the same id`() {
+        val files = (1..2).map { song("Audiobooks/Paper Moon/0$it.mp3", album = "Paper Moon", id = 70L + it, durationMs = 600_000) }
+        val second = lib(listOf(files[1]))
+        val chapters = listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"))
+        val read = BookState().withPlace(second.only(), BookPlace(0, 561_000), 100, second)
+            .withChapters(second.only(), chaptersStamp(files[1]), chapters, second, 2)
+        val first = lib(listOf(files[0]))
+        val written = read.settled(first).withSpeed(first.only(), Speed(1.25f), 200, first).settled(second)
+        assertEquals(chapters to 2, bookChapters(second.only(), written, second) to written.entryOf(second.only(), second)?.chaptersLeftOut)
+    }
+
+    @Test
+    fun `MK4 a partial scan that leaves out a whole disc keeps its bookmark while another disc of its book is listed`() {
+        val cd1 = disc(1)
+        val (songs, mark) = SongState().withBookmark(cd1[2].ref, 60_000, "Quote")!!
+        val out = songs.followLibrary(LibraryState.Ready(lib(disc(2))), BookState())
+        assertEquals(listOf(mark), out.bookmarksOf(cd1[2].path))
+    }
+
+    @Test
+    fun `a restore that brings the Audiobooks folders of two volumes into one keeps each v460 entry's speed and plays`() {
+        fun loose(root: String, title: String, id: Long) = listOf("", " Tales").mapIndexed { i, half ->
+            song("Audiobooks/$title$half.mp3", durationMs = 3_600_000, id = id + i).let { it.copy(ref = SongRef(root + it.path.removePrefix(VOLUME), id + i)) }
+        }
+        fun v460(files: List<Song>, speed: Float, played: Long) = piece(files, at = files[1], ms = 5_000, played = played, speed = speed, id = folderBookId(files[0].path.substringBeforeLast('/'), null))
+            .let { (key, entry) -> key to entry.copy(partIds = emptyList(), partSizes = emptyList()) }
+        val here = loose(VOLUME, "Paper Moon", 1)
+        val card = loose("/storage/AAAA-1111/", "Glass Tide", 3)
+        val old = lib(here + card)
+        val stored = state(v460(here, 1.5f, 10), v460(card, 1.25f, 20)).settled(old)
+        val moved = (here + card).mapIndexed { i, it -> it.copy(ref = SongRef("/storage/BBBB-2222/Audiobooks/" + it.path.substringAfterLast('/'), 100L + i)) }
+        val stores = MemoryStores()
+        val bytes = BackupFixtures.zip(BackupSnapshot(books = stored), old.all)
+        runBlocking { RestorePlan(BackupFixtures.contents(bytes), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        val new = lib(moved)
+        fun reads(state: BookState, library: Library) = library.books.map { book -> state.readOf(book, library).let { book.parts.single().fileName to (it.speed to (it.playedAt != null)) } }.sortedBy { it.first }
+        assertEquals(reads(stored, old), reads(stores.books.settled(new), new))
+    }
+
+    @Test
+    fun `M2 a disc file moved up with its id keeps the place written after its folder moved, while a v460 entry from before the move holds that id`() {
+        val old = disc(1) + disc(2)
+        val (key, v460) = piece(disc(1), at = disc(1)[2], ms = 282_000, played = 5)
+        val before = state(key to v460.copy(partIds = emptyList(), partSizes = emptyList())).settled(lib(old))
+        val moved = old.map { it.copy(ref = SongRef(it.path.replace("Lantern Road/", "Lantern Road m0/"), it.ref.mediaStoreId), folder = it.folder.replace("Lantern Road/", "Lantern Road m0/")) }
+        val all = lib(moved)
+        val played = before.settled(all).withPlace(all.only(), on(all.only(), moved[0], 316_000), 100, all)
+        val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road m0/CD2")))
+        val up = song("Audiobooks/Lantern Road m0/01.mp3", album = "Lantern Road", track = 1, disc = 1, id = moved[0].ref.mediaStoreId, durationMs = 1_800_000)
+        val books = listOf(moved, listOf(up) + moved.drop(1), listOf(up) + moved.drop(4)).fold(played) { state, songs -> state.settled(lib(songs, settings = skip)) }
+        val now = lib(listOf(up) + moved.drop(4), settings = skip)
+        assertRead(books.read(now), on(now.only(), up, 316_000), kind = PlaceKind.DIRECT)
     }
 }

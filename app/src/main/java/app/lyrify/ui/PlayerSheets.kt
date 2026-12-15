@@ -79,6 +79,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookKind
+import app.lyrify.books.BookState
 import app.lyrify.books.partTitle
 import app.lyrify.books.sleepToChapterEnd
 import app.lyrify.books.toBookmark
@@ -629,7 +630,8 @@ internal fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     val context = LocalContext.current
     val state by remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle()
     val path = ui.path()
-    return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path), ui.library) }
+    val books = rememberBooks()
+    return remember(state, path, ui.library, books) { state.marksOf(path, ui.library?.bookOf(path), ui.library, books) }
 }
 
 /** The player's "Bookmarks": what plays has ([rememberPlayingMarks]), each playing from its spot. */
@@ -656,7 +658,7 @@ private fun BookmarksSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 fun SongBookmarks(song: SongRef, close: () -> Unit) {
     val context = LocalContext.current
     val extras = remember(context) { PlayerExtras.of(context) }
-    val marks = extras.state.collectAsStateWithLifecycle().value.marksOf(song.path, null)
+    val marks = extras.state.collectAsStateWithLifecycle().value.marksOf(song.path, null, null, BookState())
     if (marks.isEmpty()) return
     Column {
         SectionTitle(stringResource(R.string.bookmarks_title), Modifier.padding(bottom = 4.dp))

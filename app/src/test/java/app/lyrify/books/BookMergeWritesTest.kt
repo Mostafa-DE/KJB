@@ -451,9 +451,9 @@ class BookMergeWritesTest : BookMergeRows() {
         val cd1 = disc(1)
         val songs = SongState().withBookmark(cd1[2].ref, 60_000, "Quote")!!.first
         val book = lib(cd1 - cd1[2]).only()
-        assertEquals(listOf(cd1[3].path to 0L), songs.marksOf(book.parts.first().path, book).map { it.song.path to it.mark.positionMs })
+        assertEquals(listOf(cd1[3].path to 0L), songs.marksOf(book.parts.first().path, book, lib(cd1 - cd1[2]), BookState()).map { it.song.path to it.mark.positionMs })
         val back = lib(cd1).only()
-        assertEquals(listOf(cd1[2].path to 60_000L), songs.marksOf(back.parts.first().path, back).map { it.song.path to it.mark.positionMs })
+        assertEquals(listOf(cd1[2].path to 60_000L), songs.marksOf(back.parts.first().path, back, lib(cd1), BookState()).map { it.song.path to it.mark.positionMs })
     }
 
     @Test
@@ -461,7 +461,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val cd1 = disc(1)
         val songs = SongState().withBookmark(cd1[3].ref, 60_000, "")!!.first
         val book = lib(cd1 - cd1[3]).only()
-        assertEquals(listOf(cd1[2].path to 1_800_000L), songs.marksOf(book.parts.first().path, book).map { it.song.path to it.mark.positionMs })
+        assertEquals(listOf(cd1[2].path to 1_800_000L), songs.marksOf(book.parts.first().path, book, lib(cd1 - cd1[3]), BookState()).map { it.song.path to it.mark.positionMs })
     }
 
     @Test
@@ -501,7 +501,7 @@ class BookMergeWritesTest : BookMergeRows() {
         val songs = SongState().withBookmark(cd1[2].ref, 60_000, "Quote")!!.first
         val library = lib(cd1 - cd1[2] + renamed)
         val book = library.only()
-        assertEquals(listOf(renamed.path to 60_000L), songs.marksOf(book.parts.first().path, book).map { it.song.path to it.mark.positionMs })
+        assertEquals(listOf(renamed.path to 60_000L), songs.marksOf(book.parts.first().path, book, library, BookState()).map { it.song.path to it.mark.positionMs })
         val group = bookmarkGroups(songs, library).single()
         assertEquals(cd1[2].path, group.key)
         assertEquals(renamed.path, group.song?.path)
@@ -511,7 +511,7 @@ class BookMergeWritesTest : BookMergeRows() {
     fun `MK6 a library read never moves a part's bookmark, the book's sheet shows it on the file M2 or M9 finds, and a song's moves as before`() {
         val cd1 = disc(1)
         val (songs, mark) = SongState().withBookmark(cd1[2].ref, 60_000, "Quote")!!
-        fun sheet(state: SongState, book: Book) = state.marksOf(book.parts.first().path, book).map { it.song.path to it.mark.positionMs }
+        fun sheet(state: SongState, book: Book) = state.marksOf(book.parts.first().path, book, null, BookState()).map { it.song.path to it.mark.positionMs }
         val renamed = song("Audiobooks/Lantern Road/CD1/03 Harbour.mp3", album = "Lantern Road", track = 3, disc = 1, id = 1003, durationMs = 1_800_000)
         val byM2 = lib(cd1 - cd1[2] + renamed)
         val afterM2 = songs.followLibrary(LibraryState.Ready(byM2))
