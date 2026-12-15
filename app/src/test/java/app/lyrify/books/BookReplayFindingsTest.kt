@@ -867,7 +867,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
         val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
         val both = lib(a + b)
-        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).finished(both.bookOf(a[0].path)!!, NOW + 1, both)
+        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both)
         val anew = lib(listOf(night("B", 1, 1), night("B", 2, 7), night("B", 3, 8)))
         assertRead(written.settled(anew).read(anew), BookPlace(1, 100_000), kind = PlaceKind.DIRECT)
     }
