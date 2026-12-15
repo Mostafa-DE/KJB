@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -1152,7 +1153,220 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    /**
+     * A book on the phone's storage and the card, through the library read and the store: each stop moves it to a root with
+     * new ids, lists its first files only, and plays to a place there (null: nothing played). The state and the last library.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.trips(
+        files: List<Song>, vararg stops: Triple<String, Int, BookPlace?>, first: BookState = BookState(), pulledLast: Boolean = false,
+        size: (Int, Song) -> Long = { _, file -> file.sizeBytes }, act: BookState.(Book, BookPlace, Long, Library) -> BookState = { book, place, now, library -> withPlace(book, place, now, library) },
+    ): Pair<BookState, Library> {
+        val source = FakeLibrarySource(SongsRead.Songs(emptyList()))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LibraryRepository(source, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = first
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        store.settle(repository.state, dispatcher)
+        stops.forEachIndexed { n, (root, listed, place) ->
+            val there = files.mapIndexed { i, file -> file.copy(ref = SongRef(file.path.replace(VOLUME, root), 100L * n + i), sizeBytes = size(n, file)) }
+            val volumes = setOf("/storage/emulated/0") + if (pulledLast && n == stops.lastIndex) emptySet() else setOf("/storage/AAAA-1111")
+            source.result = SongsRead.Songs(there.take(listed), volumes) { path -> there.any { it.path == path } }
+            repository.refresh()
+            runCurrent()
+            val library = (repository.state.value as LibraryState.Ready).library
+            place?.let { at -> store.change { it.act(library.only(), at, NOW + n, library) } }
+        }
+        return store.state.value to (repository.state.value as LibraryState.Ready).library
+    }
+
+    private val tinOnPhone = (1..3).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", track = it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) }
+
+    private fun assertPlays(place: BookPlace?, now: Pair<BookState, Library>) = assertEquals(place, now.first.playPlaceOf(now.second.only(), now.second))
+
+    @Test
+    fun `M11 a book played further on the card resumes there once moved back`() = runTest {
+        assertPlays(BookPlace(1, 90_000), trips(tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 3, BookPlace(1, 90_000)), Triple(VOLUME, 3, null)))
+    }
+
+    // The card's first scan listed 01 only: settle moved the entry's 01, its 02 and 03 stayed on the phone's storage and were
+    // carried, so once back the entry was in use there and never moved, its kept file gone: the book went on at 03.
+    @Test
+    fun `M14 a book played further on the card, its first scan there partial, resumes there once moved back`() = runTest {
+        assertPlays(BookPlace(1, 90_000), trips(tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(CARD, 3, BookPlace(1, 90_000)), Triple(VOLUME, 3, null)))
+        val (state, library) = trips(tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(CARD, 3, null), Triple(VOLUME, 3, null))
+        val place = state.playPlaceOf(library.only(), library)
+        assertEquals(BookPlace(0, 120_000), place)
+        assertEquals(0 to 120_000L, bookNow(library.only(), place!!.partIndex, place.positionMs, state, library).let { it.chapter to it.bookMs })
+    }
+
+    @Test
+    fun `M14 a book finished on the card, its first scan there partial, is Finished once moved back`() = runTest {
+        val (state, library) = trips(
+            tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(CARD, 3, BookPlace(2, 0)), Triple(VOLUME, 3, null),
+            act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at) },
+        )
+        assertRead(state.read(library), BookPlace(), finished = true)
+    }
+
+    // The same path below the storage root with another size, or with a size not known, is not the file: rule B, as before.
+    @Test
+    fun `M14 a file of another size, or of a size not known, at the same path on the other volume is not the kept one`() = runTest {
+        val files = tinOnPhone.map { it.copy(track = null) }
+        val stops = arrayOf(Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)))
+        assertPlays(BookPlace(1, 0), trips(files, *stops, Triple(VOLUME, 3, null), size = { n, file -> if (n == 2) file.sizeBytes + 500 else file.sizeBytes }))
+        val unknown = trips(files, *stops).first.let { state -> state.copy(books = state.books.mapValues { (_, entry) -> entry.copy(partSizes = entry.parts.map { 0L }) }) }
+        assertPlays(BookPlace(1, 0), trips(files, Triple(VOLUME, 3, null), Triple(VOLUME, 3, null), first = unknown, size = { _, _ -> 0 }))
+    }
+
+    // CD1/02 and CD2/02 ripped alike, one size: each is found at its own whole path only.
+    @Test
+    fun `M14 two discs' files alike are each found at their own path on the other volume`() = runTest {
+        val discs = (1..2).flatMap { d -> (1..2).map { song("Audiobooks/Tin Roof/CD$d/0$it.mp3", album = "Tin Roof", track = it, disc = d, durationMs = 1_800_000).copy(sizeBytes = if (it == 2) 3_000 else 3_000L + d) } }
+        assertPlays(BookPlace(1, 90_000), trips(discs, Triple(VOLUME, 4, BookPlace(0, 60_000)), Triple(CARD, 3, BookPlace(1, 90_000)), Triple(VOLUME, 4, null)))
+    }
+
+    @Test
+    fun `M14 an older entry of the book at the old paths never takes the place from the newest`() = runTest {
+        val played = trips(tinOnPhone, Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000))).first
+        val home = lib(tinOnPhone)
+        val stale = BookState().withPlace(home.only(), BookPlace(0, 60_000), NOW - 1, home)
+        assertPlays(BookPlace(0, 120_000), trips(tinOnPhone, Triple(VOLUME, 3, null), first = played.copy(books = played.books + stale.books)))
+    }
+
+    // Played on at home after that, then to the card once more: the place is the latest, whether its scan is whole or partial
+    // first. The entry its files left must not stay under the card's id with its older place.
+    @Test
+    fun `M14 a book played on at home is read at that place when moved to the card again`() = runTest {
+        val stops = arrayOf(Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(VOLUME, 3, BookPlace(2, 30_000)))
+        assertPlays(BookPlace(2, 30_000), trips(tinOnPhone, *stops, Triple(CARD, 3, null)))
+        assertPlays(BookPlace(2, 30_000), trips(tinOnPhone, *stops, Triple(CARD, 1, null), Triple(CARD, 3, null)))
+    }
+
+    // The two discs' files alike, so settle never moved the phone's entry (M4) and the card's is another: no file of it is
+    // listed once back, each is found by its whole path, so it is a piece of the book and the latest played gives the place.
+    @Test
+    fun `M14 an entry on the card beside the book's older one is read once moved back, its place and Finished`() = runTest {
+        val discs = (1..2).flatMap { d -> (1..2).map { song("Audiobooks/Tin Roof/CD$d/0$it.mp3", album = "Tin Roof", track = it, disc = d, durationMs = 1_800_000).copy(sizeBytes = 3_000) } }
+        val stops = arrayOf(Triple(VOLUME, 4, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(CARD, 4, BookPlace(2, 90_000)), Triple(VOLUME, 4, null))
+        assertPlays(BookPlace(2, 90_000), trips(discs, *stops))
+        // Home and the card out before the next read: the place is still the card's.
+        assertPlays(BookPlace(2, 90_000), trips(discs, *stops, pulledLast = true))
+        val (state, library) = trips(discs, *stops, act = { book, place, now, at -> if (place.partIndex == 2) finished(book, now, at) else withPlace(book, place, now, at) })
+        assertRead(state.read(library), BookPlace(), finished = true)
+    }
+
+    private val harbour = (1..3).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", track = it, durationMs = 18_000_000).copy(sizeBytes = 7_000L + it) }
+
+    /** Both copies of Harbour Steps, the phone's at 10 min and the card's later at 5 h and 1.5x, or finished there; with the libraries of both and of the phone's alone. */
+    private fun copies(finished: Boolean = false): Triple<BookState, Library, Library> {
+        val home = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 1L + i)) }
+        val card = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val both = Library.of(home + card, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { true })
+        val out = Library.of(home, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
+        val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
+        val played = BookState().settled(both).withPlace(phones, BookPlace(0, 600_000), NOW, both).withSpeed(cards, Speed(1.5f), NOW + 1, both)
+        return Triple(if (finished) played.finished(cards, NOW + 2, both) else played.withPlace(cards, BookPlace(1, 0), NOW + 2, both), both, out)
+    }
+
+    private fun readAt(state: BookState, library: Library, root: String) = state.readOf(library.books.single { it.parts[0].path.startsWith(root) }, library)
+
+    // X4 and M14: two copies are two books while both are listed. The card out, the phone's copy goes on from the later place,
+    // and nothing the card's copy had is lost by a write meanwhile, nor anything of either without one.
+    @Test
+    fun `M14 X4 a copy on a card taken out is read by the phone's copy and loses nothing once back`() {
+        val (state, both, out) = copies()
+        val away = state.settled(out)
+        assertEquals(state.books, away.books)
+        assertRead(readAt(away, out, VOLUME), BookPlace(1, 0))
+        assertEquals(1.5f, readAt(away, out, VOLUME).speed.speed)
+        val back = away.settled(both)
+        for (root in listOf(VOLUME, CARD)) assertEquals(readAt(state, both, root), readAt(back, both, root))
+        val played = away.withPlace(out.only(), BookPlace(1, 600_000), NOW + 3, out).settled(both)
+        assertEquals(readAt(state, both, CARD), readAt(played, both, CARD))
+        assertRead(readAt(played, both, VOLUME), BookPlace(1, 600_000))
+        assertEquals(1.5f, readAt(played, both, VOLUME).speed.speed)
+    }
+
+    @Test
+    fun `M14 X4 a copy finished on a card taken out stays Finished once back, whatever the phone's copy does meanwhile`() {
+        val (state, both, out) = copies(finished = true)
+        val away = state.settled(out)
+        assertEquals(state.books, away.books)
+        assertRead(readAt(away, out, VOLUME), BookPlace(), finished = true)
+        assertEquals(1.5f, readAt(away, out, VOLUME).speed.speed)
+        val back = away.settled(both)
+        for (root in listOf(VOLUME, CARD)) assertEquals(readAt(state, both, root), readAt(back, both, root))
+        val changed = away.withSpeed(out.only(), Speed(1.25f), NOW + 3, out).settled(both)
+        assertEquals(readAt(state, both, CARD), readAt(changed, both, CARD))
+        assertRead(readAt(changed, both, VOLUME), BookPlace(), finished = true)
+        assertEquals(1.25f, readAt(changed, both, VOLUME).speed.speed)
+    }
+
+    // An entry found in two listed books joins neither; nor does one with a file found nowhere.
+    @Test
+    fun `M14 an entry whose files are in two books, or not all in one, is a piece of none`() {
+        fun on(root: String, files: List<Song> = harbour) = files.map { it.copy(ref = SongRef(it.path.replace(VOLUME, root), null)) }
+        val other = "/storage/BBBB-2222/"
+        val card = lib(on(CARD))
+        val written = BookState().withPlace(card.only(), BookPlace(1, 90_000), NOW, card)
+        val two = Library.of(harbour + on(other), Settings(), volumes = setOf("/storage/emulated/0", "/storage/BBBB-2222"))
+        for (root in listOf(VOLUME, other)) assertEquals(null, readAt(written, two, root).playedAt)
+        val part = Library.of(harbour.take(2), Settings(), volumes = setOf("/storage/emulated/0"))
+        assertEquals(null, written.readOf(part.only(), part).playedAt)
+    }
+
+    // Settle brings the entry home once its files are gone from the card, so the card's id keeps no older place for the next
+    // trip's partial scan, which lists 01 only, to read. The place stays on 03, not listed: nothing to play, never 01 again.
+    @Test
+    fun `M14 a book played on at home never goes back to the card's older place while its next scan there is partial`() = runTest {
+        val stops = arrayOf(Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)), Triple(VOLUME, 3, BookPlace(2, 30_000)))
+        assertPlays(null, trips(tinOnPhone, *stops, Triple(CARD, 1, null)))
+    }
+
+    /** Two entries of one book [file] on the phone and the card, the card's played last, and the phone's library once the card's file is gone ([there]: still on the disk). */
+    private fun homeAgain(file: Song, older: BookState.(Book, Library) -> BookState, there: Boolean = false): Triple<BookState, BookState, Library> {
+        val (phone, card) = file.copy(ref = SongRef(file.path, 1)) to file.copy(ref = SongRef(file.path.replace(VOLUME, CARD), 2))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
+        val home = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { there || it == phone.path })
+        val state = BookState().older(both.bookOf(phone.path)!!, both).withPlace(both.bookOf(card.path)!!, BookPlace(0, 90_000), NOW + 9, both)
+        return Triple(state, state.settled(home), home)
+    }
+
+    @Test
+    fun `M14 settle removes an older entry of the book only when it loses nothing of it`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val chapters = listOf(Chapter(0, 1_000, "One"))
+        val (_, one, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at).withChapters(book, chaptersStamp(book.parts.single()), chapters, at) })
+        assertEquals(setOf(home.only().id), one.books.keys)
+        assertEquals(BookPlace(0, 90_000) to chapters, one.books.values.single().let { it.place to it.chapters })
+        // A speed, or Finished, the latest has not: both entries stay, and the latest's place is read.
+        for (older in listOf<BookState.(Book, Library) -> BookState>({ book, at -> withSpeed(book, Speed(1.5f), NOW, at) }, { book, at -> finished(book, NOW, at) })) {
+            val (before, after, library) = homeAgain(keeper, older)
+            assertEquals(before.books, after.books)
+            assertRead(after.read(library), BookPlace(0, 90_000))
+        }
+        // Nor while the card's file is still on the disk there.
+        val (before, after) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, there = true)
+        assertEquals(before.books, after.books)
+    }
+
+    // X4: a card taken out is no move, so a write at home never removes the entry that stores its files.
+    @Test
+    fun `M14 X4 a write on the phone's copy keeps the entry of the files on a card taken out`() = runTest {
+        val stops = arrayOf(Triple(VOLUME, 3, BookPlace(0, 60_000)), Triple(CARD, 1, BookPlace(0, 120_000)))
+        val card = trips(tinOnPhone, *stops).first.books.values.single()
+        val after = trips(tinOnPhone, *stops, Triple(VOLUME, 3, BookPlace(2, 30_000)), pulledLast = true)
+        assertPlays(BookPlace(2, 30_000), after)
+        assertEquals(card, after.first.books[card.id])
+    }
+
     private companion object {
+        const val CARD: String = "/storage/AAAA-1111/"
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
     }
