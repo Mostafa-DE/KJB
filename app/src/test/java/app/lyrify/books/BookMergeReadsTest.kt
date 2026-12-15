@@ -62,7 +62,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(107, rows.size)
+        assertEquals(108, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }
@@ -263,6 +263,20 @@ class BookMergeReadsTest : BookMergeRows() {
         assertEquals(PlaceKind.END_SHOWN, pieces.read(library, first).kind)
         assertEquals(second, continueBook(listOf(first, second), pieces, library))
         assertEquals(first, continueBook(listOf(first), pieces, library))
+    }
+
+    @Test
+    fun `R8 on equal played times a book reset to its Start wins Continue over a book at a shown end`() {
+        val before = (1..4).map { song("Audiobooks/Lantern Road/%02d.mp3".format(it), album = "Lantern Road", track = it, id = 100L + it, durationMs = 1_800_000) }
+        val harbor = disc(5, book = "Quiet Harbor")
+        val library = lib(before.take(2) + before.drop(2).map { it.copy(album = "Lantern Road II") } + harbor)
+        val shown = gBookOf(library, before[0])
+        val reset = gBookOf(library, harbor[0])
+        val pieces = state(piece(before, at = before[2], ms = 60_000, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10)).startOver(reset, 100, library)
+        assertEquals(PlaceKind.END_SHOWN, pieces.read(library, shown).kind)
+        assertRead(pieces.read(library, reset), BookPlace())
+        assertEquals(10L, pieces.read(library, reset).playedAt)
+        assertEquals(reset, continueBook(listOf(shown, reset), pieces, library))
     }
 
     @Test

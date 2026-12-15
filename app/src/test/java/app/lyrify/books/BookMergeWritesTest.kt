@@ -187,6 +187,15 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
+    fun `D7 a deleted stray of another edition titled like an unplayed part covers nothing, so the set reads unfinished at that part's start`() {
+        val (p1, p2, p3) = pParts()
+        val stray = pM4b("Iron Orchard Part 3 (abridged)", "Iron Orchard Abridged", 9, title = p3.title).copy(sizeBytes = 2_500_000)
+        val library = lib(listOf(p1, p2, p3))
+        val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, finished = true, played = 15), pSingle(stray, finished = true, played = 20)).read(library)
+        assertRead(read, on(library.only(), p3), kind = PlaceKind.FALLBACK)
+    }
+
+    @Test
     fun `D5 of a book kept under its id and its pre-PF10 id, the one played last owns the files`() {
         val cd1 = disc(1)
         val library = lib(cd1)
@@ -308,6 +317,29 @@ class BookMergeWritesTest : BookMergeRows() {
         val book = library.bookOf(p1.path)!!
         val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20, speed = 1.5f)).read(library, book)
         assertRead(read, on(book, p3), kind = PlaceKind.FALLBACK)
+        assertEquals(Speed(1.5f), read.speed)
+        assertEquals(20L, read.playedAt)
+    }
+
+    @Test
+    fun `P3 a part renamed with a new id and its title kept but another size than noted is set aside and the place goes on to the next part's start`() {
+        val (p1, p2, p3) = pParts()
+        val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22, title = p2.title).copy(sizeBytes = 5_000_000)
+        val library = lib(listOf(p1, copy, p3))
+        val read = state(pSingle(p1, finished = true, played = 10), pSingle(p2, ms = 900_000, played = 20, speed = 1.5f)).read(library)
+        assertRead(read, on(library.only(), p3), kind = PlaceKind.FALLBACK)
+        assertEquals(Speed(1.5f), read.speed)
+        assertEquals(20L, read.playedAt)
+    }
+
+    @Test
+    fun `P3 a part renamed with a new id and its title kept, its entry noting no size, is set aside and the place goes on to the next part's start`() {
+        val (p1, p2, p3) = pParts()
+        val copy = pM4b("Copy of Iron Orchard Part 2", "Iron Orchard", 22, title = p2.title)
+        val library = lib(listOf(p1, copy, p3))
+        val unsized = pSingle(p2, ms = 900_000, played = 20, speed = 1.5f).let { (id, entry) -> id to entry.copy(partSizes = emptyList()) }
+        val read = state(pSingle(p1, finished = true, played = 10), unsized).read(library)
+        assertRead(read, on(library.only(), p3), kind = PlaceKind.FALLBACK)
         assertEquals(Speed(1.5f), read.speed)
         assertEquals(20L, read.playedAt)
     }

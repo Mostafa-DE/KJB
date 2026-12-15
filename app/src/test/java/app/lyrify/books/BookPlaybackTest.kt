@@ -1,6 +1,7 @@
 package app.lyrify.books
 
 import app.lyrify.library.Library
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
@@ -11,6 +12,7 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SkipAmounts
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEvent
@@ -346,6 +348,75 @@ class BookPlaybackTest {
         runCurrent()
         assertEquals(BookPlace(0, 42_000), run.store.state.value.placeOf(book))
         assertEquals(SongRef(parts[0].path, null), parts[0].ref)
+    }
+
+    // r16 (X9, W1): every write the player makes reads the library. Lantern Road: CD1 here, CD2 in Folders to skip, CD3
+    // away since the last write listed it, CD4 away.
+    private val discs = (1..4).map { cd -> (1..2).map { song("Audiobooks/Lantern Road/CD$cd/0$it.mp3", album = "Lantern Road", track = it, disc = cd, id = 10L * cd + it, durationMs = 600_000) } }
+    private val skipping = Library.of(discs[0] + discs[1], Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2"))))
+
+    private fun disc(files: List<Song>, played: Long): Pair<String, BookEntry> = folderBookId(files[0].path.substringBeforeLast('/'), "Lantern Road").let { id ->
+        id to BookEntry(id, "Lantern Road", "Kit Calloway", files.map { it.path }, BookPlace(1, 30_000), files[1].path, null, played, partIds = files.map { it.ref.mediaStoreId }, partSizes = files.map { it.sizeBytes })
+    }
+
+    private fun skippingStored(): BookState {
+        val then = Library.of(discs[0] + discs[2], Settings())
+        return BookState(mapOf(disc(discs[0], 10))).withPlace(then.books.single(), BookPlace(1, 60_000), 30, then).let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
+    }
+
+    @Test
+    fun `each place the player keeps leaves a disc in Folders to skip out of supersedes, supersedes an away disc and carries its paths`() = runTest {
+        val lantern = skipping.books.single()
+        val (cd2Id, cd2Entry) = disc(discs[1], 20)
+        val (cd4Id, cd4Entry) = disc(discs[3], 25)
+        mapOf(
+            "a pause" to BookPlace(0, 42_000),
+            "a seek" to BookPlace(0, 42_000),
+            "music after a jump" to BookPlace(0, 42_000),
+            "a part played into music" to BookPlace(1, 0),
+            "the book's end" to BookPlace(),
+        ).forEach { (act, place) ->
+            var part: Int? = if (act == "the book's end") 1 else 0
+            val store = BookStore(object : BookStorage {
+                override suspend fun load(): BookState = skippingStored()
+                override suspend fun save(state: BookState): Boolean = true
+            }, TestScope(StandardTestDispatcher(testScheduler)))
+            val port = FakeExtrasPort().apply { positionMs = 42_000 }
+            val driver = BookDriver(port, { part?.let { PlayingBook(lantern, it) } }, store) { 1_000 }
+            runCurrent()
+            driver.playingChanged(true)
+            when (act) {
+                "a pause" -> driver.playingChanged(false)
+                "a seek" -> driver.seeked(42_000)
+                "the book's end" -> driver.ended()
+                else -> {
+                    part = null
+                    driver.songStarted(uid = 9, lap = false, natural = act == "a part played into music")
+                }
+            }
+            runCurrent()
+            val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!
+            val merged = saved.books.getValue(lantern.id)
+            assertEquals(act, place, merged.place)
+            assertEquals(act, act == "the book's end", merged.finished)
+            assertFalse("$act: supersedes contained $cd2Id", cd2Id in merged.supersedes)
+            assertTrue(act, cd4Id in merged.supersedes)
+            assertEquals(act, discs[2].map { it.path }.toSet(), merged.carried)
+            assertEquals(act, cd2Entry, saved.books[cd2Id])
+            assertEquals(act, cd4Entry, saved.books[cd4Id])
+        }
+    }
+
+    @Test
+    fun `an opened file or a resumed queue turned into its book keeps its place leaving a disc in Folders to skip out of supersedes`() {
+        val lantern = skipping.books.single()
+        val queues = QueueBook().play(lantern.parts.map { it.ref }, 1, bookSource(lantern), now = 1).book
+        val merged = skippingStored().keptFor(queues, skipping, 1_000).books.getValue(lantern.id)
+        assertEquals(BookPlace(1, 0), merged.place)
+        val cd2Id = disc(discs[1], 20).first
+        assertFalse("supersedes contained $cd2Id", cd2Id in merged.supersedes)
+        assertTrue(disc(discs[3], 25).first in merged.supersedes)
+        assertEquals(discs[2].map { it.path }.toSet(), merged.carried)
     }
 
     // Council r1 (I3): a queue saved under a book's 4.6.0 id resumes as the book holding its files now, from any Play.
