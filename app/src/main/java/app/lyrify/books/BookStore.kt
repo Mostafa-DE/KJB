@@ -421,7 +421,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * Rule B (J33) from where [piece]'s kept file sits: (1) the first file after its disc no finished piece covers, no
-         * skipped piece holds and no superseded one heard, or that disc's first readable piece's own place; (2) the next
+         * skipped piece holds and no superseded one heard, or the own place of that disc's first readable piece, else of one that passed the file; (2) the next
          * readable piece's own place, else the first file no piece passed or holds; (3) its disc's end, shown only.
          */
         private fun ruleB(piece: BookEntry): Pair<BookPlace, PlaceKind> {
@@ -441,7 +441,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val own = passedBy(piece).toSet()
             val next = parts.indices.firstOrNull { it > from && discOf(parts[it].path) != disc && it !in covered && it !in skipped && it !in own && heard[it] != Long.MAX_VALUE }
             if (next != null) {
-                return readable.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) } ?: (BookPlace(next, heard[next] ?: 0) to PlaceKind.FALLBACK)
+                // One that passed the next file, moved on with its id (M2), goes on from its own place too.
+                return readable.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) }
+                    ?: others.entries.firstOrNull { (other, place) -> place != null && next in passedBy(other) }?.value
+                    ?: (BookPlace(next, heard[next] ?: 0) to PlaceKind.FALLBACK)
             }
             readable.firstOrNull()?.let { return it }
             val passed = pieces.flatMapTo(HashSet()) { entry -> passedBy(entry) + files(entry) }
