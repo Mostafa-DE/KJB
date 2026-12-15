@@ -281,9 +281,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended
         }
 
-        /** What superseded pieces have heard (Words): their files before the kept one wholly, the kept one up to its second. */
+        /** What superseded entries have heard (Words), claimed duplicates too, never a filtered one: their files before the kept one wholly, the kept one up to its second. */
         private val heard: Map<Int, Long> by lazy {
-            pieces.filter(::superseded).flatMap { entry ->
+            ordered.filter { superseded(it) && (files(it).isNotEmpty() || it.parts.none(::filtered)) }.flatMap { entry ->
                 val kept = keptOf(entry)
                 val stored = entry.parts.indexOf(kept)
                 val before = when {
