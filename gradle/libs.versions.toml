@@ -1,7 +1,9 @@
 [versions]
 agp = "9.4.1"
 kotlin = "2.4.21"
-composeBom = "2026.09.00"
+# Compose 1.13.0 and material3 1.5.0: the versions Compose Multiplatform 1.13.0 (composeMultiplatform below) uses on
+# Android, so Android and the iPhone draw with one Compose (lyrify-bench handoff/ios/u-plan.md, U0). 2026.12.00 is 1.13.1.
+composeBom = "2026.11.01"
 activityCompose = "1.13.0"
 coreKtx = "1.19.1"
 lifecycle = "2.11.0"
@@ -72,7 +74,7 @@ okhttp = "5.5.1"
 firebaseBom = "35.2.0"
 # The iPhone app's placeholder screen in :shared's iosMain (lyrify-bench handoff/ios/design.md, row I1): Compose
 # Multiplatform 1.13.0, which the i0 spike built and ran on CI with Kotlin 2.4.21 (the latest on Maven Central when the
-# spike checked, 2026-12-07). iOS only: Android keeps its own Compose until U0.
+# spike checked, 2026-12-07). Android uses the same Compose through composeBom (U0).
 composeMultiplatform = "1.13.0"
 # The iPhone's plays.db (lyrify-bench handoff/ios/design.md, row I2 and section 5): androidx.sqlite's common driver API
 # in :shared, the bundled SQLite on the iPhone and in :shared's JVM tests only. Android keeps its SQLiteOpenHelper. 2.5.0,
