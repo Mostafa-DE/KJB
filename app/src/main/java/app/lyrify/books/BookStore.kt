@@ -633,7 +633,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             today(path) == null && library.bookOf(path) == null && books.values.none { it.writtenAt != null && path in it.parts && it !in ordered }
         }
         val clues = (
-            book.parts.take(MAX_PARTS).mapIndexed { i, song -> SongClue(song.path, song.ref.mediaStoreId, sizeBytes = song.sizeBytes) to i.toDouble() } +
+            // A write of the user's leaves rule N's stand-in free for the next read (W1, W5); a chapters write lists it, as they are its chapters.
+            book.parts.take(MAX_PARTS).mapIndexedNotNull { i, song ->
+                (SongClue(song.path, song.ref.mediaStoreId, sizeBytes = song.sizeBytes) to i.toDouble()).takeUnless { now != null && stored != null && read.kind == PlaceKind.DIRECT && i == read.place.partIndex && written.partPath == keptOf(stored) }
+            } +
                 listOfNotNull(merged, stored).flatMap { from ->
                     from.parts.mapIndexedNotNull { i, path -> (SongClue(path, from.partIds.getOrNull(i), sizeBytes = from.partSizes.getOrNull(i)) to at(from, path)).takeIf { path in carried } }
                 }
@@ -656,7 +659,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val sizes = clues.map { it.sizeBytes }.takeIf { sizes -> sizes.any { it != null } }.orEmpty()
         val keptAt = written.place.copy(partIndex = parts.indexOf(written.partPath).takeIf { it >= 0 } ?: written.place.partIndex)
         // The chapters of a single file this id holds stay while that file is carried, as a read checks their stamp (principle 1).
-        val chapters = merged?.takeIf { book.kind == BookKind.SINGLE && written.chapters == null && it.chapters != null && parts.size > 1 }
+        val chapters = merged?.takeIf { book.kind == BookKind.SINGLE && written.chapters == null && it.chapters != null && parts.any(carried::contains) }
             // As do a file's chapters still its own on an entry this write replaces or removes (default (b)).
             ?: ordered.firstOrNull { other ->
                 written.chapters == null && (other === merged || other.id in removed) && book.parts.any { it.path in other.parts && other.chaptersStamp == chaptersStamp(it) }
