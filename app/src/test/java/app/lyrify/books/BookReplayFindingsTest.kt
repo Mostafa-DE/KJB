@@ -401,6 +401,51 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookStatus.Finished, bookStatus(new.bookOf(moved[0].path)!!, store.state.value, new))
     }
 
+    // BookReplayTest seed 22333: a partial scan left out tracks 1 and 4 of a disc, then the book folder was renamed; the
+    // write stored their old paths after the disc's files, as their old folder sorts after the new one, not as disc 2.
+    @Test
+    fun `BM a gone track's bookmark anchors on the next track when the book folder was renamed while a partial scan left tracks out`() {
+        fun disc(folder: String) = (1..2).map { song("Audiobooks/$folder/CD1/0$it.mp3", title = "Tin Roof 1.$it", album = "Tin Roof", track = it, disc = 1, id = it.toLong()) } +
+            (1..4).map { song("Audiobooks/$folder/CD2/0$it.mp3", title = "Tin Roof 2.$it", album = "Tin Roof", track = it, disc = 2, id = 10L + it) } +
+            (1..2).map { song("Audiobooks/$folder/CD3/0$it.mp3", title = "Tin Roof 3.$it", album = "Tin Roof", track = it, disc = 3, id = 20L + it) }
+        val old = lib(disc("Tin Roof"))
+        val moved = disc("Tin Roof m0")
+        val partial = lib(moved.filter { it.disc != 2 || it.track in 2..3 })
+        val written = BookState().withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old).settled(partial).markFinished(partial.only(), NOW + 1, partial)
+        val (songs, mark) = SongState().withBookmark(moved[4].ref, 74_000, "Quote")!!
+        val full = lib(moved - moved[4])
+        val state = written.settled(full)
+        assertEquals(moved[5].path to 0L, songs.marksOf(full.only().parts.first().path, full.only(), full, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `BM the book sheet shows a gone track's bookmark at the next track when the book folder was renamed while a partial scan left tracks out, through the store`() = runTest {
+        fun disc(folder: String) = (1..2).map { song("Audiobooks/$folder/CD1/0$it.mp3", title = "Tin Roof 1.$it", album = "Tin Roof", track = it, disc = 1, id = it.toLong()) } +
+            (1..4).map { song("Audiobooks/$folder/CD2/0$it.mp3", title = "Tin Roof 2.$it", album = "Tin Roof", track = it, disc = 2, id = 10L + it) } +
+            (1..2).map { song("Audiobooks/$folder/CD3/0$it.mp3", title = "Tin Roof 3.$it", album = "Tin Roof", track = it, disc = 3, id = 20L + it) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val old = lib(disc("Tin Roof"))
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(old.only(), on(old.only(), old.all[0], 10_000), NOW, old) }
+        val moved = disc("Tin Roof m0")
+        val partial = lib(moved.filter { it.disc != 2 || it.track in 2..3 })
+        reads.value = LibraryState.Ready(partial)
+        runCurrent()
+        store.change { it.markFinished(partial.only(), NOW + 1, partial) }
+        val (songs, mark) = SongState().withBookmark(moved[4].ref, 74_000, "Quote")!!
+        val full = lib(moved - moved[4])
+        reads.value = LibraryState.Ready(full)
+        runCurrent()
+        assertEquals(moved[5].path, songs.marksOf(full.only().parts.first().path, full.only(), full, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
