@@ -1,12 +1,19 @@
 package app.lyrify.books
 
+import app.lyrify.backup.BackupFixtures
+import app.lyrify.backup.BackupSnapshot
+import app.lyrify.backup.MemoryStores
+import app.lyrify.backup.RestorePlan
+import app.lyrify.backup.Section
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.Speed
 import app.lyrify.settings.Settings
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -62,7 +69,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(109, rows.size)
+        assertEquals(111, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }
@@ -1038,6 +1045,22 @@ class BookMergeReadsTest : BookMergeRows() {
         assertRead(read, on(after.only(), n2[1], 300_000))
         assertEquals(Speed(1.5f), read.speed)
         assertEquals(20L, read.playedAt)
+    }
+
+    @Test
+    fun `M12 a restore finds disc files alike by name under a new top folder by their whole path below the storage root`() {
+        val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
+        val old = lib(steps)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
+        val moved = steps.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        val new = lib(moved)
+        assertEquals(true to 10L, stores.books.settled(new).read(new).let { it.finished to it.playedAt })
+        val twice = moved + moved.map { it.copy(ref = SongRef(it.path.replace("/Spoken/", "/Copy/Spoken/"), it.ref.mediaStoreId?.plus(10))) }
+        val none = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), twice).apply(setOf(Section.BOOKS), none, newId = { "u" }) }
+        assertTrue(none.books.books.isEmpty())
     }
 
     @Test
