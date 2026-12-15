@@ -106,8 +106,15 @@ class Library private constructor(
     val artistSplitter: ArtistSplitter = ArtistSplitter(ArtistSplit()),
     /** The names of each artist and album artist tag of [songs] (trimmed), read once as the library was built. */
     private val namesByTag: Map<String, List<String>> = emptyMap(),
+    /** The volumes the system reports mounted with a folder that can be read ([SongsRead.Songs.volumes]). */
+    private val volumes: Set<String> = emptySet(),
+    /** Whether the file at a path is on the disk ([SongsRead.Songs.onDisk]); without a check, none is. */
+    val onDisk: (String) -> Boolean = { false },
 ) {
     private val byPath: Map<String, Song> = songs.associateBy { it.path }
+
+    /** The volumes mounted: those reported, and those [all] lists a file on, as [SongResolver.volumeOf] names them. */
+    val mounted: Set<String?> by lazy { volumes + all.map { SongResolver.volumeOf(it.path) } }
 
     /** The paths of [all], read once for every book's read. */
     val paths: Set<String> by lazy { all.mapTo(HashSet()) { it.path } }
@@ -230,7 +237,7 @@ class Library private constructor(
             val genres = songs.groupBy { text(it.genre) }
                 .mapNotNull { (name, its) -> name?.let { Genre(it, its) } }
                 .sortedWith(compareBy(nameOrder(collator)) { it.name })
-            return Library(all, songs, albums, byAlbum[null].orEmpty(), artists, genres, root, resolver, books, hiddenBooks, splitter, namesByTag)
+            return Library(all, songs, albums, byAlbum[null].orEmpty(), artists, genres, root, resolver, books, hiddenBooks, splitter, namesByTag, volumes, onDisk)
         }
 
         /**

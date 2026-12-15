@@ -70,7 +70,7 @@ class LibraryRepository(
     private val force = AtomicBoolean(false)
 
     /** Every song MediaStore lists, each time that changes; null while it has never been readable. */
-    private val songs: Flow<List<Song>?> = flow {
+    private val songs: Flow<SongsRead.Songs?> = flow {
         var stamp: String? = null
         var read = false
         merge(flowOf(Unit), source.changes.debounce(DEBOUNCE_MS), asked).conflate().collect {
@@ -82,7 +82,7 @@ class LibraryRepository(
                     log("library: ${result.songs.size} songs read in ${took.inWholeMilliseconds} ms")
                     stamp = now
                     read = true
-                    emit(result.songs)
+                    emit(result)
                 }
                 is SongsRead.Unavailable -> {
                     log("library: not read (${result.cause})")
@@ -100,7 +100,7 @@ class LibraryRepository(
         },
         marks.distinctUntilChanged(),
     ) { all, filters, books -> Triple(all, filters, books) }
-        .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all, filters, books) }) }
+        .mapLatest { (all, filters, books) -> if (all == null) LibraryState.Unreadable else LibraryState.Ready(withContext(compute) { Library.of(all.songs, filters, books, all.volumes, all.onDisk) }) }
         .stateIn(scope, SharingStarted.Eagerly, LibraryState.Loading)
 
     /** Reads the songs again even if MediaStore says nothing changed: after All files access is granted, say. */

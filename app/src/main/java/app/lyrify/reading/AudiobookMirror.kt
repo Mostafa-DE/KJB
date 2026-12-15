@@ -231,6 +231,10 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
     }
 }
 
+/** Each volume the system reports, by its folder, when that folder can be read: a mounted SD card, the phone's storage. */
+internal fun readableVolumes(context: Context): List<File> =
+    context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
+
 /**
  * [path] with links and `..` resolved, when it is a readable file in shared storage, on the phone or a mounted SD card
  * (each volume's folder that can be read), and outside KJB's own folders (its data, and on each volume Android/data,
@@ -238,7 +242,7 @@ internal suspend fun openedPdf(context: Context, uri: Uri, store: ShelfStore, ha
  */
 internal fun sharedPath(context: Context, path: String): String? = try {
     val file = File(path).canonicalFile
-    val volumes = context.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().mapNotNull { volume -> volume.directory?.takeIf(File::canRead) }
+    val volumes = readableVolumes(context)
     val storage = (listOf(Environment.getExternalStorageDirectory()) + volumes).map(File::getCanonicalFile).firstOrNull(file::startsWith)
     val names = storage?.let { file.relativeTo(it).invariantSeparatorsPath.split('/') }.orEmpty()
     val own = names.size > 1 && names[0].equals("Android", true) &&

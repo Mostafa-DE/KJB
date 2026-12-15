@@ -8,10 +8,12 @@ import android.provider.MediaStore
 import app.lyrify.books.inAudiobooksFolder
 import app.lyrify.data.SharedWrites
 import app.lyrify.dupes.MediaStoreLibrary
+import app.lyrify.reading.readableVolumes
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** What reading the phone's songs gave. */
@@ -62,11 +64,19 @@ class LibraryReader(
         readStamp = { stampOf(context) },
         changes = changesOf(context.contentResolver),
         writes = writes,
+        volumes = { readableVolumes(context).mapTo(HashSet()) { it.path } },
+        exists = { File(it).exists() },
     )
 
     override fun read(): SongsRead = try {
         val cursor = query()
-        if (cursor == null) SongsRead.Unavailable("no cursor") else SongsRead.Songs(cursor.use(::songs))
+        if (cursor == null) SongsRead.Unavailable("no cursor") else SongsRead.Songs(cursor.use(::songs), volumes()) { path ->
+            try {
+                exists(path)
+            } catch (_: SecurityException) {
+                true
+            }
+        }
     } catch (e: SecurityException) {
         SongsRead.Unavailable("refused: ${e.javaClass.simpleName}")
     } catch (e: IllegalArgumentException) {
