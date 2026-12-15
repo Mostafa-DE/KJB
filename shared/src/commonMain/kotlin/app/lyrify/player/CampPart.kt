@@ -678,8 +678,8 @@ class CampDriver(
     /**
      * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
-     * as a first member nobody can wake; a host's end or hand-over at the cap is A11b's (lyrify-bench handoff/ios/design.md
-     * row A11). The phone is not held again till it is back in front or its player plays.
+     * as a first member nobody can wake; a host ends its Camp when it is silent for everyone or nobody listens now (Rule D,
+     * state table 2c; its hand-over is A11b b3's). The phone is not held again till it is back in front or its player plays.
      */
     private suspend fun capped() {
         if (playing) latched = false
@@ -691,7 +691,9 @@ class CampDriver(
         if (!held || boot - since < HOLD_CAP_MS) return
         latched = true
         heldSince = null
-        if (!hostingNow) withContext(NonCancellable) { camp.leave() }
+        withContext(NonCancellable) {
+            if (!hostingNow) camp.leave() else if (camp.silentForAll() || camp.listeningNow().isEmpty()) camp.end()
+        }
     }
 
     companion object {

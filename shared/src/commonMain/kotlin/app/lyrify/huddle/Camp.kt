@@ -2280,11 +2280,23 @@ class Camp(
     /** Whether a Timeline host's Camp on [line] has run out of songs at [serverNow] (5.7, tl3). */
     fun ranOutAt(line: Timeline? = lines.value, serverNow: Long? = serverNow()): Boolean = line?.let { serverNow?.let(it::rebased) ?: it }?.mode == Timeline.Mode.RAN_OUT
 
-    /** Rule D's silence (state table 2c): A11b b2, red stub. */
-    suspend fun silentForAll(): Boolean = false
+    /**
+     * Whether no phone would sound a Camp song now (state table 2c, Rule D, the iPhone's host): paused for everyone, or the
+     * host's state ([fold] shows each change in it at once) places none now ([campPlace]): run out, a boundary wait, a
+     * removed song, past the last. Never its `playing`, which a Timeline that ran out still sends.
+     */
+    suspend fun silentForAll(): Boolean = lock.withLock { pausedAll || _view.value.state?.let { state -> serverNow()?.let { campPlace(state, it) } } == null }
 
-    /** Rule D's listeners (state table 2c): A11b b2, red stub. */
-    suspend fun listeningNow(): List<String> = emptyList()
+    /**
+     * The host's members listening now (state table 2c, Rule D), by friend id: listed LISTENING and not quiet for
+     * [QUIET_HERES] HEREs, as [listed] shows them, the newest HERE first and those with none yet last.
+     */
+    suspend fun listeningNow(): List<String> = lock.withLock {
+        val now = nowMs()
+        val period = maxOf(HERE_MS, joined.size * HERE_EACH_MS)
+        joined.filter { it.state == CampMemberState.LISTENING && it.heardAt?.let { at -> now - at >= QUIET_HERES * period } != true }
+            .sortedByDescending { it.heardAt ?: Long.MIN_VALUE }.map { it.friendId }
+    }
 
     /** This Timeline's Camp queue rows at [serverNow] (tl3): from the song it names on, taken-out ones left out. */
     private fun Timeline.rows(serverNow: Long?): List<Timeline.Entry> = (serverNow?.let { rebased(it) } ?: this).let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone } }
