@@ -461,7 +461,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * moved here, as a partial scan may list a second copy before it and no scan says it is complete (LibraryState,
      * LibraryRepository.kt:40-48); one under a path, which no read follows, goes to the one book of its title, author and
      * file names, all in one folder and each name once. Never while a volume it was on is not mounted, as a copy elsewhere
-     * is no move, nor while a stored file of it is still on the disk ([Library.onDisk]): a partial scan proves nothing. A book two entries would go to takes none. The pieces of a book that moved together go
+     * is no move, nor while a stored file of it is still on the disk of a volume it leaves ([Library.onDisk]): a partial scan proves nothing. A book two entries would go to takes none. The pieces of a book that moved together go
      * as a set, as its read follows them (M9). Else it stays as it is. Never a place, finished, speed or write time.
      */
     fun settled(library: Library): BookState {
@@ -475,9 +475,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         data class Move(val entry: BookEntry, val id: String, val songs: List<Song?>)
         val used = library.books.flatMapTo(HashSet()) { book -> listOf(book.id) + listOfNotNull(oldFolderBookId(book.id)) + book.parts.map { it.path } }
         val orphans = noted.values.filter { entry -> entry.id !in used && entry.parts.none(used::contains) && entry.parts.all { SongResolver.volumeOf(it) in library.mounted } }
-        // Read from the disk only for an entry about to move: a partial scan proves nothing, the disk does (Words, MOUNTED).
-        val gone = HashMap<BookEntry, Boolean>()
-        fun gone(entry: BookEntry) = gone.getOrPut(entry) { entry.parts.none(library.onDisk) }
+        // Read from the disk only for an entry about to move, on the volumes its [left] paths leave: a partial scan proves nothing, the disk does (Words, MOUNTED).
+        fun gone(entry: BookEntry, left: Collection<String>) = left.mapTo(HashSet(), SongResolver::volumeOf).let { volumes -> entry.parts.none { SongResolver.volumeOf(it) in volumes && library.onDisk(it) } }
         val now = if (orphans.isEmpty()) emptyMap() else noted.values.associateWith { songsOf(it, setOf(FindBy.PATH) + SongResolver.MOVED) }
         val claimed = now.flatMap { (entry, songs) -> songs.filterNotNull().map { it.path to entry } }.groupBy({ it.first }, { it.second })
         val moves = orphans.mapNotNull { entry ->
@@ -496,11 +495,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val alone = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
             val entry = entries.singleOrNull() ?: return@mapNotNull null
             Move(entry, book.id, now.getValue(entry).takeIf { found -> found.any { it != null } } ?: entry.parts.map { path -> book.parts.firstOrNull { it.fileName == path.substringAfterLast('/') } })
-        }.filter { gone(it.entry) }
+        }.filter { (entry, _, songs) -> gone(entry, entry.parts.filterIndexed { i, _ -> songs[i] != null }) }
         // Only into a book of the set's own files, each entry under its own folder there; carried paths stay as they are (M10).
         val sets = if (orphans.isEmpty()) emptyList() else library.books.flatMap { book ->
             reading(book, library).follows.takeIf { set ->
-                set.keys.all { entry -> entry in orphans && entry !in readsOf(library).named && alone.none { it.entry == entry } } && set.values.flatMapTo(HashSet()) { it.values }.size == book.parts.size && set.keys.all(::gone)
+                set.keys.all { entry -> entry in orphans && entry !in readsOf(library).named && alone.none { it.entry == entry } } && set.values.flatMapTo(HashSet()) { it.values }.size == book.parts.size && set.all { (entry, found) -> gone(entry, found.keys) }
             }.orEmpty().map { (entry, found) ->
                 val (dir, album) = checkNotNull(folderOf(entry.id))
                 Move(entry, folderBookId(rootOf(book) + dir.removePrefix(bookDirOf(entry)), album), entry.parts.map { path -> found[path]?.let(book.parts::get) })
