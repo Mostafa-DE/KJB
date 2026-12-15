@@ -200,8 +200,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * Insights, the songs held out of suggestions, those of the interaction log, the songs downloaded and those answered
      * for a friend's song are matched too, but one not here is no song missing: it was not in any list. A book's file the
      * matcher leaves as one of several alike (01.mp3 in each disc folder) is at its path below the folder another song
-     * moved from, under the folder that one moved to: when only one song of this phone is there, of its title and length,
-     * and no other path takes it.
+     * moved from, under the folder that one moved to, or with no such song at its whole path below the storage root under
+     * a new folder: when only one song of this phone is there, of its title and length, and no other path takes it.
      */
     private val found: Map<String, Song> = run {
         val paths = Section.entries.flatMap(::paths) + contents.tones.orEmpty().map { it.songPath } +
@@ -219,11 +219,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         val taken = matched.values.mapTo(HashSet()) { it.path }
         val more = paths(Section.BOOKS).distinct().filter { it !in matched }.mapNotNull { path ->
             val song = known[path] ?: return@mapNotNull null
-            moves.mapNotNullTo(HashSet()) { (old, new) ->
-                byPath[new + path.removePrefix(old)]?.takeIf {
-                    path.startsWith(old) && it.path !in taken && TrackNames.normalize(it.title) == TrackNames.normalize(song.title) && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS
-                }
-            }.singleOrNull()?.let { path to it }
+            fun alike(it: Song) = it.path !in taken && TrackNames.normalize(it.title) == TrackNames.normalize(song.title) && abs(it.durationMs - song.durationMs) <= SongMatcher.LENGTH_TOLERANCE_MS
+            moves.mapNotNullTo(HashSet()) { (old, new) -> byPath[new + path.removePrefix(old)]?.takeIf { path.startsWith(old) && alike(it) } }
+                .ifEmpty { SongMatcher.relativeToRoot(path)?.let { below -> phone.filter { it.path.endsWith("/$below") && alike(it) }.toSet() }.orEmpty() }
+                .singleOrNull()?.let { path to it }
         }
         matched + more.groupBy { it.second.path }.values.mapNotNull { it.singleOrNull() }
     }
