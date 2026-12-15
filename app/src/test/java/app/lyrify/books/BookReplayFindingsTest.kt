@@ -291,6 +291,39 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(now.only(), cd2[0]), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // BookReplayTest seed 21940: the last file, past the 500th so stored with no id, renamed to sort first; rule N took no
+    // file before where the kept one sat, so rule B fell back on the renamed file's start.
+    @Test
+    fun `M8 rule N a place past the 500th file renamed to sort first reads on the renamed file at its second`() {
+        val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
+        val full = lib(all)
+        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full)
+        val renamed = song("Audiobooks/Tin Roof/00 r0.mp3", album = "Tin Roof", id = 508, durationMs = 60_000)
+        val now = lib(all.dropLast(1) + renamed)
+        assertRead(placed.settled(now).read(now), on(now.only(), renamed, 22_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M8 rule N the player starts a place past the 500th file renamed to sort first on the renamed file at its second, through the store`() = runTest {
+        val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val full = lib(all)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), all[507], 22_000), NOW, full) }
+        val renamed = song("Audiobooks/Tin Roof/00 r0.mp3", album = "Tin Roof", id = 508, durationMs = 60_000)
+        val now = lib(all.dropLast(1) + renamed)
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(on(now.only(), renamed, 22_000), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
