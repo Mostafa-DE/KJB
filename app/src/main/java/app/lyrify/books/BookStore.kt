@@ -299,8 +299,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** Step 4 (G1): no live piece unfinished, and each of the first [MAX_PARTS] files covered. */
         private val finished: Boolean by lazy { live.isNotEmpty() && live.all { it.finished } && parts.indices.take(MAX_PARTS).all(covered::contains) }
 
-        /** The place piece: the first live unfinished piece played or with a place, set aside or not. */
-        val placePiece: BookEntry? by lazy { live.firstOrNull { !it.finished && (it.lastPlayedAt != null || !atStart(it)) } }
+        /** The place piece: the live unfinished piece played or with a place, set aside or not, played last; on a tie or none, the first. */
+        val placePiece: BookEntry? by lazy { live.filter { !it.finished && (it.lastPlayedAt != null || !atStart(it)) }.maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } }
 
         val read: BookRead by lazy {
             val fresh = live.none { it.finished || it.lastPlayedAt != null || !atStart(it) }
