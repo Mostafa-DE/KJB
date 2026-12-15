@@ -187,6 +187,36 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertTrue(played.settled(back).readOf(back.bookOf(moved.path)!!, back).finished)
     }
 
+    // BookReplayTest seed 2218 (K1, 140 of 100k): a place on the last file past the 500th, that file left out of a scan.
+    @Test
+    fun `M8 rule B a place past the 500th file, left out of a partial scan, never falls back onto a file before it`() {
+        val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
+        val full = lib(all)
+        val placed = BookState().withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full)
+        val partial = lib(all.filterIndexed { i, _ -> i + 1 !in setOf(3, 250, 501, 504, 507, 508) })
+        assertRead(placed.settled(partial).read(partial), on(partial.only(), all[505], 60_000), kind = PlaceKind.END_SHOWN)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M8 rule B the player starts no file before a place past the 500th that a partial scan left out, through the store`() = runTest {
+        val all = (1..508).map { song("Audiobooks/Tin Roof/%03d.mp3".format(it), album = "Tin Roof", id = it.toLong(), durationMs = 60_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val full = lib(all)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), all[507], 26_000), NOW, full) }
+        val partial = lib(all.filterIndexed { i, _ -> i + 1 !in setOf(3, 250, 501, 504, 507, 508) })
+        reads.value = LibraryState.Ready(partial)
+        runCurrent()
+        assertEquals(null, store.state.value.playPlaceOf(partial.only(), partial))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
