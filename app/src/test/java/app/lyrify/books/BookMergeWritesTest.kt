@@ -736,6 +736,19 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
+    fun `W7 the copy under the other half's id takes that id out of the supersedes set`() {
+        val files = wOrchard()
+        val library = lib(wRetagged(files, "Quiet Orchard II"))
+        val orchard = library.wTitled("Quiet Orchard")
+        val sequel = library.wTitled("Quiet Orchard II")
+        val old = piece(files, at = files[3], ms = 500_000, played = 10, writtenAt = 10).let { (id, entry) -> id to entry.copy(supersedes = setOf(sequel.id)) }
+        val written = state(old).withPlace(orchard, on(orchard, files[1], 1_000), 100, library)
+        assertTrue(sequel.id in written.books)
+        assertFalse(sequel.id in written.books.getValue(orchard.id).supersedes)
+        assertRead(written.read(library, sequel), on(sequel, files[3], 500_000), kind = PlaceKind.DIRECT)
+    }
+
+    @Test
     fun `W7 no copy is made when the other half already has its own merged entry`() {
         val files = wOrchard()
         val library = lib(wRetagged(files, "Quiet Orchard II"))
