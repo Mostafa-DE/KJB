@@ -372,7 +372,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
         val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
         val old = lib(steps + card)
-        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray(), piece(card, at = card[1], ms = 30_000, played = 20)).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
         runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
@@ -386,7 +386,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
         val card = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", id = 10L + it, durationMs = 600_000) }.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), it.ref.mediaStoreId)) }
         val old = lib(steps + card)
-        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray()).settled(old)
+        val stored = state(*steps.map { piece(listOf(it), played = 10, finished = true) }.toTypedArray(), piece(card, at = card[1], ms = 30_000, played = 20)).settled(old)
         val moved = (steps + card).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 100L + i), folder = "Spoken/" + it.folder) }
         val stores = MemoryStores()
         RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), old.all)), moved).apply(setOf(Section.BOOKS), stores, newId = { "u" })
