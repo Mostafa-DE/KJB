@@ -522,6 +522,48 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertNull(store.state.value.playPlaceOf(first.only(), first))
     }
 
+    // BookReplayTest seed 34966: the kept 03 renamed to "03 r1" with a new id, read on it as rule N's stand-in; a speed
+    // change listed the stand-in as the entry's own file, so the next read passed it and fell back on a later file.
+    @Test
+    fun `W5 a speed change on a stand-in keeps the place on it and leaves it out of the list`() {
+        val files = (1..7).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", id = it.toLong()) }
+        val full = lib(files)
+        val placed = BookState().withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full).settled(lib(files - files[1] - files[4] - files[6]))
+        val r0 = song("Audiobooks/Harbour Steps/04 r0.mp3", title = "01", album = "Harbour Steps", id = 1)
+        val r1 = song("Audiobooks/Harbour Steps/03 r1.mp3", title = "03", album = "Harbour Steps", id = 32)
+        val now = lib(listOf(r0, r1, files[3], files[5]))
+        val before = placed.settled(now)
+        assertRead(before.read(now), on(now.only(), r1, 3_000), kind = PlaceKind.DIRECT)
+        val written = before.withSpeed(now.only(), Speed(2f), NOW + 1, now)
+        assertTrue(r1.path !in written.books.getValue(now.only().id).parts)
+        assertRead(written.settled(now).read(now), on(now.only(), r1, 3_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `W5 the player resumes a stand-in at its second after a speed change, through the store`() = runTest {
+        val files = (1..7).map { song("Audiobooks/Harbour Steps/0$it.mp3", album = "Harbour Steps", id = it.toLong()) }
+        val full = lib(files)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), files[2], 3_000), NOW, full) }
+        val r0 = song("Audiobooks/Harbour Steps/04 r0.mp3", title = "01", album = "Harbour Steps", id = 1)
+        val r1 = song("Audiobooks/Harbour Steps/03 r1.mp3", title = "03", album = "Harbour Steps", id = 32)
+        val now = lib(listOf(r0, r1, files[3], files[5]))
+        for (read in listOf(lib(files - files[1] - files[4] - files[6]), now)) {
+            reads.value = LibraryState.Ready(read)
+            runCurrent()
+        }
+        store.change { it.withSpeed(now.only(), Speed(2f), NOW + 1, now) }
+        assertEquals(on(now.only(), r1, 3_000), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
