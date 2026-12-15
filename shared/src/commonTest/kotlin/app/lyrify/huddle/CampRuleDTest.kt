@@ -125,7 +125,7 @@ class CampRuleDTest {
 
     @Test
     fun `a host past its cap stays let go after a suspension it is back from`() = runTest {
-        // A song of no known length plays on and kit listens: the cap leaves this host HOSTING (its hand-over is A11b b3's).
+        // A song of no known length plays on and kit listens: the cap hands the Camp to kit (Rule D).
         val unknown = lantern.copy(durationMs = 0)
         val sim = camped(iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
         val wren = sim.drivers.getValue("wren")
@@ -135,13 +135,15 @@ class CampRuleDTest {
         wren.front(false)
         wait(CampDriver.HOLD_CAP_MS + 60_000)
         assertFalse(wren.held)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
         sim.net.freeze("wren")
         wait(20_000)
         sim.net.thaw("wren", awakeMs = 0)
         sim["wren"].camp.resumed()
         wren.resumed()
         wait(60_000)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase)
         assertFalse(wren.held, "only the front or a play holds again")
     }
 
@@ -171,9 +173,9 @@ class CampRuleDTest {
 
     @Test
     fun `T-A9-2 a host the cap leaves HOSTING is not held again till it is in front or plays`() = runTest {
-        // A song of no known length plays on and kit listens: the cap leaves this host HOSTING (its hand-over is A11b b3's).
+        // A song of no known length plays on and kit listens: the cap leaves this Android host HOSTING (Rule D's hand-over is the iPhone's).
         val unknown = lantern.copy(durationMs = 0)
-        val sim = camped(iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        val sim = camped(now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
         val wren = sim.drivers.getValue("wren")
         sim.follows.getValue("wren").pause()
         sim.stirred.getValue("wren").value++
