@@ -62,7 +62,7 @@ class BookMergeReadsTest : BookMergeRows() {
         val rows = Regex("""^\| ($id) \|""", RegexOption.MULTILINE).findAll(spec).map { it.groupValues[1] }.toSortedSet()
         val tests = listOf(BookMergeReadsTest::class.java, BookMergeWritesTest::class.java).flatMap { it.declaredMethods.toList() }.filter { it.isAnnotationPresent(Test::class.java) }
             .mapNotNull { Regex("""^($id) """).find(it.name)?.groupValues?.get(1) }.toSortedSet()
-        assertEquals(108, rows.size)
+        assertEquals(109, rows.size)
         assertEquals("rows with no test", emptySet<String>(), rows - tests)
         assertEquals("tests naming no row", emptySet<String>(), tests - rows)
     }
@@ -997,6 +997,28 @@ class BookMergeReadsTest : BookMergeRows() {
         assertEquals(Speed(1.5f), read.speed)
         assertEquals(20L, read.playedAt)
         assertEquals(settled, settled.settled(library))
+    }
+
+    @Test
+    fun `M9 a carried path whose file moved with the book follows it to the new path`() {
+        val c1 = disc(1)
+        val c2 = disc(2)
+        val full = lib(c1 + c2)
+        val before = lib(c1 + c2 - c2[3])
+        val written = state(piece(c1, finished = true, played = 10), piece(c2, at = c2[3], ms = 300_000, played = 20))
+            .withSpeed(full.only(), Speed(1.25f), now = 50, library = full)
+            .withSpeed(before.only(), Speed(1.5f), now = 100, library = before)
+        val merged = written.books.getValue(before.only().id)
+        assertEquals(setOf(c2[3].path), merged.carried)
+        assertEquals(c2[3].path, merged.partPath)
+        val n1 = disc(1, book = "Lantern Road (2019)", album = "Lantern Road")
+        val n2 = disc(2, book = "Lantern Road (2019)", album = "Lantern Road")
+        val after = lib(n1 + n2)
+        val read = written.read(after)
+        assertRead(read, on(after.only(), n2[3], 300_000), kind = PlaceKind.DIRECT)
+        assertEquals(Speed(1.5f), read.speed)
+        assertEquals(20L, read.playedAt)
+        assertEquals((n1 + n2).map { it.path }, written.settled(after).books.values.single().parts)
     }
 
     @Test

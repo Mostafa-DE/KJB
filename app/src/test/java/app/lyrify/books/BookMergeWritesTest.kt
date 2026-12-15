@@ -1021,8 +1021,7 @@ class BookMergeWritesTest : BookMergeRows() {
         assertEquals(cd1[1].path, merged.partPath)
         assertEquals(600_000L, merged.place.positionMs)
         assertEquals(100L, merged.writtenAt)
-        // A filtered path is not absent, so it is not carried.
-        assertEquals(emptySet<String>(), merged.carried)
+        assertEquals(setOf(cd1[1].path), merged.carried)
         assertEquals(cd1Entry.second, written.books.getValue(cd1Entry.first))
         val shown = lib(cd1)
         val read = written.read(shown)
@@ -1187,6 +1186,41 @@ class BookMergeWritesTest : BookMergeRows() {
         val sped = finished.withSpeed(skipped.only(), Speed(1.5f), 200, skipped)
         assertTrue(cd2Entry.first in sped.books.getValue(skipped.only().id).supersedes)
         assertRead(sped.read(lib(cd1 + cd2)), BookPlace(), finished = true)
+    }
+
+    @Test
+    fun `X11 a folded finished book with CD2 skipped stays Finished after a speed write and the skip lifted, CD2's paths carried`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val full = lib(cd1 + cd2)
+        val done = state(piece(cd1, at = cd1[2], ms = 600_000, played = 10), piece(cd2, at = cd2[1], ms = 300_000, played = 20)).finished(full.only(), 100, full)
+        assertEquals(setOf(full.only().id), done.books.keys)
+        val skipped = lib(cd1 + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2"))))
+        assertRead(done.read(skipped), BookPlace(), finished = true)
+        val sped = done.withSpeed(skipped.only(), Speed(1.5f), 200, skipped)
+        val merged = sped.books.getValue(full.only().id)
+        assertTrue(merged.finished)
+        assertEquals((cd1 + cd2).map { it.path }, merged.parts)
+        assertEquals(cd2.map { it.path }.toSet(), merged.carried)
+        val read = sped.read(full)
+        assertRead(read, BookPlace(), finished = true)
+        assertEquals(Speed(1.5f), read.speed)
+    }
+
+    @Test
+    fun `the merged entry under the book's id is never a filtered entry, so with its disc skipped its finish and supersedes set still hold`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val away = lib(cd2)
+        val cd1Entry = piece(cd1, at = cd1[2], ms = 200_000, played = 10)
+        val finished = state(cd1Entry, piece(cd2, at = cd2[1], ms = 300_000, played = 20)).markFinished(away.only(), 100, away)
+        val merged = finished.books.getValue(away.only().id)
+        assertEquals(cd2.map { it.path }, merged.parts)
+        assertTrue(cd1Entry.first in merged.supersedes)
+        val skipped = lib(cd1 + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2"))))
+        assertEquals(away.only().id, skipped.only().id)
+        assertEquals(cd1.map { it.path }, skipped.only().parts.map { it.path })
+        assertRead(finished.read(skipped), BookPlace(), finished = true)
     }
 
     private val uT = 1_800_000_000_000L

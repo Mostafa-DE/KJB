@@ -54,7 +54,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * r16 (X8, X9, W1): the Books screens' own writes, through the app's library and `books.json` store, with Lantern Road's
+ * r16 and r16c (X8, X9, X11, W1): the Books screens' own writes, through the app's library and `books.json` store, with Lantern Road's
  * CD1 here, CD2 in Folders to skip, CD3 and CD4 away. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -85,10 +85,10 @@ class BookActionsTest {
             .let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
     }
 
-    /** The app's library read from CD1 and CD2 with CD2 skipped, and `books.json` holding [state]: the library's one book. */
-    private fun books(state: BookState): Pair<Library, BookStore> {
+    /** The app's library read from [songs] with CD2 skipped, and `books.json` holding [state]: the library's one book. */
+    private fun books(state: BookState, songs: List<Song> = discs[0] + discs[1]): Pair<Library, BookStore> {
         val library = LibraryGraph.putRepository(
-            LibraryRepository(FakeLibrarySource(SongsRead.Songs(discs[0] + discs[1])), flowOf(Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))), scope),
+            LibraryRepository(FakeLibrarySource(SongsRead.Songs(songs)), flowOf(Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))), scope),
         )
         // The store is made once per process: made again over this state, as PlayerExtrasRowTest remakes the connection.
         val made = BooksGraph::class.java.getDeclaredField("store").apply { isAccessible = true }
@@ -131,6 +131,17 @@ class BookActionsTest {
             LocalToasts provides remember { ToastState() },
             content = content,
         )
+    }
+
+    /** A speed change through the player's book speed, playing [book]'s first file. */
+    private fun speedUp(library: Library, book: Book) {
+        val queue = QueueBook().play(book.parts.map { it.ref }, 0, bookSource(book), now = 1).book
+        val ui = PlayerUi(queue, queue.current!!, queue.current!!.current!!, book.parts[0], playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 600_000, repeat = Repeat.OFF, library = library)
+        var speed: BookSpeedUi? = null
+        compose.setContent { Shell { speed = rememberBookSpeed(ui) } }
+        compose.waitForIdle()
+        compose.runOnUiThread { speed!!.set { Speed(1.5f) } }
+        compose.waitForIdle()
     }
 
     private fun tap(id: Int) {
@@ -188,6 +199,49 @@ class BookActionsTest {
         compose.waitForIdle()
         assertKept(store, book, BookPlace(1, 60_000), finished = false)
         assertEquals(Speed(1.5f), store.state.value.books.getValue(book.id).speed)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSpeedChangeWithDisc2SkippedKeepsAFoldedFinishedBookFinishedOnceUnhidden() {
+        val shown = Library.of(discs[0] + discs[1], Settings())
+        val (library, store) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20))).finished(shown.books.single(), 30, shown))
+        val book = library.books.single()
+        speedUp(library, book)
+        val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!
+        val merged = saved.books.getValue(book.id)
+        assertTrue("finished", merged.finished)
+        assertEquals("carried", discs[1].map { it.path }.toSet(), merged.carried)
+        val read = saved.readOf(shown.books.single(), shown)
+        assertTrue("finished once unhidden", read.finished)
+        assertEquals(BookPlace(), read.place)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSpeedChangeWithDisc2SkippedKeepsDisc2sPlaceAndPlayedTimeOnceUnhidden() {
+        val shown = Library.of(discs[0] + discs[1], Settings())
+        val (library, store) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20))).withPlace(shown.books.single(), BookPlace(3, 45_000), 30, shown))
+        val book = library.books.single()
+        speedUp(library, book)
+        val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!
+        assertEquals("carried", discs[1].map { it.path }.toSet(), saved.books.getValue(book.id).carried)
+        val read = saved.readOf(shown.books.single(), shown)
+        assertFalse("finished", read.finished)
+        assertEquals(BookPlace(3, 45_000), read.place)
+        assertEquals(discs[1][1].path, read.partPath)
+        assertEquals(30L, read.playedAt)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSpeedChangeListsAMovedFileOnceUnderItsNewPath() {
+        val shown = Library.of(discs[0] + discs[1], Settings())
+        val renamed = song("Audiobooks/Lantern Road/CD1/02 Harbour.mp3", album = "Lantern Road", track = 2, disc = 1, id = 12, durationMs = 600_000)
+        val (library, store) = books(BookState(mapOf(disc(discs[0], 10))).withPlace(shown.books.single(), BookPlace(0, 45_000), 30, shown), listOf(discs[0][0], renamed) + discs[1])
+        val book = library.books.single()
+        assertEquals(listOf(discs[0][0].path, renamed.path), book.parts.map { it.path })
+        speedUp(library, book)
+        val parts = store.state.value.books.getValue(book.id).parts
+        assertFalse("the old path kept", discs[0][1].path in parts)
+        assertEquals("the new path", 1, parts.count { it == renamed.path })
     }
 
     @Test(timeout = TIMEOUT_MS)
