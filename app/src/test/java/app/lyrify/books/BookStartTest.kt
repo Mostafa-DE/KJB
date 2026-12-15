@@ -667,6 +667,37 @@ class BookStartTest {
         assertEquals(campId, resumed.book.value.currentId)
     }
 
+    // Play at an end shown only (X8): CD3 played to track 3 and then deleted, so the book reads the end of CD2, display only
+
+    private val discs = (1..3).map { cd -> (1..4).map { song("Audiobooks/Lantern Road/CD$cd/%02d.mp3".format(it), album = "Lantern Road", track = it, disc = cd, durationMs = 1_800_000) } }
+    private val withoutCd3 = Library.of(discs[0] + discs[1], Settings())
+    private val lanternRoad = withoutCd3.books.single()
+    private val atCd3 = Library.of(discs.flatten(), Settings()).books.single().let { BookState().withPlace(it, BookPlace(10, 400_000), now = 30) }
+
+    @Test
+    fun `Play at an end shown only plays nothing, and the file of that end tapped or opened plays from where it was, never its end`() {
+        val read = atCd3.readOf(lanternRoad, withoutCd3)
+        assertEquals(PlaceKind.END_SHOWN, read.kind)
+        assertEquals(BookPlace(7, 1_800_000), read.place)
+        assertFalse(read.finished)
+        assertNull(atCd3.playPlaceOf(lanternRoad, withoutCd3))
+        assertEquals(BookStart(lanternRoad, BookPlace(7, 0)), bookStart(discs[1][3].path, withoutCd3, atCd3))
+        // Opened before the book's last play (30): not where it was listened to last, yet never the end.
+        val left = openedLeft(listOf(discs[1][3].ref), 0, 300_000, at = 10)
+        assertEquals(300_000L, left.openedAsBook(withoutCd3, atCd3, noCopy, now = 300)!!.book.current!!.positionMs)
+    }
+
+    @Test
+    fun `the missing-part notice's Mark finished makes the book Finished, its Start over puts it at the start to play`() {
+        val finished = atCd3.markFinished(lanternRoad, 40, withoutCd3).readOf(lanternRoad, withoutCd3)
+        assertTrue(finished.finished)
+        val over = atCd3.startOver(lanternRoad, 40, withoutCd3)
+        val read = over.readOf(lanternRoad, withoutCd3)
+        assertFalse(read.finished)
+        assertEquals(BookPlace(), read.place)
+        assertEquals(BookPlace(), over.playPlaceOf(lanternRoad, withoutCd3))
+    }
+
     @Test
     fun `the service converts before a headset's play gets the queue, and runs the conversion for the paused player`() {
         // Unit tests run in the module's folder.

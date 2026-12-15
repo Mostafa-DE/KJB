@@ -51,14 +51,32 @@ class BooksUiTest {
     }
 
     @Test
+    fun `Play at an end shown only opens the missing-part notice with Mark finished and Start over, from Continue, a card and the book page`() {
+        // Unit tests run in the module's folder.
+        val screen = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
+        val page = File("src/main/java/app/lyrify/ui/BookPage.kt").readText()
+        assertTrue(screen.substringAfter("internal fun play(").substringBefore("\n}\n").contains("val place = state.playPlaceOf(book, library) ?: return false"))
+        assertTrue(screen.contains("ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }"))
+        assertTrue(screen.contains("onClick = { if (!play(connection, book, state, library, nav)) missing = book },"))
+        assertTrue(page.contains("onListen = { if (!play(connection, it, state, library, nav)) missing = it },"))
+        listOf(screen, page).forEach { assertTrue(it.contains("missing?.let { MissingPartSheet(it, library) { missing = null } }")) }
+        val sheet = screen.substringAfter("internal fun MissingPartSheet(").substringBefore("\n}\n")
+        assertTrue(sheet.contains("Text(stringResource(R.string.book_part_missing)"))
+        assertTrue(sheet.contains("SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {\n            store.change { it.markFinished(book, System.currentTimeMillis(), library) }"))
+        assertTrue(sheet.contains("SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {\n            store.change { it.startOver(book, System.currentTimeMillis(), library) }"))
+        assertEquals("A part of this book is missing", strings["book_part_missing"])
+    }
+
+    @Test
     fun `labels are three words or fewer, the status lines are the spec's, and no text has an em-dash`() {
         val lines = setOf(
             "book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics",
             "shelf_not_here", "shelf_audiobook", "shelf_listened", "shelf_finished_on", "shelf_part_at",
             "reader_page_of", "reader_no_hits", "reader_page_spoken", "reader_page_in", "shelf_spot_not_found",
         )
+        // TEST CHANGED: the missing-part notice is a sentence (X8).
         val sentences = setOf(
-            "speed_book_sentence", "book_looks_like", "book_cover", "shelf_mixed", "shelf_conflict",
+            "speed_book_sentence", "book_looks_like", "book_part_missing", "book_cover", "shelf_mixed", "shelf_conflict",
             "reader_not_here", "reader_crashed", "reader_text_failed", "reader_locked", "reader_open_failed", "reader_page_failed", "reader_too_big",
         )
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }

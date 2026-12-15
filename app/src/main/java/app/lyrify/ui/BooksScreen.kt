@@ -83,6 +83,7 @@ import app.lyrify.books.continueBook
 import app.lyrify.books.folderMarks
 import app.lyrify.books.hoursAndMinutes
 import app.lyrify.books.nextChapter
+import app.lyrify.books.playPlaceOf
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
 import app.lyrify.library.Folder
@@ -154,11 +155,15 @@ internal fun rememberBooks(): BookState {
     return remember(context) { BooksGraph.store(context).state }.collectAsStateWithLifecycle().value
 }
 
-/** [book] plays from where it stands ("Continue", a tap on its card), and the player opens. */
-internal fun play(connection: PlayerConnection, book: Book, state: BookState, nav: Navigator) {
-    val place = state.placeOf(book)
+/**
+ * [book] plays from where it stands in [library] ("Continue", a tap on its card, the book page's Listen), and the player
+ * opens; false, nothing played, at an end shown only ([playPlaceOf]), for the missing-part notice ([MissingPartSheet]).
+ */
+internal fun play(connection: PlayerConnection, book: Book, state: BookState, library: Library?, nav: Navigator): Boolean {
+    val place = state.playPlaceOf(book, library) ?: return false
     connection.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
     nav.show(FullScreen.Player)
+    return true
 }
 
 /** Books as the bar's own item (KJB 3.1): the Books tab's list under the bar's header; its icon tapped again goes to the top. */
@@ -190,6 +195,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val books = remember(shelved, state) { booksInOrder(shelved, state) }
     val going = remember(shelved, state, library) { continueBook(shelved, state, library) }
     var acting by remember { mutableStateOf<Book?>(null) }
+    var missing by remember { mutableStateOf<Book?>(null) }
     val grid = rememberLazyGridState()
     ReselectToTop(reselect) { grid.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
@@ -214,7 +220,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
                     Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
                 }
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { play(connection, going, state, nav) }
+                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }
                 }
             }
             item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
@@ -225,7 +231,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
                 BookCard(
                     SongArt(book.parts.first().path, book.parts.first().ref.mediaStoreId), book.title, book.author, statusWords(status), stringResource(R.string.player_play), rowMotion(reduced),
                     onLongPress = { acting = book },
-                    onClick = { play(connection, book, state, nav) },
+                    onClick = { if (!play(connection, book, state, library, nav)) missing = book },
                 ) { StatusLines(status) }
             }
             if (view != null) {
@@ -248,6 +254,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
         val members = view?.attached?.get(book.id)?.let(view.identity::groupOf)
         BookActionsSheet(book, state, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
     }
+    missing?.let { MissingPartSheet(it, library) { missing = null } }
 }
 
 @Composable
@@ -422,6 +429,24 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
                 jumpTo(context, at.song, at.mark.positionMs)
                 nav.show(FullScreen.Player)
             }
+        }
+    }
+}
+
+/** Play on [book] at an end shown only (X8): nothing played, and a part of it missing, with Mark finished and Start over. */
+@Composable
+internal fun MissingPartSheet(book: Book, library: Library?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { BooksGraph.store(context) }
+    LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
+        Text(stringResource(R.string.book_part_missing), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
+        SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
+            store.change { it.markFinished(book, System.currentTimeMillis(), library) }
+            onDismiss()
+        }
+        SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
+            store.change { it.startOver(book, System.currentTimeMillis(), library) }
+            onDismiss()
         }
     }
 }

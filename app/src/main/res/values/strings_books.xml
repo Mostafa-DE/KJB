@@ -14,6 +14,7 @@
     <string name="book_minutes">%1$d m</string>
     <string name="book_start_over">Start over</string>
     <string name="book_mark_finished">Mark finished</string>
+    <string name="book_part_missing">A part of this book is missing</string>
 
     <!-- The player in book mode. -->
     <string name="books_chapters">Chapters</string>

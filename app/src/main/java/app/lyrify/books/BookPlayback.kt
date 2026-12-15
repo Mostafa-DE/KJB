@@ -64,19 +64,21 @@ fun bookSource(book: Book): QueueSource = QueueSource(SourceKind.BOOK, book.id, 
 // a playlist, a selection's Play), a queue's song, Resume or Play from start plays the book's own queue, as its card on
 // the Books tab does, so a book always plays as a book. A song reached by playing on in a queue of music stays as it is.
 
+/** Where Play on [book] starts: its place as read with [library] ([BookState.readOf]); null at an end shown only, where Play plays nothing (X8). */
+fun BookState.playPlaceOf(book: Book, library: Library?): BookPlace? = readOf(book, library).takeIf { it.kind != PlaceKind.END_SHOWN }?.place
+
 /** Where a book started from one of its files plays from: [book] at [place]. */
 data class BookStart(val book: Book, val place: BookPlace)
 
 /**
  * Where the book of the file at [path] starts: at its place in `books.json` ([state]) for a book of one file, or for the
- * part that place is in; another part of a folder book from its start. Null for music, and for a file [library] does not
- * know (a copy of an opened file, or the library not read yet).
+ * part that place is in ([playPlaceOf]); another part of a folder book, or the part of an end shown only, from its start.
+ * Null for music, and for a file [library] does not know (a copy of an opened file, or the library not read yet).
  */
 fun bookStart(path: String, library: Library?, state: BookState): BookStart? {
     val book = library?.bookOf(path) ?: return null
     val part = book.parts.indexOfFirst { it.path == path }
-    val kept = state.placeOf(book)
-    return BookStart(book, if (part == kept.partIndex) kept else BookPlace(part, 0))
+    return BookStart(book, state.playPlaceOf(book, library)?.takeIf { it.partIndex == part } ?: BookPlace(part, 0))
 }
 
 /**
@@ -147,8 +149,9 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
 /**
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
  * library's song a cache copy is ([copyOf], by its name and size). It goes on where it was listened to last: the queue's
- * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there),
- * else the book's place. Null when nothing changes: another queue, music, an unmatched copy, the library not read.
+ * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there)
+ * or that place is an end shown only, else the book's place ([playPlaceOf]). Null when nothing changes: another queue,
+ * music, an unmatched copy, the library not read.
  */
 fun QueueBook.openedAsBook(library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched? =
     current?.let { openedAsBook(it, library, state, copyOf, now) }
@@ -160,7 +163,7 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
     val path = ref.path.takeIf { library?.bookOf(it) != null } ?: copyOf(ref)?.path ?: return null
     val book = library?.bookOf(path) ?: return null
     val heardHere = (state.entryOf(book)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
-    val place = if (heardHere) BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs) else state.placeOf(book)
+    val place = state.playPlaceOf(book, library)?.takeIf { !heardHere } ?: BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
     return playBookAt(BookStart(book, place), now)
 }
 
