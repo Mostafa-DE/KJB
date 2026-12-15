@@ -217,6 +217,80 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(null, store.state.value.playPlaceOf(partial.only(), partial))
     }
 
+    // BookReplayTest seed 3330 (also 4023, 4312): the loose file's merged entry carries the file its v460 entry shared,
+    // which a partial scan left out, so the loose file renamed with its id was no piece of it (M2, M6).
+    @Test
+    fun `M2 a loose file renamed with its id keeps its place while its merged entry carries a file a partial scan left out`() {
+        val loose = listOf("", " Tales").mapIndexed { i, half -> song("Audiobooks/Paper Moon$half.mp3", genre = "Audiobook", id = 1L + i, durationMs = 3_600_000) }
+        val alone = lib(listOf(loose[0]))
+        val written = state(piece(loose, at = loose[1], ms = 110_000, played = 5, id = folderBookId("${VOLUME}Audiobooks", null))).settled(lib(loose)).settled(alone)
+            .withChapters(alone.only(), chaptersStamp(loose[0]), listOf(Chapter(0, 3_600_000, "One")), alone)
+            .withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone)
+        val renamed = song("Audiobooks/09 r0.mp3", genre = "Audiobook", id = 1, durationMs = 3_600_000)
+        val now = lib(listOf(renamed))
+        assertRead(written.settled(now).read(now), on(now.only(), renamed, 2_803_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M2 the player starts a loose file renamed with its id at its place while its merged entry carries a file left out, through the store`() = runTest {
+        val loose = listOf("", " Tales").mapIndexed { i, half -> song("Audiobooks/Paper Moon$half.mp3", genre = "Audiobook", id = 1L + i, durationMs = 3_600_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state(piece(loose, at = loose[1], ms = 110_000, played = 5, id = folderBookId("${VOLUME}Audiobooks", null)))
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(lib(loose)))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        val alone = lib(listOf(loose[0]))
+        reads.value = LibraryState.Ready(alone)
+        runCurrent()
+        store.change { it.withChapters(alone.only(), chaptersStamp(loose[0]), listOf(Chapter(0, 3_600_000, "One")), alone) }
+        store.change { it.withPlace(alone.only(), on(alone.only(), loose[0], 2_803_000), NOW, alone) }
+        val renamed = song("Audiobooks/09 r0.mp3", genre = "Audiobook", id = 1, durationMs = 3_600_000)
+        val now = lib(listOf(renamed))
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(on(now.only(), renamed, 2_803_000), store.state.value.playPlaceOf(now.only(), now))
+    }
+
+    // BookReplayTest seed 5866 (also 5064): a file the place passed, moved with its id into a later disc, was rule B
+    // clause 1's next file.
+    @Test
+    fun `rule B never lands on a file the place passed that moved with its id into a later disc`() {
+        val cd1 = listOf("amber", "birch", "cedar").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD1/$word.mp3", album = "Glass Tide", track = i + 1, disc = 1, id = 11L + i, durationMs = 600_000) }
+        val cd2 = listOf("delta", "ember").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD2/$word.mp3", album = "Glass Tide", track = i + 1, disc = 2, id = 21L + i, durationMs = 600_000) }
+        val all = lib(cd1 + cd2)
+        val placed = BookState().withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all)
+        val birch = song("Audiobooks/Glass Tide/CD2/birch.mp3", album = "Glass Tide", track = 2, disc = 1, id = 12, durationMs = 600_000)
+        val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1")))
+        val now = lib(listOf(cd1[0], cd1[2], birch) + cd2, settings = skip)
+        assertRead(placed.settled(now).read(now), on(now.only(), cd2[0]), kind = PlaceKind.FALLBACK)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `rule B the player starts no file the place passed that moved with its id into a later disc, through the store`() = runTest {
+        val cd1 = listOf("amber", "birch", "cedar").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD1/$word.mp3", album = "Glass Tide", track = i + 1, disc = 1, id = 11L + i, durationMs = 600_000) }
+        val cd2 = listOf("delta", "ember").mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD2/$word.mp3", album = "Glass Tide", track = i + 1, disc = 2, id = 21L + i, durationMs = 600_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val all = lib(cd1 + cd2)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(all))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(all.only(), on(all.only(), cd1[2], 274_000), NOW, all) }
+        val birch = song("Audiobooks/Glass Tide/CD2/birch.mp3", album = "Glass Tide", track = 2, disc = 1, id = 12, durationMs = 600_000)
+        val now = lib(listOf(cd1[0], cd1[2], birch) + cd2, settings = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Glass Tide/CD1"))))
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(on(now.only(), cd2[0]), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
