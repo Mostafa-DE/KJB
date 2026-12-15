@@ -446,34 +446,41 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(moved[5].path, songs.marksOf(full.only().parts.first().path, full.only(), full, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
     }
 
-    // BookReplayTest seed 94297: Mark finished while a partial scan listed one file of a folder book; restored onto a phone
-    // with only another file of that folder, the entry, with no file there, covered that file as a move-up (G1 (c)).
+    // BookReplayTest seed 94297: Mark finished while a partial scan listed one file of a folder book on an SD card, then a
+    // restore onto the phone's own volume found none of the entry's files and kept it keyed to the card, though the other
+    // songs showed the card's folders under the new volume: the book read Not started there, Finished on the card.
     @Test
-    fun `G1 a finished entry with no file today covers no file of its book folder`() {
-        val tide = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
-        val one = lib(listOf(tide[1]))
-        val finished = BookState().settled(one).markFinished(one.only(), NOW, one)
-        val other = lib(listOf(tide[3]))
-        assertEquals(false, finished.settled(other).readOf(other.only(), other).finished)
+    fun `I4 a finished folder book restored onto another volume with none of its entry's files there goes along the volume move`() {
+        val old = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) } + song("Audiobooks/Lantern Keeper.m4b", id = 40)
+        val card = old.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
+        val listed = lib(listOf(card[1], card[4]))
+        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
+        val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        val new = lib(phone)
+        assertEquals(true, stores.books.settled(new).readOf(new.bookOf(phone[0].path)!!, new).finished)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `G1 a book restored with none of its finished entry's files shows Not started on its card, through the restore and the store`() = runTest {
-        val tide = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
-        val one = lib(listOf(tide[1]))
+    fun `I4 a finished folder book restored onto another volume with none of its entry's files there shows Finished on its card, through the store`() = runTest {
+        val old = (1..4).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) } + song("Audiobooks/Lantern Keeper.m4b", id = 40)
+        val card = old.map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
+        val listed = lib(listOf(card[1], card[4]))
+        val stored = BookState().withPlace(listed.bookOf(card[4].path)!!, BookPlace(0, 60_000), NOW, listed).markFinished(listed.bookOf(card[1].path)!!, NOW + 1, listed)
+        val phone = listOf(old[3], old[4]).mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 50L + i)) }
         val stores = MemoryStores()
-        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = BookState().settled(one).markFinished(one.only(), NOW, one)), one.all)), listOf(tide[3]))
-            .apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = stored), listed.all)), phone).apply(setOf(Section.BOOKS), stores, newId = { "u" })
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = stores.books
 
             override suspend fun save(state: BookState): Boolean = true
         }, backgroundScope)
-        val other = lib(listOf(tide[3]))
-        store.settle(MutableStateFlow<LibraryState>(LibraryState.Ready(other)), StandardTestDispatcher(testScheduler))
+        val new = lib(phone)
+        store.settle(MutableStateFlow<LibraryState>(LibraryState.Ready(new)), StandardTestDispatcher(testScheduler))
         runCurrent()
-        assertEquals(BookStatus.NotStarted(200_000), bookStatus(other.only(), store.state.value, other))
+        assertEquals(BookStatus.Finished, bookStatus(new.bookOf(phone[0].path)!!, store.state.value, new))
     }
 
     private companion object {
