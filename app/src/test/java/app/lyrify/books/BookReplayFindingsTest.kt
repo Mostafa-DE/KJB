@@ -985,6 +985,37 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(now.only(), cd1[2], 100_000), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // Early review, finding 4: the book folder renamed while a partial scan hid the kept file. A loose file's old folder is no
+    // disc, so the kept file sorted after every loose file, not between its neighbours, and the book read at its end.
+    @Test
+    fun `E10 a kept loose file hidden as its book folder was renamed sits by its track, so the next file is the place`() {
+        fun tin(folder: String) = (1..4).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof", track = it, id = it.toLong(), durationMs = 1_800_000) }
+        val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.track != 2 })
+        val state = BookState().withPlace(old.only(), BookPlace(1, 60_000), NOW, old).settled(now)
+        assertRead(state.read(now), BookPlace(1, 0), kind = PlaceKind.FALLBACK)
+        val (songs, mark) = SongState().withBookmark(old.only().parts[1].ref, 74_000, "Quote")!!
+        assertEquals(now.only().parts[1].path to 0L, songs.marksOf(now.only().parts[0].path, now.only(), now, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `E10 the player goes on to the next loose file when the kept one is hidden as its book folder was renamed, through the store`() = runTest {
+        fun tin(folder: String) = (1..4).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof", track = it, id = it.toLong(), durationMs = 1_800_000) }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.track != 2 })
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(old.only(), BookPlace(1, 60_000), NOW, old) }
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(BookPlace(1, 0), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
