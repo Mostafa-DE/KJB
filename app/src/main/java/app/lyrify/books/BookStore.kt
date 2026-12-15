@@ -668,7 +668,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             ?: written
         copy(
             books = keepNewest(
-                books - removed + copies + (
+                // A write under this id takes it out of every other entry's set, so no two supersede each other (W15).
+                (books - removed).mapValues { (_, other) -> if (book.id in other.supersedes) other.copy(supersedes = other.supersedes - book.id) else other } + copies + (
                     book.id to written.copy(
                         parts = parts, partIds = ids, partSizes = sizes, place = keptAt, carried = carried, supersedes = supersedes,
                         chapters = chapters.chapters, chaptersStamp = chapters.chaptersStamp, chaptersLeftOut = chapters.chaptersLeftOut,
