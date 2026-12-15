@@ -365,7 +365,7 @@ class PlaybackService : MediaLibraryService() {
     internal fun sessionCover(uri: Uri): ListenableFuture<Bitmap?> = thumbnails.own(uri)
 
     /** The speed of the book playing; null while music plays. */
-    private fun bookSpeed(): Speed? = playingBook(core.book.value.current, library.value)?.let { BooksGraph.store(this).state.value.speedOf(it.book) }
+    private fun bookSpeed(): Speed? = library.value?.let { known -> playingBook(core.book.value.current, known)?.let { BooksGraph.store(this).state.value.speedOf(it.book, known) } }
 
     private fun mediaItem(projected: Projected): MediaItem = mediaItemOf(projected, settings.value.library, CarCovers.uris(this))
 

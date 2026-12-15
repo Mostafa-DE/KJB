@@ -22,9 +22,11 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -205,21 +207,21 @@ class BookPlaybackTest {
         run.port.positionMs = 14_000
         advanceTimeBy(14_000)
         runCurrent()
-        assertNull(run.store.state.value.entryOf(book))
+        assertNull(run.store.state.value.entryOf(book, library))
         run.port.positionMs = 15_000
         advanceTimeBy(1_100)
         runCurrent()
-        assertEquals(BookPlace(0, 15_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(0, 15_000), run.store.state.value.placeOf(book, library))
         run.port.positionMs = 21_000
         run.driver.playingChanged(false)
         runCurrent()
-        assertEquals(BookPlace(0, 21_000), run.store.state.value.placeOf(book))
-        assertEquals(testScheduler.currentTime, run.store.state.value.entryOf(book)?.lastPlayedAt)
+        assertEquals(BookPlace(0, 21_000), run.store.state.value.placeOf(book, library))
+        assertEquals(testScheduler.currentTime, run.store.state.value.entryOf(book, library)?.lastPlayedAt)
         // Paused: no more saves.
         run.port.positionMs = 99_000
         advanceTimeBy(60_000)
         runCurrent()
-        assertEquals(21_000L, run.store.state.value.placeOf(book).positionMs)
+        assertEquals(21_000L, run.store.state.value.placeOf(book, library).positionMs)
     }
 
     @Test
@@ -229,15 +231,15 @@ class BookPlaybackTest {
         run.port.positionMs = 0
         run.driver.songStarted(uid = 2, lap = false, natural = true)
         runCurrent()
-        assertEquals(BookPlace(1, 0), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(1, 0), run.store.state.value.placeOf(book, library))
         run.playing = PlayingBook(book, 2)
         run.driver.songStarted(uid = 3, lap = false, natural = false)
         runCurrent()
-        assertEquals(BookPlace(1, 0), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(1, 0), run.store.state.value.placeOf(book, library))
         run.port.positionMs = 33_000
         run.driver.stopped()
         runCurrent()
-        assertEquals(BookPlace(2, 33_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(2, 33_000), run.store.state.value.placeOf(book, library))
     }
 
     @Test
@@ -251,8 +253,8 @@ class BookPlaybackTest {
         run.driver.ended()
         run.driver.playingChanged(false)
         runCurrent()
-        assertTrue(run.store.state.value.entryOf(book)!!.finished)
-        assertEquals(BookPlace(), run.store.state.value.placeOf(book))
+        assertTrue(run.store.state.value.entryOf(book, library)!!.finished)
+        assertEquals(BookPlace(), run.store.state.value.placeOf(book, library))
 
         val other = driving()
         other.playing = null
@@ -276,7 +278,7 @@ class BookPlaybackTest {
         run.port.positionMs = 0
         run.driver.songStarted(uid = 9, lap = false, natural = false)
         runCurrent()
-        assertEquals(BookPlace(0, 37_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(0, 37_000), run.store.state.value.placeOf(book, library))
     }
 
     @Test
@@ -292,8 +294,8 @@ class BookPlaybackTest {
         run.port.positionMs = 0
         run.driver.songStarted(uid = 7, lap = false, natural = false)
         runCurrent()
-        assertEquals(BookPlace(1, 52_000), run.store.state.value.placeOf(book))
-        assertNull(run.store.state.value.entryOf(other))
+        assertEquals(BookPlace(1, 52_000), run.store.state.value.placeOf(book, library))
+        assertNull(run.store.state.value.entryOf(other, Library.of(other.parts, Settings())))
     }
 
     @Test
@@ -308,8 +310,8 @@ class BookPlaybackTest {
         run.port.positionMs = 0
         run.driver.songStarted(uid = 9, lap = false, natural = true)
         runCurrent()
-        assertEquals(BookPlace(2, 0), run.store.state.value.placeOf(book))
-        assertFalse(run.store.state.value.entryOf(book)!!.finished)
+        assertEquals(BookPlace(2, 0), run.store.state.value.placeOf(book, library))
+        assertFalse(run.store.state.value.entryOf(book, library)!!.finished)
 
         val last = driving()
         last.playing = PlayingBook(book, 2)
@@ -320,8 +322,8 @@ class BookPlaybackTest {
         last.playing = null
         last.driver.songStarted(uid = 9, lap = false, natural = true)
         runCurrent()
-        assertTrue(last.store.state.value.entryOf(book)!!.finished)
-        assertEquals(BookPlace(), last.store.state.value.placeOf(book))
+        assertTrue(last.store.state.value.entryOf(book, library)!!.finished)
+        assertEquals(BookPlace(), last.store.state.value.placeOf(book, library))
     }
 
     @Test
@@ -334,7 +336,7 @@ class BookPlaybackTest {
         run.port.positionMs = 70_000
         run.driver.seeked(70_000)
         runCurrent()
-        assertEquals(BookPlace(0, 70_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(0, 70_000), run.store.state.value.placeOf(book, library))
         // Back 30 s, then a song at once, before the next look.
         run.port.positionMs = 40_000
         run.driver.seeked(40_000)
@@ -342,7 +344,7 @@ class BookPlaybackTest {
         run.port.positionMs = 0
         run.driver.songStarted(uid = 9, lap = false, natural = false)
         runCurrent()
-        assertEquals(BookPlace(0, 40_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(0, 40_000), run.store.state.value.placeOf(book, library))
     }
 
     @Test
@@ -355,7 +357,7 @@ class BookPlaybackTest {
         run.port.positionMs = 7_000
         run.driver.playingChanged(false)
         runCurrent()
-        assertEquals(BookPlace(0, 42_000), run.store.state.value.placeOf(book))
+        assertEquals(BookPlace(0, 42_000), run.store.state.value.placeOf(book, library))
         assertEquals(SongRef(parts[0].path, null), parts[0].ref)
     }
 
@@ -478,8 +480,8 @@ class BookPlaybackTest {
         port.positionMs = 450_000
         driver.playingChanged(false)
         runCurrent()
-        assertEquals(BookPlace(3, 450_000), store.state.value.placeOf(lantern))
-        assertEquals(1.5f, store.state.value.speedOf(lantern).speed)
+        assertEquals(BookPlace(3, 450_000), store.state.value.placeOf(lantern, library))
+        assertEquals(1.5f, store.state.value.speedOf(lantern, library).speed)
         // The untagged "Audiobooks" book of then, split: the file playing plays as its own book now.
         val audiobooks = QueueSource(SourceKind.BOOK, "${VOLUME}Audiobooks\u0000", "Audiobooks")
         val split = QueueBook().play(listOf(Books460.orchard, Books460.tales).map { it.ref }, 1, audiobooks, now = 1).book.current!!
@@ -511,8 +513,8 @@ class BookPlaybackTest {
             driver.playingChanged(false)
             driver.stopped()
             runCurrent()
-            assertEquals("disc $disc", disc == 2, store.state.value.entryOf(steps)?.finished)
-            assertEquals("disc $disc", place, store.state.value.placeOf(steps))
+            assertEquals("disc $disc", disc == 2, store.state.value.entryOf(steps, library)?.finished)
+            assertEquals("disc $disc", place, store.state.value.placeOf(steps, library))
         }
     }
 
@@ -548,7 +550,72 @@ class BookPlaybackTest {
         driver.songStarted(uid = 9, lap = false, natural = false)
         driver.playingChanged(true)
         runCurrent()
-        assertEquals(false, store.state.value.entryOf(lantern)?.finished)
-        assertEquals(BookPlace(2, 0), store.state.value.placeOf(lantern))
+        assertEquals(false, store.state.value.entryOf(lantern, library)?.finished)
+        assertEquals(BookPlace(2, 0), store.state.value.placeOf(lantern, library))
+    }
+
+
+    // Hub data safety (a): a place kept before books.json is read waits for the read, and lands on the books read.
+    @Test
+    fun `a place kept before books_json is read is written over the books read, every other entry as it was`() = runTest {
+        val orchard = song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)
+        val both = Library.of(parts + orchard, Settings())
+        val folderBook = both.bookOf(parts[0].path)!!
+        val done = both.bookOf(orchard.path)!!
+        val stored = BookState(
+            mapOf(
+                folderBook.id to BookEntry(folderBook.id, "Folder Book", parts = parts.map { it.path }, place = BookPlace(1, 5_000), partPath = parts[1].path, lastPlayedAt = 1),
+                done.id to BookEntry(done.id, "Quiet Orchard", parts = listOf(orchard.path), lastPlayedAt = 2, finished = true, supersedes = setOf("${VOLUME}Download/Quiet Orchard.m4b")),
+            ),
+        )
+        val read = CompletableDeferred<BookState>()
+        val saved = mutableListOf<BookState>()
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = read.await()
+            override suspend fun save(state: BookState): Boolean = saved.add(state)
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(folderBook, 2) }, { both }, store) { 1_000 }
+        runCurrent()
+        driver.stopped()
+        runCurrent()
+        assertTrue(saved.isEmpty())
+        assertEquals(BookState(), store.state.value)
+
+        read.complete(stored)
+        runCurrent()
+        val file = BooksJson.decode(BooksJson.encode(saved.last()))!!.books
+        assertEquals(stored.books.getValue(done.id), file.getValue(done.id))
+        val playing = file.getValue(folderBook.id)
+        assertEquals(parts.map { it.path }, playing.parts)
+        assertEquals(BookPlace(2, 42_000), playing.place)
+        assertFalse(playing.finished)
+        assertEquals(setOf(folderBook.id, done.id), file.keys)
+    }
+
+
+    // X4's last sentence and S2: a book wholly away has no book to write; a rescan finds nothing mid-play.
+    @Test
+    fun `a library read empty mid-play leaves every stored entry as it was through the player's next write and the settle pass`() = runTest {
+        val lantern = skipping.books.single()
+        val before = skippingStored()
+        val saved = mutableListOf<BookState>()
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = before
+            override suspend fun save(state: BookState): Boolean = saved.add(state)
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val queue = QueueBook().play(discs[0].map { it.ref }, 0, bookSource(lantern), now = 1).book.current!!
+        val skip = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))
+        var known = skipping
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { playingBook(queue, known) }, { known }, store) { 1_000 }
+        runCurrent()
+        driver.playingChanged(true)
+        known = Library.of(emptyList(), skip)
+        driver.songStarted(uid = 2, lap = false, natural = true)
+        runCurrent()
+        store.settle(flowOf(LibraryState.Ready(known)), StandardTestDispatcher(testScheduler))
+        runCurrent()
+
+        assertEquals(before, store.state.value)
+        assertTrue(saved.all { it == before })
     }
 }

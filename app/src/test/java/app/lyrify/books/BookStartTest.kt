@@ -235,7 +235,7 @@ class BookStartTest {
         val id = playing.currentId!!
         // The second and third parts taken out.
         val alone = listOf(1, 2).fold(playing) { queues, gone -> queues.remove(id, queues.current!!.items.first { it.song.path == parts[gone].path }.uid)!!.book }
-        val inFirst = bookNow(folderBook, 0, 100_000, BookState())
+        val inFirst = bookNow(folderBook, 0, 100_000, BookState(), library)
         val second = alone.toChapter(inFirst, nextChapter(inFirst)!!, library, now = 10).book
         assertEquals(id, second.currentId)
         assertEquals(parts.take(2).map { it.path }, second.current!!.items.map { it.song.path })
@@ -243,13 +243,13 @@ class BookStartTest {
         assertEquals(0L, second.current!!.positionMs)
         assertEquals(alone.jumps + 1, second.jumps)
         // From there the last chapter, back at the end.
-        val inSecond = bookNow(folderBook, 1, 60_000, BookState())
+        val inSecond = bookNow(folderBook, 1, 60_000, BookState(), library)
         val last = second.toChapter(inSecond, nextChapter(inSecond)!!, library, now = 11).book
         assertEquals(id, last.currentId)
         assertEquals(parts.map { it.path }, last.current!!.items.map { it.song.path })
         assertEquals(2, last.current!!.index)
         // The last chapter's Next goes nowhere: nothing to put back.
-        assertNull(nextChapter(bookNow(folderBook, 2, 60_000, BookState())))
+        assertNull(nextChapter(bookNow(folderBook, 2, 60_000, BookState(), library)))
     }
 
     @Test
@@ -259,7 +259,7 @@ class BookStartTest {
         // The first and second parts taken out.
         val alone = listOf(0, 1).fold(playing) { queues, gone -> queues.remove(id, queues.current!!.items.first { it.song.path == parts[gone].path }.uid)!!.book }
         // Within 3 s of a part's start Previous goes to the chapter before.
-        val inThird = bookNow(folderBook, 2, 1_000, BookState())
+        val inThird = bookNow(folderBook, 2, 1_000, BookState(), library)
         val second = alone.toChapter(inThird, previousChapter(inThird)!!, library, now = 10).book
         assertEquals(id, second.currentId)
         assertEquals(parts.drop(1).map { it.path }, second.current!!.items.map { it.song.path })
@@ -267,23 +267,23 @@ class BookStartTest {
         assertEquals(0L, second.current!!.positionMs)
         assertEquals(alone.jumps + 1, second.jumps)
         // From there the first chapter, back at the top.
-        val inSecond = bookNow(folderBook, 1, 2_000, BookState())
+        val inSecond = bookNow(folderBook, 1, 2_000, BookState(), library)
         val first = second.toChapter(inSecond, previousChapter(inSecond)!!, library, now = 11).book
         assertEquals(id, first.currentId)
         assertEquals(parts.map { it.path }, first.current!!.items.map { it.song.path })
         assertEquals(0, first.current!!.index)
         // The first chapter's Previous, and any Previous past 3 s, stays in the part playing (the player seeks): nothing
         // to put back.
-        val inFirst = bookNow(folderBook, 0, 1_000, BookState())
+        val inFirst = bookNow(folderBook, 0, 1_000, BookState(), library)
         assertEquals(BookPlace(0, 0), chapterPlace(inFirst, previousChapter(inFirst)!!))
-        assertEquals(2, previousChapter(bookNow(folderBook, 2, 5_000, BookState())))
+        assertEquals(2, previousChapter(bookNow(folderBook, 2, 5_000, BookState(), library)))
     }
 
     @Test
     fun `in a one-file book every chapter is in the part playing, so its own queue goes to the chapter's start, nothing put back (BC1)`() {
         val chapters = BookState().withChapters(oneFile, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")), library)
         val playing = QueueBook().play(listOf(orchard.ref), 0, bookSource(oneFile), now = 1).book.place(0, 400_000)
-        val now = bookNow(oneFile, 0, 400_000, chapters)
+        val now = bookNow(oneFile, 0, 400_000, chapters, library)
         val next = playing.toChapter(now, nextChapter(now)!!, library, now = 10).book
         assertEquals(playing.currentId, next.currentId)
         assertEquals(playing.current!!.items, next.current!!.items)
@@ -314,7 +314,7 @@ class BookStartTest {
         val id = playing.currentId!!
         val without = playing.remove(id, playing.current!!.items[1].uid)!!.book
         assertEquals(folderBook, playingBook(without.current, library)?.book)
-        val inFirst = bookNow(folderBook, 0, 100_000, BookState())
+        val inFirst = bookNow(folderBook, 0, 100_000, BookState(), library)
         // The part taken out goes back into that queue and plays; no new queue.
         val second = without.toChapter(inFirst, nextChapter(inFirst)!!, library, now = 10).book
         assertEquals(id, second.currentId)
@@ -322,7 +322,7 @@ class BookStartTest {
         assertEquals(parts.map { it.path }, second.current!!.items.map { it.song.path })
         assertEquals(1, second.current!!.index)
         // A part still in it: a jump in the same queue.
-        val inSecond = bookNow(folderBook, 1, 60_000, BookState())
+        val inSecond = bookNow(folderBook, 1, 60_000, BookState(), library)
         val last = second.toChapter(inSecond, nextChapter(inSecond)!!, library, now = 11).book
         assertEquals(id, last.currentId)
         assertEquals(2, last.current!!.index)
@@ -466,10 +466,10 @@ class BookStartTest {
     fun `the place an Opened file queue goes on at is written into books json, and music writes nothing`() {
         val converted = openedLeft(listOf(orchard.ref), 0, 600_000, at = 100).goesOnAsBook(state, noCopy)
         val kept = state.keptFor(converted, library, now = 300)
-        assertEquals(BookPlace(0, 600_000), kept.placeOf(oneFile))
-        assertEquals(300L, kept.entryOf(oneFile)?.lastPlayedAt)
+        assertEquals(BookPlace(0, 600_000), kept.placeOf(oneFile, library))
+        assertEquals(300L, kept.entryOf(oneFile, library)?.lastPlayedAt)
         // The folder book's other place is left as it was.
-        assertEquals(state.placeOf(folderBook), kept.placeOf(folderBook))
+        assertEquals(state.placeOf(folderBook, library), kept.placeOf(folderBook, library))
         assertSame(state, state.keptFor(musicPlaying, library, now = 300))
         assertSame(state, state.keptFor(converted, null, now = 300))
         // Resume on the queues pages writes it too.
@@ -530,8 +530,8 @@ class BookStartTest {
         assertEquals(bookSource(oneFile), queue.source)
         assertEquals(600_000L, queue.positionMs)
         // That place is the book's in books.json now: the Books tab's Continue shows it.
-        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile))
-        assertEquals(300L, books.state.value.entryOf(oneFile)?.lastPlayedAt)
+        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile, library))
+        assertEquals(300L, books.state.value.entryOf(oneFile, library)?.lastPlayedAt)
         // Once: the book's own queue changes nothing more.
         val after = core.book.value
         core.openedIntoBook(library, books, noneFound) { true }
@@ -568,7 +568,7 @@ class BookStartTest {
         read.complete(Unit)
         runCurrent()
         assertEquals(bookSource(oneFile), core.book.value.current!!.source)
-        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile))
+        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile, library))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -589,7 +589,7 @@ class BookStartTest {
         runCurrent()
         assertEquals(bookSource(oneFile), core.book.value.current!!.source)
         assertEquals(600_000L, core.book.value.current!!.positionMs)
-        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile))
+        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile, library))
         // A book's own queue now: a library change or another pause changes nothing; the library's file was never looked up.
         val after = core.book.value
         read.value = LibraryState.Ready(Library.of(parts + orchard + lantern + tin, Settings()))
@@ -610,7 +610,7 @@ class BookStartTest {
         runCurrent()
         assertTrue(core.resumeIntoBook(openedId, library, books) { null })
         assertEquals(bookSource(oneFile), core.book.value.current!!.source)
-        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile))
+        assertEquals(BookPlace(0, 600_000), books.state.value.placeOf(oneFile, library))
         // Like any Resume, a queue started for the play counter (LG1), not a song picked.
         assertEquals(Move.START, core.takeMove(core.book.value.current!!.current!!.uid))
         // A copy left in Recent; while it is looked up the user starts music: that music stays, nothing is written.
@@ -623,7 +623,7 @@ class BookStartTest {
         val late = other.resumeIntoBook(copyId, library, otherBooks) { other.switch { it.play(parts.map { part -> part.ref }, 0, folder, now = 200) }; orchard }
         assertFalse(late)
         assertEquals(folder, other.book.value.current!!.source)
-        assertEquals(state.placeOf(oneFile), otherBooks.state.value.placeOf(oneFile))
+        assertEquals(state.placeOf(oneFile, library), otherBooks.state.value.placeOf(oneFile, library))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

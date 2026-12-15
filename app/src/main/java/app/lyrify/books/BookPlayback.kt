@@ -161,8 +161,9 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
     if (queue.source.kind != SourceKind.OPENED) return null
     val ref = queue.current?.song ?: return null
     val path = ref.path.takeIf { library?.bookOf(it) != null } ?: copyOf(ref)?.path ?: return null
-    val book = library?.bookOf(path) ?: return null
-    val heardHere = (state.entryOf(book)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
+    val known = library ?: return null
+    val book = known.bookOf(path) ?: return null
+    val heardHere = (state.entryOf(book, known)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
     val place = state.playPlaceOf(book, library)?.takeIf { !heardHere } ?: BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
     return playBookAt(BookStart(book, place), now)
 }
@@ -258,7 +259,7 @@ fun playsAsBook(queue: Queue?, library: Library?, uid: Long): Boolean = inBook(q
 /** The speed of the book playing, as `books.json` has it; null while music plays: the player's speed follows it (player/PlaybackExtras.kt). */
 fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookStore): Flow<Speed?> =
     combine(core.book, library, store.state) { queues, state, books ->
-        playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.let { books.speedOf(it.book) }
+        (state as? LibraryState.Ready)?.library?.let { library -> playingBook(queues.current, library)?.let { books.speedOf(it.book, library) } }
     }.distinctUntilChanged()
 
 /** "End of chapter" in a single file of [chapters] at [positionMs]: stop at the end of the chapter playing; null without chapters. */

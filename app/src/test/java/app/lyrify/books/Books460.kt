@@ -67,40 +67,40 @@ object Books460 {
         // Disc folders, merged: the place of the disc played last in the whole book, its speed; one disc not finished.
         val lantern = book(road[0])
         assertEquals(road, lantern.parts)
-        assertEquals(BookPlace(3, 420_000), state.placeOf(lantern))
-        assertEquals(1.5f, state.speedOf(lantern).speed)
-        assertEquals(false, state.entryOf(lantern)?.finished)
-        assertEquals(true, state.entryOf(book(steps[0]))?.finished)
+        assertEquals(BookPlace(3, 420_000), state.placeOf(lantern, now))
+        assertEquals(1.5f, state.speedOf(lantern, now).speed)
+        assertEquals(false, state.entryOf(lantern, now)?.finished)
+        assertEquals(true, state.entryOf(book(steps[0]), now)?.finished)
         // Council r3 (Opus nit 3): finished, at the start of its first part, as any finished book.
-        assertEquals(BookPlace(), state.placeOf(book(steps[0])))
+        assertEquals(BookPlace(), state.placeOf(book(steps[0]), now))
 
         // Numbered m4b parts, merged.
         assertEquals(archive, book(archive[0]).parts)
-        assertEquals(BookPlace(1, 3_600_000), state.placeOf(book(archive[0])))
-        assertEquals(1.75f, state.speedOf(book(archive[0])).speed)
-        assertEquals(false, state.entryOf(book(archive[0]))?.finished)
+        assertEquals(BookPlace(1, 3_600_000), state.placeOf(book(archive[0]), now))
+        assertEquals(1.75f, state.speedOf(book(archive[0]), now).speed)
+        assertEquals(false, state.entryOf(book(archive[0]), now)?.finished)
 
         // The untagged "Audiobooks" book, split: the file it was in keeps the place, the other starts fresh, both at its speed,
         // both played (council r6, J22: a reset keeps lastPlayedAt).
-        assertEquals(BookPlace(0, 900_000), state.placeOf(book(tales)))
-        assertTrue(bookStatus(book(tales), state) is BookStatus.Listening)
+        assertEquals(BookPlace(0, 900_000), state.placeOf(book(tales), now))
+        assertTrue(bookStatus(book(tales), state, now) is BookStatus.Listening)
         // TEST CHANGED: S1, E14: the kept file is in the other half and nothing here is left after it, so rule B clause 3, the end of its file, display only.
-        assertEquals(BookPlace(0, orchard.durationMs), state.placeOf(book(orchard)))
-        assertTrue(bookStatus(book(orchard), state) is BookStatus.Listening)
-        assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it)).speed })
+        assertEquals(BookPlace(0, orchard.durationMs), state.placeOf(book(orchard), now))
+        assertTrue(bookStatus(book(orchard), state, now) is BookStatus.Listening)
+        assertEquals(listOf(1.25f, 1.25f), listOf(tales, orchard).map { state.speedOf(book(it), now).speed })
         // Untagged files in a book's own folder: one book, as 4.6.0 had it.
         assertEquals(night.reversed(), book(night[0]).parts)
-        assertEquals(true, state.entryOf(book(night[0]))?.finished)
-        assertEquals(2f, state.speedOf(book(night[0])).speed)
+        assertEquals(true, state.entryOf(book(night[0]), now)?.finished)
+        assertEquals(2f, state.speedOf(book(night[0]), now).speed)
 
         // The part with no album tag joins its book, played last: its place and speed.
         assertEquals(folder, book(folder[0]).parts)
-        assertEquals(BookPlace(2, 50_000), state.placeOf(book(folder[0])))
-        assertEquals(1.3f, state.speedOf(book(folder[0])).speed)
+        assertEquals(BookPlace(2, 50_000), state.placeOf(book(folder[0]), now))
+        assertEquals(1.3f, state.speedOf(book(folder[0]), now).speed)
 
         // Moved since: found by its title, author and file names.
-        assertEquals(BookPlace(0, 7_800_000), state.placeOf(book(keeper)))
-        assertEquals(1.5f, state.speedOf(book(keeper)).speed)
+        assertEquals(BookPlace(0, 7_800_000), state.placeOf(book(keeper), now))
+        assertEquals(1.5f, state.speedOf(book(keeper), now).speed)
 
         // The marks: Mark as book on a song, Not a book on a folder.
         assertTrue(books.any { talk in it.parts })

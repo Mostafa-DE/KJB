@@ -64,23 +64,24 @@ class BookFormatsTest {
         val chapters = chaptersOf(listOf(mp4Chapter(0, "Chapter One"), mp4Chapter(HOUR, "Chapter Two"), mp4Chapter(2 * HOUR, "Chapter Three")), m4b.durationMs)
         assertEquals(listOf(Chapter(0, HOUR, "Chapter One"), Chapter(HOUR, 2 * HOUR, "Chapter Two"), Chapter(2 * HOUR, 3 * HOUR, "Chapter Three")), chapters)
         var state = BookState().withChapters(book, chaptersStamp(m4b), chapters, library)
-        assertEquals(BookStatus.NotStarted(3 * HOUR), bookStatus(book, state))
+        assertEquals(BookStatus.NotStarted(3 * HOUR), bookStatus(book, state, library))
 
         state = state.withPlace(book, BookPlace(0, 90 * MINUTE), now = 1, library = library)
-        assertEquals(BookStatus.Listening(chapter = 2, chapters = 3, leftMs = 90 * MINUTE, progress = 0.5f), bookStatus(book, state))
+        assertEquals(BookStatus.Listening(chapter = 2, chapters = 3, leftMs = 90 * MINUTE, progress = 0.5f), bookStatus(book, state, library))
         state = state.withSpeed(book, Speed(1.5f), 0, library)
-        assertEquals(60 * MINUTE, (bookStatus(book, state) as BookStatus.Listening).leftMs)
+        assertEquals(60 * MINUTE, (bookStatus(book, state, library) as BookStatus.Listening).leftMs)
 
         // It resumes in chapter Two, the bar marking where Two and Three start.
-        val now = bookNow(book, 0, state.placeOf(book).positionMs, state)
+        val now = bookNow(book, 0, state.placeOf(book, library).positionMs, state, library)
         assertEquals(1, now.chapter)
         assertEquals(listOf(1f / 3, 2f / 3), chapterTicks(now, m4b.durationMs))
 
         // The file changed on the phone (new tags, say): the place holds by its path, the chapters are read again.
         val changed = m4b.copy(modifiedAt = 99)
-        val again = library(changed).bookOf(m4b.path)!!
-        assertEquals(BookPlace(0, 90 * MINUTE), state.placeOf(again))
-        assertNotEquals(chaptersStamp(changed), state.entryOf(again)?.chaptersStamp)
+        val shown = library(changed)
+        val again = shown.bookOf(m4b.path)!!
+        assertEquals(BookPlace(0, 90 * MINUTE), state.placeOf(again, shown))
+        assertNotEquals(chaptersStamp(changed), state.entryOf(again, shown)?.chaptersStamp)
     }
 
     @Test
@@ -101,14 +102,14 @@ class BookFormatsTest {
         val chapters = chaptersOf(listOf(mp4Chapter(0, "Chapter One"), mp4Chapter(20 * MINUTE, null)), plain.durationMs)
         assertEquals(listOf(Chapter(0, 20 * MINUTE, "Chapter One"), Chapter(20 * MINUTE, 50 * MINUTE, null)), chapters)
         val state = marks.withChapters(book, chaptersStamp(plain), chapters, marked).withPlace(book, BookPlace(0, 30 * MINUTE), now = 1, library = marked)
-        assertEquals(BookStatus.Listening(chapter = 2, chapters = 2, leftMs = 20 * MINUTE, progress = 0.6f), bookStatus(book, state))
+        assertEquals(BookStatus.Listening(chapter = 2, chapters = 2, leftMs = 20 * MINUTE, progress = 0.6f), bookStatus(book, state, marked))
 
         // "Not a book": music again; its place stays kept for a mark later.
         val unmarked = state.notABook(book)
         val back = library(plain, marks = unmarked.marks)
         assertNull(back.bookOf(plain.path))
         assertTrue(back.shows(plain))
-        assertEquals(BookPlace(0, 30 * MINUTE), unmarked.placeOf(book))
+        assertEquals(BookPlace(0, 30 * MINUTE), unmarked.placeOf(book, marked))
     }
 
     // One mp3 per chapter
@@ -129,20 +130,20 @@ class BookFormatsTest {
         parts.forEach { assertOutOfMusic(library, it) }
         assertTrue(library.artists.none { it.name == "Ada Quill" })
 
-        val chapters = bookChapters(book, BookState())
+        val chapters = bookChapters(book, BookState(), library)
         assertEquals((1..12).map { "Chapter $it" }, chapters.map { it.title })
         assertEquals(listOf(0L, 20 * MINUTE, 40 * MINUTE), chapters.take(3).map { it.startMs })
         assertEquals(4 * HOUR, chapters.last().endMs)
 
         // Part 7, 5 minutes in: chapter 7 of 12, 1 h 55 m left of 4 h.
         val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1, library = library)
-        val status = bookStatus(book, state) as BookStatus.Listening
+        val status = bookStatus(book, state, library) as BookStatus.Listening
         assertEquals(7, status.chapter)
         assertEquals(12, status.chapters)
         assertEquals(115 * MINUTE, status.leftMs)
         assertEquals(1 to 55, hoursAndMinutes(status.leftMs))
         assertEquals(125f / 240, status.progress, 0.0001f)
-        val now = bookNow(book, 6, 5 * MINUTE, state)
+        val now = bookNow(book, 6, 5 * MINUTE, state, library)
         assertEquals(6, now.chapter)
         // No ticks on a folder book's bar: each file is its own bar. Next goes to part 8, Previous to the start of part 7.
         assertEquals(emptyList<Float>(), chapterTicks(now, 20 * MINUTE))
@@ -158,16 +159,17 @@ class BookFormatsTest {
 
         // A new first file, track 0: part 7 is now the 8th file. (Books audit B8: one without a track number would go after the numbered parts.)
         val opening = song("Audiobooks/Tin Roof Tales/00 Opening.mp3", album = "Tin Roof Tales", track = 0, durationMs = 2 * MINUTE)
-        val grown = library(*(parts + opening).toTypedArray()).bookOf(opening.path)!!
+        val longer = library(*(parts + opening).toTypedArray())
+        val grown = longer.bookOf(opening.path)!!
         assertEquals(book.id, grown.id)
         assertEquals(opening.path, grown.parts.first().path)
-        assertEquals(BookPlace(7, 5 * MINUTE), state.placeOf(grown))
-        assertEquals(parts[6].path, grown.parts[state.placeOf(grown).partIndex].path)
+        assertEquals(BookPlace(7, 5 * MINUTE), state.placeOf(grown, longer))
+        assertEquals(parts[6].path, grown.parts[state.placeOf(grown, longer).partIndex].path)
 
         // Part 7 renamed: found by its number.
         val renamed = parts.mapIndexed { i, part -> if (i == 6) song("Audiobooks/Tin Roof Tales/07 The Long Night.mp3", title = "Chapter 7", album = "Tin Roof Tales", track = 7, durationMs = 20 * MINUTE) else part }
-        val moved = library(*renamed.toTypedArray()).bookOf(parts.first().path)!!
-        assertEquals(BookPlace(6, 5 * MINUTE), state.placeOf(moved))
+        val after = library(*renamed.toTypedArray())
+        assertEquals(BookPlace(6, 5 * MINUTE), state.placeOf(after.bookOf(parts.first().path)!!, after))
     }
 
     @Test
@@ -195,10 +197,10 @@ class BookFormatsTest {
         val chapters = chaptersOf(listOf(TextInformationFrame("TIT2", null, listOf("Paper Harbour"))), long.durationMs)
         assertEquals(emptyList<Chapter>(), chapters)
         val state = BookState().withChapters(book, chaptersStamp(long), chapters, library).withPlace(book, BookPlace(0, 2 * HOUR), now = 1, library = library)
-        assertEquals(BookStatus.Listening(chapter = null, chapters = 0, leftMs = 3 * HOUR, progress = 0.4f), bookStatus(book, state))
-        assertEquals(BookPlace(0, 2 * HOUR), state.placeOf(book))
+        assertEquals(BookStatus.Listening(chapter = null, chapters = 0, leftMs = 3 * HOUR, progress = 0.4f), bookStatus(book, state, library))
+        assertEquals(BookPlace(0, 2 * HOUR), state.placeOf(book, library))
 
-        val now = bookNow(book, 0, 2 * HOUR, state)
+        val now = bookNow(book, 0, 2 * HOUR, state, library)
         assertEquals(-1, now.chapter)
         assertEquals(emptyList<Float>(), chapterTicks(now, long.durationMs))
         assertNull(previousChapter(now))
@@ -207,8 +209,8 @@ class BookFormatsTest {
 
         // Played to its end: finished, at its start again.
         val done = state.finished(book, now = 2, library = library)
-        assertEquals(BookStatus.Finished, bookStatus(book, done))
-        assertEquals(BookPlace(), done.placeOf(book))
+        assertEquals(BookStatus.Finished, bookStatus(book, done, library))
+        assertEquals(BookPlace(), done.placeOf(book, library))
     }
 
     // Files that look like a book only by their length or their folder

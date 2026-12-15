@@ -16,6 +16,7 @@ import app.lyrify.data.LyricsSource
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -578,8 +579,9 @@ class BackupNewPhoneTest {
         )
         assertEquals(0 to 2, result.notFound to result.counts[Section.BOOKS])
         // The library groups the files here into books of the same ids, so each finds its place.
-        val here = booksOf(library, phone.books.marks).filter { it.id in phone.books.books }
-        assertEquals(listOf(BookPlace(1, 600_000), BookPlace(0, 5_400_000)), here.map(phone.books::placeOf))
+        val shown = Library.of(library, Settings(), phone.books.marks)
+        val here = shown.books.filter { it.id in phone.books.books }
+        assertEquals(listOf(BookPlace(1, 600_000), BookPlace(0, 5_400_000)), here.map { phone.books.placeOf(it, shown) })
     }
 
     @Test

@@ -108,6 +108,9 @@ class Library private constructor(
     private val namesByTag: Map<String, List<String>> = emptyMap(),
 ) {
     private val byPath: Map<String, Song> = songs.associateBy { it.path }
+
+    /** The paths of [all], read once for every book's read. */
+    val paths: Set<String> by lazy { all.mapTo(HashSet()) { it.path } }
     private val albumsByKey: Map<String, Album> = albums.associateBy { it.key }
     private val artistsByName: Map<String, Artist> = artists.associateBy { it.name }
     private val genresByName: Map<String, Genre> = genres.associateBy { it.name }

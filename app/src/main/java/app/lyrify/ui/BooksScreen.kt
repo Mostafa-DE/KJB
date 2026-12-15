@@ -192,7 +192,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     // The single files' chapters, read once each for their cards.
     LaunchedEffect(library) { library.books.forEach { chapters.ensure(it, library) } }
     val (shelved, away) = remember(library, view) { shelfOf(library.books, view) }
-    val books = remember(shelved, state) { booksInOrder(shelved, state) }
+    val books = remember(shelved, state, library) { booksInOrder(shelved, state, library) }
     val going = remember(shelved, state, library) { continueBook(shelved, state, library) }
     var acting by remember { mutableStateOf<Book?>(null) }
     var missing by remember { mutableStateOf<Book?>(null) }
@@ -220,14 +220,14 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
                     Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.books_continue)) }
                 }
                 item(key = "continue", span = { GridItemSpan(maxLineSpan) }, contentType = "continue") {
-                    ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }
+                    ContinueCard(going, bookStatus(going, state, library), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }
                 }
             }
             item(key = "books heading", span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
                 Box(rowMotion(reduced)) { BooksHeading(stringResource(R.string.library_tab_books)) }
             }
             items(books, key = { "book ${it.id}" }, contentType = { "book" }) { book ->
-                val status = bookStatus(book, state)
+                val status = bookStatus(book, state, library)
                 BookCard(
                     SongArt(book.parts.first().path, book.parts.first().ref.mediaStoreId), book.title, book.author, statusWords(status), stringResource(R.string.player_play), rowMotion(reduced),
                     onLongPress = { acting = book },
@@ -384,7 +384,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, library: Library, me
             // Read again when KJB at the front clears a model that did not load (MainActivity.onStart).
             hold = produceState<ReadAlong.Hold?>(null, ReadAlong.modelFailed.collectAsStateWithLifecycle().value) { value = withContext(Dispatchers.IO) { ReadAlong.hold(context, members) } }.value,
             keepRunning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isUnrestricted(context),
-            onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book).partIndex) } },
+            onPair = { pdf -> lasting.launch { ReadAlong.pair(context, book.id, members, pdf, state.placeOf(book, library).partIndex) } },
             onOpenAppInfo = { context.startFirst(appInfoIntents(context), toasts) },
             onDismiss = onDismiss,
         )
@@ -392,13 +392,13 @@ internal fun BookActionsSheet(book: Book, state: BookState, library: Library, me
     }
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
-        if (bookStatus(book, state) !is BookStatus.NotStarted) {
+        if (bookStatus(book, state, library) !is BookStatus.NotStarted) {
             SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
                 store.change { it.startOver(book, System.currentTimeMillis(), library) }
                 onDismiss()
             }
         }
-        if (state.entryOf(book)?.finished != true) {
+        if (state.entryOf(book, library)?.finished != true) {
             SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
                 store.change { it.markFinished(book, System.currentTimeMillis(), library) }
                 onDismiss()
@@ -585,9 +585,10 @@ internal suspend fun ToastState.removeFromShelf(resources: Resources, members: L
 @Composable
 internal fun rememberBookNow(ui: PlayerUi): BookNow? {
     val state = rememberBooks()
-    val playing = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid) } ?: return null
+    val library = ui.library ?: return null
+    val playing = remember(ui.queue, ui.item, library) { playingBook(ui.queue, library, ui.item.uid) } ?: return null
     val latest by rememberUpdatedState(ui)
-    fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state)
+    fun look(): BookNow = bookNow(playing.book, playing.partIndex, latest.positionAt(SystemClock.elapsedRealtime()), state, library)
     val chapter by produceState(look().chapter, playing, state, ui) {
         while (true) {
             value = look().chapter

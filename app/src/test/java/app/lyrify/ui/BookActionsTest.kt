@@ -98,12 +98,13 @@ class BookActionsTest {
         )
         // The store is made once per process: made again over this state, as PlayerExtrasRowTest remakes the connection.
         val made = BooksGraph::class.java.getDeclaredField("store").apply { isAccessible = true }
-        val kept = made.get(BooksGraph)
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = state
             override suspend fun save(state: BookState): Boolean = true
         }, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
-        made.set(BooksGraph, store)
+        // Under BooksGraph's lock: the shelf mirror (AudiobookMirror.start) wakes on the library put above and makes the
+        // real store on its own thread, which would land over this one.
+        val kept = synchronized(BooksGraph) { made.get(BooksGraph).also { made.set(BooksGraph, store) } }
         putBack = {
             made.set(BooksGraph, kept)
             LibraryGraph.putRepository(library)

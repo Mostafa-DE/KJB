@@ -248,8 +248,8 @@ class BookMergeReadsTest : BookMergeRows() {
         val library = lib(cd1 + harbor)
         val lantern = gBookOf(library, cd1[0])
         val quiet = gBookOf(library, harbor[0])
-        assertEquals(quiet, continueBook(library.books, state(piece(cd1, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10))))
-        assertEquals(lantern, continueBook(library.books, state(piece(cd1, at = cd1[2], ms = 5_000, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10))))
+        assertEquals(quiet, continueBook(library.books, state(piece(cd1, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10)), library))
+        assertEquals(lantern, continueBook(library.books, state(piece(cd1, at = cd1[2], ms = 5_000, played = 10), piece(harbor, at = harbor[1], ms = 5_000, played = 10)), library))
     }
 
     @Test

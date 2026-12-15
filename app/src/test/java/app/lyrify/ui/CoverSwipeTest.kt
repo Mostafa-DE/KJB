@@ -216,14 +216,14 @@ class CoverSwipeTest {
         val book = library.books.single()
         val queue = Queue("b", bookSource(book), parts.mapIndexed { i, part -> QueueItem(uid = i.toLong(), song = part.ref) }, index = 1)
         // Where the chapter was last looked at does not matter: the swipe reads the place at its end.
-        val now = bookNow(book, 1, 0, BookState())
+        val now = bookNow(book, 1, 0, BookState(), library)
         assertEquals(2L, incoming(ui(queue, library = library), SkipWay.NEXT, positionMs = 60_000, book = now)?.uid)
         assertEquals(0L, incoming(ui(queue, library = library), SkipWay.PREVIOUS, positionMs = 3_000, book = now)?.uid)
         // Past 3 s Previous starts the part over, as the button does: nothing slides in.
         assertNull(incoming(ui(queue, library = library), SkipWay.PREVIOUS, positionMs = 3_001, book = now))
         // The last part's Next goes nowhere, and the first part's Previous neither, whatever Repeat says.
-        assertNull(incoming(ui(queue.copy(index = 2), Repeat.ALL, library = library), SkipWay.NEXT, positionMs = 0, book = bookNow(book, 2, 0, BookState())))
-        assertNull(incoming(ui(queue.copy(index = 0), Repeat.ALL, library = library), SkipWay.PREVIOUS, positionMs = 0, book = bookNow(book, 0, 0, BookState())))
+        assertNull(incoming(ui(queue.copy(index = 2), Repeat.ALL, library = library), SkipWay.NEXT, positionMs = 0, book = bookNow(book, 2, 0, BookState(), library)))
+        assertNull(incoming(ui(queue.copy(index = 0), Repeat.ALL, library = library), SkipWay.PREVIOUS, positionMs = 0, book = bookNow(book, 0, 0, BookState(), library)))
     }
 
     @Test
@@ -233,7 +233,7 @@ class CoverSwipeTest {
         val book = library.books.single()
         val chapters = BookState().withChapters(book, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")), library)
         val queue = Queue("o", bookSource(book), listOf(QueueItem(uid = 9, song = orchard.ref)))
-        val now = bookNow(book, 0, 400_000, chapters)
+        val now = bookNow(book, 0, 400_000, chapters, library)
         assertNull(incoming(ui(queue, library = library), SkipWay.NEXT, positionMs = 400_000, book = now))
         assertNull(incoming(ui(queue, Repeat.ALL, library = library), SkipWay.PREVIOUS, positionMs = 301_000, book = now))
         // Nothing slides in, yet the swipe still runs its chapter step (BookCoverDeviceTest swipes it on a phone).
@@ -251,7 +251,7 @@ class CoverSwipeTest {
             // Both parts around the one playing taken out of the book's queue.
             val alone = listOf(0, 2).fold(playing) { queues, gone -> queues.remove(queues.currentId!!, queues.current!!.items.first { it.song.path == parts[gone].path }.uid)!!.book }
             val player = ui(alone.current!!, queues = alone, library = library)
-            val now = bookNow(book, 1, 0, BookState())
+            val now = bookNow(book, 1, 0, BookState(), library)
             val next = incoming(player, SkipWay.NEXT, positionMs = 60_000, book = now)
             assertEquals(parts[2].path, next?.song?.path)
             // The item Next chapter plays, so the cover that slid in lands on it.

@@ -111,9 +111,9 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
         val members = identity.groupOf(survivor)
         if (shelf.groupField(members, "author") == null) book.author?.let { shelf = shelf.edited(members, "author", JsonPrimitive(it.take(BookState.MAX_TITLE)), clock) }
         val state = input.books ?: return@forEach
-        val entry = state.entryOf(book) ?: return@forEach
+        val entry = state.entryOf(book, library) ?: return@forEach
         if (entry.lastPlayedAt != null) {
-            val at = state.placeOf(book)
+            val at = state.placeOf(book, library)
             input.keys[book.parts[at.partIndex].path]?.let { key ->
                 val place = Place.Audio(key, at.positionMs)
                 val mine = shelf.rowsOf(members).filter { it.device == clock.device && it.savedAt != null }.maxByOrNull { it.savedAt!! }?.place
@@ -130,7 +130,7 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
         input.paths.forEach { (owner, list) -> list.forEach { owners[it] = owner.first } }
         read.attached.forEach { (id, survivor) ->
             val book = books.getValue(id)
-            input.books?.entryOf(book)?.parts?.forEach { owners.putIfAbsent(it, survivor) }
+            input.books?.entryOf(book, library)?.parts?.forEach { owners.putIfAbsent(it, survivor) }
             book.parts.forEach { owners[it.path] = read.paths[it.path]?.first ?: survivor }
         }
         val heard = plays.filter { !it.isShort && !it.imported && it.song.path in owners }

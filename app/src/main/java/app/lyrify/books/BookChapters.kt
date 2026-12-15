@@ -377,9 +377,9 @@ private val SOUN = fourcc("soun")
 fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
 /** [book]'s chapters: a folder book's parts, or a single file's as read ([BookEntry.chapters]); none when not read yet. */
-fun bookChapters(book: Book, state: BookState): List<Chapter> = when (book.kind) {
+fun bookChapters(book: Book, state: BookState, library: Library): List<Chapter> = when (book.kind) {
     BookKind.FOLDER -> partChapters(book)
-    BookKind.SINGLE -> state.entryOf(book)?.chapters.orEmpty()
+    BookKind.SINGLE -> state.entryOf(book, library)?.chapters.orEmpty()
 }
 
 /** Reads a file's chapters: Media3 in the app ([Media3Chapters]), made up in tests. */
@@ -400,11 +400,11 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
         if (book.kind != BookKind.SINGLE) return
         val file = book.parts.single()
         val stamp = chaptersStamp(file)
-        if (store.state.value.entryOf(book)?.chaptersStamp == stamp || !reading.add(book.id)) return
+        if (store.state.value.entryOf(book, library)?.chaptersStamp == stamp || !reading.add(book.id)) return
         scope.launch {
             try {
                 store.ready.first { it }
-                if (store.state.value.entryOf(book)?.chaptersStamp == stamp) return@launch
+                if (store.state.value.entryOf(book, library)?.chaptersStamp == stamp) return@launch
                 val read = reader.read(file.path, file.durationMs)
                 if (read == null) {
                     // Nothing kept: read again the next time it is asked for.

@@ -1072,6 +1072,21 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
+    fun `X4 S2 a write for a book the library holds none of the files of changes nothing`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val book = lib(cd1 + cd2).only()
+        val gone = lib(emptyList())
+        val before = state(piece(cd1, finished = true, played = 10), piece(cd2, at = cd2[1], ms = 900_000, played = 20))
+        assertEquals(before, before.withPlace(book, BookPlace(1, 5_000), 100, gone))
+        assertEquals(before, before.finished(book, 100, gone))
+        assertEquals(before, before.startOver(book, 100, gone))
+        assertEquals(before, before.markFinished(book, 100, gone))
+        assertEquals(before, before.withSpeed(book, Speed(1.5f), 100, gone))
+        assertEquals(before, before.withChapters(book, "stamp", emptyList(), gone))
+    }
+
+    @Test
     fun `X5 a write during a partial scan carries the unlisted paths, and a finished book stays Finished when they are listed again`() {
         val cd1 = disc(1)
         val cd2 = disc(2)

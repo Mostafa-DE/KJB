@@ -54,7 +54,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
+import java.util.IdentityHashMap
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 // `books.json`: what KJB keeps per book (its place, its speed, finished, when it last played, a single file's chapters as
 // read) and the user's "Mark as book" and "Not a book", apart from `song-state.json`, so a book never loses its place to
@@ -104,11 +106,53 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         books.values.flatMap { entry -> entry.partIds.filterNotNull().map { it to entry } }.groupBy({ it.first }, { it.second })
     }
 
-    /** [book]'s pieces read as one entry ([readOf]). A single file's chapters only while they are that file's, as another file of its folder and album may stand in it now. */
-    fun entryOf(book: Book): BookEntry? = Reading(book, null).entry
+    /** The entries [Reading.keyed] may take by key: a disc folder's under its 4.6.0 book's [folderBookId], a lone `.m4b` keyed by its path under its folder (D4). */
+    private val byKey: Map<String, List<BookEntry>> by lazy {
+        books.values.mapNotNull { entry ->
+            val dir = folderOf(entry.id)
+            when {
+                dir != null -> dir.takeIf { DISC_FOLDER.matches(it.first.substringAfterLast('/')) }?.let { (folder, album) -> folderBookId(folder.substringBeforeLast('/'), album) }
+                entry.parts.singleOrNull() == entry.id && entry.id.endsWith(M4B, ignoreCase = true) -> entry.id.substringBeforeLast('/')
+                else -> null
+            }?.let { it to entry }
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    /** Each entry's place in [books], so a read keeps their order without walking them all. */
+    private val order: Map<BookEntry, Int> by lazy { books.values.withIndex().associateTo(IdentityHashMap()) { (i, entry) -> entry to i } }
+
+    /** The reads in the last library read, so a card's status, place and speed and each screen's books read each book once. Never part of the state itself. */
+    @Volatile
+    private var shelf: Shelf? = null
+
+    /** [book]'s pieces read as one entry in [library] ([readOf]). A single file's chapters only while they are that file's, as another file of its folder and album may stand in it now. */
+    fun entryOf(book: Book, library: Library): BookEntry? = reading(book, library).entry
 
     /** How [book] reads now (tools/books-merge-spec.md, "How a book is read"). Without [library], a stored file not in the book is absent. */
-    fun readOf(book: Book, library: Library?): BookRead = Reading(book, library).read
+    fun readOf(book: Book, library: Library?): BookRead = reading(book, library).read
+
+    private fun shelfOf(library: Library): Shelf = shelf?.takeIf { it.library === library } ?: Shelf(library).also { shelf = it }
+
+    private fun reading(book: Book, library: Library?): Reading {
+        library ?: return Reading(book, null)
+        val readings = shelfOf(library).readings
+        return readings[book.id]?.takeIf { it.book === book } ?: Reading(book, library).also { readings[book.id] = it }
+    }
+
+    /** The work every book's read in [library] shares: the entries away from it (M9), those found by their title, author and file names alone, the volumes mounted. */
+    private inner class Shelf(val library: Library) {
+        val readings = ConcurrentHashMap<String, Reading>()
+        val away: List<BookEntry> by lazy { books.values.filter { entry -> folderOf(entry.id) != null && entry.parts.isNotEmpty() && entry.parts.none(library.paths::contains) } }
+        val named: Set<BookEntry> by lazy {
+            away.filterTo(HashSet()) { entry ->
+                val rest = entry.parts.filter { it !in entry.carried }.map { it.removePrefix(bookDirOf(entry) + "/") }
+                entry.partIds.isEmpty() && entry.partSizes.isEmpty() && library.books.count { other ->
+                    other.title.take(MAX_TITLE) == entry.title && other.author?.take(MAX_TITLE) == entry.author && other.parts.map { it.path }.containsAll(rest.map { "${rootOf(other)}/$it" })
+                } == 1
+            }
+        }
+        val mounted: Set<String?> by lazy { library.all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) } }
+    }
 
     /** The folder and album a folder book's [id] names ([folderBookId]); null for a path, or an id written before PF10. */
     private fun folderOf(id: String): Pair<String, String>? =
@@ -122,16 +166,17 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     private fun rootOf(book: Book): String = folderOf(book.id)?.first ?: book.parts.first().path.substringBeforeLast('/')
 
     /** One read of [book], "How a book is read" steps 1 to 8 (tools/books-merge-spec.md); the vals are in step order. */
-    private inner class Reading(private val book: Book, private val library: Library?) {
+    private inner class Reading(val book: Book, private val library: Library?) {
         private val parts = book.parts
         private val index: Map<String, Int> = parts.withIndex().associate { (i, song) -> song.path to i }
-        val listed: Set<String> = library?.all?.mapTo(HashSet()) { it.path } ?: index.keys
+        val listed: Set<String> = library?.paths ?: index.keys
         private val root = rootOf(book)
         private val album = folderOf(book.id)?.second
         val merged = books[book.id]
 
-        private val keyed: Set<BookEntry> = books.values.filterTo(HashSet(), ::keyed)
-        private val near: List<BookEntry> = books.values.filter { it in keyed || it.parts.any(index::containsKey) }
+        private val keyed: Set<BookEntry> =
+            (listOfNotNull(merged, oldFolderBookId(book.id)?.let(books::get)) + byKey[folderBookId(root, album)].orEmpty() + byKey[root].orEmpty()).filterTo(HashSet(), ::keyed)
+        private val near: List<BookEntry> = (parts.flatMap { byPart[it.path].orEmpty() } + keyed).distinctBy(order::getValue).sortedBy(order::getValue)
         private val byIds: List<BookEntry> = parts.flatMap { part -> part.ref.mediaStoreId?.let(byId::get).orEmpty() }.distinct() - near.toSet()
 
         /** Gone stored files found among the files no entry holds: by id, or by name and size onto the one such file when it is in the book folder (M2, M4); a file two would take, neither. */
@@ -276,24 +321,21 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /**
          * M9: the entries of one 4.6.0 book whose files all moved here together, each by its ids ([moved]), or with neither ids
          * nor sizes by its title, author and path in the book folder; none while another book could be theirs or a volume of
-         * theirs is not mounted. Carried paths aside (M10).
+         * theirs is not mounted, or the book holds a file not theirs (their carried ones found by id are theirs). Carried paths aside (M10).
          */
         private fun follows(): Map<BookEntry, Map<String, Int>> {
-            val library = library ?: return emptyMap()
-            val mounted = library.all.mapTo(HashSet()) { SongResolver.volumeOf(it.path) }
-            val away = books.values.filter { entry -> entry !in near && folderOf(entry.id) != null && entry.parts.isNotEmpty() && entry.parts.none(listed::contains) }
+            val shelf = shelfOf(library ?: return emptyMap())
+            val away = shelf.away.filter { it !in near }
+            if (away.isEmpty()) return emptyMap()
             return away.groupBy { bookDirOf(it) to folderOf(it.id)?.second }.values.mapNotNull { set ->
                 set.associateWith { entry ->
-                    val rest = entry.parts.filter { it !in entry.carried }.map { it to it.removePrefix(bookDirOf(entry) + "/") }
-                    val named = entry.partIds.isEmpty() && entry.partSizes.isEmpty() && library.books.count { other ->
-                        other.title.take(MAX_TITLE) == entry.title && other.author?.take(MAX_TITLE) == entry.author && other.parts.map { it.path }.containsAll(rest.map { "${rootOf(other)}/${it.second}" })
-                    } == 1
-                    rest.associate { (path, relative) ->
-                        val to = if (named) index["$root/$relative"]?.takeIf { parts[it].path !in byPart } else moved[path]
-                        path to (to?.takeIf { SongResolver.volumeOf(path) in mounted } ?: return@mapNotNull null)
+                    val named = entry in shelf.named
+                    entry.parts.filter { it !in entry.carried }.associate { path ->
+                        val to = if (named) index["$root/${path.removePrefix(bookDirOf(entry) + "/")}"]?.takeIf { parts[it].path !in byPart } else moved[path]
+                        path to (to?.takeIf { SongResolver.volumeOf(path) in shelf.mounted } ?: return@mapNotNull null)
                     }
                 }
-            }.fold(emptyMap()) { all, set -> all + set }
+            }.fold(emptyMap<BookEntry, Map<String, Int>>()) { all, set -> all + set }.takeIf { all -> all.flatMapTo(HashSet()) { (entry, found) -> found.values + entry.carried.mapNotNull(moved::get) }.size == parts.size }.orEmpty()
         }
 
         /** Whether [dir] is the book folder or a disc folder in it (M6). */
@@ -404,7 +446,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 }
                 else -> null
             }
-            book?.takeIf { entryOf(it) == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } }?.let { it to entry }
+            book?.takeIf { Reading(it, null).entry == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } }?.let { it to entry }
         }
         val alone = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
             val entry = entries.singleOrNull() ?: return@mapNotNull null
@@ -412,7 +454,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         // Only into a book of the set's own files, each entry under its own folder there; carried paths stay as they are (M10).
         val sets = if (orphans.isEmpty()) emptyList() else library.books.flatMap { book ->
-            Reading(book, library).follows.takeIf { set ->
+            reading(book, library).follows.takeIf { set ->
                 set.keys.all { entry -> entry in orphans && alone.none { it.first == entry } } && set.values.flatMapTo(HashSet()) { it.values }.size == book.parts.size
             }.orEmpty().map { (entry, found) ->
                 val (dir, album) = checkNotNull(folderOf(entry.id))
@@ -435,10 +477,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     }
 
     /** Where [book] stands ([readOf]). */
-    fun placeOf(book: Book): BookPlace = readOf(book, null).place
+    fun placeOf(book: Book, library: Library): BookPlace = readOf(book, library).place
 
     /** [book]'s own speed ([readOf]); 1× for a book without one. */
-    fun speedOf(book: Book): Speed = readOf(book, null).speed
+    fun speedOf(book: Book, library: Library): Speed = readOf(book, library).speed
 
     /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. */
     fun withPlace(book: Book, place: BookPlace, now: Long, library: Library): BookState {
@@ -518,9 +560,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * and, carried at their place in book order, the paths of the entry it replaces and of its place that it does not hold
      * today, absent or filtered (X11). Gone: the
      * entries whose files it lists all, and claimed duplicates; the others of this book it supersedes. An entry under its
-     * id that another book reads too is copied under that book's id first (W2, W7).
+     * id that another book reads too is copied under that book's id first (W2, W7). Nothing changes for a book the library
+     * holds none of the files of: it has no book to write (X4, S2).
      */
-    private fun change(book: Book, now: Long?, library: Library, change: (BookEntry) -> BookEntry): BookState = with(Reading(book, library)) {
+    private fun change(book: Book, now: Long?, library: Library, change: (BookEntry) -> BookEntry): BookState = if (book.parts.none { it.path in library.paths }) this else with(reading(book, library)) {
         // A write that sets no place keeps the place piece's own, never a fallback (W5).
         val stored = placePiece?.takeIf { !read.finished && read.kind != PlaceKind.DIRECT && keptOf(it) != null }
         val (place, path) = when {

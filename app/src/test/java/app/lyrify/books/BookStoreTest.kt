@@ -2,9 +2,11 @@ package app.lyrify.books
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import app.lyrify.data.StartedOver
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
+import app.lyrify.player.FakeExtrasPort
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -14,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -23,6 +26,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -277,5 +281,46 @@ class BookStoreTest {
         store.settle(flowOf(LibraryState.Ready(Library.of(rips, Settings()))), StandardTestDispatcher(testScheduler))
         runCurrent()
         assertEquals(writes, storage.saved.size)
+    }
+
+
+    // Hub data safety (b): the player's first write after a corrupt books.json.
+    @Test
+    fun `a corrupt books_json is kept aside with its note before the player's next place is written over it`() = runBlocking {
+        val file = File(folder.root, "books.json")
+        file.writeText("[not books]")
+        val store = BookStore(BookFiles(booksStore(file, folder.root, io, clock = { 1234 }) {}, Dispatchers.IO) {}, io)
+        val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val library = Library.of(parts, Settings())
+        val book = library.books.single()
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(book, 1) }, { library }, store) { 1_000 }
+        store.ready.first { it }
+        driver.stopped()
+        withTimeout(10_000) { while (BooksJson.decode(file.readText())?.books.isNullOrEmpty()) delay(20) }
+
+        assertTrue(store.readable)
+        assertEquals("[not books]", File(folder.root, "books-corrupt-1234.json").readText())
+        assertTrue(StartedOver(folder.root, BookStateSerializer.NOTE).pending)
+        assertEquals(BookPlace(1, 42_000), BooksJson.decode(file.readText())!!.books.getValue(book.id).place)
+    }
+
+    // Hub data safety (b): a newer KJB's books.json and the player's write: nothing written, nothing kept aside.
+    @Test
+    fun `books from a newer KJB stay as they are through the player's next place`() = runBlocking {
+        val file = File(folder.root, "books.json")
+        val newer = """{"schemaVersion": ${BooksJson.SCHEMA_VERSION + 1}, "books": [], "marks": {}}"""
+        file.writeText(newer)
+        val store = BookStore(BookFiles(booksStore(file, folder.root, io, clock = { 1234 }) {}, Dispatchers.IO) {}, io)
+        val parts = (1..2).map { song("Audiobooks/Folder Book/0$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val library = Library.of(parts, Settings())
+        val driver = BookDriver(FakeExtrasPort().apply { positionMs = 42_000 }, { PlayingBook(library.books.single(), 1) }, { library }, store) { 1_000 }
+        store.ready.first { it }
+        driver.stopped()
+        delay(500)
+
+        assertFalse(store.readable)
+        assertEquals(newer, file.readText())
+        assertTrue(folder.root.listFiles().orEmpty().none { it.name.startsWith("books-corrupt") })
+        assertFalse(StartedOver(folder.root, BookStateSerializer.NOTE).pending)
     }
 }

@@ -47,7 +47,7 @@ class BooksUiTest {
     @Test
     fun `a long press on Wren's book offers Start over only once it was played, as Mark finished only before it is finished`() {
         val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun BookActionsSheet(").substringBefore("\n}\n")
-        assertTrue(sheet.contains("if (bookStatus(book, state) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
+        assertTrue(sheet.contains("if (bookStatus(book, state, library) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
     }
 
     @Test
@@ -56,7 +56,7 @@ class BooksUiTest {
         val screen = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         val page = File("src/main/java/app/lyrify/ui/BookPage.kt").readText()
         assertTrue(screen.substringAfter("internal fun play(").substringBefore("\n}\n").contains("val place = state.playPlaceOf(book, library) ?: return false"))
-        assertTrue(screen.contains("ContinueCard(going, bookStatus(going, state), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }"))
+        assertTrue(screen.contains("ContinueCard(going, bookStatus(going, state, library), rowMotion(reduced)) { if (!play(connection, going, state, library, nav)) missing = going }"))
         assertTrue(screen.contains("onClick = { if (!play(connection, book, state, library, nav)) missing = book },"))
         assertTrue(page.contains("onListen = { if (!play(connection, it, state, library, nav)) missing = it },"))
         listOf(screen, page).forEach { assertTrue(it.contains("missing?.let { MissingPartSheet(it, library) { missing = null } }")) }

@@ -210,8 +210,8 @@ class HiddenSongsTest {
         assertEquals(lanternRoad.id, book.id)
         assertEquals(listOf(parts[0], parts[2], parts[3]), book.parts)
         assertNull(library.bookOf(renamed.path))
-        assertEquals(BookPlace(1, 61_000), state.placeOf(book))
-        assertEquals(book, continueBook(library.books, state))
+        assertEquals(BookPlace(1, 61_000), state.placeOf(book, library))
+        assertEquals(book, continueBook(library.books, state, library))
         assertEquals(emptyList<Song>(), library.songs)
         // A hidden podcast opened from a playlist suggests nothing.
         assertFalse(looksLikeBook(episode, library))

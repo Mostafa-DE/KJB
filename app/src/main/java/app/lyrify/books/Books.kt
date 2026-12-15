@@ -405,16 +405,16 @@ private const val AUDIOBOOKS: String = "Audiobooks"
 private const val MINUTE_MS: Long = 60_000
 private const val MIN_SPEED: Float = 0.1f
 
-/** What [book]'s card says ([BookStatus]): finished, never played, or where it is with the time left at its speed. */
-fun bookStatus(book: Book, state: BookState): BookStatus {
-    val entry = state.entryOf(book)
+/** What [book]'s card says ([BookStatus]) as [library] reads it: finished, never played, or where it is with the time left at its speed. */
+fun bookStatus(book: Book, state: BookState, library: Library): BookStatus {
+    val entry = state.entryOf(book, library)
     if (entry?.finished == true) return BookStatus.Finished
     if (entry?.lastPlayedAt == null) return BookStatus.NotStarted(book.durationMs)
-    val chapters = bookChapters(book, state)
-    val at = bookMs(book, state.placeOf(book))
+    val chapters = bookChapters(book, state, library)
+    val at = bookMs(book, state.placeOf(book, library))
     val total = book.durationMs
     val chapter = chapterAt(chapters, at).takeIf { it >= 0 }?.plus(1)
-    return BookStatus.Listening(chapter, chapters.size, leftMs(total, at, state.speedOf(book).speed), if (total > 0) at.toFloat() / total else 0f)
+    return BookStatus.Listening(chapter, chapters.size, leftMs(total, at, state.speedOf(book, library).speed), if (total > 0) at.toFloat() / total else 0f)
 }
 
 /**
@@ -422,12 +422,12 @@ fun bookStatus(book: Book, state: BookState): BookStatus {
  * place plays before one at an end shown only, then one with a place in it before one at its start (R8), then the first;
  * null when there is none.
  */
-fun continueBook(books: List<Book>, state: BookState, library: Library? = null): Book? =
+fun continueBook(books: List<Book>, state: BookState, library: Library): Book? =
     books.map { it to state.readOf(it, library) }.filter { (_, read) -> read.playedAt != null && !read.finished }
         .maxWithOrNull(compareBy<Pair<Book, BookRead>>({ it.second.playedAt }, { it.second.kind != PlaceKind.END_SHOWN }, { it.second.place != BookPlace() }))?.first
 
 /** The Books tab's order: the books played, the latest first, then the others as [books] has them (by title). */
-fun booksInOrder(books: List<Book>, state: BookState): List<Book> = books.sortedByDescending { state.entryOf(it)?.lastPlayedAt ?: Long.MIN_VALUE }
+fun booksInOrder(books: List<Book>, state: BookState, library: Library): List<Book> = books.sortedByDescending { state.entryOf(it, library)?.lastPlayedAt ?: Long.MIN_VALUE }
 
 /**
  * The book playing, as the player shows it: its part [partIndex] playing, its [chapters] (a folder book's are its
@@ -435,9 +435,9 @@ fun booksInOrder(books: List<Book>, state: BookState): List<Book> = books.sorted
  */
 data class BookNow(val book: Book, val partIndex: Int, val chapters: List<Chapter>, val chapter: Int, val bookMs: Long)
 
-/** The book playing in part [partIndex] at [positionMs] of it, with the chapters [state] keeps. */
-fun bookNow(book: Book, partIndex: Int, positionMs: Long, state: BookState): BookNow {
-    val chapters = bookChapters(book, state)
+/** The book playing in part [partIndex] at [positionMs] of it, with the chapters [state] keeps, read in [library]. */
+fun bookNow(book: Book, partIndex: Int, positionMs: Long, state: BookState, library: Library): BookNow {
+    val chapters = bookChapters(book, state, library)
     val at = bookMs(book, BookPlace(partIndex, positionMs))
     return BookNow(book, partIndex, chapters, chapterAt(chapters, at), at)
 }
