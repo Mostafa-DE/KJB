@@ -4,19 +4,24 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
 import app.lyrify.books.Book
+import app.lyrify.books.BookDriver
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
@@ -24,6 +29,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.BooksJson
+import app.lyrify.books.PlayingBook
 import app.lyrify.books.bookSource
 import app.lyrify.books.folderBookId
 import app.lyrify.data.LedgerState
@@ -35,6 +41,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
+import app.lyrify.player.FakeExtrasPort
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -47,6 +54,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,11 +100,13 @@ class BookActionsTest {
             .let { it.copy(books = it.books + disc(discs[1], 20) + disc(discs[3], 25)) }
     }
 
-    /** The app's library read from [songs] with CD2 skipped, and `books.json` holding [state]: the library's one book. */
-    private fun books(state: BookState, songs: List<Song> = discs[0] + discs[1]): Pair<Library, BookStore> {
-        val library = LibraryGraph.putRepository(
-            LibraryRepository(FakeLibrarySource(SongsRead.Songs(songs)), flowOf(Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))), scope),
-        )
+    /** The app's library read from [songs] with CD2 skipped (unless [settings] say otherwise), and `books.json` holding [state]: the library's one book. */
+    private fun books(
+        state: BookState,
+        songs: List<Song> = discs[0] + discs[1],
+        settings: Flow<Settings> = flowOf(Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))),
+    ): Pair<Library, BookStore> {
+        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(songs)), settings, scope))
         // The store is made once per process: made again over this state, as PlayerExtrasRowTest remakes the connection.
         val made = BooksGraph::class.java.getDeclaredField("store").apply { isAccessible = true }
         val store = BookStore(object : BookStorage {
@@ -293,6 +304,80 @@ class BookActionsTest {
         }
         compose.waitForIdle()
         assertEquals(before, store.state.value)
+    }
+
+    // Hub memo check: the Books tab's cards read each book once per state and library (BookState's Shelf), so a write,
+    // which gives a new state, and a Folders to skip change, which gives a new library, show at once.
+    @Test(timeout = TIMEOUT_MS)
+    fun markFinishedInTheCardsSheetShowsFinishedOnTheCardAtOnce() {
+        val (library, _) = books(stored())
+        val book = library.books.single()
+        compose.setContent { Shell { BooksTab(library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        val before = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 9))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $before", listOfNotNull(book.title, book.author, before).joinToString(", ")), cards(book))
+        compose.onNode(hasContentDescription(book.title, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        tap(R.string.book_mark_finished)
+        assertEquals(listOf(listOfNotNull(book.title, book.author, compose.activity.getString(R.string.book_finished)).joinToString(", ")), cards(book))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aPlaceThePlayerKeepsShowsOnTheCardAtOnce() {
+        val (library, store) = books(stored())
+        val book = library.books.single()
+        compose.setContent { Shell { BooksTab(library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        val before = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 9))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $before", listOfNotNull(book.title, book.author, before).joinToString(", ")), cards(book))
+        // Played on to 5 minutes into CD1's second file, then paused: BookDriver keeps the place.
+        val port = FakeExtrasPort().apply { positionMs = 300_000 }
+        val driver = BookDriver(port, { PlayingBook(book, 1) }, { library }, store, System::currentTimeMillis)
+        compose.runOnUiThread {
+            driver.playingChanged(true)
+            driver.playingChanged(false)
+        }
+        compose.waitForIdle()
+        val after = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 5))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $after", listOfNotNull(book.title, book.author, after).joinToString(", ")), cards(book))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun startOverInTheCardsSheetShowsTheStartOnTheCardAtOnce() {
+        val (library, _) = books(stored())
+        val book = library.books.single()
+        compose.setContent { Shell { BooksTab(library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        val before = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 9))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $before", listOfNotNull(book.title, book.author, before).joinToString(", ")), cards(book))
+        compose.onNode(hasContentDescription(book.title, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        tap(R.string.book_start_over)
+        val after = listOf(compose.activity.getString(R.string.book_chapter_of, 1, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 20))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $after", listOfNotNull(book.title, book.author, after).joinToString(", ")), cards(book))
+    }
+
+    // X1: CD2 added to Folders to skip, the book reads from CD1 alone.
+    @Test(timeout = TIMEOUT_MS)
+    fun aDiscPutInFoldersToSkipLeavesTheCardReadingTheOtherDiscAlone() {
+        val settings = MutableStateFlow(Settings())
+        val (library, _) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20).let { (id, entry) -> id to entry.copy(speed = Speed(2f)) })), settings = settings)
+        val book = library.books.single()
+        val repository = LibraryGraph.repository(compose.activity)
+        compose.setContent { Shell { BooksTab((repository.state.collectAsState().value as LibraryState.Ready).library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        // Both discs, at CD2's second file at 30 s at 2x: 9.5 minutes left of 40, 4.75 at 2x.
+        val before = listOf(compose.activity.getString(R.string.book_chapter_of, 4, 4), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 5))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $before", listOfNotNull(book.title, book.author, before).joinToString(", ")), cards(book))
+        settings.value = Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Lantern Road/CD2")))
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            (repository.state.value as? LibraryState.Ready)?.library?.let { it !== library } == true
+        }
+        compose.waitForIdle()
+        // CD1's second file at 30 s at 1x: 9.5 of its 20 minutes left.
+        val after = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 10))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $after", listOfNotNull(book.title, book.author, after).joinToString(", ")), cards(book))
     }
 
     private companion object {
