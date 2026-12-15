@@ -190,7 +190,7 @@ internal class CampSim(
         /**
          * Wren hosts on its Timeline from [now] and [members] listen, each phone's player under its CampDriver, the songs here
          * on all; those in [iphones] pass [RESUME_GAP_MS] (state table F-26), those in [heres] send HEREs; Wren's reads of
-         * its songs take [songMs] by path.
+         * its songs take [songMs] by path; the [idle] phones are friends not in the Camp.
          */
         suspend fun TestScope.camped(
             members: List<String> = listOf("kit"),
@@ -199,9 +199,10 @@ internal class CampSim(
             now: CampNow = playing,
             heres: Set<String> = emptySet(),
             songMs: Map<String, Long> = emptyMap(),
+            idle: List<String> = emptyList(),
         ): CampSim {
-            val sim = CampSim(this, listOf("wren") + members, iphones, now.queue.associate { (song, ref) -> ref to song.durationMs }, lengthsOn, heres)
-            (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
+            val sim = CampSim(this, listOf("wren") + members + idle, iphones, now.queue.associate { (song, ref) -> ref to song.durationMs }, lengthsOn, heres)
+            (listOf("wren") + members + idle).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
             sim["wren"].player.now = now
             sim["wren"].player.songMs = songMs
             assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
