@@ -419,6 +419,31 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `music after a book within a second of CD2 going away keeps CD2's entry and supersedes it`() = runTest {
+        val both = Library.of(discs[0] + discs[1], Settings())
+        var library = both
+        val (cd2Id, cd2Entry) = disc(discs[1], 10)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState(mapOf(disc(discs[0], 20), cd2Id to cd2Entry))
+            override suspend fun save(state: BookState): Boolean = true
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val port = FakeExtrasPort().apply { positionMs = 42_000 }
+        var part: Int? = 0
+        val driver = BookDriver(port, { part?.let { PlayingBook(both.books.single(), it) } }, { library }, store) { 1_000 }
+        runCurrent()
+        driver.playingChanged(true)
+        // The card out: the library is read again without CD2, and music starts before the player names a book again.
+        library = Library.of(discs[0], Settings())
+        part = null
+        driver.songStarted(uid = 9, lap = false, natural = false)
+        runCurrent()
+        val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!
+        // W1, J42: an absent entry is kept, never folded, and the write supersedes it.
+        assertEquals(cd2Entry, saved.books[cd2Id])
+        assertTrue(cd2Id in saved.books.getValue(library.books.single().id).supersedes)
+    }
+
+    @Test
     fun `an opened file or a resumed queue turned into its book keeps its place leaving a disc in Folders to skip out of supersedes`() {
         val lantern = skipping.books.single()
         val queues = QueueBook().play(lantern.parts.map { it.ref }, 1, bookSource(lantern), now = 1).book

@@ -609,6 +609,66 @@ class BackupNewPhoneTest {
         assertEquals(1 to 2, one.notFound to one.counts[Section.BOOKS])
     }
 
+    // Code council r1 (O-B1): a book this version wrote, restored onto the new phone's files.
+
+    /** Saga's CD1 and CD2 at [root] in [folder], ten files each named 01.mp3 to 10.mp3, ids from [id]. */
+    private fun saga(root: String, folder: String, id: Long): List<Song> =
+        (1..2).flatMap { cd -> (1..10).map { n -> at(root, "$folder/CD$cd/%02d.mp3".format(n), "Saga $cd-$n", "Ada Quill", "Saga", 600_000, id + 100L * cd + n, 9_000_000L + n) } }
+
+    /** Saga written on the old phone at [songs]: at CD2's third file at 5:00 ([finished]: played to its end), CD1's third file away at the last write (carried), CD3's 4.6.0 entry away (superseded). */
+    private fun sagaBooks(songs: List<Song>, finished: Boolean): BookState {
+        val cd3 = songs[0].path.substringBeforeLast("/CD1/") + "/CD3"
+        val full = Library.of(songs, Settings())
+        val part = Library.of(songs - songs[2], Settings())
+        val first = BookState(mapOf(folderBookId(cd3, "Saga").let { id -> id to BookEntry(id, "Saga", "Ada Quill", listOf("$cd3/01.mp3"), lastPlayedAt = T0 + 1) }))
+            .withPlace(full.books.single(), BookPlace(12, 300_000), T0 + 10, full)
+        return if (finished) first.finished(part.books.single(), T0 + 11, part) else first.withPlace(part.books.single(), BookPlace(11, 300_000), T0 + 11, part)
+    }
+
+    /** [state] moved with Saga's files [old] to a new phone of [here], restored, then read as its library reads it (settle). */
+    private fun restoredSaga(state: BookState, old: List<Song>, here: List<Song>): Pair<BookState, Library> {
+        val phone = newPhone()
+        move(old = oldPhone().apply { books = state }, library = oldLibrary + old, phone = phone, phoneLibrary = here)
+        val library = Library.of(here, Settings(), phone.books.marks)
+        return phone.books.settled(library) to library
+    }
+
+    @Test
+    fun `a book this version wrote comes back on another card at its place on the same file there, with its write time and what it supersedes`() {
+        val old = saga(OLD, "Audiobooks/Saga", 2_000)
+        val here = saga(NEW, "Audiobooks/Saga", 3_000)
+        val written = sagaBooks(old, finished = false)
+        val merged = written.books.getValue(folderBookId(OLD + "Audiobooks/Saga", "Saga"))
+        assertEquals(setOf(old[2].path), merged.carried)
+        // Glass Steps left out: no song of the old card's volume on this phone.
+        val (settled, library) = restoredSaga(written, old, newLibrary - newSteps + here)
+        val book = library.books.single { it.title == "Saga" }
+        assertEquals(BookPlace(book.parts.indexOfFirst { it.path == here[12].path }, 300_000), settled.placeOf(book, library))
+        val entry = settled.books.getValue(book.id)
+        assertEquals(merged.writtenAt to merged.supersedes, entry.writtenAt to entry.supersedes)
+    }
+
+    @Test
+    fun `a book this version wrote comes back in another folder of the same card at its place on the same disc there, never the first disc's file of that name`() {
+        val old = saga(OLD, "Audiobooks/Saga", 2_000)
+        val here = saga(OLD, "Audiobooks/Saga (2019)", 3_000)
+        val written = sagaBooks(old, finished = false)
+        val merged = written.books.getValue(folderBookId(OLD + "Audiobooks/Saga", "Saga"))
+        val (settled, library) = restoredSaga(written, old, newLibrary + here)
+        val book = library.books.single { it.title == "Saga" }
+        assertEquals(BookPlace(book.parts.indexOfFirst { it.path == here[12].path }, 300_000), settled.placeOf(book, library))
+        val entry = settled.books.getValue(book.id)
+        assertEquals(merged.writtenAt to merged.supersedes, entry.writtenAt to entry.supersedes)
+    }
+
+    @Test
+    fun `a finished book this version wrote comes back finished in another folder of the same card`() {
+        val old = saga(OLD, "Audiobooks/Saga", 2_000)
+        val here = saga(OLD, "Audiobooks/Saga (2019)", 3_000)
+        val (settled, library) = restoredSaga(sagaBooks(old, finished = true), old, newLibrary + here)
+        assertTrue(settled.readOf(library.books.single { it.title == "Saga" }, library).finished)
+    }
+
     // An older KJB's backup
 
     @Test

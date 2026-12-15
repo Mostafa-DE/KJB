@@ -39,9 +39,12 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueBook
@@ -50,13 +53,18 @@ import app.lyrify.player.Speed
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import app.lyrify.stats.ListeningPeriod
+import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.ammanCalendar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -378,6 +386,45 @@ class BookActionsTest {
         // CD1's second file at 30 s at 1x: 9.5 of its 20 minutes left.
         val after = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 10))).joinToString(", ")
         assertEquals(listOf("${book.title}, $after", listOfNotNull(book.title, book.author, after).joinToString(", ")), cards(book))
+    }
+
+    // Code council r1 (G-B2, MK4, rule BM): on a disc ordered by track, a gone file's bookmark sits where its piece's stored list put it.
+    @Test(timeout = TIMEOUT_MS)
+    fun aBookmarkOnAGoneFileOfATrackOrderedDiscOpensTheFileAfterItInThePiecesList() {
+        val zebra = song("Audiobooks/Tide/zebra.mp3", title = "Zebra Gate", album = "Tide", track = 1, id = 801)
+        val ant = song("Audiobooks/Tide/ant.mp3", title = "Ant Hill", album = "Tide", track = 2, id = 802)
+        val middle = VOLUME + "Audiobooks/Tide/middle.mp3"
+        val library = Library.of(listOf(zebra, ant), Settings())
+        val book = library.books.single()
+        val state = BookState(mapOf(book.id to BookEntry(book.id, "Tide", "Kit Calloway", listOf(zebra.path, middle, ant.path), BookPlace(1, 60_000), middle, lastPlayedAt = 10)))
+        val extras = PlayerExtras.of(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            extras.ready.value
+        }
+        val kept = extras.state.value
+        putBack = { extras.change { kept } }
+        compose.runOnUiThread { extras.change { it.withBookmark(SongRef(middle, null), 60_000, "Quote")!!.first } }
+        compose.setContent { Shell { BookActionsSheet(book, state, library, members = null, onBookPage = null) {} } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Zebra Gate").assertCountEquals(0)
+        compose.onAllNodesWithText("Ant Hill").assertCountEquals(1)
+    }
+
+    // Code council r1 (O4): Insights counts a book once, not each finished entry kept beside its merged one (W12, W13).
+    @Test(timeout = TIMEOUT_MS)
+    fun insightsCountsABookFinishedWhileADiscWasAwayOnce() {
+        val away = Library.of(discs[0], Settings())
+        val state = BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20, finished = true))).finished(away.books.single(), 100, away)
+        assertEquals(2, state.books.values.count { it.finished })
+        books(state, songs = discs[0], settings = flowOf(Settings()))
+        val stats = StatsGraph.stats(compose.activity)
+        val page = scope.async { stats.page(ListeningPeriod.ALL_TIME, 1_000, ammanCalendar) }
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            page.isCompleted
+        }
+        assertEquals(1, runBlocking { page.await() }.cards.milestones?.booksFinished)
     }
 
     private companion object {

@@ -10,6 +10,7 @@ import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import app.lyrify.library.Library
 import app.lyrify.library.song
+import app.lyrify.player.FakeExtrasPort
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -213,6 +214,32 @@ class BookChaptersTest {
         assertEquals(2, reads)
         assertTrue(bookChapters(single, store.state.value, library).isEmpty())
         assertNull(store.state.value.entryOf(single, library)?.chaptersStamp)
+    }
+
+    // Code council r1 (G-B1): one file left of a folder book reads its own chapters, carrying the gone files' paths.
+    @Test
+    fun `the one file left of a folder book keeps its chapters and the count left out through the player's next save`() = runTest {
+        val three = listOf("1", "2", "3").map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", durationMs = 600_000) }
+        val full = Library.of(three, Settings())
+        val lone = Library.of(three.take(1), Settings())
+        val book = lone.books.single()
+        assertEquals(BookKind.SINGLE to full.books.single().id, book.kind to book.id)
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState().withPlace(full.books.single(), BookPlace(0, 60_000), 10, full)
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        val read = listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"))
+        BookChapters(store, { _, _ -> ReadChapters(read, leftOut = 7) }, scope).ensure(book, lone)
+        runCurrent()
+        val port = FakeExtrasPort().apply { positionMs = 120_000 }
+        val driver = BookDriver(port, { PlayingBook(book, 0) }, { lone }, store) { 20 }
+        driver.playingChanged(true)
+        driver.playingChanged(false)
+        runCurrent()
+        val saved = BooksJson.decode(BooksJson.encode(store.state.value))!!.books.getValue(book.id)
+        assertEquals(Triple(read, chaptersStamp(book.parts.single()), 7), Triple(saved.chapters, saved.chaptersStamp, saved.chaptersLeftOut))
+        assertEquals(read, bookChapters(book, store.state.value, lone))
     }
 
     // Books audit, red until fixed

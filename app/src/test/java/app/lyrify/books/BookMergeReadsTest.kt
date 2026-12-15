@@ -1341,4 +1341,97 @@ class BookMergeReadsTest : BookMergeRows() {
         val read = state(piece(c2, finished = true, played = 5), piece(c3, at = c3[1], ms = 300_000, played = 20)).read(library)
         assertRead(read, on(library.only(), c1[0], 0), kind = PlaceKind.FALLBACK)
     }
+
+    // Code council r1
+
+    @Test
+    fun `M8 a gone kept file past the 500th never puts the place back on the files before it`() {
+        val c1 = disc(1, tracks = 502)
+        val full = lib(c1)
+        val written = BookState().withPlace(full.only(), on(full.only(), c1[500], 600_000), now = 20, library = full)
+        val library = lib(c1 - c1[500])
+        // Rule N: passed means the stored files up to and including the kept one, so every file before track 501.
+        assertEquals(on(library.only(), c1[501]).partIndex, written.read(library).place.partIndex)
+    }
+
+    @Test
+    fun `M8 a gone kept file past the 500th in a later disc gets no stand-in on that disc's first tracks`() {
+        val discs = (1..40).map { disc(it, tracks = 14) }
+        val cd38 = discs[37]
+        val full = lib(discs.flatten())
+        val written = BookState().withPlace(full.only(), on(full.only(), cd38[4], 600_000), now = 20, library = full)
+        val library = lib(discs.flatten() - cd38[4])
+        val read = written.read(library)
+        assertTrue("rule N past CD38 track 5, read ${read.place} ${read.kind}", read.place.partIndex > on(library.only(), cd38[3]).partIndex)
+    }
+
+    @Test
+    fun `M8 a superseded entry's kept file past the 500th has heard every file before it`() {
+        val c1 = disc(1, tracks = 2)
+        val c2 = disc(2, tracks = 502)
+        val library = lib(c1 - c1[1] + c2)
+        val book = library.only()
+        val cd2 = piece(c2.take(500), played = 10).let { (key, entry) -> key to entry.copy(place = BookPlace(501, 300_000), partPath = c2[501].path) }
+        val merged = book.id to BookEntry(book.id, "Lantern Road", "Kit Calloway", c1.map { it.path }, BookPlace(1, 60_000), c1[1].path, lastPlayedAt = 20, writtenAt = 20, supersedes = setOf(cd2.first))
+        // Rule B clause 1 from CD1: CD2's files before its kept one are heard wholly (Words), so its kept file at its second.
+        assertRead(state(merged, cd2).read(library), on(book, c2[501], 300_000))
+    }
+
+    @Test
+    fun `M6 a flat folder's entry whose files moved by id into a CD1 folder and were retagged is one piece, and a write keeps its place`() {
+        val old = (1..4).map { song("Audiobooks/Saga/%02d.mp3".format(it), album = "Saga Old", track = it, id = 500L + it, durationMs = 1_800_000) }
+        val now = (1..4).map { song("Audiobooks/Saga/CD1/%02d.mp3".format(it), album = "Saga", track = it, disc = 1, id = 500L + it, durationMs = 1_800_000) }
+        val library = lib(now)
+        val book = library.only()
+        val st = state(piece(old, at = old[2], ms = 600_000, played = 20))
+        assertRead(st.read(library), on(book, now[2], 600_000))
+        assertRead(st.withSpeed(book, Speed(1.5f), now = 50, library = library).read(library), on(book, now[2], 600_000))
+    }
+
+    @Test
+    fun `M9 a partial scan that lists a second copy before the original never moves a 4_6_0 entry onto the copy`() {
+        val c1 = disc(1)
+        val copy = disc(1, book = "Lantern Road (copy)", album = "Lantern Road").map { it.copy(ref = it.ref.copy(mediaStoreId = it.ref.mediaStoreId!! + 50_000)) }
+        val full = lib(c1 + copy)
+        val settled = state(mNoIds(piece(c1, at = c1[2], ms = 600_000, played = 20))).settled(lib(copy)).settled(full)
+        // X5: once the scan lists the original again, its files read directly.
+        assertRead(settled.read(full, eLantern(full)), on(eLantern(full), c1[2], 600_000))
+    }
+
+    @Test
+    fun `M10 settle moves a carried path found in a moved set with the rest of the set`() {
+        val c1 = disc(1)
+        val c2 = disc(2)
+        val c3 = disc(3)
+        val full = lib(c1 + c2)
+        val before = lib(c1 + c2 - c2[3])
+        val written = state(piece(c1, finished = true, played = 10), piece(c2, at = c2[3], ms = 300_000, played = 20), piece(c3, played = 5))
+            .withSpeed(full.only(), Speed(1.25f), now = 50, library = full)
+            .withSpeed(before.only(), Speed(1.5f), now = 100, library = before)
+        assertEquals(setOf(c2[3].path), written.books.getValue(before.only().id).carried)
+        val moved = (1..3).flatMap { disc(it, book = "Lantern Road (2019)", album = "Lantern Road") }
+        assertEquals(moved.map { it.path }.toSet(), written.settled(lib(moved)).books.values.flatMap { it.parts }.toSet())
+    }
+
+    @Test
+    fun `M4 a write carrying a 4_6_0 path with no size keeps the other files' sizes, so a file moved up out of its disc is still found`() {
+        val c1 = disc(1)
+        val c2 = disc(2)
+        val gone = lib(c1 + c2 - c2[2])
+        val played = state(piece(c1, played = 10), mNoIds(piece(c2, at = c2[2], ms = 300_000, played = 20)))
+            .withSpeed(gone.only(), Speed(1.5f), now = 50, library = gone)
+            .withPlace(gone.only(), on(gone.only(), c1[1], 300_000), now = 100, library = gone)
+            .settled(gone)
+        val up = eFile("02.mp3", 2, null, 9002)
+        val library = lib(c1 - c1[1] + up + c2 - c2[2])
+        assertRead(played.read(library), on(library.only(), up, 300_000), kind = PlaceKind.DIRECT)
+    }
+
+    @Test
+    fun `R1 a finished disc set aside keeps the card off Not started`() {
+        val library = lib(disc(1))
+        // R1: Not started only with no piece finished; H3: Not started only by R1. CD2 is a finished piece, set aside (D1).
+        val status = bookStatus(library.only(), state(piece(disc(2), finished = true, played = 20)), library)
+        assertTrue("card: $status", status is BookStatus.Listening)
+    }
 }

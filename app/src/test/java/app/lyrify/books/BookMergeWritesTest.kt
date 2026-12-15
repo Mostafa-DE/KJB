@@ -907,6 +907,24 @@ class BookMergeWritesTest : BookMergeRows() {
     }
 
     @Test
+    fun `W12 a write past 200 books never evicts an entry the merged one supersedes or a Mark finished one, but the one active longest ago`() {
+        val cd1 = disc(1)
+        val cd2 = disc(2)
+        val away = lib(cd1)
+        val cd2Entry = piece(cd2, at = cd2[3], ms = 200_000, played = 20)
+        val quiet = lib(listOf(song("Audiobooks/Quiet Harbour.m4b", id = 70)))
+        val fillers = (0 until 197).associate { i -> "${VOLUME}Audiobooks/Filler $i.m4b".let { path -> path to BookEntry(path, "Filler $i", parts = listOf(path), lastPlayedAt = 100L + i) } }
+        val before = state(piece(cd1, finished = true, played = 10), cd2Entry).markFinished(away.only(), 5_000, away)
+            .markFinished(quiet.only(), 5_001, quiet)
+            .let { it.copy(books = it.books + fillers) }
+        assertEquals(200, before.books.size)
+        val tide = lib(listOf(song("Audiobooks/New Tide.m4b", id = 71)))
+        val after = before.withPlace(tide.only(), BookPlace(0, 60_000), 6_000, tide)
+        // Spec (b): an absent entry is never deleted (CD2's, superseded, holds W12's Finished); then by latest activity.
+        assertEquals(setOf("${VOLUME}Audiobooks/Filler 0.m4b"), before.books.keys + tide.only().id - after.books.keys)
+    }
+
+    @Test
     fun `W13 played to the end of CD1 while CD2 is away, then CD2 back, reads Finished`() {
         val cd1 = disc(1, tracks = 10)
         val cd2 = disc(2)
