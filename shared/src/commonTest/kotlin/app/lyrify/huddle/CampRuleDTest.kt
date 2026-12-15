@@ -726,8 +726,9 @@ class CampRuleDTest {
 
     @Test
     fun `T-A11-17 case 11 the cap hitting both iPhones whose member is the target and leaves in the wait ends the Camp by state with no second HAND_OVER`() = runTest {
-        val sim = held(listOf("kit", "auk", "rook"), iphones = setOf("kit"), heres = setOf("kit"), lengthsOn = mapOf("kit" to mapOf(refs[0] to 1_000L)))
-        // Kit's own file ran out: it holds listening. Its cap comes a moment before wren's, its LEAVE in the wait.
+        // Kit's own file ran out: it holds listening, first in join order (no HERE, which would tell its file's length). Its
+        // cap comes a moment before wren's, its LEAVE in the wait.
+        val sim = held(listOf("kit", "auk", "rook"), iphones = setOf("kit"), lengthsOn = mapOf("kit" to mapOf(refs[0] to 1_000L)))
         sim["kit"].link.slowTo["f-wren"] = 2_000
         sim.drivers.getValue("kit").front(false)
         wait(1_000)
@@ -757,8 +758,8 @@ class CampRuleDTest {
         sim.drivers.getValue("wren").front(false)
         wait(CampDriver.HOLD_CAP_MS + 1_500)
         assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
-        assertEquals(listOf("auk"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         wait(5_000)
+        assertEquals(listOf("auk"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
         assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
         assertEquals("f-auk", sim["rook"].view.hostId)
@@ -854,8 +855,9 @@ class CampRuleDTest {
         handing(sim)
         val s = sim.seq("wren")
         wait(1_000)
+        // Too short a freeze for its gate to hold its sends: only the exit's own check keeps the ended state in.
         sim.net.freeze("wren")
-        wait(70_000)
+        wait(10_000)
         val sent = sim.net.sent.size
         sim.net.thaw("wren", awakeMs = 0)
         // Auk took over at S on its own: its INVITE is the first thing wren runs.
@@ -966,7 +968,6 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 5_000)
         // Kit's INVITE to wren never gets there.
         sim["kit"].link.nullAnswers["f-wren"] = 1
-        sim["wren"].link.slowTo["f-kit"] = 1_500
         wait(5_000)
         handing(sim)
         sim.net.freeze("wren")
@@ -1138,7 +1139,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `T-A11-17 case 17 a Camp gone silent for everyone during step 0 is ended`() = runTest {
+    fun `T-A11-17 case 17 a Camp nobody listens to any more during step 0 is ended`() = runTest {
         val sim = held(listOf("kit"), idle = listOf("rook"))
         val campId = sim["wren"].view.campId!!
         wait(CampDriver.HOLD_CAP_MS - 2_000)
@@ -1147,8 +1148,10 @@ class CampRuleDTest {
         assertTrue(sim["rook"].camp.join(campId))
         wait(5_000)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        assertTrue(sim["wren"].camp.remove(1, now = true))
-        assertTrue(sim["wren"].camp.silentForAll())
+        assertTrue(sim["kit"].camp.leave())
+        assertTrue(sim["rook"].camp.leave())
+        runCurrent()
+        assertTrue(sim["wren"].camp.listeningNow().isEmpty())
         wait(3_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
