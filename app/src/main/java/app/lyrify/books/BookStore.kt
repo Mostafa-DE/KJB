@@ -212,8 +212,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /** The entries read here: by key or a file here, by their ids alone when all their files moved from this book's folder or a disc folder in it (M6), or as a moved set (M9). */
         private val entries: List<BookEntry> = (
             near + byIds.filter { entry ->
-                // A carried path not found, or a path absent in this scan, never holds the entry back (M6, M10).
-                entry.parts.filter { (it !in entry.carried && it in listed) || it in moved }.let { own -> own.isNotEmpty() && own.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } }
+                // A carried path not found, or a path absent in this scan, never holds the entry back (M6, M10); a renumbered file does.
+                entry.parts.filter { (it !in entry.carried && it in listed) || it in moved }.let { own -> own.isNotEmpty() && own.all { path -> path in moved && !renumbered(entry, path) && inBook(path.substringBeforeLast('/')) } }
             } + follows.keys
             ).distinct()
 
@@ -358,12 +358,18 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             return away.groupBy { bookDirOf(it) to folderOf(it.id)?.second }.values.mapNotNull { set ->
                 set.associateWith { entry ->
                     val named = entry in reads.named
-                    fun match(path: String) = (if (named) index["$root/${path.removePrefix(bookDirOf(entry) + "/")}"]?.takeIf { parts[it].path !in byPart } else moved[path])
+                    fun match(path: String) = (if (named) index["$root/${path.removePrefix(bookDirOf(entry) + "/")}"]?.takeIf { parts[it].path !in byPart } else moved[path].takeUnless { renumbered(entry, path) })
                         ?.takeIf { SongResolver.volumeOf(path) in reads.library.mounted }
                     // A carried path follows when found, and never holds the set back (M10).
                     entry.parts.filter { it !in entry.carried || match(it) != null }.associate { path -> path to (match(path) ?: return@mapNotNull null) }
                 }
             }.fold(emptyMap<BookEntry, Map<String, Int>>()) { all, set -> all + set }.takeIf { all -> all.flatMapTo(HashSet()) { (entry, found) -> found.values + entry.carried.mapNotNull(moved::get) }.size == parts.size }.orEmpty()
+        }
+
+        /** Whether the file [entry]'s [path] was found as was renumbered, not moved (M9): another entry stored it at its path with its size of today, and [entry] noted another size. A size not known is no evidence. */
+        private fun renumbered(entry: BookEntry, path: String): Boolean {
+            val song = moved[path]?.let(parts::get) ?: return false
+            return entry.partSizes.getOrNull(entry.parts.indexOf(path)).let { it != null && it != song.sizeBytes } && byPart[song.path].orEmpty().any { it.partSizes.getOrNull(it.parts.indexOf(song.path)) == song.sizeBytes }
         }
 
         /** Whether [dir] is the book folder or a disc folder in it (M6). */
