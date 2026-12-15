@@ -565,7 +565,6 @@
     <string name="camp_added_by_you">added by you</string>
     <!-- The heart after who added a song: it is one of their favourites (TalkBack). -->
     <string name="camp_in_favourites">In %1$s\'s Favourites</string>
-    <string name="camp_in_your_favourites">In your Favourites</string>
     <string name="camp_play_row">Play %1$s now</string>
     <string name="camp_take_out">Take %1$s out</string>
     <!-- A member's Next while only the host controls. -->
@@ -743,6 +742,13 @@
     <string name="camp_dedication_note">%1$s: %2$s</string>
     <string name="camp_thanks">❤️ Thanks</string>
     <string name="camp_thanked">%1$s: ❤️ Thanks</string>
+    <!-- Who moved the song for everyone: "Auk skipped the track ⏭", "Auk cued up Paper Lantern 🎸", "Auk jumped to 1:23". -->
+    <string name="camp_moved_next">%1$s skipped the track ⏭</string>
+    <string name="camp_moved_previous">%1$s spun it back a track ⏮</string>
+    <string name="camp_moved_pick">%1$s cued up %2$s 🎸</string>
+    <string name="camp_moved_seek">%1$s jumped to %2$s</string>
+    <string name="camp_moved_top">%1$s ran it back from the top 🔁</string>
+    <string name="camp_moved_called">%1$s called the skip ⏭</string>
     <!-- A one-song Add's dedication on the pick sheet (4.5, social): a friend in the Camp, then a one-line note. -->
     <string name="camp_dedicate_to">Dedicate to… (optional)</string>
     <string name="camp_dedicate_note">Add a note, like: this solo is yours 🎸</string>

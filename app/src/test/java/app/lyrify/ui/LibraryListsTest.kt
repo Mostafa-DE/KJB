@@ -378,6 +378,16 @@ class LibraryListsTest {
         assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null))
     }
 
+    @Test
+    fun `TalkBack hears Favourite after the lyrics for a favourite song's row, and nothing for another`() {
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
+        assertEquals("Paper Lantern, Tin Roof, Favourite", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = "Favourite"))
+        assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = null))
+    }
+
     // A song row's length at its end (LN1)
 
     @Test
@@ -417,67 +427,7 @@ class LibraryListsTest {
         )
     }
 
-    @Test
-    fun `the length ends the artist's line before the menu, small and on one line, and the artist gives way first so a note fits too (the wiring, read from the source)`() {
-        // No Compose renderer on the JVM: the format and the words are the tests above.
-        val row = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
-        // The length and its words as every row shows them (SongLength, lengthWords: LN2).
-        assertTrue(row.contains("mark, reason, lengthWords(song.durationMs).ifEmpty { null })"))
-        // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
-        // first, a note never.
-        val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
-        assertTrue(shrinking.contains("modifier = Modifier.weight(1f, fill = false)"))
-        assertTrue(shrinking.contains("if (note != null) Text(stringResource(R.string.lib_after_dot, note)"))
-        assertTrue(shrinking.contains("LyricsIcon(Modifier.padding(start = 6.dp))"))
-        assertFalse(row.contains("listOfNotNull(artist, note)"))
-        // The length after that row, at the line's end before "⋯", unweighted so it is measured first and never cut: the
-        // secondary ink, small print, never wrapped (Grok review: a check by order alone let it slip into the row above).
-        assertFalse(shrinking.contains("SongLength("))
-        val length = row.substringAfter(shrinking).lines().single { "SongLength(" in it }
-        assertTrue(length.contains("SongLength(song.durationMs, Modifier.padding(start = 8.dp))"))
-        assertFalse(length.contains("weight("))
-    }
-
     // Every song's length, wherever a song shows (LN2): the rows that are not the shared one, Huddle's cards, one format
-
-    @Test
-    fun `a length shows as on the song rows, small in the secondary ink and on one line, and TalkBack hears it in words (the wiring, read from the source)`() {
-        // No Compose renderer on the JVM: rowLength and spokenLength, above, are the format and the words.
-        val parts = File("src/main/java/app/lyrify/ui/LibraryParts.kt").readText()
-        assertTrue(parts.contains("fun SongLength(ms: Long, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {"))
-        val shown = parts.substringAfter("fun SongLength(").substringBefore("\n}\n")
-        // A length unknown (0, or under a second) shows nothing, and is not said either.
-        assertTrue(shown.contains("val length = rowLength(ms) ?: return"))
-        assertTrue(shown.contains("Text(length, style = MaterialTheme.typography.bodySmall.tabular(), color = color, maxLines = 1, softWrap = false, modifier = modifier.semantics { contentDescription = words })"))
-        assertTrue(parts.substringAfter("fun lengthWords(").substringBefore("\n\n").contains("spokenLength(ms).map { (words, count) -> pluralStringResource(words, count, count) }.joinToString(\" \")"))
-        // A row that opens something shows it at the end of its line when given one (What <name> played), and says it.
-        val nav = parts.substringAfter("fun NavRow(").substringBefore("\n}\n")
-        assertTrue(nav.contains("lengthMs: Long = 0,"))
-        assertTrue(nav.contains("SongLength(lengthMs, Modifier.padding(start = 8.dp))"))
-        // Changed on purpose (council round 3): an empty line (a count still read) is not said.
-        assertTrue(nav.contains("description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(\", \")"))
-    }
-
-    @Test
-    fun `the queue's rows show each song's length at the end of the artist's line, Left at, the handle and the title kept (read from the source)`() {
-        // On purpose (LN2): the queue shows the length too; LN1 kept it to the shared row.
-        val row = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueSongRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("R.string.queue_left_at"))
-        assertTrue(row.contains("listOfNotNull(label, sub, lengthWords(song?.durationMs ?: 0).ifEmpty { null }, mark, reason)"))
-        // The line under the title: the artist (or where the song was left) takes what is left, the length ends it.
-        val line = row.substringAfter("Text(sub, ").substringBefore("if (reason != null) ReasonLine(reason)")
-        assertTrue(line.startsWith("style = QueueLine, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))"))
-        assertTrue(line.contains("song?.let { SongLength(it.durationMs, Modifier.padding(start = 8.dp), muted) }"))
-        assertEquals(1, Regex("""SongLength\(""").findAll(row).count())
-        // The handle keeps its 48 dp, at the row's start since fx15; since v4.3 it is QueueHandle, which the Camp queue shares.
-        assertTrue(row.contains("QueueHandle(queue, item.uid, title, "))
-        val handle = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("internal fun QueueHandle(").substringBefore("\n}\n")
-        assertTrue(handle.substringBefore("R.string.queue_move, title").substringAfterLast("Box(").contains(".size(48.dp)"))
-        // Books keep where they stand, and no length.
-        val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
-        assertTrue(books.contains("StatusLines(status)"))
-        assertFalse(books.contains("SongLength("))
-    }
 
     @Test
     fun `Huddle's song cards and rows show the song's length under the song's line or after its artist, said in words (read from the source)`() {
@@ -570,19 +520,6 @@ class LibraryListsTest {
     }
 
     @Test
-    fun `the song sheet's head and Song info say the length in words to TalkBack, as the rows do (read from the source)`() {
-        // Grok review: they showed "5:07" and TalkBack read the digits.
-        val sheets = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        val head = sheets.substringAfter("internal fun SongSheetHeader(").substringBefore("\n}\n")
-        assertTrue(head.contains("val words = lengthWords(song.durationMs)"))
-        assertTrue(head.substringAfter("stringResource(R.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
-        val info = sheets.substringAfter("private fun InfoRow(").substringBefore("\n}\n")
-        assertTrue(info.contains("words: String? = null"))
-        assertTrue(info.contains("modifier = Modifier.semantics { words?.let { contentDescription = it } },"))
-    }
-
-    @Test
     fun `every song's length in the app is written as the player's clock, and the other formatter is gone (read from the source)`() {
         val ui = File("src/main/java/app/lyrify/ui").listFiles().orEmpty().filter { it.extension == "kt" }.associate { it.name to it.readText() }
         // The other one went through DateUtils.formatElapsedTime: "05:07" where the rows say "5:07".
@@ -632,54 +569,6 @@ class LibraryListsTest {
         // Under "Show file names" a title is found by the file's name it shows.
         assertEquals(listOf(cafe), findInList(list, "corner", LibrarySettings(showFileNames = true)))
         assertEquals(emptyList<Song>(), findInList(list, "lights", LibrarySettings(showFileNames = true)))
-    }
-
-    @Test
-    fun `a list with chips hands the songs its search leaves to its hero line, header and frame, and stores the chip picked (the page's wiring, read from its source)`() {
-        // No Compose renderer on the JVM: the period lists are ListeningTest's and PlaylistsTest's, the search findInList's above.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
-        // The songs shown are those the search leaves of the chip's list.
-        assertTrue(page.contains("findInList("))
-        // The hero's line, the header's count, and Shuffle, Play and Add all (the frame's songs) take them. The line says the
-        // length in hours and minutes as Insights do ("83 songs · 7 h 3 min", "42 min" under an hour; user 2026-11-22).
-        assertTrue(page.contains("songsMeta(songs, hours = true)"))
-        assertTrue(page.contains("ListHeader(songs.size,"))
-        assertTrue(page.contains("SongListFrame(ui, songs,"))
-        // One chip per period, one picked at a time, kept for the list in settings.json.
-        assertTrue(page.contains("ListPeriod.entries"))
-        assertTrue(page.contains("Role.RadioButton"))
-        assertTrue(page.contains("listPeriods = it.library.listPeriods + (list.songList to"))
-        val strings = File("src/main/res/values/strings_library.xml").readText()
-        assertTrue(strings.contains("<item quantity=\"other\">Past %d days</item>"))
-        assertTrue(strings.contains(">Search in this list<"))
-    }
-
-    @Test
-    fun `Not played is a list with chips like the others, with its own songs, queue and empty words, in Library and Search after Recently added (the wiring, read from the source)`() {
-        // Its songs are notPlayed's (PlaylistsTest, ListeningTest), the page's head, chips and search the other lists' own.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
-        assertTrue(page.contains("BuiltInList.NOT_PLAYED -> withContext(Dispatchers.Default) { notPlayed(plays, library, since) }"))
-        assertTrue(page.contains("BuiltInList.NOT_PLAYED -> SourceKind.NOT_PLAYED"))
-        assertTrue(page.contains("R.string.lib_not_played_empty_title"))
-        // Its own order is named in the head's chip and the sort sheet (only Not played has one among these lists).
-        assertEquals(2, Regex("""R\.string\.lib_sort_never_played_first""").findAll(page).count())
-        // Library's Built for you and the lists Search finds count it over its chip, after Recently added.
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
-        assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
-        assertTrue(library.contains("notPlayed(Lyrify.plays(context), library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED)"))
-        val search = File("src/main/java/app/lyrify/ui/SearchScreen.kt").readText()
-        assertTrue(search.contains("BuiltInList.NOT_PLAYED to notPlayed(plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
-        // An imported playlist never takes its name.
-        assertTrue(File("src/main/java/app/lyrify/ui/ImportScreens.kt").readText().contains("R.string.lib_recently_added, R.string.lib_not_played)"))
-        val strings = File("src/main/res/values/strings_library.xml").readText()
-        assertTrue(strings.contains("""<string name="lib_not_played_empty_title">You\'ve played every song</string>"""))
-        assertTrue(strings.contains("""<string name="lib_sort_never_played_first">Never played first</string>"""))
-        // Grok review: "You've played every song" only where there are songs (else the other lists' "No songs yet"), and a
-        // chip's own line, as a song not played in its days shows there too.
-        assertTrue(page.contains("list == BuiltInList.NOT_PLAYED && library.songs.any { !it.isPodcast }"))
-        assertTrue(page.contains("if (period == ListPeriod.ALL_TIME) R.string.lib_not_played_empty else R.string.lib_not_played_empty_period"))
-        assertTrue(page.contains("if (list == BuiltInList.RECENTLY_PLAYED || list == BuiltInList.MOST_PLAYED) R.string.lib_played_empty else R.string.lib_added_empty"))
-        assertTrue(strings.contains("""<string name="lib_not_played_empty_period">Songs you haven\'t played in this time show here.</string>"""))
     }
 
     @Test

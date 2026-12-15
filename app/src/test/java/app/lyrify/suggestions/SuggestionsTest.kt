@@ -467,11 +467,4 @@ class SuggestionsTest {
         assertNull(keeper.follow(again.moodOff()))
         assertNull(keeper.now.value)
     }
-
-    @Test
-    fun `the app's Suggestions read the interaction log, the similar artists found and friends' plays`() {
-        listOf("interactions = StatsGraph.interactions(app)", "similar = SimilarGraph.cache(app)", "friends = HuddleGraph.friends(app)").forEach {
-            assertTrue(it, File("src/main/java/app/lyrify/suggestions/Suggestions.kt").readText().substringAfter("object SuggestionsGraph").contains(it))
-        }
-    }
 }

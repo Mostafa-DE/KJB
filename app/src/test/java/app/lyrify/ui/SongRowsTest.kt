@@ -244,10 +244,56 @@ class SongRowsTest {
         // A list from 0 to 1000 px, its edges 100 px deep, at most 20 px this frame; rows 100 px tall.
         assertEquals(0f, edgeScroll(400f, 500f, 0f, 1000f, 100f, 20f))
         assertEquals(0f, edgeScroll(100f, 200f, 0f, 1000f, 100f, 20f))
-        assertEquals(-10f, edgeScroll(50f, 150f, 0f, 1000f, 100f, 20f))
-        assertEquals(-20f, edgeScroll(-30f, 70f, 0f, 1000f, 100f, 20f))
-        assertEquals(10f, edgeScroll(850f, 950f, 0f, 1000f, 100f, 20f))
+        // Halfway from the edge's inner border to where the finger can take the row (its middle at the list's edge), an
+        // eighth of the most (the depth cubed); there, the most.
+        assertEquals(-2.5f, edgeScroll(25f, 125f, 0f, 1000f, 100f, 20f))
+        assertEquals(-20f, edgeScroll(-50f, 50f, 0f, 1000f, 100f, 20f))
+        assertEquals(2.5f, edgeScroll(875f, 975f, 0f, 1000f, 100f, 20f))
         assertEquals(20f, edgeScroll(950f, 1050f, 0f, 1000f, 100f, 20f))
+    }
+
+    @Test
+    fun `at the edge's inner border a held row scrolls slowly for a short move, and deep in it fast enough to cross 500 queue rows in a few seconds`() {
+        // At 1 px a dp: the list's room from 0 to 1000, a 60 dp queue row held [depth] of the way from the edge's inner
+        // border to where the finger can take it (its middle at the room's end).
+        val edge = SCROLL_EDGE.value
+        val most = SCROLL_FASTEST.value
+        fun down(depth: Float) = (1000f - edge + depth * (edge + 30f)).let { bottom -> edgeScroll(bottom - 60f, bottom, 0f, 1000f, edge, most) }
+        fun up(depth: Float) = (edge - depth * (edge + 30f)).let { top -> edgeScroll(top, top + 60f, 0f, 1000f, edge, most) }
+
+        assertEquals(0f, down(0f))
+        assertEquals(0f, up(0f))
+        // A quarter of the way in: under two 60 dp queue rows a second.
+        assertTrue("${down(0.25f)}", down(0.25f) > 0f && down(0.25f) < 120f)
+        listOf(0.25f, 0.5f, 0.75f, 1f).zipWithNext().forEach { (a, b) -> assertTrue("$a $b", down(a) < down(b)) }
+        assertEquals(-down(0.5f), up(0.5f))
+        // Capped past the edge, at a speed that crosses 500 queue rows in under 7 seconds.
+        assertEquals(down(1f), down(3f))
+        assertEquals(-down(1f), up(3f))
+        assertTrue("${down(1f)}", 500 * 60f / down(1f) < 7f)
+    }
+
+    @Test
+    fun `a held row in both edges of a short room scrolls toward the one it is deeper in`() {
+        // A room 100 px tall, its edges 64 px deep: a 60 px row is in both wherever it is.
+        val nearFoot = edgeScroll(30f, 90f, 0f, 100f, 64f, 10f)
+        assertTrue("$nearFoot", nearFoot > 0f)
+        assertEquals(-nearFoot, edgeScroll(10f, 70f, 0f, 100f, 64f, 10f))
+        // As deep in each, up.
+        val middle = edgeScroll(20f, 80f, 0f, 100f, 64f, 10f)
+        assertTrue("$middle", middle < 0f)
+    }
+
+    @Test
+    fun `the edge scroll ramps up over half a second from when it starts, as Android's auto-scroll does`() {
+        val ms = 1_000_000L
+        // The row deep in the edge, its most 20 px this frame: none at first, half at 250 ms, all from 500 ms on.
+        fun speed(after: Long) = edgeScroll(950f, 1050f, 0f, 1000f, 100f, 20f * edgeRamp(after * ms))
+        assertEquals(0f, speed(0))
+        assertEquals(10f, speed(250))
+        assertEquals(20f, speed(500))
+        assertEquals(20f, speed(2_000))
+        assertEquals(500 * ms, SCROLL_RAMP_NS)
     }
 
     @Test
@@ -288,11 +334,89 @@ class SongRowsTest {
         fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f)
 
         assertEquals(0f, step(300))
-        // Just under the top bar, and just over the Now bar.
-        assertEquals(-10f, step(-10))
-        assertEquals(-4f, step(30))
-        assertEquals(4f, step(610))
-        assertEquals(10f, step(640))
+        // The row's middle at the top bar's foot, and at the Now bar's top (a pixel inside): the most; halfway there, an
+        // eighth of it.
+        assertEquals(-10f, step(-29))
+        assertEquals(-1.25f, step(11))
+        assertEquals(1.25f, step(629))
+        assertEquals(10f, step(669))
+    }
+
+    @Test
+    fun `under buttons pinned over the rows the auto-scroll's top edge starts at their foot`() {
+        // A queue page's Resume and Play from start stay pinned over its songs, here their first 150 px.
+        val info = layout(size = 1000, before = 0, after = 0, rows = listOf(row(0, key = "buttons", size = 150)))
+        fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f, pinned = "buttons")
+
+        assertEquals(0f, step(250))
+        assertEquals(-1.25f, step(161))
+        assertEquals(-10f, step(120))
+        assertEquals(-10f, step(100))
+        assertEquals(10f, step(970))
+    }
+
+    @Test
+    fun `a held row reaches the edge scroll's most exactly where the finger's travel ends`() {
+        // The room from 0 to 1000: a 60 px row held at 300, and one with 20 px of it over the list's top.
+        for (offset in listOf(300, -20)) {
+            val info = layout(size = 1000, before = 0, after = 0, rows = listOf(row(offset)))
+            val room = info.travel("row")!!
+            fun step(by: Float) = edgeStep(info, row(offset), by, edge = 50f, most = 10f)
+
+            assertEquals(-10f, step(room.start))
+            assertEquals(10f, step(room.endInclusive))
+            assertTrue("${step(room.start + 5f)}", step(room.start + 5f) > -10f)
+            assertTrue("${step(room.endInclusive - 5f)}", step(room.endInclusive - 5f) < 10f)
+        }
+    }
+
+    @Test
+    fun `a held row's finger takes it no further than its room, and counts how far it has gone back toward each edge`() {
+        val finger = FingerTravel()
+        finger.lift(-100f..200f)
+        // Down 150 px, then 80 of which the room has 50, then 10 the row cannot go.
+        assertEquals(150f, finger.follow(150f))
+        assertEquals(50f, finger.follow(80f))
+        assertEquals(0f, finger.follow(10f))
+        assertEquals(240f, finger.down)
+        assertEquals(0f, finger.up)
+        // Back up: the row stays at its room's end till the finger is back there; the finger's way up counts all of it.
+        assertEquals(0f, finger.follow(-30f))
+        assertEquals(-20f, finger.follow(-30f))
+        assertEquals(60f, finger.up)
+        assertEquals(240f, finger.down)
+
+        // Lifted with its middle over the room's top (most of it hidden), the row comes into the room as the finger moves.
+        finger.lift(10f..300f)
+        assertEquals(10f, finger.follow(-5f))
+        assertEquals(0f, finger.follow(-5f))
+        assertEquals(10f, finger.up)
+
+        // Lifted again, nothing counts yet; with no room known the row goes with the finger.
+        finger.lift(null)
+        assertEquals(0f, finger.up)
+        assertEquals(0f, finger.down)
+        assertEquals(-500f, finger.follow(-500f))
+        assertEquals(500f, finger.up)
+        assertEquals(0f, finger.down)
+    }
+
+    @Test
+    fun `the edge scroll passing rows under a held row ticks at most once each 100 ms, the finger a tick a place`() {
+        var ticks = 0
+        val reorder = SongReorder(tick = { ticks++ })
+        val ms = 1_000_000L
+        reorder.start(songs, 0, "song ${lantern.path}")
+        // A row scrolls under the held row each 50 ms: a tick at the first and the third, not the second.
+        reorder.ride(ROW, ROW, 0L)
+        reorder.ride(ROW, ROW, 50 * ms)
+        reorder.ride(ROW, ROW, 100 * ms)
+        assertEquals(listOf(1, 2, 3, 0), reorder.shown(songs))
+        assertEquals(2, ticks)
+        // The finger takes it back up two places: a tick each.
+        reorder.drag(-2 * ROW, ROW)
+        assertEquals(listOf(1, 0, 2, 3), reorder.shown(songs))
+        assertEquals(4, ticks)
     }
 
     // Stable entries, and the writes in turn
@@ -363,8 +487,8 @@ class SongRowsTest {
     }
 
     /** A list's layout as Compose gives it, [size] px tall with [before] and [after] px of padding. */
-    private fun layout(size: Int, before: Int, after: Int): LazyListLayoutInfo = object : LazyListLayoutInfo {
-        override val visibleItemsInfo: List<LazyListItemInfo> = emptyList()
+    private fun layout(size: Int, before: Int, after: Int, rows: List<LazyListItemInfo> = emptyList()): LazyListLayoutInfo = object : LazyListLayoutInfo {
+        override val visibleItemsInfo: List<LazyListItemInfo> = rows
         override val viewportStartOffset: Int = -before
         override val viewportEndOffset: Int = size - before
         override val totalItemsCount: Int = 10
@@ -373,11 +497,11 @@ class SongRowsTest {
     }
 
     /** A held row 60 px tall at [offset] in its list's layout. */
-    private fun row(offset: Int): LazyListItemInfo = object : LazyListItemInfo {
+    private fun row(offset: Int, key: Any = "row", size: Int = 60): LazyListItemInfo = object : LazyListItemInfo {
         override val index: Int = 3
-        override val key: Any = "row"
+        override val key: Any = key
         override val offset: Int = offset
-        override val size: Int = 60
+        override val size: Int = size
     }
 
     private companion object {

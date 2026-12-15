@@ -67,7 +67,8 @@ import java.util.concurrent.ConcurrentHashMap
  * backup and for a book whose files moved, with each part's MediaStore id ([partIds], empty when none had one) and size
  * ([partSizes]); 4.6.0 kept neither. The place is part [place] at its position, the part known by its path ([partPath])
  * first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a single file's
- * as read, kept while [chaptersStamp] (its size and change time) holds.
+ * as read, kept while [chaptersStamp] (the reader's version, its size and change time) holds, and [chaptersLeftOut] how
+ * many more it has past [BookState.MAX_CHAPTERS].
  */
 data class BookEntry(
     val id: String,
@@ -86,6 +87,7 @@ data class BookEntry(
     val writtenAt: Long? = null,
     val carried: Set<String> = emptySet(),
     val supersedes: Set<String> = emptySet(),
+    val chaptersLeftOut: Int = 0,
 )
 
 /** How a read found [BookRead.place]: a piece's own place, a fallback, or an end that is shown only (Play there plays nothing). */
@@ -292,7 +294,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val entry: BookEntry? by lazy {
             live.firstOrNull()?.let { lead ->
                 val read = lead.copy(place = read.place, partPath = read.partPath, speed = read.speed, lastPlayedAt = read.playedAt, finished = read.finished)
-                if (book.kind != BookKind.SINGLE || lead.parts == parts.map { it.path }) read else read.copy(chapters = null, chaptersStamp = null)
+                if (book.kind != BookKind.SINGLE || lead.parts == parts.map { it.path }) read else read.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0)
             }
         }
 
@@ -503,9 +505,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { it.copy(speed = speed.normalised()) }
 
-    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]): no act of the user, so no write time. */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library): BookState =
-        change(book, null, library) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
+    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]), no act of the user, so no write time: those past [MAX_CHAPTERS] only counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none. */
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library, leftOut: Int = 0): BookState =
+        change(book, null, library) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -605,6 +607,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     companion object {
         const val MAX_BOOKS: Int = 200
         const val MAX_CHAPTERS: Int = 2_000
+
+        /** Chapters past [MAX_CHAPTERS] a book may say it leaves out: a count past this comes from a broken table, not a book. */
+        const val MAX_CHAPTERS_LEFT_OUT: Int = 100_000
+
         const val MAX_PARTS: Int = 500
         const val MAX_TITLE: Int = 200
 
@@ -706,6 +712,7 @@ object BooksJson {
             entry.writtenAt?.let { put(WRITTEN_AT_KEY, JsonPrimitive(it)) }
             if (entry.carried.isNotEmpty()) put(CARRIED_KEY, strings(entry.carried))
             if (entry.supersedes.isNotEmpty()) put(SUPERSEDES_KEY, strings(entry.supersedes))
+            entry.chaptersLeftOut.takeIf { it > 0 }?.let { put(CHAPTERS_LEFT_OUT_KEY, JsonPrimitive(it)) }
         },
     )
 
@@ -742,6 +749,7 @@ object BooksJson {
             writtenAt = stored[WRITTEN_AT_KEY]?.number()?.longOrNull,
             carried = carried,
             supersedes = texts(SUPERSEDES_KEY).toSet(),
+            chaptersLeftOut = stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0,
         )
     }
 
@@ -822,6 +830,7 @@ object BooksJson {
     private const val WRITTEN_AT_KEY: String = "writtenAt"
     private const val CARRIED_KEY: String = "carried"
     private const val SUPERSEDES_KEY: String = "supersedes"
+    private const val CHAPTERS_LEFT_OUT_KEY: String = "chaptersLeftOut"
     private const val START_KEY: String = "startMs"
     private const val END_KEY: String = "endMs"
 }

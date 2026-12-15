@@ -24,6 +24,7 @@
 :ai-shared ai-shared/src/main
 :dl-addon dl-addon/src/main
 :addon-shared addon-shared/src/main
+:llama llama/src/main/cpp/nuqta_jni.cpp
 
 # Named by the tests but not read as files, so not inputs (the read check accepts them):
 -:app ai-addon  LicencesTest names the add-on folders; it reads only their assets, above

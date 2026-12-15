@@ -137,17 +137,17 @@ class BackupRestoreTest {
     }
 
     @Test
-    fun `a restore keeps the phone's own tour, What's new and notifications state, so a new phone sees the tour once`() {
-        val seen = BackupFixtures.settings.copy(nav = NavSettings(setupDone = true, tourSeen = true, notificationsDenied = true, notificationDenials = 2))
+    fun `a restore keeps the phone's own tour, What's new, notifications and Arabic set answers, so a new phone sees the tour once`() {
+        val seen = BackupFixtures.settings.copy(nav = NavSettings(setupDone = true, tourSeen = true, notificationsDenied = true, notificationDenials = 2, arabicOcrDeclined = true))
         val backup = BackupFixtures.contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(settings = seen)))
         val fresh = MemoryStores(settings = Settings())
-        val toured = MemoryStores(settings = Settings(nav = NavSettings(tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1)))
+        val toured = MemoryStores(settings = Settings(nav = NavSettings(tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1, arabicOcrDeclined = true)))
 
         runBlocking { plan(contents = backup).apply(setOf(Section.SETTINGS), fresh, newId) }
         restore(toured, chosen = setOf(Section.SETTINGS))
 
         assertEquals(NavSettings(), fresh.settings.nav)
-        assertEquals(NavSettings(setupDone = false, tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1), toured.settings.nav)
+        assertEquals(NavSettings(setupDone = false, tourSeen = true, whatsNewSeen = 19, notificationsDenied = true, notificationDenials = 1, arabicOcrDeclined = true), toured.settings.nav)
     }
 
     @Test
@@ -426,6 +426,21 @@ class BackupRestoreTest {
         assertEquals(phone.copy(lastPlayedAt = T0 + 9), merged(phone.copy(lastPlayedAt = T0 + 9), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 7), merged(phone.copy(lastPlayedAt = T0 + 7), backup))
         assertEquals(phone.copy(lastPlayedAt = T0 + 2), merged(phone.copy(lastPlayedAt = T0 + 2), backup.copy(lastPlayedAt = null)))
+    }
+
+    // Books audit round 2: the count of chapters not shown goes with the chapters and stamp it was counted with, the phone's.
+    @Test
+    fun `of a book on both, the phone's count of chapters not shown stays with its chapters`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = T0 + 9)
+        val phone = backup.copy(lastPlayedAt = T0 + 2, chapters = listOf(Chapter(0, 36_000_000, "The Whole Archive")), chaptersStamp = "300000000:9", chaptersLeftOut = 40)
+        fun merged(phone: BookEntry, backup: BookEntry) = RestorePlan.mergeBooks(BookState(mapOf(phone.id to phone)), BookState(mapOf(backup.id to backup))).books.getValue(archive.path)
+
+        // A v4.6.0 backup, or one made before the book was read: neither has a count.
+        assertEquals(40, merged(phone, backup).chaptersLeftOut)
+        assertEquals(40, merged(phone, BooksJson.decode(BooksJson.encode(BookState(mapOf(backup.id to backup))))!!.books.getValue(archive.path)).chaptersLeftOut)
+        // One a backup brought never pairs with the phone's chapters.
+        assertEquals(40, merged(phone, backup.copy(chaptersLeftOut = 7)).chaptersLeftOut)
+        assertEquals(0, merged(phone.copy(chaptersLeftOut = 0), backup.copy(chaptersLeftOut = 7)).chaptersLeftOut)
     }
 
     @Test

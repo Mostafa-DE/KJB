@@ -47,7 +47,7 @@ class LibriVoxBooksDeviceTest {
     private fun chapters(book: Book): List<Chapter> {
         val file = book.parts.single()
         val started = System.nanoTime()
-        val read = runBlocking { Media3Chapters(context).read(file.path, file.durationMs) }
+        val read = runBlocking { Media3Chapters(context).read(file.path, file.durationMs)?.chapters }
         Log.i(LOG_TAG, "books device test: ${read?.size} chapters read in ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} ms")
         return checkNotNull(read) { "not read" }
     }

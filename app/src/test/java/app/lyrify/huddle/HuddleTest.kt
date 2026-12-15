@@ -1603,7 +1603,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's (Grok review, ho1)`() = runTest {
+    fun `a friend whose clock is ahead keeps their place, their times taken as told, never cut to this phone's`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper", ahead = 5 * 60_000L)
         val (juniperOnWren, _) = friends(wren, juniper)
@@ -1727,7 +1727,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a friend's now shows on the other phone in memory only, and a read of only plays and nows asks no acknowledgement`() = runTest {
+    fun `a friend's now shows on the other phone in memory only, and a read of only nows asks no acknowledgement, one with a play asks one`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
@@ -1742,13 +1742,17 @@ class HuddleTest {
         assertTrue("in memory only, never in huddle.json", wrenState.now.live.isEmpty())
         assertFalse("never in huddle.json", HuddleJson.encode(wren.state.first()).contains("\"live\""))
         assertEquals("the play is kept as before", listOf(FriendPlay(juniperOnWren.id, now, bell)), wrenState.now.plays)
-        assertEquals("a play goes once read, a now stays the newest: nothing to acknowledge", acks, server.requests.count { it == "ack" })
+        assertEquals("a play is acknowledged, as the server keeps it until then (D12)", acks + 1, server.requests.count { it == "ack" })
         assertEquals(listOf(Kind.NOW), server.waiting(wrenOnJuniper.outBox).map { server.kinds[it.seq] })
+        juniper.listening(NowState.PAUSED, 31_000, now + Huddle.NOW_GAP_MS) { bell to true }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals("a now stays the newest: nothing to acknowledge", acks + 1, server.requests.count { it == "ack" })
         // A card still is acknowledged.
         juniper.send(wrenOnJuniper.id, song)
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.sync()
-        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(acks + 2, server.requests.count { it == "ack" })
     }
 
     @Test
@@ -2350,7 +2354,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a profile a full mailbox refused never makes a card send try again or say not sent (b2 council r1)`() = runTest {
+    fun `a profile a full mailbox refused never makes a card send try again or say not sent`() = runTest {
         val logged = ArrayList<String>()
         val (wren, wrenState) = phone("Wren", log = { logged += it })
         val (juniper, _) = phone("Juniper")
@@ -2513,6 +2517,27 @@ class HuddleTest {
         assertEquals(inbox, lost.cards())
         assertEquals(2_500, lost.friendPlays("f1", 0, 10_000).size)
         assertEquals(plays.size, HuddleFriends(lost).since(0).size)
+    }
+
+    @Test
+    fun `plays read whose history write fails are not acknowledged and stay on the server, then are kept and acknowledged at the next sync`() = runTest {
+        val wrenHistory = history()
+        val (wren, _) = phone("Wren", history = wrenHistory)
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        juniper.played(bell, now)
+        juniper.played(lantern, now + 1)
+        val acks = server.requests.count { it == "ack" }
+        val plays = { server.waiting(wrenOnJuniper.outBox).count { server.kinds[it.seq] == Kind.PLAY } }
+        wrenHistory.failing = true
+        assertFalse(wren.sync())
+        assertEquals("a play not kept is not acknowledged", acks, server.requests.count { it == "ack" })
+        assertEquals("so the server keeps both, whatever after the read asked (D12)", 2, plays())
+        wrenHistory.failing = false
+        assertTrue(wren.sync())
+        assertEquals(setOf(bell, lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song }.toSet())
+        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(0, plays())
     }
 
     @Test

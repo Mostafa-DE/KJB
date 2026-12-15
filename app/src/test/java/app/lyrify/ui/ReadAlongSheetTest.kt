@@ -10,9 +10,17 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import app.lyrify.BuildConfig
+import app.lyrify.books.Book
+import app.lyrify.books.BookKind
+import app.lyrify.books.BookState
 import app.lyrify.data.LedgerState
+import app.lyrify.library.Library
+import app.lyrify.library.song
+import app.lyrify.models.NpuChips
 import app.lyrify.reading.ReadAlong
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfId
@@ -24,6 +32,7 @@ import app.lyrify.reading.groupField
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +43,8 @@ import org.robolectric.annotation.Config
 /**
  * Read-along's pairing on an audiobook's sheet (Q5): the shelf's PDFs, the book's own group's first and then by title;
  * a pick pairs it and, while battery use is not Unrestricted, shows Keep running with read-along's line; a paired book
- * shows why its run waits, Change PDF and Stop read-along. Tools' AI page shows read-along's run log.
+ * shows why its run waits, Change PDF and Stop read-along. Tools' AI page shows read-along's run log. The book's sheet
+ * offers Read along, and Tools its log, only while read-along is on: debug builds, until the held-out accuracy run passes.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -68,6 +78,34 @@ class ReadAlongSheetTest {
     /** The activity's toasts, which a sheet's window needs. */
     @Composable
     private fun Toasts(content: @Composable () -> Unit) = CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
+
+    @After
+    fun cleanUp() {
+        ReadAlong.on = BuildConfig.READ_ALONG
+    }
+
+    @Test
+    fun `a book's sheet offers Read along while read-along is on`() {
+        ReadAlong.on = true
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
+                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), Library.of(listOf(song(PATH, isAudiobook = true)), Settings()), members, onBookPage = null) {} }
+            }
+        }
+        compose.onNodeWithText("Read along").assertIsDisplayed()
+    }
+
+    @Test
+    fun `with read-along off a book's sheet has no Read along`() {
+        ReadAlong.on = false
+        compose.setContent {
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }) {
+                Toasts { BookActionsSheet(Book(PATH, BookKind.SINGLE, "Salt Lattice", null, listOf(song(PATH, isAudiobook = true))), BookState(), Library.of(listOf(song(PATH, isAudiobook = true)), Settings()), members, onBookPage = null) {} }
+            }
+        }
+        compose.onNodeWithText("Remove from shelf").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Read along").fetchSemanticsNodes().size)
+    }
 
     @Test
     fun `the PDFs to pair are the book's own group's first, then the rest by title, never a removed one`() {
@@ -164,6 +202,7 @@ class ReadAlongSheetTest {
 
     @Test
     fun `Tools' AI page has Read-along log, which shows read-along's run log`() {
+        ReadAlong.on = true
         val ledger = LedgerState()
         compose.setContent {
             CompositionLocalProvider(
@@ -189,6 +228,33 @@ class ReadAlongSheetTest {
     }
 
     @Test
+    fun `with read-along off Tools' AI page has no Read-along log`() {
+        ReadAlong.on = false
+        val ledger = LedgerState()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) },
+                LocalLyrics provides LyricsUi(ledger, PlainTiming.NO_AI, RemovalState({ emptySet() }, {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {}),
+            ) {
+                Toasts {
+                    AiPage(
+                        AiState(NpuChips.ALL.first(), newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        emptyMap(),
+                        waiting = null,
+                        doneToday = 0,
+                        AiActions({}, {}, {}, {}, { "" }, readAlongLog = { "read-along: stopped" }),
+                        onOpenStatus = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Run log").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Read-along log").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun `stopping read-along leaves the field empty on every member`() {
         val stopped = shelf.edited(members, ReadAlong.EBOOK, JsonPrimitive(APPLE.hex), clock).edited(members, ReadAlong.EBOOK, JsonNull, clock)
         assertEquals(JsonNull, stopped.groupField(members, ReadAlong.EBOOK))
@@ -198,6 +264,7 @@ class ReadAlongSheetTest {
 
     private companion object {
         const val T0: Long = 1_800_000_000_000L
+        const val PATH = "Audiobooks/Salt Lattice.m4b"
         val PHONE = ShelfId("a1".repeat(16))
         val BOOK = ShelfId("10".repeat(16))
         val OWN = ShelfId("20".repeat(16))

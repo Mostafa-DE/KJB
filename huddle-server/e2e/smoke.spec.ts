@@ -47,7 +47,8 @@ async function post(path: string, body: unknown) {
 
 beforeAll(async () => {
   server = spawn(process.execPath, ["node_modules/srvx/bin/srvx.mjs", "--prod", "-s", "../client", "dist/server/server.js"], {
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production" },
+    // A made-up owner setup code for this local server only, so the sync test can create an account.
+    env: { ...process.env, PORT: String(PORT), NODE_ENV: "production", HUDDLE_SYNC_BOOTSTRAP: "e2e-owner-setup-code" },
     stdio: "inherit",
   })
   for (let tries = 0; tries < 100; tries++) {
@@ -171,6 +172,50 @@ describe("the built server", () => {
 
     expect(response.status).toBe(415)
     expect(await response.json()).toEqual({ error: "unsupported_media_type" })
+  })
+
+  it("serves sync: creates the owner account by setup code, pushes an item as binary and pulls it back", async () => {
+    const created = await post("/api/v1/sync/open", {
+      handle: randomBytes(16).toString("base64url"),
+      auth: randomId(),
+      create: true,
+      bootstrap: "e2e-owner-setup-code",
+    })
+    expect(created).toMatchObject({ status: 200, body: { owner: true } })
+    const { token, device } = created.body
+    const id = randomBytes(16)
+    const sealed = randomBytes(300)
+    const head = randomBytes(120)
+    const u32 = (value: number) => Buffer.from([value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255])
+    // Draft 5's push body: count, then each item (id, kind, key version, 16 zero bytes, length, sealed), then the head.
+    // Kind `device` (0x0b), whose pulled frame names the device that pushed it.
+    const body = Buffer.concat([u32(1), id, Buffer.of(0x0b), u32(1), Buffer.alloc(16), u32(sealed.length), sealed, u32(head.length), head])
+
+    const pushed = await fetch(`${BASE}/api/v1/sync/push`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream", Authorization: `Bearer ${token}`, "X-Sync-Seq": "0", "X-Real-IP": "10.1.2.5" },
+      body: new Uint8Array(body),
+    })
+    const pulled = await fetch(`${BASE}/api/v1/sync/pull`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Real-IP": "10.1.2.5" },
+      body: JSON.stringify({ token, after: 0 }),
+    })
+    const answer = Buffer.from(await pulled.arrayBuffer())
+    const unknown = await post("/api/v1/sync/pull", { token: randomId(), after: 0 })
+
+    expect(pushed.status).toBe(200)
+    expect(await pushed.json()).toEqual({ seqs: [1] })
+    expect(pulled.status).toBe(200)
+    expect(pulled.headers.get("content-type")).toBe("application/octet-stream")
+    // The top (next seq, more, count), one item's 57-byte frame and its sealed bytes, then the head.
+    expect([Number(answer.readBigUInt64BE(0)), answer[8], answer.readUInt32BE(9)]).toEqual([1, 0, 1])
+    expect(answer.subarray(13, 29)).toEqual(id)
+    expect(Number(answer.readBigUInt64BE(13 + 21))).toBe(1)
+    expect(answer.subarray(13 + 37, 13 + 53).toString("base64url")).toBe(device)
+    expect(answer.subarray(13 + 57, 13 + 57 + sealed.length)).toEqual(sealed)
+    expect(answer.subarray(13 + 57 + sealed.length + 4)).toEqual(head)
+    expect(unknown).toMatchObject({ status: 401, body: { error: "signed_out" } })
   })
 
   it("serves the scripts and styles the invite page loads", async () => {

@@ -137,6 +137,14 @@ data class CampDedication(val to: String, val note: String? = null)
  */
 data class CampGone(val self: String, val bye: String? = null, val at: Long)
 
+/**
+ * Who moved a Camp's song for everyone, in its host's states for a moment (who moved): its random [id], when on the server's
+ * clock ([at]), who ([self], their [HuddleState.self]), and what: a Next, a Previous or a seek to [positionMs] ([action]),
+ * or none for a pick of [song] from the Camp queue. A skip the host let a member have names who [asked] for it, as the
+ * host knew them.
+ */
+data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null)
+
 /** The host's answer to a member's suggestion (4.5, social): the suggestion ADD's message [id], and whether it was [added] (else Not now). */
 data class CampSuggestAnswer(val id: String, val added: Boolean)
 
@@ -238,7 +246,8 @@ sealed interface Message {
      * answer [k]; none from a host on its own queue. From a host on 4.5 (social; a KJB before passes over them): the song's
      * [dedication], everyone's [cues] of the last moments, the [gone] list, an ended Camp's [closing] line
      * ([Messages.CAMP_CLOSERS]), and the host's answer to this member's suggestion ([suggestAnswer]). Whether members' asks to
-     * invite go out at once ([membersInvite], F1; a KJB before passes over it).
+     * invite go out at once ([membersInvite], F1; a KJB before passes over it). Who [moved] the song last (who moved; a KJB
+     * 4.6 passes over it).
      */
     data class CampState(
         override val id: String,
@@ -273,6 +282,7 @@ sealed interface Message {
         val closing: String? = null,
         val suggestAnswer: CampSuggestAnswer? = null,
         val membersInvite: Boolean = false,
+        val moved: CampMove? = null,
     ) : Message
 
     /**
@@ -367,7 +377,8 @@ class NowCover(val jpeg: ByteArray)
  * "b" goodbye, "r" time), "cl" the closing line (an END's too), "sa" the answer to a member's suggestion ("i" its ADD's
  * id, "o" added or not_now); an ADD's "sg", a LEAVE's or a HAND_OVER's "by", a HERE's "dk", a member's "dk" and "lc".
  * From 4.6 (F1): a BRING's or a HEARD's "wh", a state's "mi". From 4.7 (F2): a MEET_ASK's or a MEET's "wh" and "iv",
- * and a HEARD's that acks a MEET_ASK, a member's "mt".
+ * and a HEARD's that acks a MEET_ASK, a member's "mt". Who moved: a state's "mv" ("i" id, "r" time, "w" who, "a" a Next's, a
+ * Previous' or a seek's action, "p" a seek's place, "s" a pick's song, "q" who asked for a skip the host let go).
  * A card's song file is "f": "h" hash, "x" extension, "g" id, "o" host, "z" size, "b" parts, "e" expiry, "k" key, "w"
  * token, "c" the Camp, "r" on request (u6); its synced lyrics beside the card "l": "t" the `.lrc`, "y" who made it when the AI did (4.3). A message of an unknown kind or format (a newer KJB's) reads as null and is dropped; a field it does not
  * know is passed over.
@@ -542,9 +553,10 @@ object Messages {
             message is Message.CampSignal && message.songs.isNotEmpty() -> CAMP_ADD_SIZE
             else -> SIZES.first()
         } + if (cover == null) 0 else plain.size - json(message.copy(cover = null)).size
-        // A full state leaves its reactions and cues out first, then its next songs' notes (each still naming who it is for),
-        // before it cuts a song's tags; never the playing song's note nor the gone list.
+        // A full state leaves who moved out first, then its reactions and cues, then its next songs' notes (each still naming
+        // who it is for), before it cuts a song's tags; never the playing song's note nor the gone list.
         if (message is Message.CampState && plain.size >= room) {
+            if (message.moved != null) return encode(message.copy(moved = null))
             if (message.reactions.isNotEmpty() || message.cues.isNotEmpty()) return encode(message.copy(reactions = emptyList(), cues = emptyList()))
             if (message.next.any { it.dedication?.note != null }) return encode(message.copy(next = message.next.map { it.copy(dedication = it.dedication?.copy(note = null)) }))
         }
@@ -685,6 +697,21 @@ object Messages {
                             else -> return@let null
                         }
                         CampSuggestAnswer(answer.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@let null, added)
+                    },
+                    // A move a newer KJB tells, of no one or no time, a seek with no place or a pick with no song: none.
+                    moved = (camp[MOVED_KEY] as? JsonObject)?.let move@{ move ->
+                        val action = move.text(ACTION_KEY)?.let { name ->
+                            CampAction.entries.firstOrNull { it.name.lowercase() == name && (it == CampAction.NEXT || it == CampAction.PREVIOUS || it == CampAction.SEEK) } ?: return@move null
+                        }
+                        CampMove(
+                            move.text(ID_KEY)?.takeIf(RANDOM_ID::matches) ?: return@move null,
+                            move.long(SERVER_MS_KEY) ?: return@move null,
+                            move.text(SELF_KEY)?.takeIf(Invites.SELF::matches) ?: return@move null,
+                            action,
+                            if (action == CampAction.SEEK) move.long(POSITION_KEY)?.takeIf { it >= 0 } ?: return@move null else 0,
+                            if (action == null) (move[SONG_KEY] as? JsonObject)?.let(::songOf) ?: return@move null else null,
+                            move.text(ASKED_KEY)?.takeIf(Invites.SELF::matches),
+                        )
                     },
                 )
             }
@@ -913,6 +940,18 @@ object Messages {
                                 }
                                 message.closing?.let { put(CLOSING_KEY, JsonPrimitive(it)) }
                                 message.suggestAnswer?.let { put(SUGGEST_ANSWER_KEY, JsonObject(mapOf(ID_KEY to JsonPrimitive(it.id), ANSWERED_KEY to JsonPrimitive(if (it.added) ADDED else NOT_NOW)))) }
+                                message.moved?.let { move ->
+                                    put(
+                                        MOVED_KEY,
+                                        JsonObject(
+                                            listOfNotNull(
+                                                ID_KEY to JsonPrimitive(move.id), SERVER_MS_KEY to JsonPrimitive(move.at), SELF_KEY to JsonPrimitive(move.self), move.action?.let { ACTION_KEY to JsonPrimitive(it.name.lowercase()) },
+                                                (POSITION_KEY to JsonPrimitive(move.positionMs)).takeIf { move.action == CampAction.SEEK }, move.song?.let { SONG_KEY to songJson(it) },
+                                                move.asked?.let { ASKED_KEY to JsonPrimitive(it) },
+                                            ).toMap(),
+                                        ),
+                                    )
+                                }
                             },
                         ),
                     )
@@ -974,7 +1013,7 @@ object Messages {
             is Message.Play -> copy(song = song.cut())
             is Message.Now -> copy(song = song.cut())
             is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
-            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
+            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) }, moved = moved?.copy(song = moved.song?.cut()))
             is Message.CampSignal -> copy(song = song?.cut(), songs = songs.map { it.copy(song = it.song.cut()) })
             is Message.Bye, is Message.Profile, is Message.CampReact -> this
         }
@@ -1192,6 +1231,12 @@ object Messages {
     /** A member's asks to invite (F1): who, and Friends can invite. */
     private const val WHO_KEY = "wh"
     private const val MEMBERS_INVITE_KEY = "mi"
+
+    /** Who moved the song last (who moved). */
+    private const val MOVED_KEY = "mv"
+
+    /** In who moved: the member who asked for the skip the host let go. */
+    private const val ASKED_KEY = "q"
 
     /** A friend request in a Camp (F2): its invite code, and a member who takes them. */
     private const val MEET_CODE_KEY = "iv"

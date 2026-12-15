@@ -98,7 +98,8 @@ export async function sendMessage(mailbox: string, kind: MessageKind, data: stri
 
 /**
  * Live messages of each asked mailbox after its cursor, oldest first, within the per-mailbox and per-answer limits.
- * Plays are deleted as they are handed out, each to one call only; cards, profiles and signals wait for an ack; a now or
+ * A play stays until a read's `after` or an ack covers it ([deleteReadPlays], [ackMessages]) or it expires, so one handed
+ * to a socket or a call that never reached the phone comes again; cards, profiles and signals wait for an ack; a now or
  * a Camp state goes to every read until a newer one replaces it or it expires, so a read without a cursor finds what
  * each friend does now.
  */
@@ -138,20 +139,28 @@ export async function readInbox(asked: Array<{ mailbox: string; after?: string }
     answers.push({ mailbox, rows: handed, more })
   }
 
-  // A play goes to the call whose delete removed it; another call reading it at the same moment leaves it out.
-  const handedOnce = answers.flatMap((answer) => answer.rows.filter((row) => row.kind === "play").map((row) => row.id))
-  const claimed = new Set(
-    handedOnce.length === 0
-      ? []
-      : (await db.delete(messages).where(inArray(messages.id, handedOnce)).returning({ id: messages.id })).map((row) => row.id),
-  )
   return answers.map(({ mailbox, rows, more }) => ({
     mailbox,
-    messages: rows
-      .filter((row) => row.kind !== "play" || claimed.has(row.id))
-      .map((row) => ({ id: String(row.id), kind: row.kind, data: row.data, sentAt: row.sentAt.getTime() })),
+    messages: rows.map((row) => ({ id: String(row.id), kind: row.kind, data: row.data, sentAt: row.sentAt.getTime() })),
     more,
   }))
+}
+
+/**
+ * Deletes, per mailbox, the plays up to and including the `after` a phone read from: it has them. Only a phone's own
+ * cursor, never the one a socket keeps of what it pushed, which may not have reached the phone.
+ */
+export async function deleteReadPlays(read: Array<{ mailbox: string; after?: string }>) {
+  const covered = read.filter((entry) => entry.after !== undefined)
+  if (covered.length === 0) return
+  await db
+    .delete(messages)
+    .where(
+      and(
+        eq(messages.kind, "play"),
+        or(...covered.map(({ mailbox, after }) => and(eq(messages.mailboxHash, storageKey(mailbox)), lte(messages.id, Number(after))))),
+      ),
+    )
 }
 
 /**

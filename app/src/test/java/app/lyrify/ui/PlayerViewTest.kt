@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.State
@@ -25,10 +28,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
@@ -39,6 +45,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -50,18 +57,33 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.settings.ThemeChoice
 import coil3.annotation.ExperimentalCoilApi
+import coil3.EventListener
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.asImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.imageLoader
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
+import coil3.request.Options
+import coil3.request.SuccessResult
 import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +94,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,6 +103,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -108,6 +132,139 @@ class PlayerViewTest {
     @Test
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
         assertEquals(listOf(1, 1), backdropsAsked())
+    }
+
+    @Test
+    @OptIn(ExperimentalCoilApi::class)
+    fun aSongWhoseSmallCoverIsInMemoryShowsInTheBackdropAtOnceAndOneThatIsNotFadesIn() {
+        // Read ahead before a skip (PW3): the next song's small cover is in memory, so no frame shows the song before it.
+        val ahead = backdropCoverKey(SongArt(songs[1].path))
+        compose.activity.imageLoader.memoryCache!!.set(ahead, MemoryCache.Value(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage()))
+        var path by mutableStateOf(songs[0].path)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell {
+                // Each song's cover a colour of its own.
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> AsyncImagePainter.State.Loading(ColorPainter(if ((request.data as SongArt).path == songs[1].path) Color.Blue else Color.Red)) }) {
+                    Backdrop(path, null)
+                }
+            }
+        }
+        fun glow(): Int = compose.onRoot().captureToImage().asAndroidBitmap().let { it.getPixel(it.width / 2, it.height / 20) }
+        // The first frame whose glow is not [from]'s, frame by frame: when the change starts depends on the main looper.
+        fun firstChange(from: Int): Int {
+            var frames = 0
+            var now = from
+            while (now == from && frames++ < 30) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeByFrame()
+                now = glow()
+            }
+            return now
+        }
+        try {
+            compose.mainClock.advanceTimeBy(1_000)
+            path = songs[1].path
+            val snapped = firstChange(glow())
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals("no frame half way from the song before", glow(), snapped)
+            path = songs[0].path
+            val fading = firstChange(glow())
+            compose.mainClock.advanceTimeBy(1_000)
+            assertNotEquals("a cover not in memory fades in", glow(), fading)
+        } finally {
+            compose.activity.imageLoader.memoryCache!!.remove(ahead)
+        }
+    }
+
+    @Test
+    fun theShellReadsTheNextSongsCoversIntoMemoryAheadOfASkipWithNeitherThePlayerNorTheNowBarDrawn() {
+        load()
+        val before = compose.activity.imageLoader
+        val loader = pixelCovers()
+        SingletonImageLoader.setUnsafe(loader)
+        // The shell asks the session's controller: here the service binds to nothing (ReorderHandleTest).
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        try {
+            compose.setContent { Shell { rememberOwnNow() } }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[0].path))] != null }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![backdropCoverKey(SongArt(songs[1].path))] != null }
+        } finally {
+            SingletonImageLoader.setUnsafe(before)
+        }
+    }
+
+    @Test
+    fun theNowBarAloneReadsOnlyItsOwnSmallCoverNeverThePlayersOne() {
+        // The shell reads the player's cover ahead (PW3): one read in the Now bar too was the same cover read twice.
+        val before = compose.activity.imageLoader
+        val started = ConcurrentHashMap.newKeySet<ImageRequest>()
+        val ended = ConcurrentHashMap.newKeySet<ImageRequest>()
+        val loader = pixelCovers(object : EventListener() {
+            override fun onStart(request: ImageRequest) { started += request }
+            override fun onSuccess(request: ImageRequest, result: SuccessResult) { ended += request }
+            override fun onError(request: ImageRequest, result: ErrorResult) { ended += request }
+            override fun onCancel(request: ImageRequest) { ended += request }
+        })
+        SingletonImageLoader.setUnsafe(loader)
+        val art = SongArt(songs[0].path)
+        try {
+            compose.setContent { Shell { NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", art, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {}) } }
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); loader.memoryCache!![barCoverKey(art)] != null }
+            compose.waitForIdle()
+            // Every read the bar started has ended, so a read of the player's cover would be in memory by now.
+            compose.waitUntil(5_000) { shadowOf(Looper.getMainLooper()).idle(); ended.containsAll(started) }
+            assertEquals(setOf(barCoverKey(art)), loader.memoryCache!!.keys.filter { it.key == coverKey(art) }.toSet())
+        } finally {
+            SingletonImageLoader.setUnsafe(before)
+        }
+    }
+
+    @Test
+    fun onTheDarkThemeAPressOnAFilledButtonOrAPlayCircleWashesItInItsOwnInkNotThePagesWhichIsItsFill() {
+        load()
+        val connection = PlayerGraph.connection(compose.activity)
+        val ui = connection.ui.value!!
+        var chrome: ChromeColors? = null
+        compose.setContent {
+            Shell {
+                LyrifyTheme(DisplaySettings(ThemeChoice.DARK)) {
+                    chrome = LocalChromeColors.current
+                    Column {
+                        LyrifyButton("Made-up action", onClick = {})
+                        MainRow(ui, Settings(), connection)
+                        NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = {}, onPlayPause = {})
+                        LyrifyChip(selected = false, onClick = {}, role = Role.Button) { Text("Made-up chip") }
+                    }
+                }
+            }
+        }
+        // The page's ink is the dark theme's light fill itself: a press in it showed nothing.
+        assertTrue(contrast(DarkColors.onBackground, chrome!!.action) < 1.1f)
+        val inset = with(compose.density) { 6.dp.roundToPx() }
+        fun fill(node: SemanticsNodeInteraction): Color = node.captureToImage().asAndroidBitmap().let { Color(it.getPixel(inset, it.height / 2)) }
+        fun toInk(color: Color, ink: Color): Float = abs(color.red - ink.red) + abs(color.green - ink.green) + abs(color.blue - ink.blue)
+        val faint = mutableListOf<String>()
+        // A chip has no ink of its own: its press is in the page's.
+        for ((control, ink) in listOf(
+            compose.onNodeWithText("Made-up action") to chrome!!.onAction,
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)) to chrome!!.onAction,
+            compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_pause)) to chrome!!.onAction,
+            compose.onNodeWithText("Made-up chip") to DarkColors.onBackground,
+        )) {
+            val rest = fill(control)
+            // The play circles make their press feedback at the first touch, drawn here from the second: two presses each.
+            var pressed = rest
+            repeat(2) {
+                control.performTouchInput { down(center) }
+                compose.mainClock.advanceTimeBy(500)
+                pressed = fill(control)
+                control.performTouchInput { cancel() }
+                compose.mainClock.advanceTimeBy(1_000)
+            }
+            if (toInk(pressed, ink) > toInk(rest, ink) - 0.1f) faint += "${control.fetchSemanticsNode().config.run { getOrNull(SemanticsProperties.ContentDescription) ?: getOrNull(SemanticsProperties.Text) }}: $rest pressed is $pressed"
+        }
+        assertEquals(emptyList<String>(), faint)
     }
 
     @Test
@@ -556,6 +713,16 @@ class PlayerViewTest {
         lyrics = true
         return listOf(player, count())
     }
+
+    /** The app's image loader, but each cover read hands a pixel (these songs have no file), which goes into memory as a cover would. */
+    private fun pixelCovers(listener: EventListener = EventListener.NONE): ImageLoader = songImageLoader(compose.activity).newBuilder().components {
+        add(SongArtKeyer())
+        add(object : Fetcher.Factory<SongArt> {
+            override fun create(data: SongArt, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
+                override suspend fun fetch(): FetchResult = ImageFetchResult(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).asImage(), isSampled = false, dataSource = DataSource.DISK)
+            }
+        })
+    }.eventListener(listener).build()
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */
     private fun load() {

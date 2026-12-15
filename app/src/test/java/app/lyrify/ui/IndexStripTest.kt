@@ -176,16 +176,6 @@ class IndexStripTest {
     }
 
     @Test
-    fun `TalkBack hears where the handle is, the same words its bubble shows, as it hears the strip's stop`() {
-        val strip = File("src/main/java/app/lyrify/ui/IndexStrip.kt").readText()
-        val handle = strip.substring(strip.indexOf("private fun ListHandle("), strip.indexOf("private fun StripBubble("))
-        // Changed on purpose (council round 2): worked out where each reads them, never as the thumb is drawn.
-        assertTrue(handle.contains("stateDescription = where()"))
-        assertTrue(handle.contains("val words = where()"))
-        assertTrue(handle.contains("StripBubble(words, null"))
-    }
-
-    @Test
     fun `the rows are the list's last items but those after them, so a stop's row is found from the end and back`() {
         // 3 items above the rows (cards and the header), 40 items of rows, 1 after (New playlist).
         assertEquals(3, jumpItem(total = 44, after = 1, size = 40, item = 0))

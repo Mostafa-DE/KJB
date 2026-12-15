@@ -6,7 +6,9 @@ import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import app.lyrify.BuildConfig
 import app.lyrify.overnight.AiLyrics
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -30,7 +32,8 @@ import java.net.URI
 /**
  * Read-along's run policy: the user-started run starts only with the model here and the battery not low, in the service
  * type of the phone's Android; with no model it starts the download and waits, and a release without the model fails
- * that download cleanly; the system's time limit stops the run and writes the cap marker the AI shares.
+ * that download cleanly; the system's time limit stops the run and writes the cap marker the AI shares. Read-along is on
+ * in debug builds only until the held-out accuracy run passes: off, nothing starts.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -46,6 +49,32 @@ class ReadAlongStartTest {
     fun cleanUp() {
         ReadAlong.modelFile(app).delete()
         AiLyrics.appOpened(app)
+        ReadAlong.on = BuildConfig.READ_ALONG
+    }
+
+    @Test
+    fun `read-along is on in debug builds and off in release ones, the bench builds included`() {
+        // nonMinifiedRelease and benchmarkRelease start from release and keep its value.
+        assertEquals(BuildConfig.DEBUG, ReadAlong.on)
+        val gradle = File("build.gradle.kts").readText()
+        assertTrue(gradle.substringAfter("\n        debug {").substringBefore("\n        }\n").contains("buildConfigField(\"boolean\", \"READ_ALONG\", \"true\")"))
+        assertTrue(gradle.substringAfter("\n        release {").substringBefore("\n        }\n").contains("buildConfigField(\"boolean\", \"READ_ALONG\", \"false\")"))
+        assertEquals(2, Regex("\"READ_ALONG\"").findAll(gradle).count())
+        assertTrue(File("src/main/java/app/lyrify/reading/ReadAlong.kt").readText().contains("internal var on = BuildConfig.READ_ALONG"))
+    }
+
+    @Test
+    fun `with read-along off a start starts no run and fetches no model, with the model here or not`() {
+        WorkManager.getInstance(app).cancelUniqueWork("readalong-models").result.get()
+        ReadAlong.on = false
+        ReadAlong.modelFile(app).apply { parentFile?.mkdirs() }.writeText("model")
+        battery(low = false)
+        assertFalse(ReadAlong.start(app, ShelfId("ab"), 2))
+        ReadAlong.modelFile(app).delete()
+        assertFalse(ReadAlong.start(app, ShelfId("ab"), 2))
+
+        assertNull(shadowOf(app).nextStartedService)
+        assertTrue(WorkManager.getInstance(app).getWorkInfosForUniqueWork("readalong-models").get().none { it.state == WorkInfo.State.ENQUEUED })
     }
 
     @Test

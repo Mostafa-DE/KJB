@@ -73,11 +73,13 @@ class BooksUiTest {
             "book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_source", "book_no_lyrics",
             "shelf_not_here", "shelf_audiobook", "shelf_listened", "shelf_finished_on", "shelf_part_at",
             "reader_page_of", "reader_no_hits", "reader_page_spoken", "reader_page_in", "shelf_spot_not_found",
+            "reader_imperfect", "reader_reading",
         )
         // TEST CHANGED: the missing-part notice is a sentence (X8).
         val sentences = setOf(
             "speed_book_sentence", "book_looks_like", "book_part_missing", "book_cover", "shelf_mixed", "shelf_conflict",
             "reader_not_here", "reader_crashed", "reader_text_failed", "reader_locked", "reader_open_failed", "reader_page_failed", "reader_too_big",
+            "reader_models_title", "reader_models_text",
         )
         strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
         assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))
@@ -88,5 +90,24 @@ class BooksUiTest {
         assertTrue(strings.values.none { '\u2014' in it })
         assertFalse(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains('\u2014'))
         File("src/main/java/app/lyrify/books").listFiles().orEmpty().forEach { assertFalse(it.name, it.readText().contains('\u2014')) }
+    }
+
+    // Books audit, red until fixed
+
+    // Books audit U7: where Chapters would be, a book without them says so, TalkBack included.
+    @Test
+    fun `a book without chapters says so where Chapters would be`() {
+        assertEquals("No chapters", strings["book_no_chapters"])
+        val controls = File("src/main/java/app/lyrify/ui/PlayerControls.kt").readText().substringAfter("internal fun SecondaryRow(")
+        assertTrue(controls.contains("noChapters(book.book, books, it, failed)"))
+        assertTrue(controls.contains("RoundButton(R.drawable.ic_format_list_numbered, stringResource(R.string.book_no_chapters)"))
+    }
+
+    // Books audit U11: the chapter sheet's last row says how many chapters were left out at the cap.
+    @Test
+    fun `the chapter sheet says how many chapters are not shown`() {
+        assertTrue(File("src/main/res/values/strings_books.xml").readText().contains("<item quantity=\"other\">%1\$d more chapters not shown</item>"))
+        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("internal fun ChapterSheet(")
+        assertTrue(sheet.contains("pluralStringResource(R.plurals.book_chapters_left_out, leftOut, leftOut)"))
     }
 }

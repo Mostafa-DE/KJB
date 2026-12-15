@@ -252,7 +252,7 @@ class DownloadsModelTest {
     }
 
     @Test
-    fun `an answer to Is this the song is kept, the newest for a song and a copy, apart from the list, and reads back (item 142)`() {
+    fun `an answer to Is this the song is kept, the newest for a song and a copy, apart from the list, and reads back`() {
         val card = CardSong("Paper Lantern", "Glass Rooms", "Harbour Glass", 201_000)
 
         val memory = DownloadsMemory().answered(card, "Music/a.mp3", yes = false).answered(card, "Music/b.mp3", yes = true).answered(card, "Music/a.mp3", yes = true)

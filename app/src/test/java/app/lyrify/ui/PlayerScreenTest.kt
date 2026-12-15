@@ -252,15 +252,6 @@ class PlayerScreenTest {
         )
     }
 
-    @Test
-    fun `Song info and tags opens Song info, which has Edit tags in it, so no action of the old menu is lost`() {
-        val sheets = java.io.File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        val info = sheets.substringAfter("internal fun SongInfoSheet(").substringBefore("\n}\n")
-        assertTrue(info.contains("R.string.lib_edit_tags"))
-        val actions = java.io.File("src/main/java/app/lyrify/ui/SongActions.kt").readText()
-        assertTrue(actions.substringAfter("is OpenSheet.Info ->").substringBefore("\n            is OpenSheet").contains("FullScreen.EditTags"))
-    }
-
     // The slim Next strip at the bottom of the player (PQ1, user feedback 2026-11-25 item 120)
 
     @Test

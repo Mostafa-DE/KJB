@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
@@ -455,8 +456,10 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
     // The song playing by the live line, not a drag's first row: a drag shows the rows it started with.
     val playing = songs.firstOrNull()?.first?.id
     val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
-    val reorder = remember { Reorder() }
+    val list = rememberLazyListState()
+    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }) }
     SettleReorder(queue?.items, reorder)
+    EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> queue?.let { reorder.drag(it, dy, row) } }
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite, dedication = state.dedication) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
@@ -517,6 +520,7 @@ internal fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Bool
         window = window,
         toasts = toasts,
         onSaveAsk = { saving = true },
+        list = list,
     )
     if (saving) ui?.let { CampSaveAsk(it.item.song, onDismiss = { saving = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) } }
 }
@@ -757,7 +761,7 @@ internal fun CampSettingsSheet(
 
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
- * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
+ * the adder's [favourite]s (not yours), playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
  * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
  * (4.5, design 3.2; none when not known).
  */
@@ -766,13 +770,13 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
  * you call them, else a member by the host's name for them, as the Camp's faces ([campFaces]); none when not known (a KJB
- * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
- * Camp's faces name them ([campReactor]; 4.5).
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either, nor for your own (the row's own
+ * heart is yours, live). Who it is dedicated to as the Camp's faces name them ([campReactor]; 4.5).
  */
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, @StringRes wait: Int? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
-    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
-    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
+    val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.singleOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && by != null, wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
 }
 
 /**
@@ -804,11 +808,11 @@ internal fun CampQueueSheet(
     window: Boolean = true,
     toasts: Boolean = true,
     onSaveAsk: () -> Unit = {},
+    list: LazyListState = rememberLazyListState(),
 ) {
     val colors = MaterialTheme.colorScheme
     val resources = LocalResources.current
     val reduced = LocalReducedMotion.current
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     LyrifySheet(
         onDismiss = onDismiss,
@@ -868,7 +872,8 @@ internal fun CampQueueSheet(
                     // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place. A held song that
                     // comes to play keeps its handle till let go, so the finger's drag goes on (and moves nothing).
                     if (item != null && reorder != null) {
-                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
+                        // A place is the row and the gap after it, so a long drag keeps the row under the finger.
+                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx + list.layoutInfo.mainAxisItemSpacing }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -901,7 +906,7 @@ internal fun CampQueueSheet(
                                             if (row.favourite) {
                                                 Icon(
                                                     painterResource(R.drawable.ic_favorite_fill),
-                                                    if (row.you) stringResource(R.string.camp_in_your_favourites) else stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
+                                                    stringResource(R.string.camp_in_favourites, row.by.orEmpty()),
                                                     tint = LocalBrandColors.current.highlight,
                                                     modifier = Modifier.size(14.dp),
                                                 )

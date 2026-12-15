@@ -546,10 +546,10 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * The backup's stored settings ([prepared]) read over the [phone]'s own, through the same steps as `settings.json`
      * (an older version's are brought up to date, a newer one's read for what this version knows), so what the backup
      * does not carry stays as the phone has it. The phone keeps its automatic backup, its first-run state (setup, the
-     * tour, What's new, a notifications denial) and the devices Android linked to it. Its hidden songs stay hidden, and
-     * the backup's ones (on their paths here) join them; so do those left out of Insights, and the songs held out of
-     * suggestions, each with its time, a song Never suggested on either phone leaving Not now as it does on a phone
-     * (SuggestionSettings.never).
+     * tour, What's new, a notifications denial, a no to the Arabic set) and the devices Android linked to it. Its
+     * hidden songs stay hidden, and the backup's ones (on their paths here) join them; so do those left out of
+     * Insights, and the songs held out of suggestions, each with its time, a song Never suggested on either phone
+     * leaving Not now as it does on a phone (SuggestionSettings.never).
      */
     private fun overPhone(prepared: Prepared.AppSettings, phone: Settings): Settings {
         val read = SettingsJson.decode(prepared.stored, base = phone) ?: phone
@@ -559,6 +559,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             whatsNewSeen = phone.nav.whatsNewSeen,
             notificationsDenied = phone.nav.notificationsDenied,
             notificationDenials = phone.nav.notificationDenials,
+            arabicOcrDeclined = phone.nav.arabicOcrDeclined,
         )
         val library = read.library.copy(
             hiddenSongs = (phone.library.hiddenSongs + prepared.hidden).distinctBy { it.path },
@@ -776,15 +777,15 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
 
         /**
          * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played last
-         * wins (one never played loses to one played, and a tie keeps the phone's), always with the phone's chapters,
-         * as a backup has none. The phone's marks stay; the backup's are added for the songs and folders the phone has
+         * wins (one never played loses to one played, and a tie keeps the phone's), always with the phone's chapters
+         * and their count past the cap, as a backup has none. The phone's marks stay; the backup's are added for the songs and folders the phone has
          * no mark for either way. Within [BookState.MAX_BOOKS], those played longest ago left out.
          */
         internal fun mergeBooks(now: BookState, restored: BookState): BookState {
             val newer = restored.books.values.mapNotNull { entry ->
                 val mine = now.books[entry.id] ?: return@mapNotNull entry
                 val played = entry.lastPlayedAt ?: return@mapNotNull null
-                if (played > (mine.lastPlayedAt ?: Long.MIN_VALUE)) entry.copy(chapters = mine.chapters, chaptersStamp = mine.chaptersStamp) else null
+                if (played > (mine.lastPlayedAt ?: Long.MIN_VALUE)) entry.copy(chapters = mine.chapters, chaptersStamp = mine.chaptersStamp, chaptersLeftOut = mine.chaptersLeftOut) else null
             }
             val marks = now.marks
             val songs = marks.songs + marks.notSongs

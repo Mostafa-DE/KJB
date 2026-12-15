@@ -326,6 +326,11 @@ data class NavSettings(
      * friend joins, or at the first start of 4.2 with friends. Missing in older files, so it reads false.
      */
     val huddleNotificationsAsked: Boolean = false,
+    /**
+     * The first Arabic scan's question for Nuqta's Arabic set (reading/Ocr.kt, OcrModels.asks) was answered no: it is
+     * not asked again, and the Books settings can still start the download. Missing in older files, so it reads false.
+     */
+    val arabicOcrDeclined: Boolean = false,
     /** Settings' sections the user opened (true) or closed (false) by tapping their titles; the others are as at first. */
     val settingsSections: Map<SettingsSection, Boolean> = emptyMap(),
     /** The month whose recap card the user opened or closed (Insights, KJB 3.2): the start screen shows it no more. */
@@ -621,6 +626,7 @@ object SettingsJson {
                         "notificationsDenied" to it.notificationsDenied,
                         "notificationDenials" to it.notificationDenials,
                         "huddleNotificationsAsked" to it.huddleNotificationsAsked,
+                        "arabicOcrDeclined" to it.arabicOcrDeclined,
                         "settingsSections" to JsonObject(it.settingsSections.entries.associate { (section, open) -> section.name to JsonPrimitive(open) }),
                         "recapSeen" to it.recapSeen?.toString(),
                         "recapRead" to it.recapRead?.toString(),
@@ -772,6 +778,7 @@ object SettingsJson {
                     notificationsDenied = it.flag("notificationsDenied", d.nav.notificationsDenied),
                     notificationDenials = it.number("notificationDenials", d.nav.notificationDenials) { count -> count >= 0 },
                     huddleNotificationsAsked = it.flag("huddleNotificationsAsked", d.nav.huddleNotificationsAsked),
+                    arabicOcrDeclined = it.flag("arabicOcrDeclined", d.nav.arabicOcrDeclined),
                     settingsSections = (it["settingsSections"] as? JsonObject)?.let(::settingsSections) ?: d.nav.settingsSections,
                     recapSeen = it["recapSeen"]?.text()?.let { month -> runCatching { YearMonth.parse(month) }.getOrNull() } ?: d.nav.recapSeen,
                     recapRead = it["recapRead"]?.text()?.let { month -> runCatching { YearMonth.parse(month) }.getOrNull() } ?: d.nav.recapRead,

@@ -683,4 +683,15 @@ class BookStateTest {
         assertTrue(Books460.gone in changed.books && "odd" in changed.books && "${VOLUME}Audiobooks\u0000" in changed.books)
         assertFalse(changed.books.keys.any { "/CD" in it || it == Books460.archive[0].path || "Download" in it })
     }
+
+    // Books audit, red until fixed
+
+    // Books audit U11: how many chapters were left out at the cap is kept in books.json with the chapters.
+    @Test
+    fun `the chapters left out at the cap are kept with the chapters`() {
+        val state = BookState().withChapters(single, "1:1", listOf(Chapter(0, 1_000, "One")), library, leftOut = 312)
+        assertEquals(312, state.entryOf(single, library)?.chaptersLeftOut)
+        assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
+        assertEquals(312, BooksJson.decode(BooksJson.encode(state))?.entryOf(single, library)?.chaptersLeftOut)
+    }
 }

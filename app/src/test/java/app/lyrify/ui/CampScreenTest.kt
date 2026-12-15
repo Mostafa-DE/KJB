@@ -192,15 +192,17 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside one known (4_3)`() {
+    fun `a Camp queue's row says who added its song, you, a friend by the name you call them, else the host's name, a heart only beside someone else's add known (4_3)`() {
         val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
         val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
         fun row(by: String?, favourite: Boolean = true) = campQueueRow(CampSong(bell, "h-bell", by, favourite), view, you, now = false, local = null)
-        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
+        // Your own add's heart is the row's own big one, live: no second one from when you added it.
+        assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true), row("s-wren"))
         assertEquals("the host, your friend", CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"))
         assertEquals("a friend you renamed", "Quillon", row("s-quill").by)
         assertEquals("a member who is not your friend, by the host's name", "moss", row("s-moss").by)
+        assertTrue(row("s-moss").favourite)
         assertEquals("one who left and is not your friend", CampQueueRow(bell, null, now = false, local = null), row("s-gone"))
         assertEquals("a 4.2 host's state", CampQueueRow(bell, null, now = false, local = null), row(null))
         assertFalse(row("s-kit", favourite = false).favourite)
@@ -368,6 +370,23 @@ class CampScreenTest {
     }
 
     @Test
+    fun `a listed self that two of this phone's friends hold shows the listed name, no friend's face`() {
+        val twins = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(self = "s-auk") else it })
+        val auk = campFaces(host(state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))), twins)[1]
+        assertEquals(listOf("Auk", "s-auk", false), listOf(auk.name, auk.key, auk.canControl))
+    }
+
+    @Test
+    fun `a listed self that two of this phone's friends hold adds songs under the listed name with no friend's face, and Leave hands to neither`() {
+        val twins = me.copy(friends = me.friends.map { if (it.name == "kit") it.copy(self = "s-auk") else it })
+        val view = host(state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"))))
+        val adder = campAdder(view.state!!.copy(by = "s-auk"), view, twins)!!
+        assertEquals(listOf("Auk", "s-auk"), listOf(adder.name, adder.key))
+        assertEquals("Auk", campQueueRow(CampSong(bell, "h-bell", "s-auk"), view, twins, now = false, local = null).by)
+        assertEquals(emptyList<Friend>(), campHeirs(view, twins))
+    }
+
+    @Test
     fun `a reaction from a member who is not your friend shows their face, by the name the Camp gives them`() {
         val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
         val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
@@ -511,7 +530,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends (fx16)`() {
+    fun `Start a Camp from a friend's menu ticks that friend alone, and one who cannot join ticks the usual friends`() {
         val (able, _) = campFriends(me)
         assertEquals(setOf("f-auk"), campInvited(able, "f-auk"))
         // Rook's KJB cannot join, and a friend gone meanwhile is not listed: the sheet ticks all who can.
@@ -530,7 +549,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart (F1, council r1)`() {
+    fun `a member's Invite a friend lists the friends it can name to its host, not the host or those in the Camp, the ones its host heard it ask for apart`() {
         val juniper = friend("juniper")
         val huddle = me.copy(friends = me.friends + juniper + friend("moss") + friend("linnet").copy(self = null))
         // Kit hosts, Moss is in it, Rook's KJB cannot join, Linnet has no self to name, Auk was asked for.
@@ -1034,7 +1053,7 @@ class CampScreenTest {
     }
 
     @Test
-    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests (F2)`() {
+    fun `a member's row offers Add friend, Requested or Accept as design 1_5 ranks them, and nothing for a friend, the host, you or one who takes no requests`() {
         val auk = CampMember("Auk", CampMemberState.LISTENING, "s-auk", meets = true)
         val wren = HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("kit")))
         val members = listOf(auk, CampMember("Wren", CampMemberState.LISTENING, "s-wren", meets = true), CampMember("kit", CampMemberState.LISTENING, "s-kit", meets = true))

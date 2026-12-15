@@ -398,7 +398,7 @@ class CardsTest {
     }
 
     @Test
-    fun `of several copies, the one in a folder named kjb, any case, is the one (item 139)`() {
+    fun `of several copies, the one in a folder named kjb, any case, is the one`() {
         // Two copies that fit it all: the one in kjb plays, where two elsewhere ask.
         val other = song("Music/Copies/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
         val main = song("kjb/Harbour Glass/01.mp3", title = "Paper Lantern", album = "Harbour Glass", durationMs = 201_000)
@@ -421,7 +421,7 @@ class CardsTest {
     }
 
     @Test
-    fun `an Artist - Title video whose title holds a version word keeps its title, and is live only when the title says so (Grok review)`() {
+    fun `an Artist - Title video whose title holds a version word keeps its title, and is live only when the title says so`() {
         fun match(title: String, card: CardSong): Match {
             val video = song("Music/KJB Downloads/x.mp3", title = title, artist = "Harbour Records", durationMs = 214_000)
             return CardMatcher(listOf(video)).match(card)
@@ -445,7 +445,7 @@ class CardsTest {
     }
 
     @Test
-    fun `only a remaster or an edition plays at once - another bracket on the title or the album asks first (Grok review)`() {
+    fun `only a remaster or an edition plays at once - another bracket on the title or the album asks first`() {
         fun file(title: String, album: String) = song("Music/HG/01.mp3", title = title, artist = "Glass Rooms", album = album, durationMs = 201_500)
         val reprise = file("Paper Lantern (Reprise)", "Harbour Glass")
         assertEquals(Match.Maybe(reprise), CardMatcher(listOf(reprise)).match(rooms))
@@ -461,7 +461,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a newer download for the song whose file is gone leaves the older saved file playing (Grok review)`() {
+    fun `a newer download for the song whose file is gone leaves the older saved file playing`() {
         val older = song("Music/KJB Downloads/Session 4.mp3", title = "Harbour Records Session 4", artist = "Harbour Records", durationMs = 262_000)
         val newer = listOf(download(rooms, DownloadState.Done("Music/KJB Downloads/Session 4 (2).mp3", 1_800_000_200_000), "d2"), download(rooms, DownloadState.Done(older.path, 1_800_000_100_000)))
         assertEquals(Match.Found(older), cardMatcher(listOf(older), newer).match(rooms))
@@ -536,7 +536,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a Yes to Is this the song plays that copy from then on, and a No never asks about it again (item 142)`() {
+    fun `a Yes to Is this the song plays that copy from then on, and a No never asks about it again`() {
         val single = song("Music/Singles/Paper Lantern.mp3", title = "Paper Lantern", album = "Singles", durationMs = 200_500)
         assertEquals(Match.Maybe(single), CardMatcher(listOf(single)).match(lantern))
 
@@ -554,7 +554,7 @@ class CardsTest {
     }
 
     @Test
-    fun `a No to one copy offers the next copy, and an answer kept reads back as Play or that next copy (Grok review)`() {
+    fun `a No to one copy offers the next copy, and an answer kept reads back as Play or that next copy`() {
         val near = song("Music/Rips/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway", album = "Rips", durationMs = 205_000)
         val far = song("Music/Live/Paper Lantern.mp3", title = "Paper Lantern", artist = "Kit Calloway", album = "Live", durationMs = 240_000)
         assertEquals(Match.Maybe(near), CardMatcher(listOf(near, far)).match(lantern))

@@ -48,6 +48,12 @@ internal object PdfText {
     /** The largest PDF read, and the most Open with KJB copies of one. */
     const val MAX_BYTES: Long = 300L * 1024 * 1024
 
+    /**
+     * Set when PdfBox overflowed the stack in `:reading`: a class whose initializer overflowed stays broken for the life of
+     * the process, so the service ends it after the book (S2a item i).
+     */
+    @Volatile var overflowed = false
+
     private const val MAX_PAGES = 3_000
     private const val MAX_CONTENTS = 2_000
     private const val CONTENTS_DEPTH = 6
@@ -99,6 +105,7 @@ internal object PdfText {
         } catch (_: Exception) {
             // What was read before a broken entry stays.
         } catch (_: StackOverflowError) {
+            overflowed = true
         }
         return entries
     }
@@ -121,6 +128,7 @@ internal object PdfText {
         } catch (_: LinkageError) {
             return null
         } catch (_: StackOverflowError) {
+            overflowed = true
             return null
         }
         val biggest = glyphs.images.maxByOrNull { area(it.box, crop.lowerLeftX, crop.lowerLeftY, crop.upperRightX, crop.upperRightY) }
@@ -147,6 +155,10 @@ internal object PdfText {
         } catch (_: LinkageError) {
             // Release keeps no Bouncy Castle rules, so a certificate-locked file can reach a class R8 removed.
             throw Refused(Refusal.UNREADABLE)
+        } catch (_: StackOverflowError) {
+            // Deep object nesting (S2a item b).
+            overflowed = true
+            throw Refused(Refusal.UNREADABLE)
         }
         if (document.numberOfPages > MAX_PAGES) {
             document.close()
@@ -170,13 +182,17 @@ internal object PdfText {
      * 5.3: a scan with a layer when one image covers at least 80% of the page and its text is invisible or drawn before
      * it ([under]: how many glyphs came before that image); garbled when private-use or U+FFFD letters pass 5%; a picture
      * page under 50 glyphs with an image over most of it, or with no glyphs and painted paths over a tenth of it ([ink]:
-     * text set as outlines, the lead's ruling on P3-15); else a text page.
+     * text set as outlines, the lead's ruling on P3-15); else a text page. Only glyphs that are not blank count (S2a item
+     * g): a scan whose layer is only spaces is a picture, read by OCR.
      */
-    private fun kind(glyphs: List<Glyph>, cover: Float, under: Int, ink: Float): Kind = when {
-        cover >= 0.8f && glyphs.isNotEmpty() && glyphs.withIndex().all { (i, g) -> g.invisible || i < under } -> Kind.SCAN
-        unreadable(glyphs.joinToString("") { it.text }) > 0.05f -> Kind.GARBLED
-        glyphs.size < 50 && cover > 0.5f || glyphs.isEmpty() && ink >= 0.1f -> Kind.PICTURE
-        else -> Kind.TEXT
+    private fun kind(glyphs: List<Glyph>, cover: Float, under: Int, ink: Float): Kind {
+        val shown = glyphs.withIndex().filter { it.value.text.isNotBlank() }
+        return when {
+            cover >= 0.8f && shown.isNotEmpty() && shown.all { (i, g) -> g.invisible || i < under } -> Kind.SCAN
+            unreadable(glyphs.joinToString("") { it.text }) > 0.05f -> Kind.GARBLED
+            shown.size < 50 && cover > 0.5f || shown.isEmpty() && ink >= 0.1f -> Kind.PICTURE
+            else -> Kind.TEXT
+        }
     }
 
     private fun source(kind: Kind, layerOk: Boolean, override: Override): PageSource = when (kind) {
@@ -195,8 +211,8 @@ internal object PdfText {
      * fails it (P3-3): S3 compares only the main scripts, with its OCR agreement half (CER 15%, no reversed line).
      */
     fun layerOk(pages: List<String>): Boolean = pages.take(3).map(::folded).all { text ->
-        val letters = text.filter { isLetter(it) }
-        letters.isEmpty() || (unreadable(text) <= 0.01f && letters.count { it.code in 0xFB50..0xFDFF || it.code in 0xFE70..0xFEFF } <= letters.length * 0.05f)
+        val letters = text.codePoints().toArray().filter(::isLetter)
+        letters.isEmpty() || (unreadable(text) <= 0.01f && letters.count { it in 0xFB50..0xFDFF || it in 0xFE70..0xFEFF } <= letters.size * 0.05f)
     }
 
     /** One glyph in the unrotated CropBox, y down: its text, left edge, baseline, advance, its font and the font's ascent and descent. */
@@ -370,18 +386,18 @@ internal object PdfText {
         }
     }
 
-    /** Private-use and U+FFFD letters over all letters (5.3). */
+    /** Private-use (the supplementary planes' too) and U+FFFD letters over all letters (5.3), by code point. */
     private fun unreadable(text: String): Float {
-        val letters = text.filter { isLetter(it) }
-        return if (letters.isEmpty()) 0f else letters.count { it.code in 0xE000..0xF8FF || it == '\uFFFD' }.toFloat() / letters.length
+        val letters = text.codePoints().toArray().filter(::isLetter)
+        return if (letters.isEmpty()) 0f else letters.count { it in 0xE000..0xF8FF || it >= 0xF0000 || it == 0xFFFD }.toFloat() / letters.size
     }
 
-    private fun isLetter(c: Char): Boolean = classOf(c.code) == CharClass.LETTER || c.code in 0xE000..0xF8FF || c == '\uFFFD' || c.isSurrogate()
+    private fun isLetter(cp: Int): Boolean = classOf(cp) == CharClass.LETTER || cp in 0xE000..0xF8FF || cp >= 0xF0000 || cp == 0xFFFD
 
     private fun isMark(text: String): Boolean = text.isNotEmpty() && text.all { classOf(it.code) == CharClass.MARK }
 
     /** [text] with its presentation forms folded to letters (NFKC, as PDFTextStripper's own normalizeWord). */
-    private fun folded(text: String): String = text.map { c ->
+    fun folded(text: String): String = text.map { c ->
         if (c.code in 0xFB00..0xFDFF || c.code in 0xFE70..0xFEFF) Normalizer.normalize(c.toString(), Normalizer.Form.NFKC).trim().ifEmpty { c.toString() } else c.toString()
     }.joinToString("")
 
@@ -427,8 +443,10 @@ internal object PdfText {
             val crop = currentPage.cropBox
             // Producers leave the space out of ToUnicode here too; its glyph draws nothing (c4919988 for simple fonts).
             val cid = (font as? PDType0Font)?.descendantFont as? PDCIDFontType2
-            val blank = displacement.x > 0 && cid != null && cid.isEmbedded && cid.trueTypeFont.let { it !is OpenTypeFont || !it.isPostScript } &&
-                cid.trueTypeFont.glyph.getGlyph(cid.codeToGID(code))?.numberOfContours?.toInt() == 0
+            // A damaged glyf throws here: the glyph is read as no text, not the page (S2a item h).
+            val blank = displacement.x > 0 && cid != null && cid.isEmbedded && runCatching {
+                cid.trueTypeFont.let { it !is OpenTypeFont || !it.isPostScript } && cid.trueTypeFont.glyph.getGlyph(cid.codeToGID(code))?.numberOfContours?.toInt() == 0
+            }.getOrDefault(false)
             val next = Matrix.getTranslateInstance(displacement.x * text.fontSize * text.horizontalScaling / 100f, displacement.y * text.fontSize)
                 .multiply(textMatrix).multiply(graphicsState.currentTransformationMatrix)
             processTextPosition(

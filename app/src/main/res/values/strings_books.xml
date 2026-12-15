@@ -18,7 +18,12 @@
 
     <!-- The player in book mode. -->
     <string name="books_chapters">Chapters</string>
+    <string name="book_no_chapters">No chapters</string>
     <string name="book_heard">Heard</string>
+    <plurals name="book_chapters_left_out">
+        <item quantity="one">%1$d more chapter not shown</item>
+        <item quantity="other">%1$d more chapters not shown</item>
+    </plurals>
     <string name="book_previous_chapter">Previous chapter</string>
     <string name="book_next_chapter">Next chapter</string>
     <string name="sleep_end_of_chapter">End of chapter</string>
@@ -111,4 +116,13 @@
     <string name="reader_crop">Crop margins</string>
     <string name="reader_night">Night</string>
     <string name="reader_rotate">Rotate page</string>
+    <!-- OCR (design 4.4, 5.4, 6.1) -->
+    <string name="reader_models_title">Download %1$s to read scanned pages?</string>
+    <string name="reader_models_text">KJB reads the words on scanned pages right here on your phone, so you can search, highlight and copy them.</string>
+    <string name="reader_download">Download</string>
+    <string name="reader_not_now">Not now</string>
+    <string name="reader_imperfect">Text may be imperfect</string>
+    <string name="reader_channel">Reading books</string>
+    <string name="reader_reading">Reading %1$s: page %2$d of %3$d</string>
+    <string name="reader_stop">Stop</string>
 </resources>
