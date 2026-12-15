@@ -144,7 +144,7 @@ internal class FakeFollow(
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
  * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on
  * the JVM and on the iOS simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself;
- * [lengths], each song's, unless a phone's own file is as long as [lengthsOn] says.
+ * [lengths], each song's, unless a phone's own file is as long as [lengthsOn] says; only those in [heres] send HEREs.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CampSim(
@@ -153,8 +153,9 @@ internal class CampSim(
     iphones: Set<String> = emptySet(),
     lengths: Map<SongRef, Long> = emptyMap(),
     lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap(),
+    heres: Set<String> = emptySet(),
 ) {
-    val net = Net(scope, names, iphones = iphones)
+    val net = Net(scope, names, v43 = heres, iphones = iphones)
     val follows = names.associateWith { name ->
         FakeFollow(net[name].awakeMs, net[name].camp, scope.backgroundScope) { song -> lengthsOn[name]?.get(song) ?: lengths[song] ?: 0 }
     }
@@ -187,17 +188,22 @@ internal class CampSim(
         val playing = CampNow(lantern, "h-lantern", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(lantern to refs[0], bell to refs[1]))
 
         /**
-         * Wren hosts on its Timeline and [members] listen, each phone's player under its CampDriver, the songs here on all;
-         * those in [iphones] pass [RESUME_GAP_MS] (state table F-26).
+         * Wren hosts on its Timeline from [now] and [members] listen, each phone's player under its CampDriver, the songs here
+         * on all; those in [iphones] pass [RESUME_GAP_MS] (state table F-26), those in [heres] send HEREs; Wren's reads of
+         * its songs take [songMs] by path.
          */
         suspend fun TestScope.camped(
             members: List<String> = listOf("kit"),
             iphones: Set<String> = emptySet(),
             lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap(),
+            now: CampNow = playing,
+            heres: Set<String> = emptySet(),
+            songMs: Map<String, Long> = emptyMap(),
         ): CampSim {
-            val sim = CampSim(this, listOf("wren") + members, iphones, mapOf(refs[0] to lantern.durationMs, refs[1] to bell.durationMs), lengthsOn)
+            val sim = CampSim(this, listOf("wren") + members, iphones, now.queue.associate { (song, ref) -> ref to song.durationMs }, lengthsOn, heres)
             (listOf("wren") + members).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
-            sim["wren"].player.now = playing
+            sim["wren"].player.now = now
+            sim["wren"].player.songMs = songMs
             assertTrue(sim["wren"].camp.start(members.map { "f-$it" }, CampSettings()))
             runCurrent()
             members.forEach { member ->

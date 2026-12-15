@@ -2280,6 +2280,12 @@ class Camp(
     /** Whether a Timeline host's Camp on [line] has run out of songs at [serverNow] (5.7, tl3). */
     fun ranOutAt(line: Timeline? = lines.value, serverNow: Long? = serverNow()): Boolean = line?.let { serverNow?.let(it::rebased) ?: it }?.mode == Timeline.Mode.RAN_OUT
 
+    /** Rule D's silence (state table 2c): A11b b2, red stub. */
+    suspend fun silentForAll(): Boolean = false
+
+    /** Rule D's listeners (state table 2c): A11b b2, red stub. */
+    suspend fun listeningNow(): List<String> = emptyList()
+
     /** This Timeline's Camp queue rows at [serverNow] (tl3): from the song it names on, taken-out ones left out. */
     private fun Timeline.rows(serverNow: Long?): List<Timeline.Entry> = (serverNow?.let { rebased(it) } ?: this).let { line -> line.entries.dropWhile { it.id != line.named?.entryId }.filterNot { it.gone } }
 

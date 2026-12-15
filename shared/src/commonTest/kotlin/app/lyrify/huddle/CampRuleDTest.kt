@@ -1,6 +1,10 @@
 package app.lyrify.huddle
 
+import app.lyrify.huddle.CampSim.Companion.bell
 import app.lyrify.huddle.CampSim.Companion.camped
+import app.lyrify.huddle.CampSim.Companion.lantern
+import app.lyrify.huddle.CampSim.Companion.playing
+import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -8,11 +12,12 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Design.md 13, row A11 (A11b): the Camp simulation through a freeze (T-A11-21) and a phone's hold back from a suspension
- * (T-A11-22), on the JVM and on the iOS simulator.
+ * Design.md 13, row A11 (A11b): the Camp simulation through a freeze (T-A11-21), a phone's hold back from a suspension
+ * (T-A11-22), and Rule D at a host's cap (state table 2c, T-A11-17, the T-A9-2 cases), on the JVM and on the iOS simulator.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CampRuleDTest {
@@ -154,5 +159,213 @@ class CampRuleDTest {
         assertTrue(wren.held)
         wait(2 * 60_000)
         assertFalse(wren.held, "the cap, a full one from the resume")
+    }
+
+    @Test
+    fun `T-A9-2 a host's Camp is silent for everyone once its Timeline ran out though its states still say playing`() = runTest {
+        val sim = camped()
+        assertFalse(sim["wren"].camp.silentForAll(), "it plays")
+        wait(6 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        assertTrue(sim["wren"].view.state!!.playing, "a run-out Timeline's state says playing")
+        assertTrue(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host's Camp is silent for everyone in a boundary wait for a song not read yet`() = runTest {
+        // Its player gone (its service stopped) while it read the song after this one: that song waits unread.
+        val sim = camped(now = playing.copy(next = emptyList()), songMs = mapOf(refs[1].path to 60 * 60_000L))
+        sim["wren"].camp.attach(null)
+        assertFalse(sim["wren"].camp.silentForAll(), "it plays")
+        wait(4 * 60_000)
+        assertFalse(sim["wren"].camp.ranOutAt(), "a song is still to come")
+        assertTrue(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host's Camp is silent for everyone once it removed the song playing its last`() = runTest {
+        val sim = camped()
+        wait(3 * 60_000)
+        assertEquals(bell, sim["wren"].view.state!!.song)
+        assertFalse(sim["wren"].camp.silentForAll(), "its last song plays")
+        assertTrue(sim["wren"].camp.remove(2, now = true))
+        assertTrue(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host paused by itself on its last song is silent for everyone once that song is past its end`() = runTest {
+        val sim = camped()
+        wait(3 * 60_000)
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        assertEquals(StepOut.PAUSED, sim["wren"].view.away)
+        assertFalse(sim["wren"].camp.silentForAll(), "its last song plays on for the Camp")
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host paused by itself mid-song with a song next is not silent for everyone`() = runTest {
+        val sim = camped()
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(30_000)
+        assertEquals(StepOut.PAUSED, sim["wren"].view.away)
+        assertFalse(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host's Camp with a start waiting is not silent for everyone`() = runTest {
+        val sim = camped()
+        sim["wren"].camp.control(CampAction.NEXT)
+        val state = sim["wren"].view.state!!
+        assertEquals(bell, state.song)
+        assertTrue(assertNotNull(state.startMs) > sim["wren"].camp.serverNow()!!, "its start still to come")
+        assertFalse(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host's Camp on a song of unknown length is not silent for everyone however long it plays`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        wait(20 * 60_000)
+        assertFalse(sim["wren"].camp.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host's members listening now are the newest HERE first and those with none yet last`() = runTest {
+        val sim = camped(listOf("kit", "auk", "rook"), heres = setOf("kit", "auk"))
+        wait(60_000)
+        sim.net.freeze("auk")
+        wait(40_000)
+        assertEquals(listOf("f-kit", "f-auk", "f-rook"), sim["wren"].camp.listeningNow())
+    }
+
+    @Test
+    fun `T-A9-2 a host's members listening now leave out one stepped out and one quiet`() = runTest {
+        val sim = camped(listOf("kit", "auk", "rook"), heres = setOf("kit", "auk", "rook"))
+        wait(60_000)
+        assertEquals(setOf("f-kit", "f-auk", "f-rook"), sim["wren"].camp.listeningNow().toSet())
+        sim.follows.getValue("kit").pause()
+        sim.stirred.getValue("kit").value++
+        sim.net.freeze("auk")
+        wait(100_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        assertEquals(listOf("f-rook"), sim["wren"].camp.listeningNow())
+    }
+
+    @Test
+    fun `T-A11-17 case 1 an iPhone host whose Timeline ran out ends its Camp at its cap as its iPhone member leaves at its own`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
+        wait(6 * 60_000)
+        val wren = sim.drivers.getValue("wren")
+        val kit = sim.drivers.getValue("kit")
+        val invites = sim.net.signals(CampSignalType.INVITE).size
+        // Its END is on its way to kit as kit's LEAVE is to it, and kit is suspended once it left.
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        wren.front(false)
+        kit.front(false)
+        assertTrue(wren.held)
+        assertTrue(kit.held)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        wait(4_000)
+        sim.net.freeze("kit")
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+        assertTrue(sim["kit"].link.mailbox.isNotEmpty(), "the end lies in its mailbox")
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+        assertEquals(invites, sim.net.signals(CampSignalType.INVITE).size, "nobody took over")
+    }
+
+    @Test
+    fun `T-A11-17 case 2 an iPhone host whose Timeline ran out ends its Camp at its cap for every phone a suspended iPhone member too`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"))
+        wait(6 * 60_000)
+        val invites = sim.net.signals(CampSignalType.INVITE).size
+        sim.net.freeze("kit")
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertTrue(sim.net.states("auk").last().playing, "its sends still say playing")
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+        assertEquals(invites, sim.net.signals(CampSignalType.INVITE).size, "kit invited nobody once back")
+    }
+
+    @Test
+    fun `T-A11-17 case 4 an iPhone host and its iPhone member both paused by themselves the host ends its Camp at its cap with nobody listening`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren", "kit"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        listOf("wren", "kit").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(2_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        sim.drivers.getValue("kit").front(false)
+        wait(1_000)
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertFalse(sim["wren"].camp.silentForAll(), "its song plays on for the Camp")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(4_000)
+        assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(listOf("kit"), sim.net.signals(CampSignalType.LEAVE).map { it.from })
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    @Test
+    fun `T-A11-17 case 7 an iPhone host paused by itself on its last song ends its Camp at its cap once that song is past its end`() = runTest {
+        val sim = camped(listOf("kit"), iphones = setOf("wren"))
+        wait(3 * 60_000)
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
+    }
+
+    @Test
+    fun `T-A11-17 case 9 an iPhone host in a boundary wait as long as its cap ends its Camp then and its suspended iPhone member posts nothing once back`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren", "kit"), now = playing.copy(next = emptyList()), songMs = mapOf(refs[1].path to 60 * 60_000L))
+        sim["wren"].camp.attach(null)
+        wait(3 * 60_000)
+        sim.net.freeze("kit")
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        assertFalse(sim["wren"].camp.ranOutAt(), "a song is still to come")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        val sent = sim.net.sent.size
+        sim.net.thaw("kit", awakeMs = 0)
+        sim["kit"].camp.resumed()
+        wait(60_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" }, "nothing from kit once back")
     }
 }
