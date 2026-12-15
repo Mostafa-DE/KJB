@@ -405,7 +405,7 @@ class BookReplayFindingsTest : BookMergeRows() {
     // BookReplayTest seed 22333: a partial scan left out tracks 1 and 4 of a disc, then the book folder was renamed; the
     // write stored their old paths after the disc's files, as their old folder sorts after the new one, not as disc 2.
     @Test
-    fun `BM a gone track's bookmark anchors on the next track when the book folder was renamed while a partial scan left tracks out`() {
+    fun `BM a gone track's bookmark never anchors on an earlier track when the book folder was renamed while a partial scan left tracks out`() {
         fun disc(folder: String) = (1..2).map { song("Audiobooks/$folder/CD1/0$it.mp3", title = "Tin Roof 1.$it", album = "Tin Roof", track = it, disc = 1, id = it.toLong()) } +
             (1..4).map { song("Audiobooks/$folder/CD2/0$it.mp3", title = "Tin Roof 2.$it", album = "Tin Roof", track = it, disc = 2, id = 10L + it) } +
             (1..2).map { song("Audiobooks/$folder/CD3/0$it.mp3", title = "Tin Roof 3.$it", album = "Tin Roof", track = it, disc = 3, id = 20L + it) }
@@ -416,12 +416,13 @@ class BookReplayFindingsTest : BookMergeRows() {
         val (songs, mark) = SongState().withBookmark(moved[4].ref, 74_000, "Quote")!!
         val full = lib(moved - moved[4])
         val state = written.settled(full)
-        assertEquals(moved[5].path to 0L, songs.marksOf(full.only().parts.first().path, full.only(), full, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
+        // CD2/04 is carried, so it places nothing (Words, MK4): CD2/03 sits at its disc's end.
+        assertEquals(moved[6].path to 0L, songs.marksOf(full.only().parts.first().path, full.only(), full, state).single { it.stored?.mark?.id == mark.id }.let { it.song.path to it.mark.positionMs })
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `BM the book sheet shows a gone track's bookmark at the next track when the book folder was renamed while a partial scan left tracks out, through the store`() = runTest {
+    fun `BM the book sheet never shows a gone track's bookmark on an earlier track when the book folder was renamed while a partial scan left tracks out, through the store`() = runTest {
         fun disc(folder: String) = (1..2).map { song("Audiobooks/$folder/CD1/0$it.mp3", title = "Tin Roof 1.$it", album = "Tin Roof", track = it, disc = 1, id = it.toLong()) } +
             (1..4).map { song("Audiobooks/$folder/CD2/0$it.mp3", title = "Tin Roof 2.$it", album = "Tin Roof", track = it, disc = 2, id = 10L + it) } +
             (1..2).map { song("Audiobooks/$folder/CD3/0$it.mp3", title = "Tin Roof 3.$it", album = "Tin Roof", track = it, disc = 3, id = 20L + it) }
@@ -444,7 +445,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         val full = lib(moved - moved[4])
         reads.value = LibraryState.Ready(full)
         runCurrent()
-        assertEquals(moved[5].path, songs.marksOf(full.only().parts.first().path, full.only(), full, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
+        assertEquals(moved[6].path, songs.marksOf(full.only().parts.first().path, full.only(), full, store.state.value).single { it.stored?.mark?.id == mark.id }.song.path)
     }
 
     // BookReplayTest seed 94297: Mark finished while a partial scan listed one file of a folder book on an SD card, then a
