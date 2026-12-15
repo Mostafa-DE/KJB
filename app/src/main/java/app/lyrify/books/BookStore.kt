@@ -186,13 +186,14 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** Gone stored files found among the files no entry holds: by id, or by name and size onto the one such file when it is in the book folder (M2, M4); a file two would take by name and size, neither. */
         private val moved: Map<String, Int> = run {
-            // A file at a stored path that noted another id there is another file now: free too.
-            val free = parts.filter { song -> byPart[song.path].orEmpty().all { entry -> entry.partIds.getOrNull(entry.parts.indexOf(song.path))?.let { it != song.ref.mediaStoreId } == true } }
+            // A file at a stored path that noted another id there is another file now: free too; by id, one that noted none too.
+            fun free(unnoted: Boolean) = parts.filter { song -> byPart[song.path].orEmpty().all { entry -> entry.partIds.getOrNull(entry.parts.indexOf(song.path))?.let { it != song.ref.mediaStoreId } ?: unnoted } }
+            val free = free(unnoted = false)
             val gone = (near + byIds).flatMap { entry ->
                 entry.parts.mapIndexedNotNull { i, path -> SongClue(path, entry.partIds.getOrNull(i), sizeBytes = entry.partSizes.getOrNull(i)).takeIf { path !in listed } }
             }.distinctBy { it.path }
             val songs = SongResolver(free)
-            val byId = gone.mapNotNull { clue -> songs.find(clue, setOf(FindBy.ID_HINT))?.let { checkNotNull(clue.path) to index.getValue(it.path) } }
+            val byId = SongResolver(free(unnoted = true)).let { all -> gone.mapNotNull { clue -> all.find(clue, setOf(FindBy.ID_HINT))?.let { checkNotNull(clue.path) to index.getValue(it.path) } } }
             // The paths an id finds are one file, whichever entries noted it (M2): another's name and size never takes it (M4).
             val bySize = if (free.singleOrNull()?.path?.substringBeforeLast('/') != root) emptyList() else gone.filter { clue -> byId.none { it.first == clue.path } }.mapNotNull { clue ->
                 songs.find(clue, setOf(FindBy.NAME_AND_SIZE))?.let { checkNotNull(clue.path) to index.getValue(it.path) }?.takeIf { (_, to) -> byId.none { it.second == to } }
