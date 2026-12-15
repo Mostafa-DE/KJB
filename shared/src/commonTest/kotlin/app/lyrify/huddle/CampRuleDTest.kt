@@ -8,6 +8,7 @@ import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,7 +120,9 @@ class CampRuleDTest {
 
     @Test
     fun `a host past its cap stays let go after a suspension it is back from`() = runTest {
-        val sim = camped(iphones = setOf("wren"))
+        // A song of no known length plays on and kit listens: the cap leaves this host HOSTING (its hand-over is A11b b3's).
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
         val wren = sim.drivers.getValue("wren")
         sim.follows.getValue("wren").pause()
         sim.stirred.getValue("wren").value++
@@ -159,6 +162,41 @@ class CampRuleDTest {
         assertTrue(wren.held)
         wait(2 * 60_000)
         assertFalse(wren.held, "the cap, a full one from the resume")
+    }
+
+    @Test
+    fun `T-A9-2 a host the cap leaves HOSTING is not held again till it is in front or plays`() = runTest {
+        // A song of no known length plays on and kit listens: the cap leaves this host HOSTING (its hand-over is A11b b3's).
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        val wren = sim.drivers.getValue("wren")
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        wren.front(false)
+        wait(CampDriver.HOLD_CAP_MS + 1_000)
+        assertFalse(wren.held, "the cap")
+        assertTrue(wren.holds)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wren.front(false)
+        wait(60_000)
+        assertFalse(wren.held, "the latch")
+        wren.front(true)
+        wren.front(false)
+        assertTrue(wren.held, "back from the front")
+        wait(CampDriver.HOLD_CAP_MS + 1_000)
+        assertFalse(wren.held)
+        val player = sim.follows.getValue("wren")
+        sim["wren"].camp.rejoin()
+        runCurrent()
+        // Paused in the very turn after the one that put it on: the latch is let go by the moves that played it.
+        repeat(300) { if (!player.playing) wait(10) }
+        assertTrue(player.playing)
+        assertFalse(wren.holds, "back in its Camp, it plays")
+        player.pause()
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        assertTrue(wren.held, "a new hold once it played")
     }
 
     @Test

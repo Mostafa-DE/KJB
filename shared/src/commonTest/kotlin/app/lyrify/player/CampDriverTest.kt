@@ -15,7 +15,6 @@ import app.lyrify.huddle.CampSim.Companion.lantern
 import app.lyrify.huddle.CampSim.Companion.playing
 import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
-import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
@@ -429,7 +428,7 @@ class CampDriverTest {
     }
 
     @Test
-    fun `a member made host while held starts a new hold and a host at the cap is not held again till it plays or is in front`() = runTest {
+    fun `a member made host while held starts a new hold and ends its Camp run dry at the cap`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         wait(dryMs)
         sim.drivers.getValue("kit").front(false)
@@ -443,29 +442,8 @@ class CampDriverTest {
         assertTrue(kit.held, "15 minutes from its first lock, but a host for less")
         wait(7_000)
         assertFalse(kit.held, "the cap")
-        assertTrue(kit.holds)
-        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "a host's Rule D is A11b's")
-        kit.front(false)
-        wait(60_000)
-        assertFalse(kit.held, "the latch")
-        kit.front(true)
-        kit.front(false)
-        assertTrue(kit.held, "back from the front")
-        wait(CampDriver.HOLD_CAP_MS + 1_000)
-        assertFalse(kit.held)
-        val player = sim.follows.getValue("kit")
-        sim["kit"].player.songs = sim["kit"].player.songs + (refs[2].path to CampSong(CardSong("Copper Kettle", "Kit Calloway", "Harbour Glass", 199_000), "h-kettle"))
-        sim["kit"].player.mine = sim["kit"].player.mine + ("h-kettle" to refs[2])
-        assertTrue(sim["kit"].camp.add(listOf(refs[2])))
-        runCurrent()
-        // Paused in the very turn after the one that put it on: the latch is let go by the moves that played it.
-        repeat(300) { if (!player.playing) wait(10) }
-        assertTrue(player.playing)
-        assertFalse(kit.holds, "it plays the song it added")
-        player.pause()
-        sim.stirred.getValue("kit").value++
-        runCurrent()
-        assertTrue(kit.held, "a new hold once it played")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "Rule D: its Camp ran dry, silent for everyone")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
     }
 
     @Test
