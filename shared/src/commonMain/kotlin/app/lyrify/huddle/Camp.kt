@@ -3793,6 +3793,13 @@ class Camp(
                     // Once a member said HERE, anything from them says they are here; the tick lists what changed.
                     val here = signal.type == CampSignalType.HERE
                     if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt, drink = if (here) signal.drink else it.drink) else it }
+                    // With the time it was heard, in one step: a host's end between the two would read one back as still out.
+                    val state = when (signal.type) {
+                        CampSignalType.STEP_OUT -> CampMemberState.STEPPED_OUT
+                        CampSignalType.REJOIN -> CampMemberState.LISTENING
+                        else -> member.state
+                    }
+                    joined = joined.map { if (it.friendId == friend.id) it.copy(state = state) else it }
                     member
                 }
             }
@@ -3819,11 +3826,7 @@ class Camp(
                 }
                 changed(player = false)
             }
-            CampSignalType.STEP_OUT, CampSignalType.REJOIN -> {
-                val state = if (signal.type == CampSignalType.STEP_OUT) CampMemberState.STEPPED_OUT else CampMemberState.LISTENING
-                lock.withLock { joined = joined.map { if (it.friendId == friend.id) it.copy(state = state) else it } }
-                changed(player = false)
-            }
+            CampSignalType.STEP_OUT, CampSignalType.REJOIN -> changed(player = false)
             CampSignalType.ASK_SKIP -> {
                 val levels = link.huddle().friends.associate { it.id to it.level }
                 lock.withLock {
