@@ -75,7 +75,12 @@ fun firebase(key: String, debug: Boolean): String =
 
 android {
     namespace = "app.lyrify"
-    compileSdk = 37
+    // 37.1: Compose 1.13.0 (composeBom 2026.11.01) asks apps that use it to compile against 37.1 or later.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.lyrify"
