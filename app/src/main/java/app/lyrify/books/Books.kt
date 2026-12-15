@@ -222,9 +222,10 @@ fun booksOf(songs: List<Song>, marks: BookMarks): List<Book> {
             val (album, title) = key
             if (!isBook(group.filter { albumOf(it) == album })) return@forEach
             when {
+                // Before the lone-file rule: alone in a partial scan, a loose file must not take the id all of them share (J1).
+                root && album == null -> group.forEach { books += single(it) }
                 // One file left of its folder and album is still that book: the same id, its chapters in the file.
                 group.size == 1 -> books += group.single().let { lone -> if (lone.path.endsWith(M4B, ignoreCase = true)) single(lone) else single(lone).copy(id = folderBookId(dir, album)) }
-                root && album == null -> group.forEach { books += single(it) }
                 else -> books += Book(folderBookId(dir, title?.let { "$it$FOLDER_BOOK$album" } ?: album), BookKind.FOLDER, title ?: album ?: dir.substringAfterLast('/'), authorOf(group), partOrder(group))
             }
         }

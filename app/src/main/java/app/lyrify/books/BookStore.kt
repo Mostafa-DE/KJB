@@ -625,7 +625,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val removed = ordered.filter { other ->
             other.id != book.id && other.parts.isNotEmpty() && (
                 other.parts.all { (today(it) ?: MAX_PARTS) < MAX_PARTS } ||
-                    files(other).isEmpty() && other.parts.any { today(it) != null } && other.parts.all { today(it) != null || it !in listed }
+                    // A claimed duplicate is 4.6.0's (D5); another book's merged entry whose other files are absent is kept (J42).
+                    other.writtenAt == null && files(other).isEmpty() && other.parts.any { today(it) != null } && other.parts.all { today(it) != null || it !in listed }
                 )
         }.mapTo(HashSet()) { it.id }
         val copies = if (merged == null) {
