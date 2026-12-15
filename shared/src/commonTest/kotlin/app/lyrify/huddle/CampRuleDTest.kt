@@ -9,7 +9,6 @@ import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -383,12 +382,15 @@ class CampRuleDTest {
         assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
         val wren = sim.drivers.getValue("wren")
         val turns = sim.follows.getValue("wren").applied
-        wren.front(false)
-        // The turn that holds it starts the cap's count.
+        // Its turns fall on its Camp's ticks, 500 ms apart: held from a turn of its own between two, no tick (so no send)
+        // comes between the member's signal in the cap's last ms and the cap's turn.
         val before = turns.size
-        repeat(5_000) { if (turns.size == before) wait(1) }
-        val heldAt = currentTime
-        wait(heldAt + CampDriver.HOLD_CAP_MS - 1 - currentTime)
+        repeat(1_000) { if (turns.size == before) wait(1) }
+        wait(250)
+        wren.front(false)
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(wren.held)
         assertEquals(emptyList(), sim["wren"].camp.listeningNow())
         val sends = sim.net.sent.count { it.from == "wren" }
@@ -404,6 +406,8 @@ class CampRuleDTest {
         runCurrent()
         assertFalse(wren.held, "the cap")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(sends, sim.net.sent.count { it.from == "wren" }, "nor before the cap's turn")
+        assertTrue(state === sim["wren"].view.state)
         wait(10_000)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
@@ -418,11 +422,15 @@ class CampRuleDTest {
         wait(2_000)
         val wren = sim.drivers.getValue("wren")
         val turns = sim.follows.getValue("wren").applied
-        wren.front(false)
+        // Its turns fall on its Camp's ticks, 500 ms apart: held from a turn of its own between two, no tick (so no send)
+        // comes between the member's signal in the cap's last ms and the cap's turn.
         val before = turns.size
-        repeat(5_000) { if (turns.size == before) wait(1) }
-        val heldAt = currentTime
-        wait(heldAt + CampDriver.HOLD_CAP_MS - 1 - currentTime)
+        repeat(1_000) { if (turns.size == before) wait(1) }
+        wait(250)
+        wren.front(false)
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+        wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(wren.held)
         assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
         val sends = sim.net.sent.count { it.from == "wren" }
@@ -439,6 +447,7 @@ class CampRuleDTest {
         runCurrent()
         assertFalse(wren.held, "the cap")
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == false }, "no live state before its end")
         wait(10_000)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
