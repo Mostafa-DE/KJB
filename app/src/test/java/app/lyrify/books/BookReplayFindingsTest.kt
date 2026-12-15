@@ -952,6 +952,39 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertRead(unknown.settled(now).read(now), BookPlace(2, 90_000), kind = PlaceKind.DIRECT)
     }
 
+    // Early review, finding 1: amber, passed by CD1's own entry, moved with its id to the top of CD3, then CD2's kept file was
+    // deleted. Rule B clause 1 from CD2 took amber as the next file; CD1's own place is the resume point past it.
+    @Test
+    fun `rule B never lands on a file another unfinished piece passed that moved with its id into a later disc`() {
+        val (cd1, cd2, cd3) = listOf(listOf("amber", "birch", "cedar"), listOf("delta", "ember"), listOf("fjord", "grove")).mapIndexed { d, words ->
+            words.mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD${d + 1}/$word.mp3", album = "Glass Tide", id = 10L * (d + 1) + i, durationMs = 600_000) }
+        }
+        val all = lib(cd1 + cd2 + cd3)
+        val stored = state(piece(cd1, at = cd1[2], ms = 100_000, played = 5), piece(cd2, at = cd2[1], ms = 50_000, played = 10)).settled(all)
+        val now = lib(cd1.drop(1) + cd2[0] + cd1[0].copy(ref = SongRef(cd3[0].path.replace("fjord", "amber"), 10), folder = cd3[0].folder) + cd3)
+        assertRead(stored.settled(now).read(now), on(now.only(), cd1[2], 100_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `rule B the player starts no file another unfinished piece passed that moved with its id into a later disc, through the store`() = runTest {
+        val (cd1, cd2, cd3) = listOf(listOf("amber", "birch", "cedar"), listOf("delta", "ember"), listOf("fjord", "grove")).mapIndexed { d, words ->
+            words.mapIndexed { i, word -> song("Audiobooks/Glass Tide/CD${d + 1}/$word.mp3", album = "Glass Tide", id = 10L * (d + 1) + i, durationMs = 600_000) }
+        }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state(piece(cd1, at = cd1[2], ms = 100_000, played = 5), piece(cd2, at = cd2[1], ms = 50_000, played = 10))
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(lib(cd1 + cd2 + cd3)))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        val now = lib(cd1.drop(1) + cd2[0] + cd1[0].copy(ref = SongRef(cd3[0].path.replace("fjord", "amber"), 10), folder = cd3[0].folder) + cd3)
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(on(now.only(), cd1[2], 100_000), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
