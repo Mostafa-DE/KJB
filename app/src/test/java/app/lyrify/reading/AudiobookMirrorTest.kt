@@ -5,6 +5,7 @@ import app.lyrify.SecureRandom
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.folderBookId
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -12,6 +13,7 @@ import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.SongState
 import app.lyrify.player.followLibrary
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.LoggedPlay
 import kotlinx.serialization.json.JsonPrimitive
@@ -190,6 +192,20 @@ class AudiobookMirrorTest {
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
         assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library))!!.read.shelf.records.getValue(id).finishedAt)
+    }
+
+    @Test
+    fun `a disc in Folders to skip played later never holds back the finish copied onto Wren's record`() {
+        val discs = (1..2).map { cd -> (1..2).map { song("Audiobooks/Salt Lattice/CD$cd/0$it.mp3", album = "Salt Lattice", durationMs = 600_000, track = it, disc = cd) } }
+        val skipping = Library.of(discs.flatten(), Settings(library = LibrarySettings(foldersToSkip = listOf("Audiobooks/Salt Lattice/CD2"))))
+        val state = BookState(
+            discs.withIndex().associate { (i, files) ->
+                folderBookId(files[0].path.substringBeforeLast('/'), "Salt Lattice").let { id -> id to BookEntry(id, "Salt Lattice", parts = files.map { it.path }, lastPlayedAt = T0 + i, finished = i == 0) }
+            },
+        )
+        val cd1 = discs[0].map { it.path }
+        val done = mirror(Shelf(), LibraryState.Ready(skipping), state, keys = cd1.withIndex().associate { (i, path) -> path to "audio:${i + 1}" }, onDisk = cd1.toSet())!!.read.shelf
+        assertEquals(T0, done.records.values.single().finishedAt)
     }
 
     @Test

@@ -2,11 +2,17 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import app.lyrify.R
@@ -54,7 +60,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * r16 and r16c (X8, X9, X11, W1): the Books screens' own writes, through the app's library and `books.json` store, with Lantern Road's
+ * r16 and r16c (X8, X9, X11, W1): the Books screens' own writes and reads (X1), through the app's library and `books.json` store, with Lantern Road's
  * CD1 here, CD2 in Folders to skip, CD3 and CD4 away. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -143,6 +149,10 @@ class BookActionsTest {
         compose.runOnUiThread { speed!!.set { Speed(1.5f) } }
         compose.waitForIdle()
     }
+
+    /** What TalkBack reads for [book]'s cards on the Books tab, the Continue card first. */
+    private fun cards(book: Book): List<String> =
+        compose.onAllNodes(hasContentDescription(book.title, substring = true)).fetchSemanticsNodes().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
 
     private fun tap(id: Int) {
         compose.onNodeWithText(compose.activity.getString(id)).performClick()
@@ -242,6 +252,34 @@ class BookActionsTest {
         val parts = store.state.value.books.getValue(book.id).parts
         assertFalse("the old path kept", discs[0][1].path in parts)
         assertEquals("the new path", 1, parts.count { it == renamed.path })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theBooksCardsShowTheReadableDiscsPlaceAndSpeedNeverOneFromASkippedDiscPlayedLater() {
+        val (library, _) = books(BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20).let { (id, entry) -> id to entry.copy(speed = Speed(2f)) })))
+        val book = library.books.single()
+        compose.setContent { Shell { BooksTab(library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        // CD1's second file at 30 s at 1x: 9.5 of its 20 minutes left.
+        val words = listOf(compose.activity.getString(R.string.book_chapter_of, 2, 2), compose.activity.getString(R.string.book_left, compose.activity.getString(R.string.book_minutes, 10))).joinToString(", ")
+        assertEquals(listOf("${book.title}, $words", listOfNotNull(book.title, book.author, words).joinToString(", ")), cards(book))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aFinishedBookWithASkippedUnfinishedDiscPlayedLaterShowsFinishedAndNoContinue() {
+        val (library, _) = books(BookState(mapOf(disc(discs[0], 10, finished = true), disc(discs[1], 20))))
+        val book = library.books.single()
+        compose.setContent { Shell { BooksTab(library, PaddingValues(), 0, inLibrary = false, head = null) } }
+        compose.waitForIdle()
+        assertEquals(listOf(listOfNotNull(book.title, book.author, compose.activity.getString(R.string.book_finished)).joinToString(", ")), cards(book))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aBooksSheetOffersNoMarkFinishedWhenOnlyASkippedDiscIsUnfinished() {
+        val (library, _) = books(BookState(mapOf(disc(discs[0], 10, finished = true), disc(discs[1], 20))))
+        compose.setContent { Shell { BookActionsSheet(library.books.single(), rememberBooks(), library, null, null) {} } }
+        compose.waitForIdle()
+        compose.onAllNodesWithText(compose.activity.getString(R.string.book_mark_finished)).assertCountEquals(0)
     }
 
     @Test(timeout = TIMEOUT_MS)

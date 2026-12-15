@@ -1,26 +1,35 @@
 package app.lyrify.books
 
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.FakeExtrasPort
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.QueueStorage
+import app.lyrify.player.Repeat
 import app.lyrify.player.SkipAmounts
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.stats.PlayEvent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -417,6 +426,34 @@ class BookPlaybackTest {
         assertFalse("supersedes contained $cd2Id", cd2Id in merged.supersedes)
         assertTrue(disc(discs[3], 25).first in merged.supersedes)
         assertEquals(discs[2].map { it.path }.toSet(), merged.carried)
+    }
+
+    @Test
+    fun `the book playing takes the readable disc's speed, never one from a disc in Folders to skip played later`() = runTest {
+        val lantern = skipping.books.single()
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState(mapOf(disc(discs[0], 10).let { (id, entry) -> id to entry.copy(speed = Speed(1.25f)) }, disc(discs[1], 20).let { (id, entry) -> id to entry.copy(speed = Speed(2f)) }))
+            override suspend fun save(state: BookState): Boolean = true
+        }, TestScope(StandardTestDispatcher(testScheduler)))
+        val core = PlayerCore(object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
+            override suspend fun saveBook(book: QueueBook): Boolean = true
+            override suspend fun savePlace(place: PlaybackPlace) = Unit
+        }, backgroundScope, wall = { currentTime })
+        runCurrent()
+        core.switch { it.play(lantern.parts.map { part -> part.ref }, 0, bookSource(lantern), currentTime) }
+        runCurrent()
+        assertEquals(Speed(1.25f), bookSpeeds(core, MutableStateFlow(LibraryState.Ready(skipping)), store).first())
+    }
+
+    @Test
+    fun `an opened file left after the readable disc was played goes on there, never held back by a disc in Folders to skip played later`() {
+        val lantern = skipping.books.single()
+        val left = QueueBook().play(listOf(discs[0][0].ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 5_000, at = 15)
+        val queue = left.openedAsBook(skipping, BookState(mapOf(disc(discs[0], 10), disc(discs[1], 20))), { null }, now = 300)!!.book.current!!
+        assertEquals(bookSource(lantern), queue.source)
+        assertEquals(0, queue.index)
+        assertEquals(5_000L, queue.positionMs)
     }
 
     // Council r1 (I3): a queue saved under a book's 4.6.0 id resumes as the book holding its files now, from any Play.
