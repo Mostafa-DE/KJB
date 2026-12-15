@@ -354,16 +354,17 @@ class BookStateTest {
         }
     }
 
-    // Council r2 (J6): an entry of a volume not mounted now never follows, so a copy on another one never takes its state.
+    // Council r2 (J6): an entry of a volume not mounted now never moves, so the card's copy keeps its state; a copy on another
+    // volume only reads it (M14).
     @Test
-    fun `an entry of an unmounted card never follows to a copy on the phone`() {
+    fun `an entry of an unmounted card never moves to a copy on the phone, which reads its place`() {
         val card = "/storage/1234-ABCD/"
         fun onCard(song: Song) = song.copy(ref = SongRef(card + song.path.removePrefix(VOLUME), song.ref.mediaStoreId))
         val copy = (1..2).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 90L + it) }
         val gone = (1..2).map { onCard(song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it)) }
         val state = Library.of(gone, Settings()).let { all -> BookState().withPlace(all.books.single(), BookPlace(1, 90_000), now = 1, library = all) }
         val unmounted = Library.of(copy, Settings())
-        assertEquals(BookPlace(), state.settled(unmounted).placeOf(unmounted.books.single(), unmounted))
+        assertEquals(BookPlace(1, 90_000), state.settled(unmounted).placeOf(unmounted.books.single(), unmounted))
         assertEquals(state.books, state.settled(unmounted).books)
         // With the card mounted and the book gone from it, the copy is where it moved.
         val mounted = Library.of(copy + onCard(song("Music/Harbour Glass/Paper Lantern.mp3", id = 99)), Settings())
