@@ -472,6 +472,7 @@ class BookReplayTest : BookMergeRows() {
             val i = owner.getValue(d.uid)
             val mine = disks.values.filter { !it.deleted && owner[it.uid] == i && it.root == d.root }
             val top = topOf(d)
+            var then: Seen? = null
             val what = when (r.nextInt(3)) {
                 0 -> {
                     val to = "$top m${fresh++}"
@@ -492,6 +493,7 @@ class BookReplayTest : BookMergeRows() {
                 }
                 else -> {
                     val root = if (d.root == CARD) VOLUME else CARD
+                    then = bookOf(i)?.takeIf { known[i].acted && whole(i, it) && storedHere(it) }?.let(::seenOf)
                     mine.filter { it.rel.startsWith("$top/") }.forEach { disks[it.uid] = it.copy(root = root, id = nextId++) }
                     known[i].heard = null
                     "Move folder $top to $root"
@@ -499,6 +501,9 @@ class BookReplayTest : BookMergeRows() {
             }
             mine.forEach { taint(it) }
             reread()
+            // M11, M14: every stored file of the book is found by its path below the other volume's root, so nothing of its read is lost.
+            val now = bookOf(i)?.takeIf { whole(i, it) }?.let(::seenOf)
+            then?.takeIf { now != null && !sameRead(it, now) }?.let { pending = Failure("M14 a book moved to another volume reads otherwise (M11, M14)", "was ${show(it)}, now ${show(checkNotNull(now))}") }
             return what
         }
 
@@ -537,6 +542,10 @@ class BookReplayTest : BookMergeRows() {
         }
 
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
+
+        /** Whether entries store [book]'s files and every path they store, carried ones aside, is listed, and none of its files is past a stored list (M8): what M14 finds a moved book by. */
+        private fun storedHere(book: Book): Boolean = book.parts.size <= BookState.MAX_PARTS &&
+            state.books.values.filter { entry -> entry.parts.any { path -> book.parts.any { it.path == path } } }.let { entries -> entries.isNotEmpty() && entries.all { entry -> entry.parts.all { it in byPath || it in entry.carried } } }
 
         private fun seenOf(book: Book): Seen = state.readOf(book, library).let { read ->
             Seen(uid(book.parts[read.place.partIndex]), read.place.positionMs, read.kind, read.finished, read.speed, read.playedAt)
