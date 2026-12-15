@@ -108,7 +108,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun entryOf(book: Book): BookEntry? = Reading(book, null).entry
 
     /** How [book] reads now (tools/books-merge-spec.md, "How a book is read"). Without [library], a stored file not in the book is absent. */
-    fun readOf(book: Book, library: Library? = null): BookRead = Reading(book, library).read
+    fun readOf(book: Book, library: Library?): BookRead = Reading(book, library).read
 
     /** The folder and album a folder book's [id] names ([folderBookId]); null for a path, or an id written before PF10. */
     private fun folderOf(id: String): Pair<String, String>? =
@@ -201,8 +201,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }.toMap()
         }
 
-        /** Step 3: the pieces in order, those with a file today and those set aside (D1); a filtered entry (X1) or a claimed duplicate (D5) is none. */
-        val pieces: List<BookEntry> = ordered.filter { entry -> files(entry).isNotEmpty() || entry in keyed && entry.parts.none { today(it) != null || filtered(it) } }
+        /** Step 3: the pieces in order, those with a file today and those set aside (D1); a filtered entry (X1), never [merged], or a claimed duplicate (D5) is none. */
+        val pieces: List<BookEntry> = ordered.filter { entry -> files(entry).isNotEmpty() || entry in keyed && entry.parts.none { today(it) != null || filtered(it) && entry != merged } }
         private val live: List<BookEntry> = pieces.filterNot(::superseded)
 
         /** G1: a finished piece's files today (a), those of their 4.6.0 book (b), as many book-folder files as its gone files nothing matched (c), and a finished merged entry's superseded pieces' files (d). */
@@ -435,10 +435,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     }
 
     /** Where [book] stands ([readOf]). */
-    fun placeOf(book: Book): BookPlace = readOf(book).place
+    fun placeOf(book: Book): BookPlace = readOf(book, null).place
 
     /** [book]'s own speed ([readOf]); 1× for a book without one. */
-    fun speedOf(book: Book): Speed = readOf(book).speed
+    fun speedOf(book: Book): Speed = readOf(book, null).speed
 
     /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. */
     fun withPlace(book: Book, place: BookPlace, now: Long, library: Library): BookState {
@@ -515,7 +515,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     /**
      * W1 (tools/books-merge-spec.md, "Writes"): [book] read as it is now ([readOf]) and [change]d, as one merged entry under
      * its id, written [now] (null: no act of the user, its write time kept). It lists the book's first [MAX_PARTS] files
-     * and, carried at their place in book order, the absent paths of the entry it replaces and of its place. Gone: the
+     * and, carried at their place in book order, the paths of the entry it replaces and of its place that it does not hold
+     * today, absent or filtered (X11). Gone: the
      * entries whose files it lists all, and claimed duplicates; the others of this book it supersedes. An entry under its
      * id that another book reads too is copied under that book's id first (W2, W7).
      */
@@ -532,13 +533,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 id = book.id, title = book.title.take(MAX_TITLE), author = book.author?.take(MAX_TITLE), place = place, partPath = path, writtenAt = now ?: entry?.writtenAt,
             ),
         )
-        // A filtered kept file stays in the list (W5) but only absent paths are carried (X3).
-        val stays = (merged?.parts.orEmpty().filter { it !in listed } + listOfNotNull(written.partPath)).filterTo(HashSet()) { today(it) == null }
-        val carried = stays.filterTo(HashSet()) { it !in listed }
+        val carried = (merged?.parts.orEmpty() + listOfNotNull(written.partPath)).filterTo(HashSet()) { today(it) == null && library.bookOf(it) == null }
         val clues = (
             book.parts.take(MAX_PARTS).mapIndexed { i, song -> SongClue(song.path, song.ref.mediaStoreId, sizeBytes = song.sizeBytes) to i.toDouble() } +
                 listOfNotNull(merged, stored).flatMap { from ->
-                    from.parts.mapIndexedNotNull { i, path -> (SongClue(path, from.partIds.getOrNull(i), sizeBytes = from.partSizes.getOrNull(i)) to at(from, path)).takeIf { path in stays } }
+                    from.parts.mapIndexedNotNull { i, path -> (SongClue(path, from.partIds.getOrNull(i), sizeBytes = from.partSizes.getOrNull(i)) to at(from, path)).takeIf { path in carried } }
                 }
             ).distinctBy { it.first.path }.sortedBy { it.second }.map { it.first }
         val parts = clues.map { checkNotNull(it.path) }
