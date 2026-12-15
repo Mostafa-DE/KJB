@@ -564,6 +564,39 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(on(now.only(), r1, 3_000), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    // BookReplayTest seed 31609: a restore over a partial scan stored CD2/02's path with no id; CD1/02, passed, later moved
+    // onto that path with its id. The file there read as CD2/02's own, unheard, so the read went back onto CD1/02's audio.
+    @Test
+    fun `M2 a passed file moved onto a stored path with no id is that file moved, never the path's own`() {
+        val cd1 = (1..4).map { song("Audiobooks/Harbour Steps/CD1/0$it.mp3", album = "Harbour Steps", track = it, disc = 1, id = it.toLong()) }
+        val cd2 = (1..2).map { song("Audiobooks/Harbour Steps/CD2/0$it.mp3", album = "Harbour Steps", track = it, disc = 2, id = 10L + it) }
+        val (id, entry) = piece(cd1 + cd2, at = cd1[2], ms = 142_000, played = NOW, id = lib(cd1 + cd2).only().id)
+        val stored = state(id to entry.copy(partIds = entry.partIds.dropLast(1) + null))
+        val moved = cd1[1].copy(ref = SongRef(cd2[1].path, cd1[1].ref.mediaStoreId), folder = cd2[1].folder)
+        val now = lib(listOf(moved))
+        assertEquals(PlaceKind.END_SHOWN, stored.settled(now).read(now).kind)
+        val full = lib(listOf(cd1[3], cd2[0], moved))
+        assertRead(stored.settled(full).read(full), on(full.only(), cd1[3]))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M2 the player never replays a passed file moved onto a stored path with no id, through the store`() = runTest {
+        val cd1 = (1..4).map { song("Audiobooks/Harbour Steps/CD1/0$it.mp3", album = "Harbour Steps", track = it, disc = 1, id = it.toLong()) }
+        val cd2 = (1..2).map { song("Audiobooks/Harbour Steps/CD2/0$it.mp3", album = "Harbour Steps", track = it, disc = 2, id = 10L + it) }
+        val (id, entry) = piece(cd1 + cd2, at = cd1[2], ms = 142_000, played = NOW, id = lib(cd1 + cd2).only().id)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state(id to entry.copy(partIds = entry.partIds.dropLast(1) + null))
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val moved = cd1[1].copy(ref = SongRef(cd2[1].path, cd1[1].ref.mediaStoreId), folder = cd2[1].folder)
+        val now = lib(listOf(moved))
+        store.settle(MutableStateFlow<LibraryState>(LibraryState.Ready(now)), StandardTestDispatcher(testScheduler))
+        runCurrent()
+        assertNull(store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
