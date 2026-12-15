@@ -447,7 +447,7 @@ class CampDriverTest {
     }
 
     @Test
-    fun `an empty Camp its host paused ends by its own 15 minutes while the host's cap leaves it be`() = runTest {
+    fun `an empty Camp its host paused ends by its own 15 minutes first and says so`() = runTest {
         val sim = CampSim(this, listOf("wren", "kit"))
         sim["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1])
         sim["wren"].player.now = playing

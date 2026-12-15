@@ -7,14 +7,19 @@ import app.lyrify.huddle.CampSim.Companion.playing
 import app.lyrify.huddle.CampSim.Companion.refs
 import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.player.CampDriver
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -273,6 +278,27 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `T-A9-2 a host's Camp paused for everyone on its own queue is silent for everyone though its state still has a place`() = runTest {
+        val sim = camped()
+        val wren = sim["wren"].camp
+        // No host is on its own queue on a Timeline (18.14), so none pauses for everyone there.
+        wren.putView(wren.view.value.copy(ownQueue = true))
+        assertFalse(wren.silentForAll(), "it plays")
+        wren.pauseForEveryone()
+        assertNotNull(campPlace(wren.view.value.state!!, wren.serverNow()!!))
+        assertTrue(wren.silentForAll())
+    }
+
+    @Test
+    fun `T-A9-2 a host that does not know the server's time is not silent for everyone`() = runTest {
+        val sim = camped()
+        val rook = Net(this, listOf("rook"))["rook"].camp
+        rook.putView(sim["wren"].view)
+        assertNull(rook.serverNow(), "no clock sample")
+        assertFalse(rook.silentForAll())
+    }
+
+    @Test
     fun `T-A9-2 a host's members listening now are the newest HERE first and those with none yet last`() = runTest {
         val sim = camped(listOf("kit", "auk", "rook"), heres = setOf("kit", "auk"))
         wait(60_000)
@@ -488,5 +514,176 @@ class CampRuleDTest {
         wait(60_000)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
         assertTrue(sim.net.sent.drop(sent).none { it.from == "kit" }, "nothing from kit once back")
+    }
+
+    /** Wren held in the background from a turn of its own between two of its Camp's ticks, so none falls on its cap's turn. */
+    private suspend fun TestScope.hold(sim: CampSim) {
+        val turns = sim.follows.getValue("wren").applied
+        val before = turns.size
+        repeat(1_000) { if (turns.size == before) wait(1) }
+        wait(250)
+        sim.drivers.getValue("wren").front(false)
+        turn(sim)
+    }
+
+    /** Wren's next turn, now. */
+    private fun TestScope.turn(sim: CampSim) {
+        sim.stirred.getValue("wren").value++
+        runCurrent()
+    }
+
+    @Test
+    fun `T-A11-17 case 4 a member back in the Camp after a host's cap and before its end is stamped keeps the Camp`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])))
+        listOf("wren", "kit").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(2_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        val wren = sim.drivers.getValue("wren")
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        val sends = sim.net.sent.count { it.from == "wren" }
+        sim["wren"].link.atHuddle = {
+            assertFalse(wren.held, "the cap's own turn")
+            sim["kit"].camp.rejoin()
+            yield()
+            assertEquals(1, sim.net.signals(CampSignalType.REJOIN, "wren").size)
+        }
+        turn(sim)
+        assertNull(sim["wren"].link.atHuddle)
+        assertFalse(wren.held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end sent")
+    }
+
+    @Test
+    fun `T-A11-17 case 4 a HERE from a member just past the quiet line after a host's cap and before its end is stamped keeps the Camp`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])), heres = setOf("kit"))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        val wren = sim.drivers.getValue("wren")
+        // Held from just after a HERE, so one comes just over the quiet time before the cap: its last.
+        val heres = sim.net.signals(CampSignalType.HERE).size
+        repeat(60_000) { if (sim.net.signals(CampSignalType.HERE).size == heres) wait(1) }
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 90_000)
+        sim.net.freeze("kit")
+        wait(80_000)
+        assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+        wait(10_000 - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        assertEquals(emptyList(), sim["wren"].camp.listeningNow(), "just quiet")
+        val sends = sim.net.sent.count { it.from == "wren" }
+        sim["wren"].link.atHuddle = {
+            assertFalse(wren.held, "the cap's own turn")
+            sim["wren"].camp.received(sim["wren"].state.friends.single(), Message.CampSignal("m-here", 0, sim["wren"].view.campId, CampSignalType.HERE))
+        }
+        turn(sim)
+        assertNull(sim["wren"].link.atHuddle)
+        assertFalse(wren.held, "the cap")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        sim.net.thaw("kit", awakeMs = 0)
+        wait(10_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end sent")
+    }
+
+    @Test
+    fun `T-A11-17 case 7 a host's last song that runs out after its cap and before its end is stamped ends the Camp`() = runTest {
+        // Its end falls between two ticks, as the cap's turn 1 ms before it does.
+        val long = lantern.copy(durationMs = 20 * 60_000L + 250)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = long, next = emptyList(), queue = listOf(long to refs[0])))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        val wren = sim.drivers.getValue("wren")
+        val place = campPlace(sim["wren"].view.state!!, sim["wren"].camp.serverNow()!!)!!
+        wait(long.durationMs - place.positionMs - CampDriver.HOLD_CAP_MS - 1)
+        wren.front(false)
+        turn(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        assertFalse(sim["wren"].camp.silentForAll(), "1 ms of it left")
+        assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
+        sim["wren"].link.atHuddle = { delay(1) }
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        wait(1)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 case 4 a member's REJOIN is taken in one step so a host's cap never ends the Camp halfway through it`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])), heres = setOf("kit"))
+        listOf("wren", "kit").forEach {
+            sim.follows.getValue(it).pause()
+            sim.stirred.getValue(it).value++
+        }
+        wait(60_000)
+        assertEquals(CampPhase.STEPPED_OUT, sim["kit"].view.phase)
+        val wren = sim.drivers.getValue("wren")
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        // The end waits at its read of the huddle, then for the lock the REJOIN's first write is made under.
+        val stamp = CompletableDeferred<Unit>()
+        sim["wren"].link.atHuddle = { stamp.await() }
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        sim.net.atTicks["wren"] = {
+            stamp.complete(Unit)
+            runCurrent()
+        }
+        sim["kit"].camp.rejoin()
+        runCurrent()
+        assertTrue(stamp.isCompleted)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `T-A11-17 case 4 an iPhone host whose members all went quiet ends its Camp at its cap`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val members = listOf("kit", "auk")
+        val sim = camped(members, iphones = setOf("wren", "kit", "auk"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])), heres = members.toSet())
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        sim.drivers.getValue("wren").front(false)
+        wait(CampDriver.HOLD_CAP_MS - 2 * 60_000)
+        assertEquals(setOf("f-kit", "f-auk"), sim["wren"].camp.listeningNow().toSet())
+        members.forEach(sim.net::freeze)
+        wait(2 * 60_000 - 2_000)
+        assertFalse(sim["wren"].camp.silentForAll(), "its song plays on for the Camp")
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.STEP_OUT).none { it.from in members } && sim.net.signals(CampSignalType.LEAVE).isEmpty(), "quiet, never out")
+        wait(4_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        members.forEach {
+            sim.net.thaw(it, awakeMs = 0)
+            sim[it].camp.resumed()
+        }
+        wait(60_000)
+        members.forEach { assertEquals(CampPhase.ENDED, sim[it].view.phase) }
+        assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
     }
 }

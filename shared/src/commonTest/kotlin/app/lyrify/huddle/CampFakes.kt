@@ -131,7 +131,16 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     /** How often the Camp read its huddle: once a tick, and on most of its paths. */
     var huddleReads = 0
 
-    override suspend fun huddle(): HuddleState = me().also { huddleReads++ }
+    /** What comes about as the Camp next reads its huddle, once: an end's read of it comes before the end stamps its state. */
+    var atHuddle: (suspend () -> Unit)? = null
+
+    override suspend fun huddle(): HuddleState {
+        atHuddle?.let {
+            atHuddle = null
+            it()
+        }
+        return me().also { huddleReads++ }
+    }
 
     /**
      * Friend requests (F2), as Huddle answers them: each call in order ("request s-auk", "cancel s-auk", "end null",
@@ -392,13 +401,19 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
     private val frozenAt = HashMap<String, Long>()
     private val stood = HashMap<String, Long>()
 
+    /** What comes about as each phone's Camp next reads its monotonic clock, once: inside the lock it reads it under. */
+    val atTicks = HashMap<String, () -> Unit>()
+
     /** Each phone's Huddle: its friends as it knows them ([relevel]). */
     private val huddles = names.associateWithTo(HashMap()) { name -> HuddleState(name = name, self = "s-$name", friends = names.filter { it != name }.map { friendOf(it, levels[it] ?: if (it in old) 1 else Messages.LEVEL) }) }
     val phones: Map<String, Phone> = names.withIndex().associate { (i, name) ->
         val me = { huddles.getValue(name) }
         val at = { frozenAt[name] ?: scope.currentTime }
         val awake = { at() - (stood[name] ?: 0) }
-        val ticks = { (awake() + i * 7_000_000L) * 1_000_000 }
+        val ticks = {
+            atTicks.remove(name)?.invoke()
+            (awake() + i * 7_000_000L) * 1_000_000
+        }
         val files = FakeFiles()
         val boot = { at() + asleepMs }
         lateinit var link: FakeLink
