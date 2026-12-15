@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -518,7 +519,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
         val first = lib(listOf(parts[0]))
         store.change { it.withSpeed(first.only(), Speed(1.5f), NOW + 1, first) }
-        assertEquals(on(first.only(), parts[0], 7_200_000), store.state.value.playPlaceOf(first.only(), first))
+        assertNull(store.state.value.playPlaceOf(first.only(), first))
     }
 
     private companion object {
