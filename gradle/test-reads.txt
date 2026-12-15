@@ -17,6 +17,7 @@
 :app README.md
 :app huddle-server/API.md
 :app tools/make-dl-sources.sh
+:app tools/books-merge-spec.md
 :app gradle/libs.versions.toml
 :shared shared/src
 :ai-addon ai-addon/src/main
