@@ -483,6 +483,44 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookStatus.Finished, bookStatus(new.bookOf(phone[0].path)!!, store.state.value, new))
     }
 
+    // BookReplayTest seed 39684: Part 2 renamed while Part 1 was unlisted, then Part 1 listed alone and a speed change; the
+    // old entry, superseded and left with only Part 1, a file the new entry claims, gave no heard floor.
+    @Test
+    fun `heard a superseded entry left a claimed duplicate still marks the part before its kept one as heard`() {
+        val parts = (1..2).map { song("Audiobooks/The Salt Archive/Part $it.m4b", album = "The Salt Archive", durationMs = 7_200_000, id = 6L + it) }
+        val full = lib(parts)
+        val renamed = song("Audiobooks/The Salt Archive/02 r0.m4b", title = "Part 2", album = "The Salt Archive", durationMs = 7_200_000, id = 8)
+        val alone = lib(listOf(renamed))
+        val first = lib(listOf(parts[0]))
+        val state = BookState().withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full).settled(lib(listOf(parts[1]))).settled(alone).settled(first)
+            .withSpeed(first.only(), Speed(1.5f), NOW + 1, first).settled(first)
+        assertRead(state.read(first), on(first.only(), parts[0], 7_200_000), kind = PlaceKind.END_SHOWN)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `heard the player never starts a part a superseded claimed duplicate passed, through the store`() = runTest {
+        val parts = (1..2).map { song("Audiobooks/The Salt Archive/Part $it.m4b", album = "The Salt Archive", durationMs = 7_200_000, id = 6L + it) }
+        val full = lib(parts)
+        val renamed = song("Audiobooks/The Salt Archive/02 r0.m4b", title = "Part 2", album = "The Salt Archive", durationMs = 7_200_000, id = 8)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(full))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(full.only(), on(full.only(), parts[1], 3_779_000), NOW, full) }
+        for (now in listOf(lib(listOf(parts[1])), lib(listOf(renamed)), lib(listOf(parts[0])))) {
+            reads.value = LibraryState.Ready(now)
+            runCurrent()
+        }
+        val first = lib(listOf(parts[0]))
+        store.change { it.withSpeed(first.only(), Speed(1.5f), NOW + 1, first) }
+        assertEquals(on(first.only(), parts[0], 7_200_000), store.state.value.playPlaceOf(first.only(), first))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
