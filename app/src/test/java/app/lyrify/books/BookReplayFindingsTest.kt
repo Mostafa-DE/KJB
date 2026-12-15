@@ -1016,6 +1016,84 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookPlace(1, 0), store.state.value.playPlaceOf(now.only(), now))
     }
 
+    /** [state], backed up on a phone of [from], restored onto one of [to]. */
+    private fun restored(state: BookState, from: List<Song>, to: List<Song>): BookState {
+        val stores = MemoryStores()
+        runBlocking { RestorePlan(BackupFixtures.contents(BackupFixtures.zip(BackupSnapshot(books = state), from)), to).apply(setOf(Section.BOOKS), stores, newId = { "u" }) }
+        return stores.books
+    }
+
+    private fun List<Song>.onCard(): List<Song> = map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/BBBB-2222/"), it.ref.mediaStoreId)) }
+
+    // Early review, finding 2: the phone's own copy and the card's came to one id, the later one's old id that very id, so
+    // both were stored under it and one was lost.
+    @Test
+    fun `I4 a restore that brings two copies of a book to one id keeps both entries`() {
+        val tin = (1..4).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 600_000L * it) }
+        val card = tin.drop(2).onCard()
+        val (first, second) = lib(card) to lib(tin.take(2))
+        val stored = BookState().withPlace(first.only(), BookPlace(0, 30_000), NOW, first).withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second)
+        val books = restored(stored, card + tin.take(2), tin)
+        assertEquals(stored.books.keys, books.books.keys)
+        val phone = lib(tin)
+        assertRead(books.settled(phone).read(phone), BookPlace(1, 90_000), kind = PlaceKind.DIRECT)
+    }
+
+    // Early review, finding 2 (M13): the card book's files are not here, and another of its songs shows the card's folders
+    // on the phone's own storage, where the phone's own copy has its entry.
+    @Test
+    fun `M13 a written entry never goes along a move onto another restored entry's id`() {
+        val tin = (1..4).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 600_000L * it) }
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", id = 40)
+        val card = (tin.drop(2) + keeper).onCard()
+        val (first, second) = lib(card) to lib(tin.take(2))
+        val stored = BookState().withPlace(first.bookOf(card[0].path)!!, BookPlace(0, 30_000), NOW, first).withPlace(first.bookOf(card[2].path)!!, BookPlace(0, 5_000), NOW, first)
+            .withPlace(second.only(), BookPlace(1, 90_000), NOW + 1, second)
+        val books = restored(stored, card + tin.take(2), tin.take(2) + keeper)
+        assertEquals(stored.books.getValue(first.bookOf(card[0].path)!!.id).parts, books.books[first.bookOf(card[0].path)!!.id]?.parts)
+        val phone = lib(tin.take(2) + keeper)
+        assertRead(books.settled(phone).read(phone, phone.bookOf(tin[0].path)!!), BookPlace(1, 90_000), kind = PlaceKind.DIRECT)
+    }
+
+    /** Glass Tide, Lantern Keeper and Paper Moon on a card, each played there: the state, the card's files and Glass Tide's id. */
+    private fun cardBooks(): Triple<BookState, List<Song>, String> {
+        val tide = (1..2).map { song("Audiobooks/Glass Tide/b0$it.mp3", title = "Glass Tide B$it", album = "Glass Tide B", id = 30L + it) }
+        val card = (tide + song("Audiobooks/Lantern Keeper.m4b", id = 40) + song("Audiobooks/Paper Moon.m4b", id = 41)).onCard()
+        val listed = lib(card)
+        return Triple(listed.books.fold(BookState()) { state, book -> state.withPlace(book, BookPlace(book.parts.lastIndex, 60_000), NOW, listed) }, card, listed.bookOf(card[0].path)!!.id)
+    }
+
+    // M13's other refusals: the entry stays as it was written, under the card.
+    @Test
+    fun `M13 a written entry stays as written with two moves or with a moved path on another song`() {
+        val (stored, card, id) = cardBooks()
+        val (keeper, moon) = song("Audiobooks/Lantern Keeper.m4b", id = 40) to song("Audiobooks/Paper Moon.m4b", id = 41)
+        fun kept(state: BookState) = state.books[id]?.let { it.parts to it.partPath }
+        val moved = moon.copy(ref = SongRef(moon.path.replace("/Audiobooks/", "/Spoken/Audiobooks/"), 41), folder = "Spoken/Audiobooks/")
+        assertEquals(kept(stored), kept(restored(stored, card, listOf(keeper, moved))))
+        val another = song("Audiobooks/Glass Tide/b02.mp3", title = "Copper Stair", album = "Copper Stair", id = 50, durationMs = 900_000)
+        assertEquals(kept(stored), kept(restored(stored, card, listOf(keeper, moon, another))))
+    }
+
+    // Early review, finding 3: a kept file now in another book (E14) is in no stored list, so it can sit outside the folder moved.
+    @Test
+    fun `M13 a written entry stays as written when its kept file sits outside the folder moved`() {
+        val (stored, card, id) = cardBooks()
+        val outside = stored.copy(books = stored.books + (id to stored.books.getValue(id).copy(partPath = "${VOLUME}Audiobooks/Night Shelf/b02.mp3")))
+        val books = restored(outside, card, listOf(song("Audiobooks/Lantern Keeper.m4b", id = 40), song("Audiobooks/Paper Moon.m4b", id = 41)))
+        assertEquals(outside.books.getValue(id).let { it.parts to it.partPath }, books.books[id]?.let { it.parts to it.partPath })
+    }
+
+    // M12: a file the matcher gave to another path of the backup is that one's, however alike by its path and tags.
+    @Test
+    fun `M12 a restore never finds a book's file on a song another path of the backup has`() {
+        val gone = song("Audiobooks/Harbour Steps/Disc 1/01.mp3", album = "Harbour Steps", track = 1, disc = 1, id = 1, durationMs = 1_800_000)
+        val here = song("Spoken/Audiobooks/Harbour Steps/Disc 1/01.mp3", album = "Harbour Steps", track = 1, disc = 1, id = 2, durationMs = 1_800_000)
+        val books = restored(state(piece(listOf(here), at = here, ms = 60_000, played = 10), piece(listOf(gone), at = gone, ms = 900_000, played = 20)), listOf(gone, here), listOf(here))
+        val phone = lib(listOf(here))
+        assertRead(books.settled(phone).read(phone), BookPlace(0, 60_000), kind = PlaceKind.DIRECT)
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
