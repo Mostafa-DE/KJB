@@ -845,6 +845,55 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(1.5f, store.state.value.speedOf(library().only(), library()).speed)
     }
 
+    // M6, "an id another book's entry holds never joins": two books in one folder, a2 renamed and retagged into the other one
+    // and played there, then its first book played on and hidden by a partial scan. Only the id of a2 is left to join by.
+    @Test
+    fun `M6 an entry never joins a book by the id of a file another book's entry holds`() {
+        fun night(half: String, name: String, id: Long) = song("Audiobooks/Night Shelf/$name.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
+        val (a1, a2, b1) = listOf(night("A", "a01", 1), night("A", "a02", 2), night("B", "b01", 3))
+        val b2 = night("B", "b02", 2)
+        fun Library.of(file: Song) = bookOf(file.path)!!
+        val both = lib(listOf(a1, a2, b1))
+        val retagged = lib(listOf(a1, b1, b2))
+        val written = BookState().withPlace(both.of(a1), on(both.of(a1), a2, 50_000), NOW, both)
+            .withPlace(retagged.of(b1), on(retagged.of(b1), b2, 100_000), NOW + 1, retagged).withPlace(retagged.of(a1), on(retagged.of(a1), a1, 30_000), NOW + 2, retagged)
+        val partial = lib(listOf(b1, b2))
+        assertRead(written.settled(partial).read(partial), on(partial.only(), b2, 100_000), kind = PlaceKind.DIRECT)
+    }
+
+    // The phone's media index built again numbers its files anew: an id a deleted book noted is another book's file now.
+    @Test
+    fun `M6 a deleted book's entry never joins a book whose own entry holds the file that has its id now`() {
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
+        val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
+        val both = lib(a + b)
+        val written = BookState().withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both).finished(both.bookOf(a[0].path)!!, NOW + 1, both)
+        val anew = lib(listOf(night("B", 1, 1), night("B", 2, 7), night("B", 3, 8)))
+        assertRead(written.settled(anew).read(anew), BookPlace(1, 100_000), kind = PlaceKind.DIRECT)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M6 the player resumes a book at its own place when one of its files has a deleted book's id now, through the store`() = runTest {
+        fun night(half: String, n: Int, id: Long) = song("Audiobooks/Night Shelf/${half.lowercase()}0$n.mp3", album = "Night Shelf $half", id = id, durationMs = 1_800_000)
+        val (a, b) = listOf("A", "B").mapIndexed { i, half -> (1..3).map { night(half, it, 10L * i + it) } }
+        val both = lib(a + b)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(both.bookOf(b[0].path)!!, BookPlace(1, 100_000), NOW, both) }
+        store.change { it.withPlace(both.bookOf(a[0].path)!!, BookPlace(0, 20_000), NOW + 1, both) }
+        val anew = lib(listOf(night("B", 1, 1), night("B", 2, 7), night("B", 3, 8)))
+        reads.value = LibraryState.Ready(anew)
+        runCurrent()
+        assertEquals(BookPlace(1, 100_000), store.state.value.playPlaceOf(anew.only(), anew))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
