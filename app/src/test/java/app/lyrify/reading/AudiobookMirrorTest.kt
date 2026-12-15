@@ -106,7 +106,7 @@ class AudiobookMirrorTest {
     @Test
     fun `a library that is not Ready changes nothing`() {
         val made = mirror(Shelf())!!.read.shelf
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
         listOf(LibraryState.Loading, LibraryState.Unreadable).forEach { state ->
             assertNull(mirror(made, library = state, books = placed, onDisk = emptySet()))
         }
@@ -177,7 +177,7 @@ class AudiobookMirrorTest {
 
     @Test
     fun `books_json's place and finished copy onto Wren's record, once each`() {
-        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0)
+        val placed = BookState().withPlace(book, BookPlace(1, 30_000), T0, library)
         val first = mirror(Shelf(), books = placed)!!.read.shelf
         val id = first.records.keys.single()
         assertEquals(Place.Audio("audio:2", 30_000), first.groupPlace(listOf(id))?.place)
@@ -186,10 +186,10 @@ class AudiobookMirrorTest {
         now = T0 + 1_000
         assertEquals(rows, mirror(first, books = placed)!!.read.shelf.places)
 
-        val finished = placed.finished(book, T0 + 5_000)
+        val finished = placed.finished(book, T0 + 5_000, library)
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
-        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000))!!.read.shelf.records.getValue(id).finishedAt)
+        assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library))!!.read.shelf.records.getValue(id).finishedAt)
     }
 
     @Test

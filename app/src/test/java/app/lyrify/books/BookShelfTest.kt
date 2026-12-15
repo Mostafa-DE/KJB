@@ -14,18 +14,19 @@ class BookShelfTest {
     private val folder = booksOf(parts, BookMarks()).single()
     private val single = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 7_800_000)), BookMarks()).single()
     private val chapters = listOf(Chapter(0, 600_000, "One"), Chapter(600_000, 3_000_000, "Two"), Chapter(3_000_000, 7_800_000, "Three"))
-    private val read = BookState().withChapters(single, chaptersStamp(single.parts.single()), chapters)
+    private val library = Library.of(parts + single.parts, Settings())
+    private val read = BookState().withChapters(single, chaptersStamp(single.parts.single()), chapters, library)
 
     @Test
     fun `a card says Not started, where it is with the time left at its speed, or Finished`() {
         assertEquals(BookStatus.NotStarted(3_600_000), bookStatus(folder, BookState()))
-        val listening = BookState().withPlace(folder, BookPlace(1, 600_000), now = 1)
+        val listening = BookState().withPlace(folder, BookPlace(1, 600_000), now = 1, library = library)
         assertEquals(BookStatus.Listening(2, 3, 1_800_000, 0.5f), bookStatus(folder, listening))
-        assertEquals(BookStatus.Listening(2, 3, 1_200_000, 0.5f), bookStatus(folder, listening.withSpeed(folder, Speed(1.5f))))
-        assertEquals(BookStatus.Finished, bookStatus(folder, listening.finished(folder, now = 2)))
+        assertEquals(BookStatus.Listening(2, 3, 1_200_000, 0.5f), bookStatus(folder, listening.withSpeed(folder, Speed(1.5f), 0, library)))
+        assertEquals(BookStatus.Finished, bookStatus(folder, listening.finished(folder, now = 2, library = library)))
         // A single file without chapters: the time left only.
         val plain = booksOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 1_000_000)), BookMarks()).single()
-        assertEquals(BookStatus.Listening(null, 0, 750_000, 0.25f), bookStatus(plain, BookState().withPlace(plain, BookPlace(0, 250_000), now = 1)))
+        assertEquals(BookStatus.Listening(null, 0, 750_000, 0.25f), bookStatus(plain, BookState().withPlace(plain, BookPlace(0, 250_000), now = 1, library = Library.of(plain.parts, Settings()))))
         // Chapters read, not played: still not started.
         assertEquals(BookStatus.NotStarted(7_800_000), bookStatus(single, read))
     }
@@ -35,11 +36,11 @@ class BookShelfTest {
         val other = booksOf(listOf(song("Audiobooks/Quiet Orchard.m4b", title = "Quiet Orchard")), BookMarks()).single()
         val books = listOf(folder, single, other)
         assertNull(continueBook(books, BookState()))
-        val state = BookState().withPlace(single, BookPlace(0, 1_000), now = 5).withPlace(folder, BookPlace(0, 1_000), now = 9)
+        val state = BookState().withPlace(single, BookPlace(0, 1_000), now = 5, library = library).withPlace(folder, BookPlace(0, 1_000), now = 9, library = library)
         assertEquals(folder, continueBook(books, state))
-        assertEquals(single, continueBook(books, state.finished(folder, now = 10)))
+        assertEquals(single, continueBook(books, state.finished(folder, now = 10, library = library)))
         assertEquals(listOf(folder, single, other), booksInOrder(books, state))
-        assertEquals(listOf(single, folder, other), booksInOrder(books, state.withPlace(single, BookPlace(0, 2_000), now = 11)))
+        assertEquals(listOf(single, folder, other), booksInOrder(books, state.withPlace(single, BookPlace(0, 2_000), now = 11, library = library)))
     }
 
     // Council r7 (J25): of books played at the same time, Continue is one with a place in it, not one at its start.

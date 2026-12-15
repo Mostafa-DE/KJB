@@ -143,7 +143,7 @@ class BookActionsTest {
     fun markFinishedInABooksSheetReadsTheLibrary() {
         val (library, store) = books(stored())
         val book = library.books.single()
-        compose.setContent { Shell { BookActionsSheet(book, rememberBooks(), null, null) {} } }
+        compose.setContent { Shell { BookActionsSheet(book, rememberBooks(), library, null, null) {} } }
         tap(R.string.book_mark_finished)
         assertKept(store, book, BookPlace(), finished = true)
     }
@@ -152,7 +152,7 @@ class BookActionsTest {
     fun startOverInABooksSheetReadsTheLibrary() {
         val (library, store) = books(stored())
         val book = library.books.single()
-        compose.setContent { Shell { BookActionsSheet(book, rememberBooks(), null, null) {} } }
+        compose.setContent { Shell { BookActionsSheet(book, rememberBooks(), library, null, null) {} } }
         tap(R.string.book_start_over)
         assertKept(store, book, BookPlace(), finished = false)
     }

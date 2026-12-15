@@ -190,7 +190,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val connection = remember(context) { PlayerGraph.connection(context) }
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     // The single files' chapters, read once each for their cards.
-    LaunchedEffect(library) { library.books.forEach(chapters::ensure) }
+    LaunchedEffect(library) { library.books.forEach { chapters.ensure(it, library) } }
     val (shelved, away) = remember(library, view) { shelfOf(library.books, view) }
     val books = remember(shelved, state) { booksInOrder(shelved, state) }
     val going = remember(shelved, state, library) { continueBook(shelved, state, library) }
@@ -252,7 +252,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     }
     acting?.let { book ->
         val members = view?.attached?.get(book.id)?.let(view.identity::groupOf)
-        BookActionsSheet(book, state, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
+        BookActionsSheet(book, state, library, members, onBookPage = view?.pageOf(book.id)?.let { { nav.show(FullScreen.BookPage(it.hex)) } }) { acting = null }
     }
     missing?.let { MissingPartSheet(it, library) { missing = null } }
 }
@@ -365,7 +365,7 @@ internal fun ThinProgress(share: Float) {
  * book's bookmarks, each playing it from there.
  */
 @Composable
-internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfId>?, onBookPage: (() -> Unit)?, onDismiss: () -> Unit) {
+internal fun BookActionsSheet(book: Book, state: BookState, library: Library, members: List<ShelfId>?, onBookPage: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val nav = LocalNavigator.current
     val resources = LocalResources.current
@@ -374,7 +374,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
     // Remove's toast and its Undo outlive the sheet and the book page.
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(context) { BooksGraph.store(context) }
-    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, rememberLibraryUi()?.library)
+    val marks = remember(context) { PlayerExtras.of(context) }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book, library)
     val view = ShelfGraph.view.collectAsStateWithLifecycle().value
     var readAlong by remember { mutableStateOf(false) }
     if (readAlong && members != null && view != null) {
@@ -394,13 +394,13 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
             SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
-                store.change { it.startOver(book, System.currentTimeMillis()) }
+                store.change { it.startOver(book, System.currentTimeMillis(), library) }
                 onDismiss()
             }
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(R.drawable.ic_check, stringResource(R.string.book_mark_finished)) {
-                store.change { it.markFinished(book, System.currentTimeMillis()) }
+                store.change { it.markFinished(book, System.currentTimeMillis(), library) }
                 onDismiss()
             }
         }
@@ -435,7 +435,7 @@ internal fun BookActionsSheet(book: Book, state: BookState, members: List<ShelfI
 
 /** Play on [book] at an end shown only (X8): nothing played, and a part of it missing, with Mark finished and Start over. */
 @Composable
-internal fun MissingPartSheet(book: Book, library: Library?, onDismiss: () -> Unit) {
+internal fun MissingPartSheet(book: Book, library: Library, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { BooksGraph.store(context) }
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
@@ -692,9 +692,10 @@ internal class BookSpeedUi(val speed: Speed, val set: ((Speed) -> Speed) -> Unit
 internal fun rememberBookSpeed(ui: PlayerUi): BookSpeedUi? {
     val context = LocalContext.current
     val state = rememberBooks()
-    val book = remember(ui.queue, ui.item, ui.library) { playingBook(ui.queue, ui.library, ui.item.uid)?.book } ?: return null
+    val library = ui.library ?: return null
+    val book = remember(ui.queue, ui.item, library) { playingBook(ui.queue, library, ui.item.uid)?.book } ?: return null
     val store = remember(context) { BooksGraph.store(context) }
-    return BookSpeedUi(state.speedOf(book)) { change -> store.change { it.withSpeed(book, change(it.speedOf(book)), System.currentTimeMillis()) } }
+    return BookSpeedUi(state.readOf(book, library).speed) { change -> store.change { it.withSpeed(book, change(it.readOf(book, library).speed), System.currentTimeMillis(), library) } }
 }
 
 /** A book card's least width: two columns on a phone held upright, more on a wide screen. */

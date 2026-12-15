@@ -13,6 +13,7 @@ import androidx.media3.extractor.metadata.id3.ChapterTocFrame
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import androidx.media3.inspector.MetadataRetriever
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -395,7 +396,7 @@ fun interface ChapterReader {
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
 
-    fun ensure(book: Book) {
+    fun ensure(book: Book, library: Library) {
         if (book.kind != BookKind.SINGLE) return
         val file = book.parts.single()
         val stamp = chaptersStamp(file)
@@ -410,7 +411,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                     log("books: chapters not read")
                     return@launch
                 }
-                store.change { it.withChapters(book, stamp, read) }
+                store.change { it.withChapters(book, stamp, read, library) }
             } finally {
                 reading.remove(book.id)
             }

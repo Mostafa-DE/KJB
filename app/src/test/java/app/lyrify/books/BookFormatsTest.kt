@@ -63,12 +63,12 @@ class BookFormatsTest {
 
         val chapters = chaptersOf(listOf(mp4Chapter(0, "Chapter One"), mp4Chapter(HOUR, "Chapter Two"), mp4Chapter(2 * HOUR, "Chapter Three")), m4b.durationMs)
         assertEquals(listOf(Chapter(0, HOUR, "Chapter One"), Chapter(HOUR, 2 * HOUR, "Chapter Two"), Chapter(2 * HOUR, 3 * HOUR, "Chapter Three")), chapters)
-        var state = BookState().withChapters(book, chaptersStamp(m4b), chapters)
+        var state = BookState().withChapters(book, chaptersStamp(m4b), chapters, library)
         assertEquals(BookStatus.NotStarted(3 * HOUR), bookStatus(book, state))
 
-        state = state.withPlace(book, BookPlace(0, 90 * MINUTE), now = 1)
+        state = state.withPlace(book, BookPlace(0, 90 * MINUTE), now = 1, library = library)
         assertEquals(BookStatus.Listening(chapter = 2, chapters = 3, leftMs = 90 * MINUTE, progress = 0.5f), bookStatus(book, state))
-        state = state.withSpeed(book, Speed(1.5f))
+        state = state.withSpeed(book, Speed(1.5f), 0, library)
         assertEquals(60 * MINUTE, (bookStatus(book, state) as BookStatus.Listening).leftMs)
 
         // It resumes in chapter Two, the bar marking where Two and Three start.
@@ -100,7 +100,7 @@ class BookFormatsTest {
         // An m4a's chapters come as an m4b's do; one without a title reads "Chapter 2" on screen.
         val chapters = chaptersOf(listOf(mp4Chapter(0, "Chapter One"), mp4Chapter(20 * MINUTE, null)), plain.durationMs)
         assertEquals(listOf(Chapter(0, 20 * MINUTE, "Chapter One"), Chapter(20 * MINUTE, 50 * MINUTE, null)), chapters)
-        val state = marks.withChapters(book, chaptersStamp(plain), chapters).withPlace(book, BookPlace(0, 30 * MINUTE), now = 1)
+        val state = marks.withChapters(book, chaptersStamp(plain), chapters, marked).withPlace(book, BookPlace(0, 30 * MINUTE), now = 1, library = marked)
         assertEquals(BookStatus.Listening(chapter = 2, chapters = 2, leftMs = 20 * MINUTE, progress = 0.6f), bookStatus(book, state))
 
         // "Not a book": music again; its place stays kept for a mark later.
@@ -135,7 +135,7 @@ class BookFormatsTest {
         assertEquals(4 * HOUR, chapters.last().endMs)
 
         // Part 7, 5 minutes in: chapter 7 of 12, 1 h 55 m left of 4 h.
-        val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1)
+        val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1, library = library)
         val status = bookStatus(book, state) as BookStatus.Listening
         assertEquals(7, status.chapter)
         assertEquals(12, status.chapters)
@@ -152,8 +152,9 @@ class BookFormatsTest {
 
     @Test
     fun `a folder book resumes in the same file when a part is added before it, and by number when its file is renamed`() {
-        val book = library(*parts.toTypedArray()).bookOf(parts.first().path)!!
-        val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1)
+        val library = library(*parts.toTypedArray())
+        val book = library.bookOf(parts.first().path)!!
+        val state = BookState().withPlace(book, BookPlace(6, 5 * MINUTE), now = 1, library = library)
 
         // A new first file, track 0: part 7 is now the 8th file. (Books audit B8: one without a track number would go after the numbered parts.)
         val opening = song("Audiobooks/Tin Roof Tales/00 Opening.mp3", album = "Tin Roof Tales", track = 0, durationMs = 2 * MINUTE)
@@ -193,7 +194,7 @@ class BookFormatsTest {
         // An ID3 tag without CHAP frames, as Media3 reads it: no chapters, and none made up every ten minutes.
         val chapters = chaptersOf(listOf(TextInformationFrame("TIT2", null, listOf("Paper Harbour"))), long.durationMs)
         assertEquals(emptyList<Chapter>(), chapters)
-        val state = BookState().withChapters(book, chaptersStamp(long), chapters).withPlace(book, BookPlace(0, 2 * HOUR), now = 1)
+        val state = BookState().withChapters(book, chaptersStamp(long), chapters, library).withPlace(book, BookPlace(0, 2 * HOUR), now = 1, library = library)
         assertEquals(BookStatus.Listening(chapter = null, chapters = 0, leftMs = 3 * HOUR, progress = 0.4f), bookStatus(book, state))
         assertEquals(BookPlace(0, 2 * HOUR), state.placeOf(book))
 
@@ -205,7 +206,7 @@ class BookFormatsTest {
         assertNull(sleepToChapterEnd(chapters, 2 * HOUR))
 
         // Played to its end: finished, at its start again.
-        val done = state.finished(book, now = 2)
+        val done = state.finished(book, now = 2, library = library)
         assertEquals(BookStatus.Finished, bookStatus(book, done))
         assertEquals(BookPlace(), done.placeOf(book))
     }

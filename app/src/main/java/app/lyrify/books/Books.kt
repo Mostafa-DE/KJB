@@ -418,13 +418,13 @@ fun bookStatus(book: Book, state: BookState): BookStatus {
 }
 
 /**
- * The Books tab's Continue row: the book played last that is not finished; of books played at the same time, one with a
- * place in it before one at its start, then one whose place plays before one at an end shown only (R8), then the first;
+ * The Books tab's Continue row: the book played last that is not finished; of books played at the same time, one whose
+ * place plays before one at an end shown only, then one with a place in it before one at its start (R8), then the first;
  * null when there is none.
  */
 fun continueBook(books: List<Book>, state: BookState, library: Library? = null): Book? =
     books.map { it to state.readOf(it, library) }.filter { (_, read) -> read.playedAt != null && !read.finished }
-        .maxWithOrNull(compareBy<Pair<Book, BookRead>>({ it.second.playedAt }, { it.second.place != BookPlace() }, { it.second.kind != PlaceKind.END_SHOWN }))?.first
+        .maxWithOrNull(compareBy<Pair<Book, BookRead>>({ it.second.playedAt }, { it.second.kind != PlaceKind.END_SHOWN }, { it.second.place != BookPlace() }))?.first
 
 /** The Books tab's order: the books played, the latest first, then the others as [books] has them (by title). */
 fun booksInOrder(books: List<Book>, state: BookState): List<Book> = books.sortedByDescending { state.entryOf(it)?.lastPlayedAt ?: Long.MIN_VALUE }

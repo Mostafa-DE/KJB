@@ -187,8 +187,9 @@ fun QueueBook.resumeAsBook(queueId: String, library: Library?, state: BookState,
  */
 fun BookState.keptFor(queues: QueueBook, library: Library?, now: Long): BookState {
     val queue = queues.current ?: return this
-    val playing = playingBook(queue, library) ?: return this
-    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now)
+    val known = library ?: return this
+    val playing = playingBook(queue, known) ?: return this
+    return withPlace(playing.book, BookPlace(playing.partIndex, queue.positionMs), now, known)
 }
 
 suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf: suspend (String) -> Song?, paused: () -> Boolean) {
@@ -302,6 +303,8 @@ class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEven
 class BookDriver(
     private val port: PlayerPort,
     private val playing: () -> PlayingBook?,
+    /** The full library ([Library.all], hidden songs too), which every write reads; null while it is read. */
+    private val library: () -> Library?,
     private val store: BookStore,
     private val clock: () -> Long,
 ) {
@@ -358,7 +361,7 @@ class BookDriver(
         val now = seen() ?: return
         current = now
         lastMs = toMs
-        store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
+        write { state, known -> state.withPlace(now.book, BookPlace(now.partIndex, toMs), clock(), known) }
     }
 
     /**
@@ -378,7 +381,7 @@ class BookDriver(
         if (parked) return
         val now = playing() ?: return
         val at = BookPlace(now.partIndex, port.positionMs)
-        store.change { it.withPlace(now.book, at, clock()) }
+        write { state, known -> state.withPlace(now.book, at, clock(), known) }
     }
 
     /** Notes the part playing and where. */
@@ -398,13 +401,19 @@ class BookDriver(
     /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
     private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
         val book = left.book
-        store.change { state ->
+        write { state, known ->
             when {
-                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock())
-                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock())
-                else -> state.finished(book, clock())
+                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock(), known)
+                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock(), known)
+                else -> state.finished(book, clock(), known)
             }
         }
+    }
+
+    /** [change] kept, read in the library: [playing] names a book only once the library is read, so it is there. */
+    private fun write(change: (BookState, Library) -> BookState) {
+        val known = library() ?: return
+        store.change { change(it, known) }
     }
 
     private companion object {
@@ -426,7 +435,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, { (library.value as? LibraryState.Ready)?.library }, store, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)
@@ -454,9 +463,9 @@ class BookPart : ServicePart {
         scope.launch { core.openedIntoBooks(library, paused, store) { known, path -> OpenedFiles.libraryCopyOf(service, path, known.all) } }
         // The chapters of a single file playing, read once for the player and the sleep timer.
         scope.launch {
-            combine(core.book, library) { queues, state -> playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.book }
+            combine(core.book, library) { queues, state -> (state as? LibraryState.Ready)?.library?.let { known -> playingBook(queues.current, known)?.book?.to(known) } }
                 .distinctUntilChanged()
-                .collect { book -> book?.let(chapters::ensure) }
+                .collect { playing -> playing?.let { (book, known) -> chapters.ensure(book, known) } }
         }
     }
 

@@ -182,7 +182,7 @@ class BookPlaybackTest {
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 0 }
         lateinit var run: Run
-        val driver = BookDriver(port, { run.playing }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { run.playing }, { library }, store) { testScheduler.currentTime }
         run = Run(port, store, driver, PlayingBook(book, 0))
         backgroundScope.launch { driver.run() }
         runCurrent()
@@ -382,7 +382,7 @@ class BookPlaybackTest {
                 override suspend fun save(state: BookState): Boolean = true
             }, TestScope(StandardTestDispatcher(testScheduler)))
             val port = FakeExtrasPort().apply { positionMs = 42_000 }
-            val driver = BookDriver(port, { part?.let { PlayingBook(lantern, it) } }, store) { 1_000 }
+            val driver = BookDriver(port, { part?.let { PlayingBook(lantern, it) } }, { skipping }, store) { 1_000 }
             runCurrent()
             driver.playingChanged(true)
             when (act) {
@@ -434,7 +434,7 @@ class BookPlaybackTest {
             override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 420_000 }
-        val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
         backgroundScope.launch { driver.run() }
         runCurrent()
         driver.playingChanged(true)
@@ -464,7 +464,7 @@ class BookPlaybackTest {
                 override suspend fun save(state: BookState): Boolean = true
             }, TestScope(StandardTestDispatcher(testScheduler)))
             val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
-            val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+            val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
             runCurrent()
             driver.songStarted(uid = 1, lap = false, natural = false)
             driver.playingChanged(true)
@@ -493,7 +493,7 @@ class BookPlaybackTest {
             override suspend fun save(state: BookState): Boolean = true
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 1_000_000 }
-        val driver = BookDriver(port, { playingBook(queue, library) }, store) { testScheduler.currentTime }
+        val driver = BookDriver(port, { playingBook(queue, library) }, { library }, store) { testScheduler.currentTime }
         backgroundScope.launch { driver.run() }
         runCurrent()
         driver.songStarted(uid = 2, lap = false, natural = true)

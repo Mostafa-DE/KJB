@@ -22,11 +22,12 @@ class BookStateTest {
     private val parts = listOf("1", "2", "3").map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", durationMs = 60_000) }
     private val folderBook = booksOf(parts, BookMarks()).single()
     private val single = booksOf(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 3_600_000)), BookMarks()).single()
+    private val library = Library.of(parts + single.parts, Settings())
 
     @Test
     fun `a place is kept with when it played, and a book never played starts at its start`() {
         assertEquals(BookPlace(), BookState().placeOf(folderBook))
-        val state = BookState().withPlace(folderBook, BookPlace(1, 20_000), now = 500)
+        val state = BookState().withPlace(folderBook, BookPlace(1, 20_000), now = 500, library = library)
         val entry = state.entryOf(folderBook)!!
         assertEquals(BookPlace(1, 20_000), state.placeOf(folderBook))
         assertEquals(parts[1].path, entry.partPath)
@@ -37,7 +38,7 @@ class BookStateTest {
 
     @Test
     fun `the place follows its part by path when parts are added before it, and stands at the end when no part is left after it`() {
-        val state = BookState().withPlace(folderBook, BookPlace(1, 20_000), now = 1)
+        val state = BookState().withPlace(folderBook, BookPlace(1, 20_000), now = 1, library = library)
         val more = booksOf(listOf(song("Audiobooks/Folder Book/0.mp3", album = "Folder Book")) + parts, BookMarks()).single()
         assertEquals(BookPlace(2, 20_000), state.placeOf(more))
         val fewer = booksOf(parts.take(1), BookMarks(folders = setOf("Audiobooks/Folder Book"))).single()
@@ -46,23 +47,23 @@ class BookStateTest {
 
     @Test
     fun `played to its end a book is finished and back at its start, until it plays on past the start`() {
-        val done = BookState().withPlace(folderBook, BookPlace(2, 50_000), now = 1).finished(folderBook, now = 2)
+        val done = BookState().withPlace(folderBook, BookPlace(2, 50_000), now = 1, library = library).finished(folderBook, now = 2, library = library)
         assertTrue(done.entryOf(folderBook)!!.finished)
         assertEquals(BookPlace(), done.placeOf(folderBook))
         // The pause that follows the end keeps the start: still finished.
-        assertTrue(done.withPlace(folderBook, BookPlace(), now = 3).entryOf(folderBook)!!.finished)
-        assertFalse(done.withPlace(folderBook, BookPlace(0, 15_000), now = 4).entryOf(folderBook)!!.finished)
-        val over = done.withPlace(folderBook, BookPlace(1, 5_000), now = 5).startOver(folderBook)
+        assertTrue(done.withPlace(folderBook, BookPlace(), now = 3, library = library).entryOf(folderBook)!!.finished)
+        assertFalse(done.withPlace(folderBook, BookPlace(0, 15_000), now = 4, library = library).entryOf(folderBook)!!.finished)
+        val over = done.withPlace(folderBook, BookPlace(1, 5_000), now = 5, library = library).startOver(folderBook, 0, library)
         assertEquals(BookPlace(), over.placeOf(folderBook))
         assertFalse(over.entryOf(folderBook)!!.finished)
     }
 
     @Test
     fun `each book has its own speed, a new one 1x`() {
-        val state = BookState().withSpeed(single, Speed(1.5f))
+        val state = BookState().withSpeed(single, Speed(1.5f), 0, library)
         assertEquals(Speed(1.5f), state.speedOf(single))
         assertEquals(Speed(), state.speedOf(folderBook))
-        assertEquals(Speed(2f), state.withSpeed(single, Speed(3.7f)).speedOf(single))
+        assertEquals(Speed(2f), state.withSpeed(single, Speed(3.7f), 0, library).speedOf(single))
     }
 
     @Test
@@ -100,10 +101,10 @@ class BookStateTest {
     @Test
     fun `everything kept reads back the same`() {
         val state = BookState()
-            .withPlace(folderBook, BookPlace(2, 30_000), now = 1_700)
-            .withSpeed(folderBook, Speed(1.25f, keepPitch = true))
-            .withChapters(single, "4000:9", listOf(Chapter(0, 4_000, "One"), Chapter(4_000, 8_000, null)))
-            .finished(single, now = 2_000)
+            .withPlace(folderBook, BookPlace(2, 30_000), now = 1_700, library = library)
+            .withSpeed(folderBook, Speed(1.25f, keepPitch = true), 0, library)
+            .withChapters(single, "4000:9", listOf(Chapter(0, 4_000, "One"), Chapter(4_000, 8_000, null)), library)
+            .finished(single, now = 2_000, library = library)
             .markSongs(listOf("/storage/emulated/0/Music/Quiet Orchard.mp3"), on = true)
             .markFolder("Music/Rips", emptyList(), on = false)
         assertEquals(state, BooksJson.decode(BooksJson.encode(state)))
@@ -137,12 +138,12 @@ class BookStateTest {
     @Test
     fun `the caps hold on reading and on change, the books played longest ago going first`() {
         val many = (0 until BookState.MAX_BOOKS + 5).fold(BookState()) { state, n ->
-            val book = booksOf(listOf(song("Audiobooks/$n.m4b", title = "Book $n")), BookMarks()).single()
-            state.withPlace(book, BookPlace(0, 10_000), now = n.toLong())
+            val alone = Library.of(listOf(song("Audiobooks/$n.m4b", title = "Book $n")), Settings())
+            state.withPlace(alone.books.single(), BookPlace(0, 10_000), now = n.toLong(), library = alone)
         }
         assertEquals(BookState.MAX_BOOKS, many.books.size)
         assertFalse(many.books.values.any { it.lastPlayedAt!! < 5 })
-        val long = BookState().withChapters(single, "1:1", List(BookState.MAX_CHAPTERS + 10) { Chapter(it * 1_000L, it * 1_000L + 1_000, "x".repeat(300)) })
+        val long = BookState().withChapters(single, "1:1", List(BookState.MAX_CHAPTERS + 10) { Chapter(it * 1_000L, it * 1_000L + 1_000, "x".repeat(300)) }, library)
         val chapters = long.entryOf(single)!!.chapters!!
         assertEquals(BookState.MAX_CHAPTERS, chapters.size)
         assertEquals(BookState.MAX_TITLE, chapters.first().title!!.length)
@@ -175,20 +176,20 @@ class BookStateTest {
     @Test
     fun `the place stays on its part by path, and when the part playing is hidden it goes to the start of the next one`() {
         val book = shelf(road).books.single()
-        val inSecond = BookState().withPlace(book, BookPlace(1, 41_000), now = 1)
+        val inSecond = BookState().withPlace(book, BookPlace(1, 41_000), now = 1, library = shelf(road))
         assertEquals(BookPlace(0, 41_000), inSecond.placeOf(shelf(road, hidden = listOf(road[0])).books.single()))
         val noSecond = shelf(road, hidden = listOf(road[1])).books.single()
         assertEquals(BookPlace(1, 0), inSecond.placeOf(noSecond))
         // It stays there through a change made while the part is hidden (its speed; a lone file's chapters read).
-        assertEquals(BookPlace(1, 0), inSecond.withSpeed(noSecond, Speed(1.5f)).placeOf(noSecond))
+        assertEquals(BookPlace(1, 0), inSecond.withSpeed(noSecond, Speed(1.5f), 0, shelf(road, hidden = listOf(road[1]))).placeOf(noSecond))
         // The last part playing hidden: nothing is left after it, so the book stands at its end.
-        val inLast = BookState().withPlace(book, BookPlace(2, 30_000), now = 2)
+        val inLast = BookState().withPlace(book, BookPlace(2, 30_000), now = 2, library = shelf(road))
         assertEquals(BookPlace(1, 60_000), inLast.placeOf(shelf(road, hidden = listOf(road[2])).books.single()))
         // A two-file book down to one file: the same second in the file left, or its start when the other one played.
         val two = shelf(road.take(2)).books.single()
         val lone = shelf(road.take(2), hidden = listOf(road[0])).books.single()
-        assertEquals(BookPlace(0, 41_000), BookState().withPlace(two, BookPlace(1, 41_000), now = 3).placeOf(lone))
-        assertEquals(BookPlace(0, 0), BookState().withPlace(two, BookPlace(0, 41_000), now = 3).placeOf(lone))
+        assertEquals(BookPlace(0, 41_000), BookState().withPlace(two, BookPlace(1, 41_000), now = 3, library = shelf(road.take(2))).placeOf(lone))
+        assertEquals(BookPlace(0, 0), BookState().withPlace(two, BookPlace(0, 41_000), now = 3, library = shelf(road.take(2))).placeOf(lone))
     }
 
     @Test
@@ -201,7 +202,7 @@ class BookStateTest {
         val grown = shelf(road).books.single()
         assertEquals(BookPlace(0, 41_000), old.placeOf(grown))
         assertEquals(Speed(1.5f), old.speedOf(grown))
-        val moved = old.withPlace(grown, BookPlace(1, 5_000), now = 10)
+        val moved = old.withPlace(grown, BookPlace(1, 5_000), now = 10, library = shelf(road))
         assertEquals(setOf(grown.id), moved.books.keys)
         assertEquals(Speed(1.5f), moved.speedOf(grown))
         // A book's queue keeps the id it was played with: the old one still names the book.
@@ -224,10 +225,10 @@ class BookStateTest {
         assertEquals(BookPlace(1, 2_000), parts.placeOf(book))
         assertEquals(Speed(2f), parts.speedOf(book))
         // Its next change keeps it under its id alone, at the place it read.
-        val changed = stale.withSpeed(book, Speed(1.75f))
+        val changed = stale.withSpeed(book, Speed(1.75f), 0, shelf(road))
         assertEquals(setOf(book.id), changed.books.keys)
         assertEquals(BookPlace(0, 41_000), changed.placeOf(book))
-        assertEquals(setOf(book.id), parts.withPlace(book, BookPlace(2, 500), now = 10).books.keys)
+        assertEquals(setOf(book.id), parts.withPlace(book, BookPlace(2, 500), now = 10, library = shelf(road)).books.keys)
     }
 
     @Test
@@ -236,7 +237,7 @@ class BookStateTest {
         val old = road[0].path.substringBeforeLast('/') + "/|Lantern Road"
         val state = BookState(books = mapOf(old to BookEntry(old, "Lantern Road", parts = road.map { it.path }, place = BookPlace(1, 5_000), partPath = road[1].path, lastPlayedAt = 9)))
         assertEquals(BookPlace(1, 5_000), state.placeOf(book))
-        assertEquals(setOf(book.id), state.withSpeed(book, Speed(1.5f)).books.keys)
+        assertEquals(setOf(book.id), state.withSpeed(book, Speed(1.5f), 0, shelf(road)).books.keys)
         // Its queue, kept with that id, still names it.
         assertEquals(book, shelf(road).book(old))
         // Two books that had one id then: folder A with album "B/|C", and folder A/|B with album "C". The entry is the one whose files it holds.
@@ -247,7 +248,7 @@ class BookStateTest {
         val kept = BookState(books = mapOf(shared to BookEntry(shared, "C", parts = second.map { it.path }, place = BookPlace(1, 7_000), partPath = second[1].path, lastPlayedAt = 4)))
         assertEquals(BookPlace(), kept.placeOf(both.bookOf(first[0].path)!!))
         assertEquals(BookPlace(1, 7_000), kept.placeOf(both.bookOf(second[0].path)!!))
-        assertEquals(setOf(shared), kept.withSpeed(both.bookOf(first[0].path)!!, Speed(2f)).books.keys - both.bookOf(first[0].path)!!.id)
+        assertEquals(setOf(shared), kept.withSpeed(both.bookOf(first[0].path)!!, Speed(2f), 0, both).books.keys - both.bookOf(first[0].path)!!.id)
         // A queue kept with it named both: it names neither now.
         assertNull(both.book(shared))
     }
@@ -256,7 +257,7 @@ class BookStateTest {
     fun `a book down to one file never shows another file's chapters`() {
         val two = road.take(2)
         val first = shelf(two, hidden = listOf(two[1])).books.single()
-        val state = BookState().withChapters(first, chaptersStamp(two[0]), listOf(Chapter(0, 30_000, "One")))
+        val state = BookState().withChapters(first, chaptersStamp(two[0]), listOf(Chapter(0, 30_000, "One")), shelf(two, hidden = listOf(two[1])))
         assertEquals(listOf(Chapter(0, 30_000, "One")), bookChapters(first, state))
         val second = shelf(two, hidden = listOf(two[0])).books.single()
         assertEquals(emptyList<Chapter>(), bookChapters(second, state))
@@ -270,12 +271,13 @@ class BookStateTest {
     fun `a book moved to another folder keeps its place and its speed`() {
         val before = song("Download/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)
         val after = Library.of(listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 36_000_000, id = 77)), Settings())
-        val state = BookState().withPlace(alone(before), BookPlace(0, 7_800_000), now = 1).withSpeed(alone(before), Speed(1.5f)).settled(after)
+        val state = BookState().withPlace(alone(before), BookPlace(0, 7_800_000), now = 1, library = Library.of(listOf(before), Settings()))
+            .withSpeed(alone(before), Speed(1.5f), 0, Library.of(listOf(before), Settings())).settled(after)
         assertEquals(BookPlace(0, 7_800_000), state.placeOf(after.books.single()))
         assertEquals(Speed(1.5f), state.speedOf(after.books.single()))
 
         val tales = { folder: String -> Library.of((1..3).map { song("Audiobooks/$folder/0$it.mp3", album = "Tin Roof Tales", durationMs = 600_000, id = 80L + it) }, Settings()) }
-        val played = BookState().withPlace(tales("Tin Roof Tales").books.single(), BookPlace(2, 90_000), now = 1)
+        val played = tales("Tin Roof Tales").let { all -> BookState().withPlace(all.books.single(), BookPlace(2, 90_000), now = 1, library = all) }
         val renamed = tales("Tin Roof Tales (2019)")
         assertEquals(BookPlace(2, 90_000), played.settled(renamed).placeOf(renamed.books.single()))
     }
@@ -289,7 +291,7 @@ class BookStateTest {
     fun `a moved book with new ids is found by its files' names and sizes, never when a copy or another entry could be it`() {
         val before = song("Download/Quiet Orchard.m4b", durationMs = 36_000_000, id = 5)
         fun library(vararg songs: Song) = Library.of(songs.toList(), Settings())
-        val state = BookState().withPlace(alone(before), BookPlace(0, 600_000), now = 1).withSpeed(alone(before), Speed(1.5f))
+        val state = BookState().withPlace(alone(before), BookPlace(0, 600_000), now = 1, library = library(before)).withSpeed(alone(before), Speed(1.5f), 0, library(before))
         val now = library(at(before, "Audiobooks/Quiet Orchard.m4b", 900))
         val moved = state.settled(now)
         assertEquals(BookPlace(0, 600_000), moved.placeOf(now.books.single()))
@@ -307,7 +309,7 @@ class BookStateTest {
         assertEquals(BookPlace(), state.settled(bigger).placeOf(bigger.books.single()))
         // Two entries it could be (kept while both files were there): neither.
         val old = at(before, "Old/Quiet Orchard.m4b", 6)
-        val twice = state.withPlace(alone(old), BookPlace(0, 9_000), now = 2)
+        val twice = state.withPlace(alone(old), BookPlace(0, 9_000), now = 2, library = library(old))
         assertEquals(BookPlace(), twice.settled(now).placeOf(now.books.single()))
     }
 
@@ -316,7 +318,7 @@ class BookStateTest {
     fun `one moved file never carries its book's place, and two books never follow one entry`() {
         val tales = (1..3).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it) }
         val orchard = (1..2).map { song("Audiobooks/Quiet Orchard/$it.mp3", durationMs = 600_000, id = 80L + it) }
-        val state = BookState().withPlace(Library.of(tales + orchard, Settings()).bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1)
+        val state = Library.of(tales + orchard, Settings()).let { all -> BookState().withPlace(all.bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1, library = all) }
         // One file moved into another book's folder: that book starts fresh, the rest keep the place.
         val one = Library.of(tales.take(2) + orchard + at(tales[2], "Audiobooks/Quiet Orchard/03.mp3"), Settings())
         val settled = state.settled(one)
@@ -329,7 +331,7 @@ class BookStateTest {
         assertEquals(listOf(BookPlace(), BookPlace()), listOf(shelves[0], shelves[2]).map { split.placeOf(two.bookOf(it.path)!!) })
         assertEquals(state.books, split.books)
         // Its files with one of another book still played elsewhere: that folder's book is neither's.
-        val both = state.withPlace(Library.of(tales + orchard, Settings()).bookOf(orchard[0].path)!!, BookPlace(1, 5_000), now = 2)
+        val both = Library.of(tales + orchard, Settings()).let { all -> state.withPlace(all.bookOf(orchard[0].path)!!, BookPlace(1, 5_000), now = 2, library = all) }
         val mixed = tales.map { at(it, "Audiobooks/Shelf C/${it.fileName}") } + at(orchard[0], "Audiobooks/Shelf C/1.mp3") + orchard[1]
         val shelf = Library.of(mixed, Settings())
         assertEquals(BookPlace(), both.settled(shelf).placeOf(shelf.bookOf(mixed[0].path)!!))
@@ -340,7 +342,7 @@ class BookStateTest {
     fun `an entry never follows into a book that holds files not its own`() {
         val tales = (1..3).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it) }
         val orchard = (1..2).map { song("Audiobooks/Quiet Orchard/$it.mp3", durationMs = 600_000, id = 80L + it) }
-        val state = BookState().withPlace(Library.of(tales + orchard, Settings()).bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1)
+        val state = Library.of(tales + orchard, Settings()).let { all -> BookState().withPlace(all.bookOf(tales[0].path)!!, BookPlace(2, 90_000), now = 1, library = all) }
         // Two files deleted, the third moved into a book never played; then all three moved in beside its files.
         listOf(listOf(at(tales[2], "Audiobooks/Quiet Orchard/03.mp3")), tales.map { at(it, "Audiobooks/Quiet Orchard/${it.fileName}") }).forEach { moved ->
             val now = Library.of(orchard + moved, Settings())
@@ -357,7 +359,7 @@ class BookStateTest {
         fun onCard(song: Song) = song.copy(ref = SongRef(card + song.path.removePrefix(VOLUME), song.ref.mediaStoreId))
         val copy = (1..2).map { song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 90L + it) }
         val gone = (1..2).map { onCard(song("Audiobooks/Tin Roof Tales/0$it.mp3", durationMs = 600_000, id = 70L + it)) }
-        val state = BookState().withPlace(Library.of(gone, Settings()).books.single(), BookPlace(1, 90_000), now = 1)
+        val state = Library.of(gone, Settings()).let { all -> BookState().withPlace(all.books.single(), BookPlace(1, 90_000), now = 1, library = all) }
         val unmounted = Library.of(copy, Settings())
         assertEquals(BookPlace(), state.settled(unmounted).placeOf(unmounted.books.single()))
         assertEquals(state.books, state.settled(unmounted).books)
@@ -448,7 +450,7 @@ class BookStateTest {
     @Test
     fun `a finished book stays finished when a file of it is renamed or moved within it`() {
         val road = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/${disc}0$it.mp3", album = "Lantern Road", track = it, disc = disc, id = 60L + 10 * disc + it) } }
-        val state = BookState().markFinished(booksOf(road, BookMarks()).single())
+        val state = BookState().markFinished(booksOf(road, BookMarks()).single(), 0, Library.of(road, Settings()))
         // Renamed in place, the same id.
         val renamed = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/202 Harbour.mp3"), BookMarks()).single()
         assertEquals(true, state.entryOf(renamed)?.finished)
@@ -457,7 +459,7 @@ class BookStateTest {
         assertEquals(4, moved.parts.size)
         assertEquals(true, state.entryOf(moved)?.finished)
         assertEquals(BookPlace(), state.placeOf(moved))
-        val at102 = BookState().withPlace(booksOf(road, BookMarks()).single(), BookPlace(1, 30_000), now = 1)
+        val at102 = BookState().withPlace(booksOf(road, BookMarks()).single(), BookPlace(1, 30_000), now = 1, library = Library.of(road, Settings()))
         assertEquals(BookPlace(moved.parts.indexOfFirst { it.path.endsWith("Lantern Road/102.mp3") }, 30_000), at102.placeOf(moved))
         assertEquals(false, at102.entryOf(moved)?.finished)
         // Council r7 (J28): the match itself; a miss reads the entry as it is, still on CD1's 102.mp3.
@@ -474,9 +476,10 @@ class BookStateTest {
     @Test
     fun `a book of more than 500 files stays finished after its end and after Mark finished`() {
         listOf(501, 1_189).forEach { count ->
-            val book = booksOf((1..count).map { song("Audiobooks/Long Book/${"%04d".format(it)}.mp3", album = "Long Book", track = it) }, BookMarks()).single()
-            assertEquals("$count", true, BookState().finished(book, now = 1).entryOf(book)?.finished)
-            assertEquals("$count", true, BookState().markFinished(book).entryOf(book)?.finished)
+            val long = Library.of((1..count).map { song("Audiobooks/Long Book/${"%04d".format(it)}.mp3", album = "Long Book", track = it) }, Settings())
+            val book = long.books.single()
+            assertEquals("$count", true, BookState().finished(book, now = 1, library = long).entryOf(book)?.finished)
+            assertEquals("$count", true, BookState().markFinished(book, 0, long).entryOf(book)?.finished)
         }
     }
 
@@ -487,11 +490,12 @@ class BookStateTest {
         val state = BooksJson.decode(Books460.json)!!.settled(Library.of(songs, Settings()))
         // Harbour Steps, both discs finished: disc 1's file renamed.
         val disc1 = songs.single { it.path == Books460.steps[0].path }
-        val steps = Library.of(songs - disc1 + at(disc1, "Audiobooks/Harbour Steps/Disc 1/01 Harbour.mp3"), Settings()).bookOf(Books460.steps[1].path)!!
+        val harbour = Library.of(songs - disc1 + at(disc1, "Audiobooks/Harbour Steps/Disc 1/01 Harbour.mp3"), Settings())
+        val steps = harbour.bookOf(Books460.steps[1].path)!!
         assertEquals(2, steps.parts.size)
         assertEquals(true, state.entryOf(steps)?.finished)
         assertEquals(BookPlace(), state.placeOf(steps))
-        assertEquals(listOf(steps.id), state.withPlace(steps, BookPlace(1, 5_000), now = 1).books.keys.filter { "Harbour Steps" in it })
+        assertEquals(listOf(steps.id), state.withPlace(steps, BookPlace(1, 5_000), now = 1, library = harbour).books.keys.filter { "Harbour Steps" in it })
         // Lantern Road at 420000 ms in CD2's second file: that file renamed.
         val cd2 = songs.single { it.path == Books460.road[3].path }
         val road = Library.of(songs - cd2 + at(cd2, "Audiobooks/Lantern Road/CD2/02 Harbour.mp3"), Settings()).bookOf(Books460.road[0].path)!!
@@ -612,8 +616,8 @@ class BookStateTest {
     fun `a book in a subfolder moved up into another book's folder never joins it`() {
         val shelf = (1..2).map { song("Audiobooks/Shelf/0$it.mp3", album = null, track = it, id = 40L + it, durationMs = 20_000_000) }
         val y = (1..2).map { song("Audiobooks/Shelf/Y/y$it.mp3", album = null, track = it, id = 50L + it, durationMs = 20_000_000) }
-        val state = BookState().withPlace(booksOf(shelf, BookMarks()).single(), BookPlace(0, 5_000), now = 1)
-            .withPlace(booksOf(y, BookMarks()).single(), BookPlace(1, 70_000), now = 2)
+        val state = BookState().withPlace(booksOf(shelf, BookMarks()).single(), BookPlace(0, 5_000), now = 1, library = Library.of(shelf, Settings()))
+            .withPlace(booksOf(y, BookMarks()).single(), BookPlace(1, 70_000), now = 2, library = Library.of(y, Settings()))
         val moved = booksOf(shelf + y.map { at(it, "Audiobooks/Shelf/${it.fileName}") }, BookMarks()).single()
         assertEquals(4, moved.parts.size)
         assertEquals(BookPlace(0, 5_000), state.placeOf(moved))
@@ -624,19 +628,20 @@ class BookStateTest {
     fun `a renamed file with a new id never takes another disc's file of its name and size`() {
         val road = (1..2).flatMap { disc -> (1..2).map { song("Audiobooks/Lantern Road/CD$disc/0$it.mp3", album = "Lantern Road", track = it, disc = disc, id = 60L + 10 * disc + it) } }
         val book = booksOf(road, BookMarks()).single()
+        val library = Library.of(road, Settings())
         val renamed = booksOf(road.drop(1) + at(road[0], "Audiobooks/Lantern Road/CD1/01 Harbour.mp3", 170), BookMarks()).single()
-        assertEquals(true, BookState().markFinished(book).entryOf(renamed)?.finished)
-        val playing = BookState().withPlace(book, BookPlace(0, 60_000), now = 1)
+        assertEquals(true, BookState().markFinished(book, 0, library).entryOf(renamed)?.finished)
+        val playing = BookState().withPlace(book, BookPlace(0, 60_000), now = 1, library = library)
         assertEquals(BookPlace(renamed.parts.indexOfFirst { "01 Harbour" in it.path }, 60_000), playing.placeOf(renamed))
         // CD1's 01.mp3 moved up with its id and CD2's deleted: that one is found nowhere, so a new file may be it.
         val moved = booksOf(listOf(at(road[0], "Audiobooks/Lantern Road/01.mp3"), road[1], road[3], song("Audiobooks/Lantern Road/CD2/03.mp3", album = "Lantern Road", track = 3, disc = 2)), BookMarks()).single()
-        assertEquals(true, BookState().markFinished(book).entryOf(moved)?.finished)
+        assertEquals(true, BookState().markFinished(book, 0, library).entryOf(moved)?.finished)
         // The file it was in renamed, and a new file before it: the place follows the renamed one.
         val later = booksOf(road.take(3) + at(road[3], "Audiobooks/Lantern Road/CD2/02 Harbour.mp3") + song("Audiobooks/Lantern Road/CD1/03.mp3", album = "Lantern Road", track = 3, disc = 1), BookMarks()).single()
-        assertEquals(BookPlace(later.parts.indexOfFirst { "02 Harbour" in it.path }, 420_000), BookState().withPlace(book, BookPlace(3, 420_000), now = 1).placeOf(later))
+        assertEquals(BookPlace(later.parts.indexOfFirst { "02 Harbour" in it.path }, 420_000), BookState().withPlace(book, BookPlace(3, 420_000), now = 1, library = library).placeOf(later))
         // CD1's 01.mp3 deleted and its id given again to 02.mp3, which an entry holds: 01.mp3 is found nowhere.
         val reused = booksOf(listOf(at(road[1], "Audiobooks/Lantern Road/CD1/02.mp3", 71)) + road.drop(2) + song("Audiobooks/Lantern Road/CD2/03.mp3", album = "Lantern Road", track = 3, disc = 2), BookMarks()).single()
-        assertEquals(true, BookState().markFinished(book).entryOf(reused)?.finished)
+        assertEquals(true, BookState().markFinished(book, 0, library).entryOf(reused)?.finished)
     }
 
     // Books audit B3-B7, hub: books json from 4.6.0 under today's grouping.
@@ -647,7 +652,7 @@ class BookStateTest {
         Books460.assertKept(kept)
         // Each book's next change keeps what it read: the entries it merged gone, a split one and those it does not use kept.
         val library = Library.of(Books460.library, Settings(), kept.marks)
-        val changed = library.books.fold(kept.settled(library)) { state, book -> state.withSpeed(book, state.speedOf(book)) }
+        val changed = library.books.fold(kept.settled(library)) { state, book -> state.withSpeed(book, state.speedOf(book), 0, library) }
         Books460.assertKept(changed)
         assertTrue(Books460.gone in changed.books && "odd" in changed.books && "${VOLUME}Audiobooks\u0000" in changed.books)
         assertFalse(changed.books.keys.any { "/CD" in it || it == Books460.archive[0].path || "Download" in it })

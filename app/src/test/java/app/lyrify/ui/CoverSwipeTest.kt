@@ -231,7 +231,7 @@ class CoverSwipeTest {
         val orchard = song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)
         val library = Library.of(listOf(orchard), Settings())
         val book = library.books.single()
-        val chapters = BookState().withChapters(book, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")))
+        val chapters = BookState().withChapters(book, "stamp", listOf(Chapter(0, 300_000, "One"), Chapter(300_000, 600_000, "Two"), Chapter(600_000, 900_000, "Three")), library)
         val queue = Queue("o", bookSource(book), listOf(QueueItem(uid = 9, song = orchard.ref)))
         val now = bookNow(book, 0, 400_000, chapters)
         assertNull(incoming(ui(queue, library = library), SkipWay.NEXT, positionMs = 400_000, book = now))

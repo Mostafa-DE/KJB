@@ -146,9 +146,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         val follows: Map<BookEntry, Map<String, Int>> = follows()
 
-        /** P3: a gone set part (D4) is the free part of this set with its title's stem and number, renamed. */
+        /** Rule PN (P3): a gone set part (D4) is the free part of this set with its title's stem and number and the size it noted, renamed. */
         private val renamed: Map<String, Int> = keyed.filter { it.id == it.parts.singleOrNull() && it.id !in listed }.mapNotNull { entry ->
-            parts.indices.firstOrNull { parts[it].path !in byPart && parts[it].path.endsWith(M4B, ignoreCase = true) && numbered(parts[it].title) == numbered(entry.title) }?.let { entry.id to it }
+            parts.indices.firstOrNull {
+                parts[it].path !in byPart && parts[it].path.endsWith(M4B, ignoreCase = true) && numbered(parts[it].title) == numbered(entry.title) && parts[it].sizeBytes == entry.partSizes.firstOrNull()
+            }?.let { entry.id to it }
         }.toMap()
         private val found: Map<String, Int> = renamed + moved + follows.values.flatMap { it.toList() }
 
@@ -439,7 +441,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun speedOf(book: Book): Speed = readOf(book).speed
 
     /** [book] at [place] [now]: kept as last played; finished no more once it is past the start. */
-    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library? = null): BookState {
+    fun withPlace(book: Book, place: BookPlace, now: Long, library: Library): BookState {
         val index = place.partIndex.coerceIn(0, book.parts.lastIndex)
         val at = BookPlace(index, place.positionMs.coerceAtLeast(0))
         return change(book, now, library) { entry ->
@@ -448,20 +450,20 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     }
 
     /** [book] played to its end [now]: finished, its place back at the start. */
-    fun finished(book: Book, now: Long, library: Library? = null): BookState =
+    fun finished(book: Book, now: Long, library: Library): BookState =
         change(book, now, library) { it.copy(place = BookPlace(), partPath = null, lastPlayedAt = now, finished = true) }
 
     /** "Start over" [now]: at the start, not finished. */
-    fun startOver(book: Book, now: Long = 0, library: Library? = null): BookState = change(book, now, library) { it.copy(place = BookPlace(), partPath = null, finished = false) }
+    fun startOver(book: Book, now: Long, library: Library): BookState = change(book, now, library) { it.copy(place = BookPlace(), partPath = null, finished = false) }
 
     /** "Mark finished" on the card [now]: finished, at the start. */
-    fun markFinished(book: Book, now: Long = 0, library: Library? = null): BookState = change(book, now, library) { it.copy(place = BookPlace(), partPath = null, finished = true) }
+    fun markFinished(book: Book, now: Long, library: Library): BookState = change(book, now, library) { it.copy(place = BookPlace(), partPath = null, finished = true) }
 
-    fun withSpeed(book: Book, speed: Speed, now: Long = 0, library: Library? = null): BookState = change(book, now, library) { it.copy(speed = speed.normalised()) }
+    fun withSpeed(book: Book, speed: Speed, now: Long, library: Library): BookState = change(book, now, library) { it.copy(speed = speed.normalised()) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]): no act of the user, so no write time. */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>): BookState =
-        change(book, null) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, library: Library): BookState =
+        change(book, null, library) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -517,7 +519,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * entries whose files it lists all, and claimed duplicates; the others of this book it supersedes. An entry under its
      * id that another book reads too is copied under that book's id first (W2, W7).
      */
-    private fun change(book: Book, now: Long?, library: Library? = null, change: (BookEntry) -> BookEntry): BookState = with(Reading(book, library)) {
+    private fun change(book: Book, now: Long?, library: Library, change: (BookEntry) -> BookEntry): BookState = with(Reading(book, library)) {
         // A write that sets no place keeps the place piece's own, never a fallback (W5).
         val stored = placePiece?.takeIf { !read.finished && read.kind != PlaceKind.DIRECT && keptOf(it) != null }
         val (place, path) = when {
@@ -530,11 +532,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 id = book.id, title = book.title.take(MAX_TITLE), author = book.author?.take(MAX_TITLE), place = place, partPath = path, writtenAt = now ?: entry?.writtenAt,
             ),
         )
-        val carried = (merged?.parts.orEmpty() + listOfNotNull(written.partPath)).filterTo(HashSet()) { it !in listed && today(it) == null }
+        // A filtered kept file stays in the list (W5) but only absent paths are carried (X3).
+        val stays = (merged?.parts.orEmpty().filter { it !in listed } + listOfNotNull(written.partPath)).filterTo(HashSet()) { today(it) == null }
+        val carried = stays.filterTo(HashSet()) { it !in listed }
         val clues = (
             book.parts.take(MAX_PARTS).mapIndexed { i, song -> SongClue(song.path, song.ref.mediaStoreId, sizeBytes = song.sizeBytes) to i.toDouble() } +
                 listOfNotNull(merged, stored).flatMap { from ->
-                    from.parts.mapIndexedNotNull { i, path -> (SongClue(path, from.partIds.getOrNull(i), sizeBytes = from.partSizes.getOrNull(i)) to at(from, path)).takeIf { path in carried } }
+                    from.parts.mapIndexedNotNull { i, path -> (SongClue(path, from.partIds.getOrNull(i), sizeBytes = from.partSizes.getOrNull(i)) to at(from, path)).takeIf { path in stays } }
                 }
             ).distinctBy { it.first.path }.sortedBy { it.second }.map { it.first }
         val parts = clues.map { checkNotNull(it.path) }
@@ -544,7 +548,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     files(other).isEmpty() && other.parts.any { today(it) != null } && other.parts.all { today(it) != null || it !in listed }
                 )
         }.mapTo(HashSet()) { it.id }
-        val copies = if (merged == null || library == null) {
+        val copies = if (merged == null) {
             emptyMap()
         } else {
             merged.parts.mapNotNull(library::bookOf).filter { it.id != book.id && it.id !in books }.associate { it.id to merged.copy(id = it.id, writtenAt = null, supersedes = emptySet()) }

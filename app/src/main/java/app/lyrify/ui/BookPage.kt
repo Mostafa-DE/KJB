@@ -114,8 +114,11 @@ fun BookPageView(view: FullScreen.BookPage) {
             onFind = { scope.launch { ShelfGraph.find(context) } },
             unplaced = unplaced,
         )
-        if (menu && book != null) BookActionsSheet(book, state, members, onBookPage = null) { menu = false }
-        missing?.let { MissingPartSheet(it, library) { missing = null } }
+        // A book comes from the library, so with one shown the library is read.
+        if (library != null) {
+            if (menu && book != null) BookActionsSheet(book, state, library, members, onBookPage = null) { menu = false }
+            missing?.let { MissingPartSheet(it, library) { missing = null } }
+        }
     }
 }
 
