@@ -401,9 +401,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             path ?: return Double.MAX_VALUE
             today(path)?.let { return it.toDouble() }
             val dir = path.substringBeforeLast('/')
-            // A disc folder no file is in today is the disc of its number, as a book folder renamed keeps its discs (Words).
+            // A folder no file is in today is the disc of its number, else the book folder: one renamed keeps its discs and its loose files (Words).
             val disc = parts.indices.filter { parts[it].path.substringBeforeLast('/') == dir }.ifEmpty {
-                discNumber(dir.substringAfterLast('/'))?.let { number -> parts.indices.filter { discNumber(parts[it].path.substringBeforeLast('/').substringAfterLast('/')) == number } }.orEmpty()
+                val number = discNumber(dir.substringAfterLast('/'))
+                parts.indices.filter { i -> parts[i].path.substringBeforeLast('/').let { if (number == null) it == root else discNumber(it.substringAfterLast('/')) == number } }
             }
             val next = when {
                 disc.isEmpty() -> parts.indexOfFirst { discs.compare(it.path.substringBeforeLast('/'), dir) > 0 }.takeIf { it >= 0 }
