@@ -197,7 +197,10 @@ class BookReplayTest : BookMergeRows() {
         private fun rebuild() {
             val listed = listed()
             byPath = listed.associateBy { it.path }
-            library = Library.of(listed.map { it.song() }, Settings(library = LibrarySettings(foldersToSkip = skip)), state.marks)
+            // On the disk is not listed: a partial scan leaves files there; a pulled card is neither mounted nor readable (M11).
+            val onDisk = disks.values.filter { !it.deleted && it.root !in pulled }.mapTo(HashSet()) { it.path }
+            val volumes = (listOf(VOLUME, CARD, OTHER_CARD) - pulled).mapTo(HashSet()) { it.removeSuffix("/") }
+            library = Library.of(listed.map { it.song() }, Settings(library = LibrarySettings(foldersToSkip = skip)), state.marks, volumes, onDisk::contains)
         }
 
         /** A library read, as the app does at each: the library built, the books settled in it, the bookmarks followed. */
