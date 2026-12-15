@@ -1048,6 +1048,20 @@ class BookMergeReadsTest : BookMergeRows() {
     }
 
     @Test
+    fun `M11 a book folder moved to the card and back follows each way while the card is mounted and its files are gone from the disk`() {
+        val other = song("Music/Harbour Glass/Lantern.mp3", id = 9)
+        val home = (1..2).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000) }
+        val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
+        val back = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 20L + i)) }
+        val (first, there, again) = listOf(home, card, back).map { files ->
+            Library.of(files + other, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"), onDisk = { path -> (files + other).any { it.path == path } })
+        }
+        val moved = BookState().withPlace(first.only(), BookPlace(1, 60_000), 10, first).settled(there)
+        assertRead(moved.read(there), BookPlace(1, 60_000), kind = PlaceKind.DIRECT)
+        assertRead(moved.settled(again).read(again), BookPlace(1, 60_000), kind = PlaceKind.DIRECT)
+    }
+
+    @Test
     fun `M12 a restore finds disc files alike by name under a new top folder by their whole path below the storage root`() {
         val steps = (1..2).map { song("Audiobooks/Harbour Steps/Disc $it/01.mp3", album = "Harbour Steps", track = 1, disc = it, id = it.toLong(), durationMs = 1_800_000) }
         val old = lib(steps)

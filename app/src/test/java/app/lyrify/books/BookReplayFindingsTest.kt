@@ -5,10 +5,13 @@ import app.lyrify.backup.BackupSnapshot
 import app.lyrify.backup.MemoryStores
 import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.Section
+import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.VOLUME
 import app.lyrify.library.song
 import app.lyrify.player.SongState
@@ -19,6 +22,7 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -711,6 +715,51 @@ class BookReplayFindingsTest : BookMergeRows() {
         reads.value = LibraryState.Ready(split)
         runCurrent()
         assertEquals(on(split.only(), parts[2], 1_041_000), store.state.value.playPlaceOf(split.only(), split))
+    }
+
+    // Lead ruling b2 (A): a partial scan proves nothing about a card; the disk does. A card skipped by a scan, its files still
+    // on the disk, keeps its entry where it is, even with an internal copy of the same names and sizes listed.
+    @Test
+    fun `M11 a partial scan that skipped a mounted card with its files on the disk never moves its entry onto an internal copy`() {
+        val other = song("Music/Harbour Glass/Lantern.mp3", id = 9)
+        val home = (1..2).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000) }
+        val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val listed = Library.of(card + other, Settings(), volumes = volumes, onDisk = { true })
+        val written = BookState().withPlace(listed.only(), BookPlace(1, 60_000), NOW, listed)
+        val skipped = Library.of(home + other, Settings(), volumes = volumes, onDisk = { true })
+        assertEquals(written.books.keys, written.settled(skipped).books.keys)
+        val pulled = Library.of(home + other, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { path -> !path.startsWith("/storage/AAAA-1111/") })
+        assertEquals(written.books.keys, written.settled(pulled).books.keys)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M11 the player resumes a book moved to an empty card and back, through the library read and the store`() = runTest {
+        val other = song("Music/Harbour Glass/Lantern.mp3", id = 9)
+        val home = (1..2).map { song("Audiobooks/Tin Roof/0$it.mp3", album = "Tin Roof", id = it.toLong(), durationMs = 1_800_000) }
+        val card = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 10L + i)) }
+        val back = home.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 20L + i)) }
+        fun read(files: List<Song>) = SongsRead.Songs(files + other, setOf("/storage/emulated/0", "/storage/AAAA-1111")) { path -> (files + other).any { it.path == path } }
+        val source = FakeLibrarySource(read(home))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LibraryRepository(source, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        store.settle(repository.state, dispatcher)
+        runCurrent()
+        val first = (repository.state.value as LibraryState.Ready).library
+        store.change { it.withPlace(first.only(), BookPlace(1, 60_000), NOW, first) }
+        for (files in listOf(card, back)) {
+            source.result = read(files)
+            repository.refresh()
+            runCurrent()
+        }
+        val again = (repository.state.value as LibraryState.Ready).library
+        assertEquals(BookPlace(1, 60_000), store.state.value.playPlaceOf(again.only(), again))
     }
 
     private companion object {

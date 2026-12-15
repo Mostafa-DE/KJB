@@ -16,7 +16,13 @@ import java.util.concurrent.TimeUnit
 
 /** What reading the phone's songs gave. */
 sealed interface SongsRead {
-    data class Songs(val songs: List<Song>) : SongsRead
+    data class Songs(
+        val songs: List<Song>,
+        /** The volumes the system reports mounted with a folder that can be read, as [SongResolver.volumeOf] names them. */
+        val volumes: Set<String> = emptySet(),
+        /** Whether the file at a path is on the disk; a file that cannot be checked is. */
+        val onDisk: (String) -> Boolean = { false },
+    ) : SongsRead
 
     /** MediaStore refused or failed; [cause] is for the log (an exception's class name, never a title or path). */
     data class Unavailable(val cause: String) : SongsRead
@@ -48,6 +54,8 @@ class LibraryReader(
     private val readStamp: () -> String?,
     override val changes: Flow<Unit>,
     private val writes: SharedWrites,
+    private val volumes: () -> Set<String> = { emptySet() },
+    private val exists: (String) -> Boolean = { false },
 ) : LibrarySource {
     constructor(context: Context, writes: SharedWrites) : this(
         query = { context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, PROJECTION, null, null, null) },

@@ -190,7 +190,7 @@ class Library private constructor(
          * The library of [all] under [settings]' "Hidden songs", "Skip short clips" and "Folders to skip", with the books
          * [marks] and the automatic signals make ([app.lyrify.books.booksOf]) taken out of the music.
          */
-        fun of(all: List<Song>, settings: Settings, marks: BookMarks = BookMarks()): Library {
+        fun of(all: List<Song>, settings: Settings, marks: BookMarks = BookMarks(), volumes: Set<String> = emptySet(), onDisk: (String) -> Boolean = { false }): Library {
             val collator = collator()
             val resolver = SongResolver(all)
             // A hidden song is found as a playlist's is: by its path, then by its id on the same volume, so a rename or a
