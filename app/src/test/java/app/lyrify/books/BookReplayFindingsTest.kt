@@ -1094,6 +1094,42 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertRead(books.settled(phone).read(phone), BookPlace(0, 60_000), kind = PlaceKind.DIRECT)
     }
 
+    // Two discs ripped alike: 01.mp3 of each has one name and size. The book folder renamed while a partial scan hid CD2/01,
+    // the kept file: settle took the one 01.mp3 listed, CD1's, for it too, so the place went back onto CD1's audio.
+    @Test
+    fun `M4 settle never finds a hidden file on another file of its name and size that an id finds`() {
+        fun tin(folder: String) = (1..2).flatMap { d -> (1..2).map { song("Audiobooks/$folder/CD$d/0$it.mp3", title = "Tin Roof $d.$it", album = "Tin Roof", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) } }
+        val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.disc != 2 || it.track != 1 })
+        val state = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old).settled(now)
+        val parts = state.books.getValue(now.only().id).parts
+        assertEquals(parts.distinct(), parts)
+        assertRead(state.read(now), BookPlace(2, 0), kind = PlaceKind.FALLBACK)
+        // Moved to the card with new ids, only CD1/01 listed: both discs' 01.mp3 would take it, so neither does and nothing moves.
+        val card = lib(tin("Tin Roof").take(1).map { it.copy(ref = SongRef(it.path.replace(VOLUME, "/storage/AAAA-1111/"), 31)) })
+        val both = Library.of(card.all, Settings(), volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111"))
+        val written = BookState().withPlace(old.only(), BookPlace(2, 60_000), NOW, old)
+        assertEquals(written.books, written.settled(both).books)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `M4 the player never goes back to a disc's file alike the kept one hidden as the book folder was renamed, through the store`() = runTest {
+        fun tin(folder: String) = (1..2).flatMap { d -> (1..2).map { song("Audiobooks/$folder/CD$d/0$it.mp3", title = "Tin Roof $d.$it", album = "Tin Roof", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it) } }
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        val (old, now) = lib(tin("Tin Roof")) to lib(tin("Tin Roof m0").filter { it.disc != 2 || it.track != 1 })
+        val reads = MutableStateFlow<LibraryState>(LibraryState.Ready(old))
+        store.settle(reads, StandardTestDispatcher(testScheduler))
+        runCurrent()
+        store.change { it.withPlace(old.only(), BookPlace(2, 60_000), NOW, old) }
+        reads.value = LibraryState.Ready(now)
+        runCurrent()
+        assertEquals(BookPlace(2, 0), store.state.value.playPlaceOf(now.only(), now))
+    }
+
     private companion object {
         /** After every time Books460 and [piece] store, as a write of the user's is. */
         const val NOW: Long = 1_900_000_000_000L
