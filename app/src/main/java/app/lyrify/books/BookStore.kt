@@ -210,7 +210,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         private val found: Map<String, Int> = renamed + moved + follows.values.flatMap { it.toList() }
 
         /** The entries read here: by key or a file here, by their ids alone when all their files moved from this book's folder or a disc folder in it (M6), or as a moved set (M9). */
-        private val entries: List<BookEntry> = (near + byIds.filter { entry -> entry.parts.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } } + follows.keys).distinct()
+        private val entries: List<BookEntry> = (
+            near + byIds.filter { entry ->
+                // A carried path not found never holds the entry back, as in M9 (M10).
+                entry.parts.filter { it !in entry.carried || it in moved }.let { own -> own.isNotEmpty() && own.all { path -> path in moved && inBook(path.substringBeforeLast('/')) } }
+            } + follows.keys
+            ).distinct()
 
         /** Disc order: the book folder's loose files first, then disc folders by number, then by name. */
         private val discs: Comparator<String> = compareBy<String>({ it != root }, { discNumber(it.substringAfterLast('/')) })
@@ -246,10 +251,11 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 val kept = keptOf(entry)?.takeIf { today(it) == null && !it.endsWith(M4B, ignoreCase = true) } ?: return@mapNotNull null
                 val stored = entry.parts.indexOf(kept)
                 val passed = entry.parts.take(stored + 1).flatMap { listOfNotNull(it, today(it)?.let(parts::get)?.path) }.toSet()
-                // A kept file past the stored list (M8) has passed every file before where it sits.
+                // A kept file past the stored list (M8) has passed every file from its piece's first one here to where it sits.
                 val from = if (stored >= 0) -1.0 else at(entry, kept)
+                val first = if (stored >= 0) null else entry.parts.mapNotNull(::today).minOrNull()
                 val key = (folderOf(entry.id)?.second ?: held.getValue(entry).firstOrNull()?.let { parts[it].album?.trim().orEmpty() })?.takeIf { kept !in listed || filtered(kept) }
-                parts.indices.filter { parts[it].path.substringBeforeLast('/') == kept.substringBeforeLast('/') && parts[it].path !in passed && it > from }.firstNotNullOfOrNull { i ->
+                parts.indices.filter { parts[it].path.substringBeforeLast('/') == kept.substringBeforeLast('/') && parts[it].path !in passed && (it > from || first != null && it < first) }.firstNotNullOfOrNull { i ->
                     when {
                         i in held.getValue(entry) -> BookPlace(i) to PlaceKind.FALLBACK
                         i in taken || key == null || parts[i].album?.trim().orEmpty() != key || parts[i].path.endsWith(M4B, ignoreCase = true) -> null
@@ -416,18 +422,20 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val others = live.filter { it != piece && !it.finished && files(it).isNotEmpty() }.associateWith(::ownPlace)
             val skipped = others.filterValues { it == null }.keys.flatMapTo(HashSet(), ::files)
             val readable = others.values.filterNotNull()
-            val next = parts.indices.firstOrNull { it > from && discOf(parts[it].path) != disc && it !in covered && it !in skipped && heard[it] != Long.MAX_VALUE }
+            fun passedBy(entry: BookEntry): List<Int> {
+                val kept = keptOf(entry)
+                val stored = entry.parts.indexOf(kept)
+                // A kept file past the stored list (M8) has passed every file from its piece's first one here to where it sits.
+                return if (stored >= 0 || kept == null) entry.parts.take(stored + 1).mapNotNull(::today) else entry.parts.mapNotNull(::today).minOrNull()?.let { first -> parts.indices.filter { it >= first && it < at(entry, kept) } }.orEmpty()
+            }
+            // A file the piece passed that moved on with its id (M2) is no next file.
+            val own = passedBy(piece).toSet()
+            val next = parts.indices.firstOrNull { it > from && discOf(parts[it].path) != disc && it !in covered && it !in skipped && it !in own && heard[it] != Long.MAX_VALUE }
             if (next != null) {
                 return readable.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) } ?: (BookPlace(next, heard[next] ?: 0) to PlaceKind.FALLBACK)
             }
             readable.firstOrNull()?.let { return it }
-            val passed = pieces.flatMapTo(HashSet()) { entry ->
-                val kept = keptOf(entry)
-                val stored = entry.parts.indexOf(kept)
-                // A kept file past the stored list (M8) has passed every file from its piece's first one here to where it sits.
-                val before = if (stored >= 0 || kept == null) entry.parts.take(stored + 1).mapNotNull(::today) else entry.parts.mapNotNull(::today).minOrNull()?.let { first -> parts.indices.filter { it >= first && it < at(entry, kept) } }.orEmpty()
-                before + files(entry)
-            }
+            val passed = pieces.flatMapTo(HashSet()) { entry -> passedBy(entry) + files(entry) }
             parts.indices.firstOrNull { it !in passed && it !in covered }?.let { return BookPlace(it) to PlaceKind.FALLBACK }
             val end = parts.indices.lastOrNull { discOf(parts[it].path) == disc } ?: parts.lastIndex
             return BookPlace(end, parts[end].durationMs.coerceAtLeast(0)) to PlaceKind.END_SHOWN
