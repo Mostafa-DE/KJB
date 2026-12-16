@@ -1522,6 +1522,39 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(played.books, played.settled(Library.of(partial, Settings()) { it == files[1].path }).books)
     }
 
+    @Test
+    fun `M14 settle stores no new path of a file moved to another folder, even where it keeps its order`() {
+        val files = named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet")
+        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files))
+        val there = files.mapIndexed { i, file -> if (i == 2) file.copy(ref = SongRef("${VOLUME}Audiobooks/Paper Moon/CD1/heron.mp3", file.ref.mediaStoreId)) else file }
+        assertEquals(there.map { it.path }, lib(there).only().parts.map { it.path })
+        assertEquals(played.books, played.settled(lib(there)).books)
+    }
+
+    @Test
+    fun `M14 a part renamed onto the path of a deleted part keeps its own entry, and the deleted part's stays`() {
+        val files = tinRoof("m4b", 2)
+        val entries = files.mapIndexed { i, file -> BookEntry(file.path, file.title, parts = listOf(file.path), partIds = listOf(file.ref.mediaStoreId), partSizes = listOf(file.sizeBytes), place = BookPlace(0, 5_000L + i), lastPlayedAt = NOW + i) }
+        val there = lib(listOf(files[1].copy(ref = SongRef(files[0].path, files[1].ref.mediaStoreId))))
+        assertEquals(entries.associateBy { it.id }, BookState(entries.associateBy { it.id }).settled(there).books)
+    }
+
+    // Seed 16788: another book's only file, deleted, has the name and size of this one's.
+    @Test
+    fun `M11 a deleted book's entry never goes to a moved book that has its own`() {
+        val phone = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val road = (1..2).map { song("Audiobooks/Lantern Road/CD$it/01.mp3", title = "Lantern Road $it", album = "Lantern Road", track = 1, disc = it, id = it.toLong(), durationMs = 600_000).copy(sizeBytes = 5_000) }
+        val steps = song("Audiobooks/Harbour Steps/01.mp3", title = "Harbour Steps", album = "Harbour Steps", track = 1, id = 3, durationMs = 600_000).copy(sizeBytes = 5_000)
+        val before = Library.of(road + steps, Settings(), volumes = phone)
+        val (lantern, harbour) = listOf(road[0], steps).map { checkNotNull(before.bookOf(it.path)) }
+        val played = BookState().withPlace(lantern, BookPlace(1, 301_000), NOW, before).withPlace(harbour, BookPlace(0, 60_000), NOW + 1, before)
+        // Both first files deleted, then Lantern Road moved to the card.
+        val left = Library.of(listOf(road[1]), Settings(), volumes = phone)
+        val card = Library.of(listOf(road[1].copy(ref = SongRef(road[1].path.replace(VOLUME, CARD), 26))), Settings(), volumes = phone)
+        val now = played.settled(left).settled(card)
+        assertPlays(BookPlace(0, 301_000), now to card)
+    }
+
     /** [finished] books only marked finished, then each of [plays] (a book past those, and where) played in turn, through the store. */
     private fun TestScope.shelfOf(finished: Int, books: Int, plays: List<Pair<Int, Long>>): Pair<BookState, Library> {
         val library = lib((1..books).map { song("Audiobooks/Book %03d.m4b".format(it), title = "Book %03d".format(it), id = 5_000L + it, durationMs = 1_800_000).copy(sizeBytes = 9_000L + it) })
