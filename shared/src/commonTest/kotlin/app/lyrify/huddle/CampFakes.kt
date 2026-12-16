@@ -40,6 +40,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var slowMs = 0L
     val slowTo = HashMap<String, Long>()
 
+    /** The friends (by id) a post to throws. */
+    val throwsTo = HashSet<String>()
+
     /** A 4.4.0 phone: its HERE names no seek lead (sync441). */
     var noSeekLead = false
 
@@ -95,6 +98,7 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
         if (me().friends.none { it.id == friendId }) return null
+        check(friendId !in throwsTo) { "a post to $friendId" }
         if (!online || frozen.value) return PostAnswer.NO_ANSWER
         // Its post time, on the phone's own clock (the server's here), as Huddle.post makes it, before it goes.
         val at = server() + wallMs
