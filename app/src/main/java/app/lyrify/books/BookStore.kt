@@ -250,6 +250,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             } + follows.keys + twinned
             ).distinct()
 
+        /** The entries whose superseding counts here: the book's own, and those its files' move brought, under their old ids until settle gives them new ones. */
+        private val heads: List<BookEntry> = listOfNotNull(merged) + (entries - near.toSet())
+
         /** Disc order: the book folder's loose files first, then disc folders by number, then by name. */
         private val discs: Comparator<String> = compareBy<String>({ it != root }, { discNumber(it.substringAfterLast('/')) })
             .then(compareBy<String, String>(::naturalCompare) { it.substringAfterLast('/') }).thenBy { it }
@@ -310,7 +313,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             fun bookOf(i: Int) = parts[i].path.substringBeforeLast('/') to parts[i].album?.trim()?.takeIf(String::isNotEmpty)
             val kin = own.filterNot(::alone).mapTo(HashSet(), ::bookOf)
             val lost = done.sumOf { entry -> entry.parts.count { it !in listed && today(it) == null } }
-            val ended = if (merged?.finished == true && merged in pieces) pieces.filter(::superseded).flatMap(::files) else emptyList()
+            val ended = heads.filter { it.finished && it in pieces }.flatMap { head -> pieces.filter { it.id in head.supersedes } }.flatMap(::files)
             own + parts.indices.filter { !alone(it) && bookOf(it) in kin } + parts.indices.filter { parts[it].path.substringBeforeLast('/') == root }.take(lost) + ended
         }
 
@@ -416,7 +419,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         fun files(entry: BookEntry): Set<Int> = held.getValue(entry) + listOfNotNull(standIn[entry]?.takeIf { it.second == PlaceKind.DIRECT }?.first?.partIndex)
 
-        private fun superseded(entry: BookEntry) = entry.id != book.id && merged != null && entry.id in merged.supersedes
+        private fun superseded(entry: BookEntry) = heads.any { it !== entry && entry.id in it.supersedes }
 
         /** The kept file: the saved path, else that part number of its own list (K1). */
         fun keptOf(entry: BookEntry): String? = entry.partPath ?: entry.parts.getOrNull(entry.place.partIndex)
@@ -573,7 +576,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 val kept = today(entry).withIndex().distinctBy { it.value }
                 val songs = kept.map { (_, path) -> book.parts.firstOrNull { it.path == path } }
                 val chapters = all.firstOrNull { book.kind == BookKind.SINGLE && it.chapters != null && it.chaptersStamp == chaptersStamp(book.parts.single()) } ?: entry
-                all.mapTo(HashSet()) { it.id } to entry.copy(
+                Triple(all.mapTo(HashSet()) { it.id }, entry.id, entry.copy(
                     id = book.id,
                     parts = kept.map { it.value },
                     partIds = kept.mapIndexed { i, (at, _) -> songs[i]?.ref?.mediaStoreId ?: entry.partIds.getOrNull(at) },
@@ -582,7 +585,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     carried = entry.carried.mapTo(HashSet()) { path -> reading.twins[path]?.let(book.parts::get)?.path ?: path },
                     supersedes = all.flatMapTo(HashSet()) { it.supersedes } - all.mapTo(HashSet()) { it.id } - book.id,
                     chapters = chapters.chapters, chaptersStamp = chapters.chaptersStamp, chaptersLeftOut = chapters.chaptersLeftOut,
-                )
+                ))
             }
         }
         val moved = (alone + sets).map { (entry, id, songs) ->
@@ -599,7 +602,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
         val named = marks.songs + marks.notSongs + marks.folders + marks.notFolders
         val files = if (named.all(marks.files::containsKey)) marks.files else marks.files + withFiles(library.all).marks.files.filterKeys { it !in marks.files }
-        return BookState(noted - moved.map { it.first }.toSet() - home.flatMapTo(HashSet()) { it.first } + (moved + home).map { (_, entry) -> entry.id to entry }, marks.copy(files = files))
+        val settled = noted - moved.map { it.first }.toSet() - home.flatMapTo(HashSet()) { it.first } + (moved.map { it.second } + home.map { it.third }).map { it.id to it }
+        // An entry's superseding follows the ids given here, or what it superseded counts again: an old place, a book unfinished.
+        val ids = moved.associate { (id, entry) -> id to entry.id } + home.associate { (_, id, entry) -> id to entry.id }
+        return BookState(settled.mapValues { (_, entry) -> if (entry.supersedes.any(ids::containsKey)) entry.copy(supersedes = entry.supersedes.mapTo(HashSet()) { ids[it] ?: it }) else entry }, marks.copy(files = files))
     }
 
     /**
