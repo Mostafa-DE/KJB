@@ -2,20 +2,28 @@ package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import app.lyrify.R
 import app.lyrify.SecureRandom
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -33,6 +41,7 @@ import app.lyrify.reading.RecordPart
 import app.lyrify.reading.Shelf
 import app.lyrify.reading.ShelfClock
 import app.lyrify.reading.ShelfDevice
+import app.lyrify.reading.ShelfGraph
 import app.lyrify.reading.ShelfId
 import app.lyrify.reading.ShelfRecord
 import app.lyrify.reading.ShelfView
@@ -40,8 +49,12 @@ import app.lyrify.reading.Stamp
 import app.lyrify.reading.TextQuote
 import app.lyrify.reading.ebookOpened
 import app.lyrify.reading.mirrored
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
+import java.io.File
+import java.time.ZoneOffset
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -52,8 +65,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
-import java.time.ZoneOffset
 
 /** The shelf on screen (reader-design-r12a.md 4.1, 4.2): the not-here card, the book page, Remove from shelf and its Undo. Made-up names. */
 @RunWith(RobolectricTestRunner::class)
@@ -82,6 +93,36 @@ class ShelfUiTest {
         compose.setContent { LyrifyTheme { NotHereCard(view, AWAY, Modifier) { opened = AWAY } } }
         compose.onNodeWithContentDescription("Lantern Keeper, Auk Tern, Not on this device").assertExists().performClick()
         assertEquals(AWAY, opened)
+    }
+
+    // The handle took the first books for what stands above them, one for each book away below.
+    @Test
+    fun theBooksFastScrollSaysTheBookOnTopWithTwoBooksAwayBelow() {
+        val many = Library.of((1..40).map { song("Audiobooks/Book %02d/01.mp3".format(it), title = "Book %02d".format(it), album = "Book %02d".format(it), durationMs = 600_000) }, Settings())
+        val auk = record(GONE, "Brass Bell", null, "audio:8")
+        val wren = record(AWAY, "Lantern Keeper", "Auk Tern", "audio:9")
+        @Suppress("UNCHECKED_CAST")
+        val shown = ShelfGraph::class.java.getDeclaredField("_view").apply { isAccessible = true }.get(ShelfGraph) as MutableStateFlow<ShelfView?>
+        shown.value = ShelfView(wren.copy(records = wren.records + auk.records, parts = wren.parts + auk.parts), PHONE, emptyMap(), emptySet(), emptyList())
+        try {
+            compose.setContent {
+                LyrifyTheme {
+                    CompositionLocalProvider(
+                        LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) },
+                        LocalLedger provides rememberUpdatedState(LedgerState()),
+                        LocalToasts provides remember { ToastState() },
+                    ) { BooksTab(many, PaddingValues(), 0, inLibrary = false, head = null) }
+                }
+            }
+            val handle = compose.activity.getString(R.string.index_handle)
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handle).fetchSemanticsNodes().isNotEmpty() }
+            // The heading, then the books two to a row.
+            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(21)
+            compose.waitForIdle()
+            assertEquals(compose.activity.getString(R.string.index_row_state, 21, 40), compose.onNodeWithContentDescription(handle).fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        } finally {
+            shown.value = null
+        }
     }
 
     @Test
