@@ -3,13 +3,13 @@ package app.lyrify.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.uiSources
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,7 +42,11 @@ class StringsParityTest {
         assertEquals(digits, String.format(resources.configuration.locales[0], "%d", 1234))
         assertEquals(minusFive, String.format(resources.configuration.locales[0], "%d", -5))
         val strings = shared<StringResource>("getAllStringResources")
-        assertTrue("${strings.size}", strings.size >= 40)
+        // Exactly the 46 that Status.kt and IndexStrip.kt read, the screens U1d moves first.
+        val read = uiSources().filter { it.name == "Status.kt" || it.name == "IndexStrip.kt" }
+            .flatMap { file -> Regex("""\bR(?:es)?\.string\.(\w+)""").findAll(file.readText()).map { it.groupValues[1] } }.toSortedSet()
+        assertEquals(46, read.size)
+        assertEquals(read, strings.keys.toSortedSet())
         val wrong = NUMBERS.flatMap { number ->
             strings.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)

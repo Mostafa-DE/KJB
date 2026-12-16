@@ -131,7 +131,9 @@ class ThemeIosTest {
         glassOn = { clear }
         try {
             setContent { LyrifyTheme { BasicText("still ${LocalReducedMotion.current}, glass ${LocalGlassBlur.current}") } }
-            CHANGES.forEach { name ->
+            onNodeWithText("still false, glass true").assertExists("before any change")
+            // Reduce Motion twice, on and off again, so a read stuck on true or one reading the glass fails.
+            (CHANGES + UIAccessibilityReduceMotionStatusDidChangeNotification).forEach { name ->
                 if (name == UIAccessibilityReduceMotionStatusDidChangeNotification) still = !still else clear = !clear
                 NSNotificationCenter.defaultCenter.postNotificationName(name, null)
                 waitForIdle()
