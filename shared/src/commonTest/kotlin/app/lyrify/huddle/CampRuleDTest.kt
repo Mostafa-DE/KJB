@@ -1286,7 +1286,7 @@ class CampRuleDTest {
         assertTrue(sim.follows.getValue("wren").ends.isEmpty(), "End returned before kit's file send was done")
         wait(10_000)
         assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
-        assertEquals(1, sim.follows.getValue("wren").ends.size, "End still waits with kit's file send done")
+        assertEquals(1, sim.follows.getValue("wren").ends.size, "End returned once kit's file send was done")
     }
 
     @Test

@@ -1839,9 +1839,10 @@ class Camp(
 
     /**
      * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
-     * to its end. [end] waits for those only after its ended states and ENDs went, at most [FILE_STOP_MS], so it returns once
-     * a started send is safe, its upload queued, or the cap wins, and no member waits for a file. Its card, held by Huddle.send
-     * at least UNDO_MS, may come after that member's ended state: the member drops it, its Camp not live ([received]).
+     * to its end. [end] waits for those only after its ended states and ENDs went, or with none sent as its gate holds, at most
+     * [FILE_STOP_MS], so it returns once a started send is safe, its upload queued, or the cap wins, and no member waits for a
+     * file. Its card, held by Huddle.send at least UNDO_MS, may come after that member's ended state: the member drops it, its
+     * Camp not live ([received]).
      */
     private val fileSends = ArrayList<Job>()
     private val mine = HashMap<String, SongRef>()
@@ -2359,7 +2360,8 @@ class Camp(
      * ended state is made, under one [lock], or just after: else it hosts on, nothing sent. Once that state is made nothing
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
-     * none if it has none. The call that sets ENDED waits for the started file sends; one that finds it set returns at once.
+     * none if it has none. The call that sets ENDED waits for the started file sends; one that finds the Camp no longer
+     * hosting returns at once.
      */
     suspend fun end(closing: String? = null, whenIdle: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
@@ -5181,8 +5183,9 @@ class Camp(
         const val DEFER_MS: Long = 30_000
 
         /**
-         * How long at most [end], after its posts, waits for the file sends under way as it was stamped ([fileSends]). When
-         * the cap wins it goes on, a send maybe still in the server's createFile with no book row yet, which ends on its own.
+         * How long at most [end], after its posts, waits for the file sends under way as it was stamped, or ended unstamped
+         * ([fileSends]). When the cap wins it goes on, a send maybe still in the server's createFile with no book row yet, which
+         * ends on its own.
          */
         const val FILE_STOP_MS: Long = 15_000
 
