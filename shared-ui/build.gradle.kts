@@ -19,6 +19,8 @@ kotlin {
             }
         }
         minSdk = 30
+        // R.font, and compose resources in the app's assets: without it reading one throws MissingResourceException.
+        androidResources.enable = true
 
         // As :app's unit tests: Robolectric reads the Android resources of the screens it draws.
         withHostTest {
@@ -41,6 +43,13 @@ kotlin {
             api(project(":shared"))
             implementation(libs.jetbrains.compose.foundation)
             implementation(libs.jetbrains.compose.ui)
+            implementation(libs.jetbrains.compose.material3)
+            implementation(libs.jetbrains.compose.components.resources)
+            implementation(libs.jetbrains.lifecycle.runtime.compose)
+        }
+        iosTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.jetbrains.compose.ui.test)
         }
         getByName("androidHostTest").dependencies {
             implementation(libs.junit)
@@ -50,6 +59,12 @@ kotlin {
             implementation(libs.androidx.compose.ui.test.manifest)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "app.lyrify.sharedui"
+    // The fonts are Android resources, which :app shares in memory between every weight and size; the iPhone bundles the same files.
+    customDirectory("iosMain", provider { layout.projectDirectory.dir("src/androidMain/res") })
 }
 
 // :shared's model classes stay stable for the screens here, as for :app's: one file for both (compose-stability.conf).

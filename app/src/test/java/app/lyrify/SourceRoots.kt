@@ -12,3 +12,7 @@ internal val SHARED_SOURCE_ROOTS = listOf("../shared/src", "../shared-ui/src").f
     check(roots.isNotEmpty()) { "run from the app module: no source set in ${File(src).absolutePath}" }
     roots
 }
+
+/** The ui package's files, :app's and the shared ones, for the tests that read every screen's source. */
+internal fun uiSources(): List<File> = (listOf("src/main/java") + SHARED_SOURCE_ROOTS)
+    .flatMap { File("$it/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().toList() }

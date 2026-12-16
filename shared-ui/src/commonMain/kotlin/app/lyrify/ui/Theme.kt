@@ -1,10 +1,7 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
-import android.animation.ValueAnimator
-import android.app.UiModeManager
-import android.content.Context
-import android.os.Build
-import android.os.PowerManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -32,10 +29,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,9 +45,7 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.currentValueOf
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -61,14 +53,14 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import app.lyrify.R
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.ThemeChoice
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.native.HiddenFromObjC
 
 /** The launcher icon's true black: the brand mark's tile and the onboarding hero, in both themes. */
 val BrandBlack: Color = Color(0xFF0A0A0B)
@@ -186,7 +178,8 @@ val ScreenPadding = 16.dp
  * The KJB palette, the prototype's tokens, on every phone: ink as primary, coral as tertiary. Fixed rather than Material
  * You's wallpaper colours (dropped in 3.0), so the app looks the same on every phone and on every wallpaper.
  */
-internal val LightColors = lightColorScheme(
+@HiddenFromObjC
+val LightColors = lightColorScheme(
     primary = Color(0xFF4F44A6),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFE5DEFF),
@@ -238,7 +231,8 @@ internal val LightColors = lightColorScheme(
     onTertiaryFixedVariant = Color(0xFF7F2B17),
 )
 
-internal val DarkColors = darkColorScheme(
+@HiddenFromObjC
+val DarkColors = darkColorScheme(
     primary = Color(0xFFC8BFFF),
     onPrimary = Color(0xFF2E2466),
     primaryContainer = Color(0xFF3F3590),
@@ -302,6 +296,9 @@ internal val PureBlackColors: ColorScheme = DarkColors.copy(
     surfaceContainerLow = Color(0xFF0E0D14),
 )
 
+/** The colour family of a status; [LocalStatusColors] gives its colours in the active theme. */
+enum class Tone { SYNCED, AI_SYNCED, AI_WRITTEN, PLAIN, CHECK, NONE, INSTRUMENTAL, ERROR }
+
 /** A status tone's colours: a pill is [container] with [onContainer]; [accent] marks plain surfaces (bars, dots, icons). */
 @Immutable
 data class ToneColors(val container: Color, val onContainer: Color, val accent: Color)
@@ -317,7 +314,8 @@ class StatusColors(private val tones: Map<Tone, ToneColors>) {
 
 private fun tone(container: Long, onContainer: Long, accent: Long) = ToneColors(Color(container), Color(onContainer), Color(accent))
 
-internal val LightStatusColors = StatusColors(
+@HiddenFromObjC
+val LightStatusColors = StatusColors(
     mapOf(
         Tone.SYNCED to tone(0xFFD3F3DF, 0xFF0B4F30, 0xFF1D7A4A),
         Tone.AI_SYNCED to tone(0xFFCDEFF1, 0xFF084A50, 0xFF12767E),
@@ -330,7 +328,8 @@ internal val LightStatusColors = StatusColors(
     ),
 )
 
-internal val DarkStatusColors = StatusColors(
+@HiddenFromObjC
+val DarkStatusColors = StatusColors(
     mapOf(
         Tone.SYNCED to tone(0xFF12392A, 0xFFA9EBC4, 0xFF72D69E),
         Tone.AI_SYNCED to tone(0xFF0F383C, 0xFFA4E3E8, 0xFF5ECED6),
@@ -366,8 +365,10 @@ data class BrandColors(
     val suggestionContainer: Color,
 )
 
-internal val LightBrandColors = BrandColors(Color(0xFFC9472C), Color(0xFFFFFFFF), Color(0xFFFFDBD1), Color(0xFF3B0A00), Color(0xFF0B6B62), Color(0xFFD6EEEA))
-internal val DarkBrandColors = BrandColors(Color(0xFFFF9A80), Color(0xFF4A1205), Color(0xFF7F2B17), Color(0xFFFFDBD1), Color(0xFF7FD6CA), Color(0xFF16322F))
+@HiddenFromObjC
+val LightBrandColors = BrandColors(Color(0xFFC9472C), Color(0xFFFFFFFF), Color(0xFFFFDBD1), Color(0xFF3B0A00), Color(0xFF0B6B62), Color(0xFFD6EEEA))
+@HiddenFromObjC
+val DarkBrandColors = BrandColors(Color(0xFFFF9A80), Color(0xFF4A1205), Color(0xFF7F2B17), Color(0xFFFFDBD1), Color(0xFF7FD6CA), Color(0xFF16322F))
 
 val LocalBrandColors = staticCompositionLocalOf { LightBrandColors }
 
@@ -379,7 +380,7 @@ private val WEIGHTS = listOf(400, 500, 600, 650, 700)
  * default optical size (14, the body size).
  */
 val BodyFont: FontFamily = FontFamily(
-    WEIGHTS.map { Font(R.font.roboto_flex, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) },
+    WEIGHTS.map { font(FontFile.ROBOTO_FLEX, FontWeight(it), FontVariation.Settings(FontVariation.weight(it))) },
 )
 
 private val displayFamilies = HashMap<Int, FontFamily>()
@@ -391,7 +392,7 @@ private val displayFamilies = HashMap<Int, FontFamily>()
 fun displayFont(size: Int): FontFamily = displayFamilies.getOrPut(size) {
     FontFamily(
         WEIGHTS.map {
-            Font(R.font.bricolage_grotesque, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it), FontVariation.Setting("opsz", size.toFloat())))
+            font(FontFile.BRICOLAGE_GROTESQUE, FontWeight(it), FontVariation.Settings(FontVariation.weight(it), FontVariation.Setting("opsz", size.toFloat())))
         },
     )
 }
@@ -425,7 +426,8 @@ fun body(size: Float, lineHeight: Int, weight: Int = 400): TextStyle = TextStyle
  * (bodyLarge), subtitles and sentences (bodyMedium), small print (bodySmall), chips (labelLarge), pills (labelMedium)
  * and the dock (labelSmall).
  */
-internal val AppTypography: Typography = Typography(
+@HiddenFromObjC
+val AppTypography: Typography = Typography(
     displayLarge = display(57, 64, -0.02),
     displayMedium = display(44, 52, -0.02),
     displaySmall = display(36, 44, -0.02),
@@ -482,16 +484,6 @@ fun themeVariant(display: DisplaySettings, phoneDark: Boolean): ThemeVariant {
 }
 
 /**
- * [choice] as Android's own night mode for KJB (UiModeManager.setApplicationNightMode, Android 12 and later), which Android
- * keeps and applies before KJB starts, its starting window too. Auto follows the phone.
- */
-fun nightModeOf(choice: ThemeChoice): Int = when (choice) {
-    ThemeChoice.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
-    ThemeChoice.LIGHT -> UiModeManager.MODE_NIGHT_NO
-    ThemeChoice.DARK -> UiModeManager.MODE_NIGHT_YES
-}
-
-/**
  * The KJB palette (the prototype's tokens), light, dark or Pure black as [display] and the phone say ([themeVariant]).
  * KJB's chrome on top: its colours, its press feedback in place of the ripple, reduced motion and the glass switch, read
  * again each time the app comes back.
@@ -501,17 +493,9 @@ fun nightModeOf(choice: ThemeChoice): Int = when (choice) {
 fun LyrifyTheme(display: DisplaySettings = DisplaySettings(), content: @Composable () -> Unit) {
     val variant = themeVariant(display, isSystemInDarkTheme())
     val dark = variant.dark
-    val context = LocalContext.current
     val colors = variant.colors
     val status = variant.status
     val brandColors = variant.brand
-    var reduced by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
-    var glass by remember { mutableStateOf(glassOn(context)) }
-    LifecycleResumeEffect(context) {
-        reduced = !ValueAnimator.areAnimatorsEnabled()
-        glass = glassOn(context)
-        onPauseOrDispose { }
-    }
     CompositionLocalProvider(
         LocalStatusColors provides status,
         LocalBrandColors provides brandColors,
@@ -526,8 +510,8 @@ fun LyrifyTheme(display: DisplaySettings = DisplaySettings(), content: @Composab
                 LocalContentColor provides colors.onBackground,
                 LocalRippleConfiguration provides null,
                 LocalChromeColors provides remember(colors, brandColors, dark) { chromeColors(colors, brandColors, dark) },
-                LocalReducedMotion provides reduced,
-                LocalGlassBlur provides glass,
+                LocalReducedMotion provides reducedMotion(),
+                LocalGlassBlur provides glassBlur(),
                 content = content,
             )
         }
@@ -555,7 +539,7 @@ data class ChromeColors(
     val glass: Color,
     val glassSolid: Color,
     val glassEdge: Color,
-    val shadow: Color,
+    @HiddenFromObjC val shadow: Color,
     val shadowStrong: Color,
     val scrim: Color,
     val sheet: Color,
@@ -563,7 +547,8 @@ data class ChromeColors(
     val bar: Color,
 )
 
-internal fun chromeColors(scheme: ColorScheme, brand: BrandColors, dark: Boolean) = ChromeColors(
+@HiddenFromObjC
+fun chromeColors(scheme: ColorScheme, brand: BrandColors, dark: Boolean) = ChromeColors(
     action = if (dark) Color(0xFFE5DEFF) else BrandInk,
     onAction = if (dark) Color(0xFF1A0F5C) else BrandLilac,
     toast = BrandInk,
@@ -620,18 +605,11 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
 /** Whether glass chrome blurs what is under it; else it is nearly opaque. */
 val LocalGlassBlur = staticCompositionLocalOf { false }
 
-/** Blur needs Android 12; it is off in Battery Saver and when the user raised contrast (Android 14 and later). */
-fun glassBlurs(sdk: Int, powerSave: Boolean, contrast: Float): Boolean = sdk >= Build.VERSION_CODES.S && !powerSave && contrast <= 0f
-
-private fun glassOn(context: Context): Boolean {
-    val powerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
-    val contrast = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f else 0f
-    return glassBlurs(Build.VERSION.SDK_INT, powerSave, contrast)
-}
-
 /** The sung line, KJB's one "selected" mark: the dock, the segmented control and the Songs status bar draw it. */
-internal val SUNG_LINE_WIDTH = 18.dp
-internal val SUNG_LINE_HEIGHT = 3.dp
+@HiddenFromObjC
+val SUNG_LINE_WIDTH = 18.dp
+@HiddenFromObjC
+val SUNG_LINE_HEIGHT = 3.dp
 
 // Motion
 

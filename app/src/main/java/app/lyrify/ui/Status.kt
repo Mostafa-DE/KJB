@@ -6,9 +6,6 @@ import androidx.compose.runtime.Immutable
 import app.lyrify.R
 import app.lyrify.data.LyricsStatus
 
-/** The colour family of a status; [LocalStatusColors] gives its colours in the active theme. */
-enum class Tone { SYNCED, AI_SYNCED, AI_WRITTEN, PLAIN, CHECK, NONE, INSTRUMENTAL, ERROR }
-
 /**
  * How [status] reads everywhere: a short [label] on pills, badges and chips, an [icon] and a [tone]; its [sentence]
  * only in the song sheet. The same words wherever the status shows.

@@ -4,10 +4,10 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * Every word in KJB reads on what is under it, light and dark (user feedback 2026-11-11, point 7: texts black in the dark
@@ -245,7 +245,7 @@ class ContrastTest {
     /** The guard, over every file of the ui package: colours come from the theme ([inkFindings]). */
     @Test
     fun `no word or icon in the ui takes a colour from outside the theme`() {
-        val files = File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.sortedBy { it.name }
+        val files = uiSources().sortedBy { it.name }
         assertTrue(files.size > 30)
         val found = files.filter { it.name != "Theme.kt" }.flatMap { inkFindings(it.name, it.readText()) }
         assertTrue(found.joinToString("\n"), found.isEmpty())
@@ -369,9 +369,11 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
+        // The iPhone's placeholder, outside the theme, until onboarding takes its place (U1f).
+        "MainViewController.kt" to Regex("Color\\.(Black|White)"),
     )
 
-    private fun source(name: String): String = File("src/main/java/app/lyrify/ui/$name").readText()
+    private fun source(name: String): String = uiSources().single { it.name == name }.readText()
 
     /** [text] without its comments, whose commas and brackets are not the code's; the lines stay where they were. */
     private fun code(text: String): String = text

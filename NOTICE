@@ -106,12 +106,13 @@ Third-party software and assets built into the app (player, screens and storage)
   grade 0, 24 dp, as Google publishes them.
 - Bricolage Grotesque (https://github.com/ateliertriay/bricolage), the variable font
   BricolageGrotesque[opsz,wdth,wght].ttf as Google Fonts ships it (google/fonts, ofl/bricolagegrotesque), bundled as
-  app/src/main/res/font/bricolage_grotesque.ttf. SIL Open Font License 1.1, full text at the end of this file.
+  shared-ui/src/androidMain/res/font/bricolage_grotesque.ttf. SIL Open Font License 1.1, full text at the end of this
+  file.
 - Roboto Flex (https://github.com/googlefonts/roboto-flex), the variable font
   RobotoFlex[GRAD,XOPQ,XTRA,YOPQ,YTAS,YTDE,YTFI,YTLC,YTUC,opsz,slnt,wdth,wght].ttf as Google Fonts ships it (google/fonts,
   ofl/robotoflex), cut with fontTools' instancer to its weight (400 to 700) and optical size axes, the others fixed at
-  their defaults, and bundled as app/src/main/res/font/roboto_flex.ttf. SIL Open Font License 1.1, full text at the end
-  of this file.
+  their defaults, and bundled as shared-ui/src/androidMain/res/font/roboto_flex.ttf. SIL Open Font License 1.1, full
+  text at the end of this file.
 - Noto Animated Emoji (https://googlefonts.github.io/noto-emoji-animation/), by Google, Creative Commons Attribution 4.0
   International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/; full text in the app, cc-by-4.0.txt). The
   animated WebP of seventeen of the Camp reactions, bundled as app/src/main/res/raw/reaction_*.webp. Changed by KJB: cut

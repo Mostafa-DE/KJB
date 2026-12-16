@@ -532,6 +532,16 @@ private fun NightMode(theme: ThemeChoice, before: ThemeChoice) {
 }
 
 /**
+ * [choice] as Android's own night mode for KJB (UiModeManager.setApplicationNightMode, Android 12 and later), which Android
+ * keeps and applies before KJB starts, its starting window too. Auto follows the phone.
+ */
+fun nightModeOf(choice: ThemeChoice): Int = when (choice) {
+    ThemeChoice.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+    ThemeChoice.LIGHT -> UiModeManager.MODE_NIGHT_NO
+    ThemeChoice.DARK -> UiModeManager.MODE_NIGHT_YES
+}
+
+/**
  * What the next start opens on, copied into a small preferences file beside settings.json. The theme last drawn: read
  * before anything is drawn, it paints the window of the next start, which settings.json (a DataStore, read off the main
  * thread) cannot in time. The dock tab KJB was left on, kept only here: in settings.json, the tab written as KJB leaves
