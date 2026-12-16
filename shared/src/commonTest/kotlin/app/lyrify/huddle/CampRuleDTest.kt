@@ -957,6 +957,21 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `an iPhone host's End whose ended state reaches a member after it took over ends that member all the same`() = runTest {
+        // Grok's b2 r7 case (state table 2c, the NEED row's residual): kit takes over while the ended state is on its way.
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"))
+        wait(5_000)
+        sim["wren"].link.slowTo["f-kit"] = 70_000
+        launch { sim["wren"].camp.end() }
+        wait(65_000)
+        assertEquals(CampPhase.HOSTING, sim["kit"].view.phase, "kit took over, wren's ended state still on its way")
+        assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
+        wait(10_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "the ended state ends the taker too")
+    }
+
+    @Test
     fun `an End goes through to every friend after one whose KJB went back and whose post throws`() = runTest {
         val sim = camped(listOf("kit", "auk", "rook"))
         sim.net.relevel("auk", Messages.LYRICS_LEVEL)
