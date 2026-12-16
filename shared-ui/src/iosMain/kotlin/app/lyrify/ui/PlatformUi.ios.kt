@@ -51,5 +51,5 @@ internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAcce
 
 @Composable
 internal actual fun glassBlur(): Boolean = phoneSetting(
-    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification),
+    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) { glassOn() }
