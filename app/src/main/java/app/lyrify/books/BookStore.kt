@@ -582,14 +582,17 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 ))
             }
         }
-        // A file renamed on its volume is stored where it is, or a later move, which gives new ids, loses it (M14). Never onto a path an entry stores, nor one two files would take (W15).
+        // A file renamed in its folder is stored where it is, or a later move, which gives new ids, loses it (M14). Never one that sorts elsewhere among its entry's files now: deleted, heard ones would come after it. Never onto a path an entry stores, nor one two files would take (W15).
         val held = noted.values.flatMapTo(HashSet()) { it.parts }
         val busy = (alone + sets).mapTo(HashSet()) { it.entry.id } + home.flatMap { it.first }
         val renamed = noted.values.filter { it.id !in busy }.associateWith { entry ->
             entry.parts.mapIndexed { i, path ->
                 library.resolver.find(SongClue(path, entry.partIds.getOrNull(i)), setOf(FindBy.ID_HINT))?.takeIf { song ->
-                    path !in library.paths && path !in entry.carried && song.sizeBytes == entry.partSizes.getOrNull(i) && song.path !in held &&
-                        library.bookOf(song.path)?.let { entry in reading(it, library).ordered } == true && !library.onDisk(path)
+                    path !in library.paths && path !in entry.carried && song.sizeBytes == entry.partSizes.getOrNull(i) && song.path !in held && song.path.substringBeforeLast('/') == path.substringBeforeLast('/') &&
+                        library.bookOf(song.path)?.let { reading(it, library) }?.takeIf { entry in it.ordered }?.let { read ->
+                            val at = read.today(path) ?: return@let false
+                            entry.parts.take(i).all { (read.today(it) ?: -1) < at } && entry.parts.drop(i + 1).all { (read.today(it) ?: Int.MAX_VALUE) > at }
+                        } == true && !library.onDisk(path)
                 }
             }
         }.filterValues { songs -> songs.any { it != null } }
