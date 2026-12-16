@@ -131,7 +131,7 @@ data class IndexStop(val mark: StopMark, val item: Int?)
  * A list's rows as the strip sees them: its [stops] (none for a list not sorted by name, which gets the thumb), the
  * [size] items its [rows] take with the headings over them, and for each of those items the row it is or heads ([row])
  * and its stop ([stop]); for each row the [key] it was sorted by. The rows are the list's last items but a few
- * ([jumpItem]).
+ * ([jumpItem]), and the [added] items of rows read at their end since, which it doesn't have yet.
  */
 @Immutable
 class ListIndex internal constructor(
@@ -141,7 +141,11 @@ class ListIndex internal constructor(
     private val rowOf: IntArray,
     private val stopOf: IntArray,
     private val keyOf: List<IndexKey?>,
+    val added: Int = 0,
 ) {
+    /** This index while the list has [items] more at its end. */
+    internal fun withAdded(items: Int): ListIndex = ListIndex(stops, size, rows, rowOf, stopOf, keyOf, items)
+
     /** The row the [item] of the rows' items is or heads, from 0; the first above them, the last below. */
     fun row(item: Int): Int = if (size == 0) 0 else rowOf[item.coerceIn(0, size - 1)]
 
@@ -269,10 +273,15 @@ private const val LONG_SCREENS = 4L
 /** The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change; null until the first is. */
 @Composable
 fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex? {
-    val index by produceState<ListIndex?>(null, rows, *keys) {
-        value = withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
+    val indexed by produceState<Pair<List<T>, ListIndex>?>(null, rows, *keys) {
+        value = rows to withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
     }
-    return index
+    // Until a page just read is in the index, its rows are known to be at the end: counted as above, they moved the thumb's words.
+    return remember(indexed, rows) {
+        indexed?.let { (had, index) ->
+            if (had.isNotEmpty() && rows.size > had.size && rows[had.lastIndex] == had.last()) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
+        }
+    }
 }
 
 /** The index of a song page's [songs] in their [sort] ([songIndexKey]). */
@@ -348,7 +357,7 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
     val shown = index?.takeIf { long }
     // The strip and the handle belong to the rows: while any of the items above them shows (the friends, Built for you, a
     // page's hero, the count and its buttons), they stay hidden, even while the list moves (the owner's r3).
-    val atRows by remember(strip, shown, after) { derivedStateOf { shown != null && listItem(strip.first(), strip.total(), after, shown.size) >= 0 } }
+    val atRows by remember(strip, shown, after) { derivedStateOf { shown != null && listItem(strip.first(), strip.total(), after + shown.added, shown.size) >= 0 } }
     Box(Modifier.fillMaxSize()) {
         list()
         if (shown != null) {
@@ -382,7 +391,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val words = index.stops.map { stopWords(it) }
     val stripWords = stringResource(R.string.index_strip)
     val density = LocalDensity.current
-    val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after, index.size)) } }
+    val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after + index.added, index.size)) } }
     // A slide goes on through a new index of the same stops (Songs works its index out again on a ledger write or a play
     // logged), as the handle's drag does; it reads the newest.
     val latest by rememberUpdatedState(index)
@@ -425,7 +434,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
         onDispose { rows?.remove(strip) }
     }
     fun jump(stop: Int) {
-        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after, latest.size, it)) }
+        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after + latest.added, latest.size, it)) }
     }
     // Read here, so TalkBack's words follow the list.
     val shownFirst = current
@@ -595,7 +604,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     // As the strip's: touches and Back kept off for as long as it is drawn.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
-    val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after, index.size)) } }
+    val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after + index.added, index.size)) } }
     val context = LocalContext.current
     val resources = LocalResources.current
     // Worked out only where read, the drag's bubble and TalkBack, so they follow the list as the strip's do, and never as
