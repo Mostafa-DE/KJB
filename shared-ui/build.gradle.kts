@@ -60,4 +60,7 @@ composeCompiler {
 // As :app: test classes spread over a quarter of the cores.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceAtLeast(1)
+    // As :shared: a test outside Robolectric, which brings its own en_US, would take the build machine's language.
+    systemProperty("user.language", "en")
+    systemProperty("user.country", "US")
 }
