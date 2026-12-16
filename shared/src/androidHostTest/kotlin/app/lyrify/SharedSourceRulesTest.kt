@@ -1,32 +1,38 @@
 package app.lyrify
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The rules for :shared's commonMain and commonTest, which the iPhone runs too (lyrify-bench handoff/ios/design.md 3.1,
+ * The rules for the source sets of :shared the iPhone runs too, common and Apple's (lyrify-bench handoff/ios/design.md 3.1,
  * rules 1 and 2): no JDK, JUnit or Android imports (the iOS compile refuses them too, but this runs wherever the JVM tests
  * do), save androidx.sqlite (not its Android-only db and framework packages) and DataStore core, which are multiplatform
  * and back the iPhone's stores (I2a, G1), and no `@Synchronized` or JVM `@Volatile`, which compile in common code but do
  * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
- * left out, as ProfileKeysTest reads the profile journeys. And no public name in commonMain or iosMain that the iPhone's
+ * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
- * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but its common code may use Compose, which
- * :shared's may not.
+ * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
+ * may not. The sets are listed from the folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
     @Test
     fun `common code imports nothing from the JDK or Android and has no JVM-only lock or volatile`() {
-        val found = sources("src/commonMain", "src/commonTest").flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } } +
-            uiSources("commonMain", "commonTest").flatMap { source -> broken(source.readText(), UI_IMPORTS).map { "${source.name}: $it" } }
+        val found = iosSources(File("src")).flatMap { source -> broken(source.readText()).map { "${source.name}: $it" } } +
+            iosSources(File("../shared-ui/src")).flatMap { source -> broken(source.readText(), UI_IMPORTS).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
     @Test
     fun `no name the iPhone's header exports is a Darwin or POSIX macro`() {
-        val found = (sources("src/commonMain", "src/iosMain") + uiSources("commonMain", "iosMain")).flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
+        val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> macroNames(source.readText()).map { "${source.name}: $it" } }
         assertEquals(emptyList<String>(), found)
     }
 
@@ -78,15 +84,20 @@ class SharedSourceRulesTest {
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import java.io.File", UI_IMPORTS))
     }
 
-    private fun sources(vararg roots: String): List<File> {
-        return roots.map(::File).flatMap { dir ->
-            assertTrue("run from the shared module: ${dir.absolutePath}", dir.isDirectory)
-            dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        }
+    @Test
+    fun `every source set the iPhone compiles is read, Android's are not`() {
+        listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
+        assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
+        assertEquals(listOf("appleMain.kt", "commonMain.kt", "iosArm64Main.kt"), iosSources(folder.root, "Main").map { it.name })
+        assertThrows(AssertionError::class.java) { iosSources(folder.root.resolve("missing")) }
     }
 
-    /** :shared-ui's files in [sets]; a set with no file yet has none. */
-    private fun uiSources(vararg sets: String): List<File> = File("../shared-ui/src").let { src -> sources(src.path).filter { it.relativeTo(src).path.substringBefore('/') in sets } }
+    /** The Kotlin files of [src]'s source sets the iPhone compiles, main and test ones, or those whose names end in [kind]. */
+    private fun iosSources(src: File, kind: String = ""): List<File> {
+        val sets = src.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("android") && it.name.endsWith(kind) }.sorted()
+        assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
+        return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+    }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
     private fun broken(text: String, imports: Regex = IMPORTS): List<String> {
