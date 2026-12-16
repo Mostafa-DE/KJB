@@ -18,6 +18,7 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -115,6 +116,25 @@ class HuddleSocketIosTest {
         withTimeout(30_000) { framesTo(peer.session, read) }
         assertKept(List(taken, frame), read, peer.session, 1001)
         assertEquals("closing 1001 ", events.next(link))
+    }
+
+    @Test
+    fun `the socket port tells failed once when its own 1001 waits behind what is queued and the peer drops the connection`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
+        var taken = 0
+        while (taken < 512 && link.send(frame)) {
+            taken++
+            delay(5)
+        }
+        assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
+        peer.session.cancel()
+        // As OkHttp tells it (HuddleSocketTest), and well before the send timer's 10 s.
+        assertEquals("failed null null", events.next(link))
+        assertNull(withTimeoutOrNull(500) { events.next(link) })
     }
 
     @Test
