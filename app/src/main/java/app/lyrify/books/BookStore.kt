@@ -524,7 +524,6 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             val disc = kept?.let(::discOf)
             val others = live.filter { it != piece && !it.finished && files(it).isNotEmpty() }.associateWith(::ownPlace)
             val skipped = others.filterValues { it == null }.keys.flatMapTo(HashSet(), ::files)
-            val readable = others.values.filterNotNull()
             fun passedBy(entry: BookEntry): List<Int> {
                 val kept = keptOf(entry)
                 val stored = entry.parts.indexOf(kept)
@@ -533,14 +532,16 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
             }
             // A file the piece passed that moved on with its id (M2) is no next file.
             val own = passedBy(piece).toSet()
+            // A copy's own place on a file the piece passed is heard audio, no resume point (45638).
+            val readable = others.mapNotNull { (entry, place) -> place?.takeIf { it.first.partIndex !in own }?.let { entry to it } }.toMap()
             val next = parts.indices.firstOrNull { it > from && discOf(parts[it].path) != disc && it !in covered && it !in skipped && it !in own && heard[it] != Long.MAX_VALUE }
             if (next != null) {
                 // One that passed the next file, moved on with its id (M2), goes on from its own place too.
-                return readable.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) }
-                    ?: others.entries.firstOrNull { (other, place) -> place != null && next in passedBy(other) }?.value
+                return readable.values.firstOrNull { (place, _) -> discOf(parts[place.partIndex].path) == discOf(parts[next].path) }
+                    ?: readable.entries.firstOrNull { (other, _) -> next in passedBy(other) }?.value
                     ?: (BookPlace(next, heard[next] ?: 0) to PlaceKind.FALLBACK)
             }
-            readable.firstOrNull()?.let { return it }
+            readable.values.firstOrNull()?.let { return it }
             val passed = pieces.flatMapTo(HashSet()) { entry -> passedBy(entry) + files(entry) }
             parts.indices.firstOrNull { it !in passed && it !in covered }?.let { return BookPlace(it) to PlaceKind.FALLBACK }
             val end = parts.indices.lastOrNull { discOf(parts[it].path) == disc } ?: parts.lastIndex
