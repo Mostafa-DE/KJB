@@ -189,9 +189,17 @@ class AudiobookMirrorTest {
         assertEquals(rows, mirror(first, books = placed)!!.read.shelf.places)
 
         val finished = placed.finished(book, T0 + 5_000, library)
+        now = T0 + 5_000
         val done = mirror(first, books = finished)!!.read.shelf
         assertEquals(T0 + 5_000, done.records.getValue(id).finishedAt)
         assertNull(mirror(done, books = finished.withPlace(book, BookPlace(0, 10_000), T0 + 9_000, library))!!.read.shelf.records.getValue(id).finishedAt)
+    }
+
+    @Test
+    fun `a finish played after now is copied onto Wren's record at now`() {
+        val ahead = BookState().withPlace(book, BookPlace(1, 30_000), T0, library).finished(book, 4_102_444_800_000L, library)
+        now = T0 + 1_000
+        assertEquals(T0 + 1_000, mirror(Shelf(), books = ahead)!!.read.shelf.records.values.single().finishedAt)
     }
 
     @Test
