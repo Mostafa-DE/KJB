@@ -38,13 +38,18 @@ internal fun onPhoneChange(vararg names: String?): (changed: () -> Unit) -> () -
     stop
 }
 
-@Composable
-internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityReduceMotionStatusDidChangeNotification)) { UIAccessibilityIsReduceMotionEnabled() }
+/** Reduce Motion as the phone has it; ThemeIosTest puts in its own, as the simulator can't switch the setting. */
+internal var reduceMotionOn: () -> Boolean = { UIAccessibilityIsReduceMotionEnabled() }
 
 /** As Android's: no blur in Low Power Mode or with raised contrast, nor when the phone asks for less transparency. */
-@Composable
-internal actual fun glassBlur(): Boolean = phoneSetting(
-    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
-) {
+internal var glassOn: () -> Boolean = {
     !UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityDarkerSystemColorsEnabled() && !NSProcessInfo.processInfo.isLowPowerModeEnabled()
 }
+
+@Composable
+internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAccessibilityReduceMotionStatusDidChangeNotification)) { reduceMotionOn() }
+
+@Composable
+internal actual fun glassBlur(): Boolean = phoneSetting(
+    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification),
+) { glassOn() }

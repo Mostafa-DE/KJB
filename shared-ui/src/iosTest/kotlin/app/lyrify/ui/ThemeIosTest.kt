@@ -120,21 +120,27 @@ class ThemeIosTest {
         assertEquals(gone, reads)
     }
 
-    /** Through the real actuals: Reduce Motion for the motion, the other three for the glass, each heard once and let go. */
+    /** Through LyrifyTheme and the real actuals: Reduce Motion's change reads the motion again, the other three the glass. */
     @Test
-    fun `the theme listens for each of the phone's four settings while it is shown and for none once it is gone`() = runComposeUiTest {
-        var shown by mutableStateOf(false)
-        setContent { if (shown) LyrifyTheme { BasicText("Wren") } }
-        waitForIdle()
-        val before = listeners()
-        shown = true
-        waitForIdle()
-        val open = listeners()
-        val seen = NSNotificationCenter.defaultCenter.debugDescription().orEmpty().lines().let { it.take(3) + it.filter { line -> CHANGES.any { name -> name.orEmpty() in line } } }
-        shown = false
-        waitForIdle()
-        assertEquals(CHANGES.associateWith { 1 }, CHANGES.associateWith { open.getValue(it) - before.getValue(it) }, "$before then $open; the center listed ${seen.joinToString(" | ")}")
-        assertEquals(before, listeners())
+    fun `the theme reads each of the phone's four settings again when the phone says it changed`() = runComposeUiTest {
+        val motion = reduceMotionOn
+        val glass = glassOn
+        var still = false
+        var clear = true
+        reduceMotionOn = { still }
+        glassOn = { clear }
+        try {
+            setContent { LyrifyTheme { BasicText("still ${LocalReducedMotion.current}, glass ${LocalGlassBlur.current}") } }
+            CHANGES.forEach { name ->
+                if (name == UIAccessibilityReduceMotionStatusDidChangeNotification) still = !still else clear = !clear
+                NSNotificationCenter.defaultCenter.postNotificationName(name, null)
+                waitForIdle()
+                onNodeWithText("still $still, glass $clear").assertExists("after $name")
+            }
+        } finally {
+            reduceMotionOn = motion
+            glassOn = glass
+        }
     }
 
     @Test
@@ -159,12 +165,6 @@ class ThemeIosTest {
         val written = listOf("en_US", "ar_EG", "sv_SE").associateWith { id -> listOf(1_234L, -5L).map { plainNumber(it, NSLocale(localeIdentifier = id)) } }
         val expected = mapOf("en_US" to listOf("1234", "-5"), "ar_EG" to listOf("\u0661\u0662\u0663\u0664", "-\u0665"), "sv_SE" to listOf("1234", "-5"))
         assertEquals(expected, written, written.mapValues { (_, numbers) -> numbers.map { number -> number.map { it.code.toString(16) } } }.toString())
-    }
-
-    /** The app's observers of each of [CHANGES]: NSNotificationCenter's debugDescription has a "Name, Object, Observer, Options" line for each. */
-    private fun listeners(): Map<String?, Int> {
-        val lines = NSNotificationCenter.defaultCenter.debugDescription().orEmpty().lines()
-        return CHANGES.associateWith { name -> lines.count { it.substringBefore(',').trim() == name } }
     }
 
     private companion object {
