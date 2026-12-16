@@ -1918,6 +1918,25 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(BookPlace(0, 1_669_000), state.settled(after).settled(partial).playPlaceOf(partial.only(), partial))
     }
 
+    // Seed 18961: chapters read for the card's 02 after its 01 was deleted marked 01 carried, so with the card out its entry
+    // no longer joined the phone's copy of 01 by its twin, and the phone's earlier place was read.
+    @Test
+    fun `a chapters write changes nothing that joins the entry, so the copy played later still gives the place once its card is out`() {
+        val road = (1..2).map { song("Audiobooks/Lantern Road/0$it.mp3", album = "Lantern Road", track = it, durationMs = 1_200_000).copy(sizeBytes = 6_000L + it) }
+        val card = road.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 19L + i)) }
+        val phone = road[0].copy(ref = SongRef(road[0].path, 21))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(card + phone, Settings(), volumes = volumes, onDisk = { true })
+        val deleted = Library.of(listOf(card[1], phone), Settings(), volumes = volumes, onDisk = { it != card[0].path })
+        val out = Library.of(listOf(phone), Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { it == phone.path })
+        val played = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 276_000), NOW, both).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(0, 392_000), NOW + 1, both)
+        val cards = checkNotNull(deleted.bookOf(card[1].path))
+        val read = played.withChapters(cards, chaptersStamp(card[1]), listOf(Chapter(0, 600_000, "One"), Chapter(600_000, 1_200_000, "Two")), deleted)
+        assertEquals(List(2) { BookPlace(0, 392_000) }, listOf(read, read.settled(out)).map { it.playPlaceOf(out.only(), out) })
+        assertEquals(played.books.mapValues { it.value.copy(chapters = null, chaptersStamp = null) }, read.books.mapValues { it.value.copy(chapters = null, chaptersStamp = null) })
+        assertEquals(2, read.entryOf(cards, deleted)?.chapters?.size)
+    }
+
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
     // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
     @Test
