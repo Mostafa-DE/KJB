@@ -60,11 +60,17 @@ class StringsParityTest {
         assertEquals(wrong.joinToString("\n"), 0, wrong.size)
     }
 
-    /** What :app's [text] takes, [number] where it has a %d and a name where it has a %s, and the same as a shared string takes it. */
+    /**
+     * What :app's [text] takes, and the same as a shared string takes it. Each place gets its own value, so a swapped or
+     * repeated place reads differently: [number] in the first %d, [number] with the place's own digit after it in the
+     * others, and a name of its own in each %s.
+     */
     private fun arguments(text: String, number: Long): Pair<Array<Any>, Array<Any>> {
         var next = 0
         val places = PLACE.findAll(text).associate { (it.groupValues[1].toIntOrNull() ?: ++next) to it.groupValues[2] }
-        val own = places.toSortedMap().values.map<String, Any> { if (it == "s") "Wren" else number }
+        val own: List<Any> = places.toSortedMap().map { (place, kind) ->
+            if (kind == "s") NAMES.getOrElse(place - 1) { "Wren$place" } else if (place == 1) number else number * 10 + place
+        }
         return own.toTypedArray() to own.map { if (it is Long) plainNumber(it) else it }.toTypedArray()
     }
 
@@ -81,5 +87,6 @@ class StringsParityTest {
         /** Every plural form of English and Arabic, a grouped number and one below zero. */
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
         val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
+        val NAMES = listOf("Wren", "Auk", "Kit", "Rook")
     }
 }
