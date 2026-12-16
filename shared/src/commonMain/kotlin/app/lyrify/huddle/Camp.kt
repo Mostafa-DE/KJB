@@ -2324,9 +2324,11 @@ class Camp(
      * Whether no phone would sound a Camp song now (state table 2c, Rule D, the iPhone's host): paused for everyone, or the
      * host's state ([fold] shows each change in it at once) places none now ([campPlace]): run out, a boundary wait, a
      * removed song, past the last. Never its `playing`, which a Timeline that ran out still sends. Not while the server's
-     * time is unknown. Under [lock].
+     * time is unknown, nor while a member's add waits for its file ([adds], for [ADD_ORDER_MS] as [placeAdds] holds it, M4).
+     * Under [lock].
      */
-    internal fun silentForAll(): Boolean = pausedAll || serverNow()?.let { now -> _view.value.state?.let { campPlace(it, now) } == null } == true
+    internal fun silentForAll(): Boolean =
+        pausedAll || adds.none { nowMs() - it.at < ADD_ORDER_MS } && serverNow()?.let { now -> _view.value.state?.let { campPlace(it, now) } == null } == true
 
     /**
      * The host's members listening now (state table 2c, Rule D), by friend id: listed LISTENING and not quiet for
