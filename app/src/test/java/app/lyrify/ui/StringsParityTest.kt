@@ -45,13 +45,16 @@ class StringsParityTest {
         val wrong = NUMBERS.flatMap { number ->
             strings.mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "string", context.packageName)
-                val (own, args) = arguments(resources.getString(id), number)
-                difference(name, resources.getString(id, *own), runBlocking { getString(shared, *args) })
+                val text = resources.getString(id)
+                val (own, args) = arguments(text, number)
+                // With nothing to fill in, a screen asks for the text as it is, where a lone % is fine.
+                difference(name, if (own.isEmpty()) text else resources.getString(id, *own), runBlocking { getString(shared, *args) })
             } + shared<PluralStringResource>("getAllPluralStringResources").mapNotNull { (name, shared) ->
                 val id = resources.getIdentifier(name, "plurals", context.packageName)
                 val count = number.toInt()
-                val (own, args) = arguments(resources.getQuantityString(id, count), number)
-                difference(name, resources.getQuantityString(id, count, *own), runBlocking { getPluralString(shared, count, *args) })
+                // A screen passes the same arguments whichever form the count takes, so the form with the most places names them.
+                val (own, args) = arguments(NUMBERS.map { resources.getQuantityString(id, it.toInt()) }.maxBy { PLACE.findAll(it).count() }, number)
+                difference("$name for $count", if (own.isEmpty()) resources.getQuantityString(id, count) else resources.getQuantityString(id, count, *own), runBlocking { getPluralString(shared, count, *args) })
             }
         }
         assertEquals(wrong.joinToString("\n"), 0, wrong.size)
@@ -77,6 +80,6 @@ class StringsParityTest {
     private companion object {
         /** Every plural form of English and Arabic, a grouped number and one below zero. */
         val NUMBERS = listOf(0L, 1L, 2L, 3L, 11L, 100L, 1_234L, -5L)
-        val PLACE = Regex("""%(?:(\d+)\$)?([ds])""")
+        val PLACE = Regex("""%(?:(\d+)\$)?[+,]?([ds])""")
     }
 }
