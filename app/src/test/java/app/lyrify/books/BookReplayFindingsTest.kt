@@ -81,6 +81,19 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertRead(played.settled(moved).read(moved), on(moved.only(), up, 699_000), kind = PlaceKind.DIRECT)
     }
 
+    // Discs of one length per track: CD2/01 has CD1/01's name and size. Left out of a scan as CD1/01 moved up with its id, it
+    // would read as that file, heard long ago.
+    @Test
+    fun `M4 a hidden kept file is never read on another file of its name and size that an id finds`() {
+        val cd1 = disc(1, tracks = 2).map { it.copy(sizeBytes = 1_000L + (it.track ?: 0)) }
+        val cd2 = disc(2, tracks = 2).map { it.copy(sizeBytes = 1_000L + (it.track ?: 0)) }
+        val all = lib(cd1 + cd2)
+        val played = BookState().withPlace(all.only(), on(all.only(), cd2[0], 300_000), NOW, all)
+        val up = cd1[0].copy(ref = SongRef(cd1[0].path.replace("CD1/", ""), cd1[0].ref.mediaStoreId), folder = cd1[0].folder.replace("CD1/", ""))
+        val now = lib(listOf(up, cd1[1], cd2[1]))
+        for (state in listOf(played, played.settled(now))) assertEquals(on(now.only(), cd2[1]), state.playPlaceOf(now.only(), now))
+    }
+
     @Test
     fun `a single file's chapters stay stored when another file of its folder, alone today, is written under the same id`() {
         val files = (1..2).map { song("Audiobooks/Paper Moon/0$it.mp3", album = "Paper Moon", id = 70L + it, durationMs = 600_000) }
