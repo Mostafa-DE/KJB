@@ -32,7 +32,8 @@ internal actual fun font(file: FontFile, weight: FontWeight, settings: FontVaria
  */
 internal fun onPhoneChange(vararg names: String?): (changed: () -> Unit) -> () -> Unit = { changed ->
     val center = NSNotificationCenter.defaultCenter
-    val observers = names.map { center.addObserverForName(it, null, NSOperationQueue.mainQueue) { _ -> changed() } }
+    // A null name would hear every notification.
+    val observers = names.filterNotNull().map { center.addObserverForName(it, null, NSOperationQueue.mainQueue) { _ -> changed() } }
     val stop = { observers.forEach { center.removeObserver(it) } }
     stop
 }
@@ -43,7 +44,7 @@ internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAcce
 /** As Android's: no blur in Low Power Mode or with raised contrast, nor when the phone asks for less transparency. */
 @Composable
 internal actual fun glassBlur(): Boolean = phoneSetting(
-    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification),
+    onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) {
     !UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityDarkerSystemColorsEnabled() && !NSProcessInfo.processInfo.isLowPowerModeEnabled()
 }
