@@ -1492,6 +1492,21 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(listOf(twice.parts), settled(twice))
     }
 
+    // Seeds 4516, 9409: stored where it sorts before files already heard, then deleted, the next write listed those after it, and the book went back to them.
+    @Test
+    fun `M14 settle leaves the stored path of a file that now sorts elsewhere, so once deleted the place never goes back`() {
+        fun after(files: List<Song>, kept: Int, now: String): Pair<BookState, Library> {
+            val left = lib(files - files[kept])
+            val there = files.mapIndexed { i, file -> if (i == kept) file.copy(ref = SongRef("${VOLUME}Audiobooks/$now", file.ref.mediaStoreId)) else file }
+            val state = BookState().withPlace(lib(files).only(), BookPlace(kept, 301_000), NOW, lib(files)).settled(lib(there)).settled(left)
+            return state.withSpeed(left.only(), Speed(1.5f), NOW + 1, left) to left
+        }
+        // No track tags: the files sort by their names.
+        fun named(vararg names: String) = names.mapIndexed { i, name -> song("Audiobooks/$name.mp3", album = "Paper Moon", id = 21L + i, durationMs = 1_800_000).copy(sizeBytes = 4_000L + i) }
+        assertPlays(BookPlace(2), after(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron", "Paper Moon/inlet"), 2, "Paper Moon/amber.mp3"))
+        assertPlays(BookPlace(3), after(named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet", "Paper Moon/CD3/juniper"), 3, "Paper Moon/inlet.mp3"))
+    }
+
     private val long = (1..503).map { song("Audiobooks/Glass Tide/${"%03d".format(it)}.mp3", album = "Glass Tide", track = it, durationMs = 60_000).copy(sizeBytes = 5_000L + it) }
 
     // Written while a scan left out its first 250 files, the book's entry has them carried on top of the other 253. Moved,
