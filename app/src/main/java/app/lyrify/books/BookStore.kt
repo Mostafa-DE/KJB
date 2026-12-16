@@ -780,8 +780,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * holds none of the files of: it has no book to write (X4, S2).
      */
     private fun change(book: Book, now: Long?, library: Library, change: (BookEntry, Long?) -> BookEntry): BookState = if (book.parts.none { it.path in library.paths }) this else with(reading(book, library)) {
-        // R11: a write's time never goes back past the book's latest, so its stamps keep the order of its writes when the clock is set back.
-        val stamp = now?.let { time -> maxOf(time, (ordered.flatMap { listOfNotNull(latest(it), it.speedSetAt) }.maxOrNull() ?: Long.MIN_VALUE) + 1) }
+        // R11: a write's time never goes back past any stored time, so its stamps keep the order of its writes when the clock is set back,
+        // also against a copy on another volume that is another book until its files are gone.
+        val stamp = now?.let { time -> maxOf(time, (books.values.flatMap { listOfNotNull(latest(it), it.speedSetAt) }.maxOrNull() ?: Long.MIN_VALUE) + 1) }
         // A write that sets no place keeps the place piece's own, never a fallback nor a rule N stand-in (W5).
         val stored = placePiece?.takeIf { !read.finished && keptOf(it)?.let { kept -> read.kind != PlaceKind.DIRECT || today(kept) == null } == true }
         val (place, path) = when {
