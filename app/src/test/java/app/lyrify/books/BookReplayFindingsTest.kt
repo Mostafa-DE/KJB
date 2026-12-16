@@ -1970,11 +1970,9 @@ class BookReplayFindingsTest : BookMergeRows() {
         val phone = Library.of(spoken, Settings(), volumes = volumes, onDisk = { path -> spoken.any { it.path == path } })
         val restored = restored(played, out.all, spoken)
         val reads = listOf(restored, restored.settled(phone)).flatMap { state -> listOf(spoken[0], spoken[2]).map { state.readOf(checkNotNull(phone.bookOf(it.path)), phone).let { read -> read.place to read.started } } }
-        assertEquals(listOf(out.only(tin), out.only(orchard)).map { played.readOf(it, out).let { read -> read.place to read.started } }, listOf(BookPlace(1, 277_000) to true, BookPlace() to false))
+        assertEquals(listOf(tin, orchard).map { played.readOf(checkNotNull(out.bookOf(it[0].path)), out).let { read -> read.place to read.started } }, listOf(BookPlace(1, 277_000) to true, BookPlace() to false))
         assertEquals(List(2) { listOf(BookPlace(1, 277_000) to true, BookPlace() to false) }.flatten(), reads)
     }
-
-    private fun Library.only(songs: List<Song>): Book = checkNotNull(bookOf(songs[0].path))
 
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
     // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
