@@ -1347,6 +1347,23 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(listOf(true, true), listOf(state to home, state.settled(moved) to moved).map { (it, library) -> it.readOf(checkNotNull(library.bookOf(phone.path)), library).finished })
     }
 
+    // Council r3 (Grok B1): the phone's clock set back. A write stamps after the book's latest time, so the entry under the
+    // book's id stays the latest and the other copy's older place or speed never comes back (R11).
+    @Test
+    fun `R11 a write after the clock is set back keeps the phone copy's later place and the speed set last, before and after settle`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (phone, card) = keeper.copy(ref = SongRef(keeper.path, 1)) to keeper.copy(ref = SongRef(keeper.path.replace(VOLUME, CARD), 2))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
+        val cards = checkNotNull(both.bookOf(card.path))
+        val placed = BookState().withPlace(cards, BookPlace(0, 300_000), NOW + 2_000, both).withPlace(left.only(), BookPlace(0, 360_000), NOW + 3_000, left)
+            .withPlace(left.only(), BookPlace(0, 360_000), NOW + 1_000, left)
+        val sped = BookState().withSpeed(cards, Speed(1.5f), NOW + 5_000, both).withSpeed(left.only(), Speed(2f), NOW + 1_000, left)
+        assertEquals(List(2) { BookPlace(0, 360_000) }, listOf(placed, placed.settled(left)).map { it.playPlaceOf(left.only(), left) })
+        assertEquals(List(2) { 2f }, listOf(sped, sped.settled(left)).map { it.readOf(left.only(), left).speed.speed })
+    }
+
     // 100k seeds 6008, 8164, 47793: the card part's entry supersedes the phone part's, which superseded the folder's. The folder's
     // is no copy of the card part's, or the phone part's, written between, came first and the write on the card was lost.
     @Test
