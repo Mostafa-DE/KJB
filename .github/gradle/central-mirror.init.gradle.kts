@@ -1,8 +1,9 @@
-// CI only (android-test.yml): repo.maven.apache.org answers some GitHub runners 404 for files it has, and Gradle never
-// retries a 404. Google's copy of Maven Central goes after the build's own repositories, so it is asked only after every
-// one of them missed. Releases only, and never Google's own groups, which come from google() alone.
+// CI only (android-test.yml): repo.maven.apache.org answers some GitHub runners 429 for minutes or 404 for files it has.
+// Gradle goes on to the next repository only after a 404, and takes a module's jar from where its POM was found, so
+// Google's copy of Maven Central goes first and the build's own repositories answer what it lacks. Releases only, and
+// never Google's own groups, which come from google() alone.
 fun RepositoryHandler.centralMirror() {
-    maven {
+    val mirror = maven {
         name = "CentralMirror"
         url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenContent {
@@ -18,9 +19,11 @@ fun RepositoryHandler.centralMirror() {
             excludeGroup("zipflinger")
         }
     }
+    remove(mirror)
+    addFirst(mirror)
 }
 
-// Also runs for buildSrc. An empty plugin list means Gradle's default, the Plugin Portal, so that goes first; an empty
+// Also runs for buildSrc. An empty plugin list means Gradle's default, the Plugin Portal, so that is added; an empty
 // dependency list has no default, so it stays empty.
 settingsEvaluated {
     pluginManagement.repositories {
