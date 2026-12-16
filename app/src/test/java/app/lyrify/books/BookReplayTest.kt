@@ -556,16 +556,17 @@ class BookReplayTest : BookMergeRows() {
         private fun whole(i: Int, book: Book): Boolean = disks.values.filter { !it.deleted && owner[it.uid] == i }.let { all -> all.all { it.path in byPath } && filesOf(book).keys == all.mapTo(HashSet()) { it.uid } }
 
         /**
-         * M14's two written limits on [book], read as [then], before it moves to another volume; null for neither. The kept file
-         * renamed: the place is read on a file that is no entry's kept path (M2's id, rule N's stand-in). Never sized: an entry
-         * of the book with no size noted for its kept file, or for any of its files when it no longer stores that one (M7).
+         * The written limits on [book], read as [then], before it moves to another volume; null for neither. Never sized: an entry
+         * of the book with no size noted for its kept file, or for any of its files when it no longer stores that one (M7). The
+         * kept file renamed with a new id: the place is read on rule N's stand-in, which no write stores (E3, W1), by no id noted.
          */
         private fun limit(book: Book, then: Seen): String? {
             val here = book.parts.mapTo(HashSet()) { SongMatcher.relativeToRoot(it.path) }
             val kept = state.books.values.filter { entry -> entry.parts.any { SongMatcher.relativeToRoot(it) in here } }.associateWith { it.partPath ?: it.parts.getOrNull(it.place.partIndex) }
+            val file = disks.getValue(then.uid)
             return when {
                 kept.any { (entry, path) -> entry.parts.indices.none { i -> (entry.parts[i] == path || path !in entry.parts) && entry.partSizes.getOrNull(i) != null } } -> "never sized (M7)"
-                then.kind == PlaceKind.DIRECT && kept.values.none { it != null && SongMatcher.relativeToRoot(it) == disks.getValue(then.uid).rel } -> "the kept file renamed (M14)"
+                then.kind == PlaceKind.DIRECT && kept.none { (entry, path) -> path != null && SongMatcher.relativeToRoot(path) == file.rel || file.id in entry.partIds } -> "the kept file renamed with a new id (E3)"
                 else -> null
             }
         }
