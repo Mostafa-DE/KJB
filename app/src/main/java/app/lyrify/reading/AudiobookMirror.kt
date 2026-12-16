@@ -121,7 +121,7 @@ fun Shelf.mirrored(input: MirrorInput, random: SecureRandom, clock: ShelfClock):
             }
         }
         val finishedAt = (shelf.groupField(members, "finishedAt") as? JsonPrimitive)?.longOrNull
-        if (entry.finished && finishedAt == null) shelf = shelf.edited(members, "finishedAt", JsonPrimitive(entry.lastPlayedAt ?: clock.now()), clock)
+        if (entry.finished && finishedAt == null) shelf = shelf.edited(members, "finishedAt", JsonPrimitive(entry.lastPlayedAt?.coerceAtMost(clock.now()) ?: clock.now()), clock)
         if (!entry.finished && finishedAt != null) shelf = shelf.edited(members, "finishedAt", JsonNull, clock)
     }
     input.songs?.let { songs -> shelf = shelf.bookmarked(songs, read, books.mapValues { it.value.parts.map { part -> part.path } }, identity, input.keys, onDisk, clock) }

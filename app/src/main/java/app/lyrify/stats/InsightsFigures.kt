@@ -245,7 +245,7 @@ internal class PageWork(
             podcastsMs = spoken.podcastsMs,
             savedMs = savedMs(bookPlays + podcasts),
             bookmarks = sources.bookmarks.count { period.bounds == null || it in period.bounds },
-            finished = sources.finishedBooks.count { period.bounds == null || it in period.bounds },
+            finished = sources.finishedBooks.count { at -> period.bounds == null || at.coerceAtMost(now) in period.bounds },
             book = bookPlays.groupBy { play -> library.bookOf(songOf(play)?.path ?: play.song.path) }.filterKeys { it != null }
                 .maxByOrNull { (_, its) -> its.sumOf { it.realMs } }?.key,
             podcast = podcasts.groupBy(::songOf).filterKeys { it != null }.maxByOrNull { (_, its) -> its.sumOf { it.realMs } }?.key,
