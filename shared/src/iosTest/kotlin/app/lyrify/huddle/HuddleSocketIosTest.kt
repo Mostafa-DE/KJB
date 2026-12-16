@@ -121,7 +121,8 @@ class HuddleSocketIosTest {
     @Test
     fun `the socket port tells failed once when its own 1001 waits behind what is queued and the peer drops the connection`() = standIn { port ->
         val events = Events()
-        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
+        // KJB's own 20 s ping, whose send timer is 40 s: only the drop can end the socket here.
+        val link = KtorSockets().open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
         val peer = withTimeout(5_000) { peers.receive() }
         assertEquals("opened", events.next(link))
         val frame = """{"t":"send","data":"${"a".repeat(128 * 1024)}"}"""
@@ -132,8 +133,8 @@ class HuddleSocketIosTest {
         }
         assertTrue(taken < 512, "64 MiB taken by a peer that reads nothing")
         peer.session.cancel()
-        // As OkHttp tells it (HuddleSocketTest). Within 3 s, so it is the drop and not the send timer's 10 s, some 5 s of them gone.
-        assertEquals("failed null null", events.next(link, waitMs = 3_000))
+        // As OkHttp tells it (HuddleSocketTest).
+        assertEquals("failed null null", events.next(link, waitMs = 10_000))
         assertNull(withTimeoutOrNull(500) { events.next(link) })
     }
 
