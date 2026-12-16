@@ -433,7 +433,7 @@ class BookReplayTest : BookMergeRows() {
                 // stored path would sort"; W1 carries it there).
                 val gone = disks.getValue(heard.uid)
                 if (at < 0 && then != null && then.startsWith(gone.root)) {
-                    val sorted = Library.of(book.parts + gone.copy(rel = then.removePrefix(gone.root)).song(), Settings(library = LibrarySettings(foldersToSkip = skip)), state.marks).bookOf(then)?.parts
+                    val sorted = Library.of(book.parts + gone.copy(rel = then.removePrefix(gone.root)).song(), Settings(), state.marks).bookOf(then)?.parts
                     if (sorted != null && sorted.size == book.parts.size + 1) {
                         k.heard = heard.copy(before = heard.before intersect sorted.takeWhile { it.path != then }.mapTo(HashSet()) { canon(uid(it)) })
                     }
@@ -484,6 +484,9 @@ class BookReplayTest : BookMergeRows() {
             disks[d.uid] = d.copy(rel = d.rel.substringBeforeLast('/') + "/" + renamed, id = if (same) d.id else nextId++)
             taint(d)
             reread()
+            // Settle stores a file renamed in its folder with its id at its new path (M14), so a later move with its name is found (M2).
+            val path = disks.getValue(d.uid).path
+            if (same && state.books.values.any { path in it.parts }) known.forEach { k -> k.heard?.takeIf { it.files[d.uid] == d.path to d.id }?.let { k.heard = it.copy(files = it.files + (d.uid to (path to d.id))) } }
             return "Rename ${short(d.path)} to $renamed, ${if (same) "same" else "new"} id"
         }
 
