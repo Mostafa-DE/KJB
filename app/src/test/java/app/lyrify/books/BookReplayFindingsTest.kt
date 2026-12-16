@@ -1974,6 +1974,24 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { listOf(BookPlace(1, 277_000) to true, BookPlace() to false) }.flatten(), reads)
     }
 
+    // Seed 9869: the speed was set last on the card's copy, the card out at the backup. Restore cleared that entry's sizes
+    // with its ids, so it was never a twin of the new phone's copy, and the new phone read 1x until the book moved there.
+    @Test
+    fun `M14 a restore keeps the sizes of an entry none of whose files is here, so the speed set last on the card's copy is read`() {
+        val shelf = (1..2).map { song("Audiobooks/Night Shelf/0$it.mp3", album = "Night Shelf", track = it, id = it.toLong(), durationMs = 1_200_000).copy(sizeBytes = 9_000L + it) }
+        val card = shelf.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(card + shelf, Settings(), volumes = volumes, onDisk = { true })
+        val out = Library.of(shelf, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { !it.startsWith(CARD) })
+        val played = BookState().withPlace(checkNotNull(both.bookOf(shelf[0].path)), BookPlace(0, 433_000), NOW, both)
+            .withSpeed(checkNotNull(both.bookOf(card[0].path)), Speed(1.25f), NOW + 1, both)
+        val fresh = shelf.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 40L + i)) }
+        val phone = Library.of(fresh, Settings(), volumes = setOf("/storage/emulated/0"), onDisk = { path -> fresh.any { it.path == path } })
+        val restored = restored(played, out.all, fresh)
+        assertEquals(BookPlace(0, 433_000) to 1.25f, played.readOf(out.only(), out).let { it.place to it.speed.speed })
+        assertEquals(List(2) { BookPlace(0, 433_000) to 1.25f }, listOf(restored, restored.settled(phone)).map { state -> state.readOf(phone.only(), phone).let { it.place to it.speed.speed } })
+    }
+
     // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
     // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
     @Test
