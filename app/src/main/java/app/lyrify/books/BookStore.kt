@@ -576,7 +576,8 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     }
                 else -> null
             }
-            book?.takeIf { Reading(it, null).entry == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } }?.let { it to entry }
+            // Nor to a book whose own entry is found by twins (M14), whatever its files' names and sizes.
+            book?.takeIf { Reading(it, null).entry == null && it.parts.all { part -> claimed[part.path].orEmpty().all(entry::equals) } && readsOf(library).joins.twinned[it.id].orEmpty().all(entry.id::equals) }?.let { it to entry }
         }
         val alone = moves.groupBy({ it.first }, { it.second }).mapNotNull { (book, entries) ->
             val entry = entries.singleOrNull() ?: return@mapNotNull null
