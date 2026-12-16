@@ -602,6 +602,27 @@ class BookStartTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a books json stamp after now gives the place further on, from a far-future stamp or a clock set back a little`() = runTest {
+        // Played at 500 s as a book at 1_000, then as an opened file to 600 s at 900 after a clock set back (R11 kept 1_000), or a stamp far ahead.
+        listOf(1_000L to 950L, 4_102_444_800_000L to 300L).forEach { (stamp, now) ->
+            listOf(500_000L to 600_000L, 700_000L to 700_000L).forEach { (booksPlace, goesOn) ->
+                val ahead = state.withPlace(oneFile, BookPlace(0, booksPlace), now = stamp, library = library)
+                val core = PlayerCore(Stored(openedLeft(listOf(orchard.ref), 0, 600_000, at = now - 50)), backgroundScope, wall = { now })
+                val books = BookStore(object : BookStorage {
+                    override suspend fun load(): BookState = ahead
+
+                    override suspend fun save(state: BookState): Boolean = true
+                }, backgroundScope)
+                runCurrent()
+                core.openedIntoBook(library, books, { null }) { true }
+                assertEquals("stamp $stamp, books.json at $booksPlace", goesOn, core.book.value.current!!.positionMs)
+                assertEquals(BookPlace(0, goesOn), books.state.value.placeOf(oneFile, library))
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `Resume from the queues keeps the place in books json, and gives way to a queue started while a copy is looked up`() = runTest {
         val left = openedLeft(listOf(orchard.ref), 0, 600_000, at = 100)
         val openedId = left.currentId!!
