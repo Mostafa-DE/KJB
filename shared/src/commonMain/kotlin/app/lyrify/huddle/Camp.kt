@@ -2232,7 +2232,8 @@ class Camp(
     /**
      * Leaves the Camp. A member tells the host; the host hands it to the member [handTo] ("Hand the Camp to:"), or ends it
      * for everyone without one ([end]). False when [handTo] is in the Camp no more (they left a moment ago, before the state
-     * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end. Its [bye]
+     * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end; nor once its
+     * End is on its way, its members told. Its [bye]
      * (4.5, social, [Messages.CAMP_BYES]) goes with it.
      */
     suspend fun leave(handTo: String? = null, bye: String? = null): Boolean {
