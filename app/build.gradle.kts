@@ -470,6 +470,8 @@ dependencies {
     implementation(project(":addon-shared"))
     // What KJB on Android and on iPhone share (shared/): models and logic moved out of :app, in the same packages.
     implementation(project(":shared"))
+    // The screens KJB on Android and on iPhone share (shared-ui/).
+    implementation(project(":shared-ui"))
     implementation(libs.androidx.work.runtime)
     // The sound analysis's models (sound/Sound.kt), on the CPU: the same ONNX Runtime the AI add-on runs.
     implementation(libs.onnxruntime.android)

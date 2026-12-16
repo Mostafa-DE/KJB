@@ -1,7 +1,7 @@
 # KJB for iPhone
 
 The Xcode project spec (`project.yml`, generated on CI by XcodeGen; no `.xcodeproj` is committed), the Swift entry and
-the entitlements. The screen is Kotlin: `:shared`'s `MainViewController`, linked as the static `Shared` framework.
+the entitlements. The screen is Kotlin: `:shared-ui`'s `MainViewController`, linked as the static `Shared` framework.
 Nothing here builds without a Mac: GitHub Actions builds it (`.github/workflows/ios-test.yml` and `ios.yml`), and
 lyrify-bench handoff/ios/design.md 10.1 has the pipeline.
 

@@ -31,3 +31,6 @@ include(":dl-addon")
 // What KJB on Android and on iPhone share (lyrify-bench handoff/ios/design.md): logic, models and interfaces in Kotlin
 // Multiplatform, in the packages they had in :app; no Compose and no Android or JDK imports in its common code.
 include(":shared")
+// The screens both phones share (lyrify-bench handoff/ios/u-plan.md), in Compose Multiplatform on top of :shared; the
+// iPhone's framework is made here.
+include(":shared-ui")
