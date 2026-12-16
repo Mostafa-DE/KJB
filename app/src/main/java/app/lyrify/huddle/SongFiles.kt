@@ -797,7 +797,9 @@ class SongFiles(
                     log("song file: not sent (${made.error ?: "refused"})")
                     SendAnswer.REFUSED
                 }
-                is FileMade.Made -> {
+                // From its book write to its upload queued, never cut short (b2 council r5, K1): a file in the book with nothing
+                // uploading it would be granted to the next friend, whose song stalls.
+                is FileMade.Made -> withContext(NonCancellable) {
                     val mine = cards.filter { it.friendId in tokens }
                     // Friends on 4.4 asked first (u6): their cards wait with the upload too, till they went.
                     val asked = if (onRequest) left.filter { it.level >= Messages.CAMP_LEVEL }.map { it.id } else emptyList()
@@ -808,7 +810,7 @@ class SongFiles(
                     // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
                     if (change { it.copy(sent = it.sent + sent) } == null) {
                         server.deleteFile(owner, made.file)
-                        return SendAnswer.NO_ANSWER
+                        return@withContext SendAnswer.NO_ANSWER
                     }
                     links[made.file] = made.urls
                     uploadedAt[made.file] = clock()

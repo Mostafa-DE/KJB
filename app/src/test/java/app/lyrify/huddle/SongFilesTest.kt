@@ -32,6 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -4013,6 +4014,23 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp send cancelled while its card goes still queues its upload, so its file in the book never waits with nothing uploading it (b2 council r5)`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val song = sender.song(Random(71).nextBytes(100_000))
+        sender.phone.library += song
+        val posting = CompletableDeferred<Unit>()
+        sender.friends.onSend = { posting.complete(Unit) }
+        sender.friends.sendMs = 5_000
+        val send = backgroundScope.launch { files.send(song.ref, listOf(wren.id), "k".repeat(22)) }
+        posting.await()
+        send.cancel()
+        send.join()
+        assertEquals(server.files.keys.toList(), sender.phone.uploads)
+    }
+
+    @Test
     fun `a Camp card that could not go and could not be kept for the upload is no send (Grok review)`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -4972,11 +4990,13 @@ class SongFilesTest {
         /** False: no card goes, as when the outbox could not be written (c5). */
         var delivers = true
 
-        /** Heard as each card is handed over, before it goes or not. */
+        /** Heard as each card is handed over, before it goes or not; how long each then takes to go. */
         var onSend: () -> Unit = {}
+        var sendMs = 0L
 
         override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean {
             onSend()
+            delay(sendMs)
             if (!delivers) return false
             cards += friendId to card
             this.lyrics += friendId to lyrics
