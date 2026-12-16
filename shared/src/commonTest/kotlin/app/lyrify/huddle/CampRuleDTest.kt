@@ -1443,6 +1443,35 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `T-A11-17 case 11 a member's LEAVE is taken in one step so a host's cap never hands its Camp to that member as it leaves`() = runTest {
+        val unknown = lantern.copy(durationMs = 0)
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(song = unknown, next = emptyList(), queue = listOf(unknown to refs[0])), heres = setOf("kit", "auk"))
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        val wren = sim.drivers.getValue("wren")
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(wren.held)
+        advanceTimeBy(1)
+        assertEquals(listOf("f-auk", "f-kit"), sim["wren"].camp.listeningNow(), "auk heard last")
+        // The cap's turn comes as the host reads its huddle for kit's LEAVE.
+        sim["wren"].link.atHuddle = {
+            sim.stirred.getValue("wren").value++
+            repeat(1_000) { if (!sim["wren"].view.handing) yield() }
+        }
+        assertTrue(sim["kit"].camp.leave())
+        runCurrent()
+        assertNull(sim["wren"].link.atHuddle)
+        assertFalse(wren.held, "the cap")
+        wait(10_000)
+        assertEquals(emptyList(), sim.net.signals(CampSignalType.HAND_OVER, "kit"), "never to the member leaving")
+        assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size)
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
+        assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
+    }
+
+    @Test
     fun `T-A11-17 case 3 a host paused by itself hands its Camp at its cap to the Android member listening and its stepped-out iPhone member leaves at its own later`() = runTest {
         val sim = held(listOf("kit", "auk"), iphones = setOf("kit"))
         sim.follows.getValue("kit").pause()
