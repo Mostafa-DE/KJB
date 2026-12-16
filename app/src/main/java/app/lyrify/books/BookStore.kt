@@ -297,12 +297,13 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /**
          * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
-         * then [byPlace]. Of entries holding the same files that neither supersedes (copies a move joined), the one played last (R6).
+         * then [byPlace]. Of entries holding the same files that no entry supersedes (copies a move joined), the one played last (R6).
          */
         val ordered: List<BookEntry> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
+            val superseded = entries.flatMapTo(HashSet()) { it.supersedes }
             val rank = entries.associateWith { entry ->
-                entry.lastPlayedAt?.takeIf { holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && holding[it] == holding[entry] && it.id !in entry.supersedes && entry.id !in it.supersedes } } ?: latest(entry)
+                entry.lastPlayedAt?.takeIf { entry.id !in superseded && holding.getValue(entry).isNotEmpty() && entries.any { it !== entry && it.id !in superseded && holding[it] == holding[entry] } } ?: latest(entry)
             }
             entries.sortedWith(
                 Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(latest(b), latest(a)) }
