@@ -90,6 +90,7 @@ data class BookEntry(
     val supersedes: Set<String> = emptySet(),
     val chaptersLeftOut: Int = 0,
     val speedSetAt: Long? = null,
+    val markedAt: Long? = null,
 )
 
 /** How a read found [BookRead.place]: a piece's own place, a fallback, or an end that is shown only (Play there plays nothing). */

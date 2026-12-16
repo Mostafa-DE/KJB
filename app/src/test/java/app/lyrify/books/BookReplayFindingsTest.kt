@@ -1837,14 +1837,42 @@ class BookReplayFindingsTest : BookMergeRows() {
         return Triple(state, state.settled(home), home)
     }
 
-    // Council r2 (Grok): a speed or Start over on the copy played earlier, written after the other's play, made it the latest.
+    // Council r2 (Grok): a speed on the copy played earlier, written after the other's play, made it the latest. A Start over
+    // there is the listener's last act on the place now (R12), so it is read: see the R12 test.
     @Test
-    fun `M14 R6 a speed or Start over on the copy played earlier keeps the other's later place once its file is deleted, before and after settle`() {
+    fun `M14 R6 a speed on the copy played earlier keeps the other's later place once its file is deleted, before and after settle`() {
         val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
-        for (later in listOf<BookState.(Book, Library) -> BookState>({ book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) }, { book, at -> startOver(book, NOW + 10, at) })) {
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
+        assertEquals(listOf(BookPlace(0, 90_000), BookPlace(0, 90_000)), listOf(before, after).map { it.playPlaceOf(home.only(), home) })
+    }
+
+    // Council r3 (Opus B1): a Mark finished or Start over on the copy played earlier counted at that old play, so the other
+    // copy's later play came first once the card was out. The listener's last act on the place decides (R12).
+    @Test
+    fun `R12 a Mark finished or Start over on the copy played earlier is read once the other copy is out, before and after settle`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val acts: List<BookState.(Book, Library) -> BookState> = listOf(
+            { book, at -> markFinished(book, NOW + 10, at) },
+            { book, at -> startOver(book, NOW + 10, at) },
+            { book, at -> markFinished(book, NOW + 10, at).withSpeed(book, Speed(1.5f), NOW + 11, at) },
+        )
+        for ((later, finished) in acts.zip(listOf(true, false, true))) {
             val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = later)
-            assertEquals(listOf(BookPlace(0, 90_000), BookPlace(0, 90_000)), listOf(before, after).map { it.playPlaceOf(home.only(), home) })
+            val played = after.withPlace(home.only(), BookPlace(), NOW + 12, home)
+            assertEquals(List(3) { BookPlace() to finished }, listOf(before, after, played).map { it.playPlaceOf(home.only(), home) to it.readOf(home.only(), home).finished })
         }
+    }
+
+    // 20k seeds 884, 328: a copy never played or marked, only sped up later, came first and read 0:00 (R12).
+    @Test
+    fun `R12 a speed on a copy never played keeps the other copy's place once that copy is out`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (phone, card) = keeper.copy(ref = SongRef(keeper.path, 1)) to keeper.copy(ref = SongRef(keeper.path.replace(VOLUME, CARD), 2))
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { it == phone.path })
+        val state = BookState().withPlace(checkNotNull(both.bookOf(phone.path)), BookPlace(0, 60_000), NOW, both).withSpeed(checkNotNull(both.bookOf(card.path)), Speed(1.5f), NOW + 5, both)
+        assertEquals(List(2) { BookPlace(0, 60_000) to 1.5f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
     }
 
     // R6 split: the place is the copy played last's, the speed the one the user set last (I3), here on the copy played earlier.
