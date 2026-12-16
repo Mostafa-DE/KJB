@@ -478,7 +478,9 @@ androidComponents {
             sources.set(rootProject.layout.projectDirectory.dir("shared-ui/src/commonMain/composeResources"))
             report.set(layout.buildDirectory.file("reports/compose-resources-${variant.name}.txt"))
         }
-        tasks.matching { it.name == "assemble$name" }.configureEach { dependsOn(composeResources) }
+        // Also before installRelease, and after packageRelease alone (an APK sideloaded from there).
+        tasks.matching { it.name == "assemble$name" || it.name == "install$name" }.configureEach { dependsOn(composeResources) }
+        tasks.matching { it.name == "package$name" }.configureEach { finalizedBy(composeResources) }
     }
 }
 
