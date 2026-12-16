@@ -1,6 +1,8 @@
 package app.lyrify.huddle
 
 import app.lyrify.library.SongRef
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -258,8 +260,13 @@ internal class FakePlayer(private val clock: () -> Long, private val boot: () ->
     /** How long a song's hash takes to read, by hash, for [copy]. */
     var copyMs = mapOf<String, Long>()
 
+    /** Whether a copy waits till the test goes on with [copyHeld]; a cancel meanwhile does not end it (its read under way). */
+    var holdsCopy = false
+    var copyHeld: Continuation<Unit>? = null
+
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         copyMs[hash]?.let { delay(it) }
+        if (holdsCopy) suspendCoroutine { copyHeld = it }
         return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
     }
 
