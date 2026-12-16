@@ -61,6 +61,7 @@ import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -5556,7 +5557,9 @@ class SongFilesTest {
 
         val files = LinkedHashMap<String, Stored>()
         val objects = HashMap<String, ByteArray>()
-        val calls = ArrayList<String>()
+
+        /** Read by the tests while fetches on other threads add to it. */
+        val calls = CopyOnWriteArrayList<String>()
         val puts = ArrayList<Int>()
         val gets = ArrayList<Get>()
         var getsLeft = Int.MAX_VALUE
