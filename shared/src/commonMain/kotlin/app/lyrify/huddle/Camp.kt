@@ -3908,6 +3908,7 @@ class Camp(
         }
         // Handing over (S-19): a JOIN waits unanswered, nothing changes the Camp; a HERE still lands.
         if (signal.type != CampSignalType.HERE && signal.type != CampSignalType.LEAVE && lock.withLock { handing != null }) return
+        val levels = if (signal.type == CampSignalType.LEAVE) link.huddle().friends.associate { it.id to it.level } else emptyMap()
         val member = lock.withLock {
             when (signal.type) {
                 CampSignalType.JOIN -> {
@@ -3939,12 +3940,25 @@ class Camp(
                     // Once a member said HERE, anything from them says they are here; the tick lists what changed.
                     val here = signal.type == CampSignalType.HERE
                     if (here || member.heardAt != null) joined = joined.map { if (it.friendId == friend.id) it.copy(heardAt = nowMs(), getting = if (here) signal.hash else it.getting, leadMs = signal.leadMs ?: it.leadMs, seekLeadMs = if (signal.leadMs != null) signal.seekLeadMs else it.seekLeadMs, leadAt = if (signal.leadMs != null) nowMs() else it.leadAt, drink = if (here) signal.drink else it.drink) else it }
-                    // With the time it was heard, in one step: a host's end between the two would read one back as still out.
+                    // With the time it was heard, in one step: a host's end between the two would read one back as still out, and
+                    // its cap would hand the Camp to one leaving.
                     when (signal.type) {
                         CampSignalType.STEP_OUT -> CampMemberState.STEPPED_OUT
                         CampSignalType.REJOIN -> CampMemberState.LISTENING
                         else -> null
                     }?.let { state -> joined = joined.map { if (it.friendId == friend.id) it.copy(state = state) else it } }
+                    if (signal.type == CampSignalType.LEAVE) {
+                        joined = joined.filterNot { it.friendId == friend.id }
+                        // On its gone list for a while (design 2.6); their suggestion, its answer and their ask to skip go at once.
+                        val at = serverNow()
+                        if (friend.self != null && at != null) {
+                            gone = (gone + CampGone(friend.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
+                            _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
+                        }
+                        suggestAnswers.remove(friend.id)
+                        skipping = skipping.filterNot { it.friendId == friend.id }
+                        _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
+                    }
                     member
                 }
             }
@@ -3956,19 +3970,6 @@ class Camp(
                 if (_view.value.away != null) link.post(friend.id) { id, at -> Message.CampSignal(id, at, signal.campId, CampSignalType.STEP_OUT) }
             }
             CampSignalType.LEAVE -> {
-                val levels = link.huddle().friends.associate { it.id to it.level }
-                lock.withLock {
-                    joined = joined.filterNot { it.friendId == friend.id }
-                    // On its gone list for a while (design 2.6); their suggestion, its answer and their ask to skip go at once.
-                    val at = serverNow()
-                    if (friend.self != null && at != null) {
-                        gone = (gone + CampGone(friend.self, signal.bye, at)).takeLast(Messages.CAMP_GONE_MAX)
-                        _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
-                    }
-                    suggestAnswers.remove(friend.id)
-                    skipping = skipping.filterNot { it.friendId == friend.id }
-                    _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
-                }
                 changed(player = false)
                 if (lock.withLock { handing?.to } == friend.id) handed(left = true)
             }
