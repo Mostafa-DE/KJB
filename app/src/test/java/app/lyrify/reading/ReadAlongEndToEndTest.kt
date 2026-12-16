@@ -221,12 +221,15 @@ class ReadAlongEndToEndTest {
     private fun job(book: ShelfId, files: List<File>, hash: String, pdf: ShelfId) =
         ReadAlongJob(book.hex, hash, files.map { it.path }, lengthsMs, 0, words.map { it.uppercase() }, listOf(WORDS), pdf = pdfKey(pdf))
 
-    /** `:reading` as Binder gives it: its own copy of the PDF's descriptor, since in one process the client's close would close it; it counts the reads. */
-    private fun reading(): java.util.concurrent.atomic.AtomicInteger {
+    /** `:reading` as Binder gives it: its own copy of the PDF's descriptor, since in one process the client's close would close it; it counts the reads, [onRead] told of each. */
+    private fun reading(onRead: () -> Unit = {}): java.util.concurrent.atomic.AtomicInteger {
         val reads = java.util.concurrent.atomic.AtomicInteger()
         val reading = Messenger(Robolectric.buildService(ReadingService::class.java).create().get().onBind(Intent()))
         val copying = Messenger(Handler(Looper.getMainLooper()) { message ->
-            if (message.what == ReadingService.READ) reads.incrementAndGet()
+            if (message.what == ReadingService.READ) {
+                reads.incrementAndGet()
+                onRead()
+            }
             reading.send(
                 Message.obtain(message).apply {
                     if (what == ReadingService.READ) data = Bundle(data).apply { putParcelable(ReadingService.FD, ParcelFileDescriptor.open(File(app.cacheDir, "Salt Lattice.pdf"), ParcelFileDescriptor.MODE_READ_ONLY)) }
@@ -266,13 +269,14 @@ class ReadAlongEndToEndTest {
         ReadAlongService.audio = { path -> Ramp(files.indexOfFirst { it.path == path }, lengthsMs[files.indexOfFirst { it.path == path }] * Rates.MIX / 1_000) }
         val service = Robolectric.buildService(ReadAlongService::class.java).create().get()
         shadowOf(app).setComponentNameAndServiceForBindServiceForIntent(Intent(app, ReadAlongService::class.java), ComponentName(app, ReadAlongService::class.java), service.onBind(Intent()))
-        val reads = reading()
+        val run = Robolectric.buildService(ReadAlongRun::class.java).create().get()
+        val foregroundAtReads = mutableListOf<Boolean>()
+        val reads = reading { foregroundAtReads += shadowOf(run).lastForegroundNotification != null }
 
         try {
             runBlocking { ReadAlong.pair(app, book.hex, members(book), pdf, 0) }
             val started = checkNotNull(shadowOf(app).nextStartedService) { "no run started; log: ${log()}" }
             ShadowPowerManager.clearWakeLocks()
-            val run = Robolectric.buildService(ReadAlongRun::class.java).create().get()
             // In the foreground before the text is read or a step handed; the controller's startCommand would also run the main looper.
             run.onStartCommand(started, 0, 1)
             assertNotNull(shadowOf(run).lastForegroundNotification)
@@ -284,6 +288,7 @@ class ReadAlongEndToEndTest {
                 Thread.sleep(5)
             }
             assertTrue("the run did not end; step ${ReadAlong.readJob(app, book.hex)?.step}, text ${File(app.filesDir, "shelf/text").list()?.toList()}; log: ${log()}", shadowOf(run).isStoppedBySelf)
+            assertEquals(true, foregroundAtReads.firstOrNull())
 
             val shelf = ShelfGraph.shelf.value!!
             val pdfKey = shelf.parts.values.first { it.recordId in shelf.identity().groupOf(pdf) }.key
