@@ -8,6 +8,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -2233,8 +2234,8 @@ class Camp(
      * Leaves the Camp. A member tells the host; the host hands it to the member [handTo] ("Hand the Camp to:"), or ends it
      * for everyone without one ([end]). False when [handTo] is in the Camp no more (they left a moment ago, before the state
      * saying so went out, fx17): nothing is sent and the Camp stays this phone's, to hand to another or end; nor once its
-     * End is on its way, its members told. Its [bye]
-     * (4.5, social, [Messages.CAMP_BYES]) goes with it.
+     * End is on its way, its members told; nor once it is not live (it ended meanwhile): nothing is left or handed. Its
+     * [bye] (4.5, social, [Messages.CAMP_BYES]) goes with it.
      */
     suspend fun leave(handTo: String? = null, bye: String? = null): Boolean {
         gapCheck()
@@ -2244,13 +2245,13 @@ class Camp(
             end()
             return true
         }
-        val campId = v.campId ?: return true
+        val campId = v.campId ?: return false
         val huddle = link.huddle()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
         val to = lock.withLock {
             val now = _view.value
-            if (now.phase !in LIVE || now.campId != campId) return true
+            if (now.phase !in LIVE || now.campId != campId) return false
             // Read under the lock a member's LEAVE takes them out under, so one who just left is never handed the Camp; nor
             // while its gate holds after a freeze (F-26), its HAND_OVER a post, or once its End is on its way.
             if (now.phase == CampPhase.HOSTING && (joined.none { it.friendId == handTo } || gate?.holds == true || now.state?.ended == true)) return false
@@ -2348,7 +2349,8 @@ class Camp(
      * the members of a host that took over meanwhile too. [whenIdle] (Rule D), a host's only if its Camp is [idle] as the
      * ended state is made, under one [lock], or just after: else it hosts on, nothing sent. Once that state is made nothing
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
-     * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with that call's closing line.
+     * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
+     * none if it has none.
      */
     suspend fun end(closing: String? = null, whenIdle: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
@@ -2368,7 +2370,7 @@ class Camp(
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || v.campId != ending.campId) return@withContext
             if (whenIdle && !stamped && (v.state?.ended == true || !idle())) return@withContext
-            line = v.state?.closing ?: line
+            if (v.state?.ended == true) line = v.state.closing
             if (gate?.holds == true) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
@@ -2399,7 +2401,7 @@ class Camp(
         try {
             told.forEach { friend ->
                 if (resumeGapMs != null && lock.withLock { frozen(resumeGapMs) && bootMs() - lastSentBoot >= WAITING_MS }) return@withContext
-                link.post(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
+                postOrGone(friend) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.END, closing = line) }
             }
         } finally {
             beat?.cancel()
@@ -4202,10 +4204,14 @@ class Camp(
             }.also { if (it) adds += waiting }
         }
         if (!goes) return false
+        val asking = lock.withLock { posting.getOrPut(friend.id) { Mutex() } }
         waiting.filter { it.copy == null }.map { it.song.hash }.distinct().forEach { hash ->
-            // Its End on its way, the Camp takes no more songs ([written]): none is asked for.
-            if (_view.value.state?.ended == true) return false
-            link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = hash) }
+            // Its End on its way, the Camp takes no more songs ([written]): none is asked for. Read in the member's post order
+            // ([posting]), so a NEED that passed it goes before the End's state to them.
+            asking.withLock {
+                if (_view.value.state?.ended == true) return false
+                link.post(friend.id) { id, at -> Message.CampSignal(id, at, _view.value.campId, CampSignalType.NEED, hash = hash) }
+            }
         }
         placeAdds()
         return true
@@ -4254,14 +4260,19 @@ class Camp(
         _said.tryEmit(CampSaid.Added(name, songs.first().first.song, songs.size - 1))
     }
 
-    /** A member lacks the song of [hash]: the host sends its file, once per member; none once the Camp's End is on its way. */
+    /**
+     * A member lacks the song of [hash]: the host sends its file, once per member; none once the Camp's End is on its way.
+     * In the member's post order ([posting]), so a file that passed that check goes before the End's state to them.
+     */
     private suspend fun sendFile(friendId: String, hash: String) {
-        val v = _view.value
-        val state = v.state?.takeIf { !it.ended } ?: return
-        val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
-        if (!lock.withLock { sentFiles.add("$friendId/$hash") }) return
-        val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return
-        files.send(copy, listOf(friendId), v.campId ?: return)
+        lock.withLock { posting.getOrPut(friendId) { Mutex() } }.withLock {
+            val v = _view.value
+            val state = v.state?.takeIf { !it.ended } ?: return
+            val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
+            if (!lock.withLock { sentFiles.add("$friendId/$hash") }) return
+            val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return
+            files.send(copy, listOf(friendId), v.campId ?: return)
+        }
     }
 
     /**
@@ -4516,7 +4527,7 @@ class Camp(
                     // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
                     gapCheck()
                     if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq || gate?.holds == true }) return@launch
-                    link.post(friend, make = made.getValue(friend))
+                    postOrGone(friend, made.getValue(friend))
                 }
                 lock.withLock {
                     // The answer to a post of the Camp before: nothing of it in this one.
@@ -4538,7 +4549,7 @@ class Camp(
                                         resendRoom.getOrPut(friend) { Tokens(RESENDS, RESEND_ROOM_MS) }.take(nowMs())
                                 }
                                 if (!go) return@launch
-                                link.post(friend, make = made.getValue(friend))
+                                postOrGone(friend, made.getValue(friend))
                             }
                             when (again) {
                                 null -> {
@@ -4562,9 +4573,19 @@ class Camp(
         out.forEach { friend ->
             gapCheck()
             if (resumeGapMs != null && lock.withLock { gate?.holds == true }) return false
-            link.post(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) }
+            postOrGone(friend) { id, at -> Message.CampSignal(id, at, state.campId, CampSignalType.END) }
         }
         return false
+    }
+
+    /** [link]'s post to [friendId]; one that throws counts as the friend gone (null) and fails only itself (b2 council r4, G1). */
+    private suspend fun postOrGone(friendId: String, make: (id: String, at: Long) -> Message): PostAnswer? = try {
+        link.post(friendId, make = make)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("camp: a post failed (${e::class.simpleName})")
+        null
     }
 
     /** Where the host's song is now: its place when read ([CampNow.readMs]), played on since, as its songs' hashes took a while. */

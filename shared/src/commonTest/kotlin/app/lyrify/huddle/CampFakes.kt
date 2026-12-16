@@ -329,7 +329,13 @@ internal class FakeFiles : CampFiles {
     val played = mutableListOf<String>()
     var ended = 0
 
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = sent.add(Triple(song, friendIds, campId))
+    /** How long a send takes to make its file ready (its hash read, the server's file made) before it is sent. */
+    var sendMs = 0L
+
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
+        delay(sendMs)
+        return sent.add(Triple(song, friendIds, campId))
+    }
 
     /** Songs whose upload this phone has under way. */
     val uploading = mutableSetOf<String>()
