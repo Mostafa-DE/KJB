@@ -150,7 +150,8 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
  * library's song a cache copy is ([copyOf], by its name and size). It goes on where it was listened to last: the queue's
  * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there)
- * or that place is an end shown only, else the book's place ([playPlaceOf]). Null when nothing changes: another queue,
+ * or that place is an end shown only, else the book's place ([playPlaceOf]); stamped after [now], the one of the two further
+ * on in book order (H4). Null when nothing changes: another queue,
  * music, an unmatched copy, the library not read.
  */
 fun QueueBook.openedAsBook(library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched? =
@@ -163,8 +164,16 @@ private fun QueueBook.openedAsBook(queue: Queue, library: Library?, state: BookS
     val path = ref.path.takeIf { library?.bookOf(it) != null } ?: copyOf(ref)?.path ?: return null
     val known = library ?: return null
     val book = known.bookOf(path) ?: return null
-    val heardHere = (state.entryOf(book, known)?.lastPlayedAt ?: Long.MIN_VALUE) < queue.updatedAt
-    val place = state.playPlaceOf(book, known)?.takeIf { !heardHere } ?: BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
+    val playedAt = state.entryOf(book, known)?.lastPlayedAt ?: Long.MIN_VALUE
+    val opened = BookPlace(book.parts.indexOfFirst { it.path == path }, queue.positionMs)
+    val kept = state.playPlaceOf(book, known)
+    val place = when {
+        kept == null -> opened
+        // A stamp after now (a far-future one, or one a clock set back left ahead) orders nothing: the place further on.
+        playedAt > now -> maxOf(kept, opened, compareBy({ it.partIndex }, { it.positionMs }))
+        playedAt < queue.updatedAt -> opened
+        else -> kept
+    }
     return playBookAt(BookStart(book, place), now)
 }
 
