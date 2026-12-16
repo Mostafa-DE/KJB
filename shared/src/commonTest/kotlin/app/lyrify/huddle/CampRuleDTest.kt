@@ -1261,6 +1261,35 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `an iPhone host's cap whose End is frozen in its posts till its gate holds still waits for a member's file send under way`() = runTest {
+        val sim = camped(listOf("kit", "auk"), iphones = setOf("wren"), now = playing.copy(next = emptyList(), queue = playing.queue.take(1)))
+        wait(3 * 60_000)
+        assertTrue(sim["wren"].camp.ranOutAt())
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(sim.drivers.getValue("wren").held)
+        sim["wren"].files.sendMs = 60_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-lantern")) }
+        runCurrent()
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        sim.net.freeze("wren")
+        wait(Camp.WAITING_MS + 5_000)
+        sim.net.thaw("wren", awakeMs = 0)
+        sim["wren"].camp.resumed()
+        wait(1_000)
+        assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
+        assertTrue(sim.net.signals(CampSignalType.END).isEmpty(), "its gate keeps them in")
+        assertTrue(sim.follows.getValue("wren").ends.isEmpty(), "End returned before kit's file send was done")
+        wait(5_000)
+        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
+        assertEquals(1, sim.follows.getValue("wren").ends.size, "End still waits with kit's file send done")
+    }
+
+    @Test
     fun `a state to a member goes while that member's file is still on its way`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 5_000
