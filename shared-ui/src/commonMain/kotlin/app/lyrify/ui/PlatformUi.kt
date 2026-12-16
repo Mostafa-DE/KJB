@@ -43,7 +43,7 @@ internal fun phoneSetting(changes: (changed: () -> Unit) -> () -> Unit = { { } }
     }
     DisposableEffect(Unit) {
         val stop = changes { on = reading() }
-        onDispose { }
+        onDispose { stop() }
     }
     return on
 }
