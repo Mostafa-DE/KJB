@@ -270,9 +270,12 @@ fun stripEnd(bars: Int, cutout: Int): Int = maxOf(bars, cutout)
 
 private const val LONG_SCREENS = 4L
 
-/** The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change; null until the first is. */
+/**
+ * The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change;
+ * null until the first is. [rowKey]: each row's key, the one its list keys its items by.
+ */
 @Composable
-fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex? {
+fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, rowKey: (T) -> Any?, key: (T) -> IndexKey?): ListIndex? {
     val indexed by produceState<Pair<List<T>, ListIndex>?>(null, rows, *keys) {
         value = rows to withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
     }
@@ -280,14 +283,14 @@ fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boo
     // Every old row in its place, as a playlist may hold its last song twice; the last one first, as any other change moves it.
     return remember(indexed, rows) {
         indexed?.let { (had, index) ->
-            if (had.isNotEmpty() && rows.size > had.size && rows[had.lastIndex] == had.last() && rows.subList(0, had.size) == had) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
+            if (had.isNotEmpty() && rows.size > had.size && rowKey(rows[had.lastIndex]) == rowKey(had.last()) && rows.subList(0, had.size) == had) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
         }
     }
 }
 
-/** The index of a song page's [songs] in their [sort] ([songIndexKey]). */
+/** The index of a song page's [songs] in their [sort] ([songIndexKey]), its rows keyed by path ([songRowKeys]). */
 @Composable
-fun rememberSongIndex(songs: List<Song>, sort: SortSongs?, settings: LibrarySettings): ListIndex? = rememberListIndex(songs, sort, settings) { songIndexKey(it, sort, settings) }
+fun rememberSongIndex(songs: List<Song>, sort: SortSongs?, settings: LibrarySettings): ListIndex? = rememberListIndex(songs, sort, settings, rowKey = { it.path }) { songIndexKey(it, sort, settings) }
 
 /** What the strip reads of a lazy list or grid, and how it moves it. */
 @Stable

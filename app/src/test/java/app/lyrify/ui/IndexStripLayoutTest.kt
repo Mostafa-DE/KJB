@@ -1025,7 +1025,7 @@ class IndexStripLayoutTest {
             Shell {
                 val shown = cards
                 // A heading over every tenth card, as the plays' days have theirs.
-                val index = rememberListIndex(shown, headed = { shown[it] % 10 == 5 }) {
+                val index = rememberListIndex(shown, headed = { shown[it] % 10 == 5 }, rowKey = { it }) {
                     if (shown.size > 120) held.await()
                     IndexKey.Added(monthAt(it))
                 }
@@ -1083,7 +1083,7 @@ class IndexStripLayoutTest {
         compose.setContent {
             Shell {
                 val shown = names
-                val index = rememberListIndex(shown) {
+                val index = rememberListIndex(shown, rowKey = { it }) {
                     if (shown.size == songs.size) held.await()
                     IndexKey.Name(it)
                 }
@@ -1124,7 +1124,7 @@ class IndexStripLayoutTest {
         compose.setContent {
             Shell {
                 val shown = names
-                val index = rememberListIndex(shown) {
+                val index = rememberListIndex(shown, rowKey = { it }) {
                     if (shown.size > before.size) held.await()
                     IndexKey.Name(it)
                 }
