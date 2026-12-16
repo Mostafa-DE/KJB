@@ -300,7 +300,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         /**
          * The order of pieces (J37): the latest activity first, a merged entry before those it supersedes, a place before a start,
          * then [byPlace]. Entries holding the same files that no entry supersedes (copies a move joined) stand by the latest
-         * activity of any of them, the one played last first (R6).
+         * activity of any of them, the one played last first, one never played by its latest activity (R6).
          */
         val ordered: List<BookEntry> = run {
             val holding = entries.associateWith { entry -> entry.parts.mapNotNullTo(HashSet(), ::today) }
@@ -310,7 +310,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 if (entry.id in copies) entries.filter { it.id in copies && holding[it] == holding[entry] }.mapNotNull { latest(it) }.maxOrNull() else latest(entry)
             }
             entries.sortedWith(
-                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(b.lastPlayedAt?.takeIf { b.id in copies }, a.lastPlayedAt?.takeIf { a.id in copies }) }
+                Comparator<BookEntry> { a, b -> compareValues(rank[b], rank[a]) }.then { a, b -> compareValues(b.takeIf { it.id in copies }?.let { it.lastPlayedAt ?: latest(it) }, a.takeIf { it.id in copies }?.let { it.lastPlayedAt ?: latest(it) }) }
                     .then { a, b -> compareValues(latest(b), latest(a)) }
                     .then { a, b -> if (a.id == book.id && b.id in a.supersedes) -1 else if (b.id == book.id && a.id in b.supersedes) 1 else 0 }
                     .thenBy { atStart(it) }.then(byPlace),
