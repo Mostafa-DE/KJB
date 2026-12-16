@@ -1539,6 +1539,42 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(entries.associateBy { it.id }, BookState(entries.associateBy { it.id }).settled(there).books)
     }
 
+    // A media index built again gives the ids out anew (M9): two entries may have noted the id one file has now.
+    @Test
+    fun `M14 two parts' entries that noted one id never both go to the file that has it`() {
+        val (one, two) = tinRoof("m4b", 2)
+        val entries = listOf(one, two).mapIndexed { i, file -> BookEntry(file.path, file.title, parts = listOf(file.path), partIds = listOf(11), partSizes = listOf(3_001), place = BookPlace(0, 5_000L + i), lastPlayedAt = NOW + i) }
+        val there = lib(listOf(one.copy(ref = SongRef("${VOLUME}Audiobooks/Tin Roof/Tin Roof r0.m4b", 11))))
+        assertEquals(entries.associateBy { it.id }, BookState(entries.associateBy { it.id }).settled(there).books)
+    }
+
+    // 02 deleted, and another file there given its id, as an index built again does: of another size, it is not 02 renamed.
+    @Test
+    fun `M14 settle stores no new path of a file of another size that has the stored id`() = runTest {
+        val files = tinRoof("mp3", 3)
+        fun stored(size: Long): List<String> = trips(
+            files, Triple(VOLUME, 3, BookPlace(1, 5_000)), Triple(VOLUME, 3, null), sameIds = true,
+            on = { n, all -> if (n == 0) all else all.map { if (it == files[1]) it.copy(ref = SongRef("${VOLUME}Audiobooks/Tin Roof/02 extra.mp3", 12)) else it } },
+            size = { n, file -> if (n > 0 && file.ref.mediaStoreId == 12L) size else file.sizeBytes },
+        ).first.books.values.single().parts
+        assertEquals(files.map { it.path }, stored(9_999))
+        assertEquals(listOf(files[0].path, "${VOLUME}Audiobooks/Tin Roof/02 extra.mp3", files[2].path), stored(3_002))
+    }
+
+    // Stored under its old path, the entry was read by the file put there later, and the renamed book read as not started.
+    @Test
+    fun `M14 another file later put at a renamed one-file book's old path is a book of its own, not started`() = runTest {
+        val file = tinRoof("m4b", 1).single()
+        val renamed = file.copy(ref = SongRef("${VOLUME}Audiobooks/Tin Roof/Old Roof.m4b", file.ref.mediaStoreId))
+        val other = song("Audiobooks/Tin Roof/Tin Roof.m4b", title = "New Roof", album = "New Roof", id = 77, durationMs = 1_800_000).copy(sizeBytes = 8_000)
+        val (state, library) = trips(
+            listOf(file), Triple(VOLUME, 1, BookPlace(0, 5_000)), Triple(VOLUME, 1, null), Triple(VOLUME, 2, null), sameIds = true,
+            on = { n, _ -> listOf(listOf(file), listOf(renamed), listOf(renamed, other))[n] },
+        )
+        assertEquals(listOf(BookPlace(0, 5_000), BookPlace()), listOf(renamed, other).map { state.placeOf(checkNotNull(library.bookOf(it.path)), library) })
+        assertEquals(setOf(renamed.path), state.books.keys)
+    }
+
     // Seed 16788: another book's only file, deleted, has the name and size of this one's.
     @Test
     fun `M11 a deleted book's entry never goes to a moved book that has its own`() {
