@@ -10,6 +10,7 @@ import app.lyrify.stats.Steps
 import app.lyrify.stats.Trait
 import app.lyrify.stats.TraitKind
 import app.lyrify.stats.fakeInsightsPage
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -116,7 +117,7 @@ class InsightsViewTest {
     @Test
     fun `everything that moves without end stops with Remove animations and off screen, and numbers and charts land at once`() {
         val ui = File("src/main/java/app/lyrify/ui")
-        val files = ui.listFiles { f -> f.name.startsWith("Insights") }.orEmpty()
+        val files = uiSources().filter { it.name.startsWith("Insights") }
         assertTrue(files.size >= 8)
         files.forEach { file ->
             file.readLines().forEachIndexed { i, line ->
@@ -298,7 +299,7 @@ class InsightsViewTest {
     fun `the page reads the phone's language as Compose gives it, so its names, hours and numbers follow a change of language`() {
         val ui = File("src/main/java/app/lyrify/ui")
         // Locale.getDefault() in a composable is read once and never again (lint's NonObservableLocale).
-        ui.listFiles { f -> f.name.startsWith("Insights") }.orEmpty().forEach { assertFalse(it.name, it.readText().contains("Locale.getDefault()")) }
+        uiSources().filter { it.name.startsWith("Insights") }.forEach { assertFalse(it.name, it.readText().contains("Locale.getDefault()")) }
         listOf("InsightsMilestones.kt", "InsightsSlides.kt", "InsightsTime.kt", "InsightsTops.kt").forEach { name ->
             assertTrue(name, File(ui, name).readText().contains("LocalLocale.current.platformLocale"))
         }
@@ -307,7 +308,7 @@ class InsightsViewTest {
     @Test
     fun `no helper is used in one place only, no small bit sits in a vague variable, and existing pieces are reused`() {
         val ui = File("src/main/java/app/lyrify/ui")
-        val text = ui.listFiles { f -> f.name.startsWith("Insights") }.orEmpty().joinToString("\n") { it.readText() }
+        val text = uiSources().filter { it.name.startsWith("Insights") }.joinToString("\n") { it.readText() }
         listOf(
             "fun playStoryText", "fun chartSummary", "fun loyaltyText", "fun lengthText", "fun typeName", "fun milestoneShort",
             "yearRing", "withButton", "val next =", "val tiles", "FactValue", "HOUR_MS", "if (cards.time != null) add(StorySlide",

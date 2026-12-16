@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.IntSize
 import app.lyrify.R
 import app.lyrify.huddle.HuddleState
 import app.lyrify.settings.DockTab
+import app.lyrify.uiSources
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -324,7 +325,7 @@ class ChromeTest {
 
     @Test
     fun `only the bar's pages carry the logo, every inner page keeps Back and its own title`() {
-        val ui = java.io.File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.associate { it.name to it.readText() }
+        val ui = uiSources().associate { it.name to it.readText() }
         val uses = ui.mapValues { (_, text) -> Regex("MainTopBar\\(").findAll(text).count() }.filterValues { it > 0 } - "Chrome.kt"
         // KJB 3.1: Queues, Favourites, Downloads and Books are roots too when the user puts them on the bar; Insights in
         // 3.2 (changed on purpose, IN1).
@@ -373,7 +374,7 @@ class ChromeTest {
         assertTrue(header, "Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { heading() })" in header)
         // Only there: an inner page's bar (Back and its own title, Settings among them) and the player have none. Huddle's
         // history pages (Page.HuddleCards and the others) are other pages, opened from Huddle's own.
-        val ui = java.io.File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.associate { it.name to it.readText() }
+        val ui = uiSources().associate { it.name to it.readText() }
         assertEquals(setOf("Chrome.kt"), ui.filterValues { Regex("(?<!fun )HuddleButton[ ({]").containsMatchIn(it) }.keys)
         // Besides the headers, only What's new's Try it opens Huddle's page (a Camp starts there, fx9).
         assertEquals(setOf("Chrome.kt", "WhatsNew.kt"), ui.filterValues { Regex("nav\\.open\\(Page\\.Huddle\\b").containsMatchIn(it) }.keys)
@@ -481,7 +482,7 @@ class ChromeTest {
         assertTrue("internal fun Equaliser(color: Color, modifier: Modifier = Modifier, count: Int = EQ_MS.size, gap: Color? = null)" in parts)
         // One state for the bar's dot and every header: the shell's, never a second clock that could disagree with the bar.
         assertTrue(button, "val live = LocalDockBar.current.huddleLive?.value ?: HuddleLive()" in button)
-        val ui = java.io.File("src/main/java/app/lyrify/ui").listFiles { f -> f.extension == "kt" }!!.map { it.readText() }
+        val ui = uiSources().map { it.readText() }
         assertEquals(1, ui.sumOf { text -> Regex("(?<!fun )rememberHuddleLive\\(\\)").findAll(text).count() })
         val shell = java.io.File("src/main/java/app/lyrify/ui/AppShell.kt").readText()
         assertTrue("LocalDockBar provides DockBar(items, dot, offers, huddleLive)" in shell && "live = huddleLive.value.playing.isNotEmpty()" in shell)

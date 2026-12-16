@@ -26,7 +26,7 @@ class AppNameTest {
 
     @Test
     fun `no string resource says Lyrify`() {
-        val files = listOf("src/main/res", "src/debug/res").flatMap { root ->
+        val files = listOf("src/main/res", "src/debug/res", "../shared-ui/src").flatMap { root ->
             File(root).walkTopDown().filter { it.isFile && it.parentFile.name.startsWith("values") && it.extension == "xml" }.toList()
         }
         assertTrue(files.size > 1)

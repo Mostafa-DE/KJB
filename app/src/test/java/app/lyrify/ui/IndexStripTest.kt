@@ -4,6 +4,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.SortSongs
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -156,7 +157,7 @@ class IndexStripTest {
 
     @Test
     fun `every page of songs gives its rows' index, so a long one has the strip or the handle, and the queue's page has the handle`() {
-        val pages = File("src/main/java/app/lyrify/ui").listFiles { file -> file.extension == "kt" }!!.flatMap { file ->
+        val pages = uiSources().flatMap { file ->
             file.readLines().filter { "SongListFrame(" in it && "fun SongListFrame(" !in it }.map { file.name to it }
         }
         assertTrue("${pages.size}", pages.size >= 11)

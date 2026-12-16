@@ -13,6 +13,7 @@ import app.lyrify.R
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.uiSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,7 +23,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class AccessTest {
@@ -57,7 +57,7 @@ class AccessTest {
 
     @Test
     fun `every Settings screen KJB opens for its own permission passes the messages, so a phone without one says so`() {
-        val calls = File("src/main/java/app/lyrify/ui").walk().filter { it.extension == "kt" }
+        val calls = uiSources()
             .flatMap { file -> Regex("""startFirst\(([^\n]*)""").findAll(file.readText()).map { "${file.name}: ${it.value}" } }
             .filter { call -> listOf("notificationAccessIntents", "allFilesAccessIntents", "appInfoIntents", "notificationSettingsIntents", "installSettings", "ACCESS_PERMISSION", "OVERLAY_PERMISSION").any { it in call } }
             .toList()
