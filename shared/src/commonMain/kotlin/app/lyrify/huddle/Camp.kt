@@ -1839,7 +1839,8 @@ class Camp(
 
     /**
      * A host's files on their way to members, by friend ([sendFile]): the End's stamp and [stop] stop those not started; one
-     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS].
+     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS]. Its card, held by
+     * Huddle.send, may still come after that state: the member drops it, its Camp not live ([received]).
      */
     private val fileSends = ArrayList<Pair<String, Job>>()
     private val mine = HashMap<String, SongRef>()

@@ -1136,6 +1136,17 @@ class CampRuleDTest {
     }
 
     @Test
+    fun `a file a member asked for not started yet as the host hands the Camp over never goes`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        backgroundScope.launch { assertTrue(sim["wren"].camp.leave("f-auk")) }
+        runCurrent()
+        wait(15_000)
+        assertTrue(sim["wren"].files.booked.isEmpty(), "a file went from a host that handed the Camp over")
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
+    }
+
+    @Test
     fun `a file send past its book write as the host's End is stamped runs on to its upload`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         // Its card takes 5 s: the End is stamped once the file is in the book, before its upload is queued.
@@ -1207,7 +1218,8 @@ class CampRuleDTest {
         backgroundScope.launch { sim["wren"].camp.end() }
         wait(100)
         assertTrue(sim.net.states("auk").any { it.ended }, "auk's ended state waited for kit's file")
-        wait(Camp.FILE_STOP_MS)
+        // An iPhone's longest state post.
+        wait(15_000)
         assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit's ended state waited past the cap")
     }
