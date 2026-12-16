@@ -1155,12 +1155,12 @@ class BookReplayFindingsTest : BookMergeRows() {
 
     /**
      * A book on the phone's storage and the card, through the library read and the store: each stop moves it to a root with
-     * new ids, lists its first files only, and plays to a place there (null: nothing played). [on]: the files on the disk at
-     * a stop, when not all. The state and the last library.
+     * new ids ([sameIds]: its own), lists its first files only, and plays to a place there (null: nothing played). [on]: the
+     * files on the disk at a stop, when not all. The state and the last library.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.trips(
-        files: List<Song>, vararg stops: Triple<String, Int, BookPlace?>, first: BookState = BookState(), pulledLast: Boolean = false,
+        files: List<Song>, vararg stops: Triple<String, Int, BookPlace?>, first: BookState = BookState(), pulledLast: Boolean = false, sameIds: Boolean = false,
         on: (Int, List<Song>) -> List<Song> = { _, all -> all }, size: (Int, Song) -> Long = { _, file -> file.sizeBytes }, act: BookState.(Book, BookPlace, Long, Library) -> BookState = { book, place, now, library -> withPlace(book, place, now, library) },
     ): Pair<BookState, Library> {
         val source = FakeLibrarySource(SongsRead.Songs(emptyList()))
@@ -1173,7 +1173,7 @@ class BookReplayFindingsTest : BookMergeRows() {
         }, backgroundScope)
         store.settle(repository.state, dispatcher)
         stops.forEachIndexed { n, (root, listed, place) ->
-            val there = on(n, files).mapIndexed { i, file -> file.copy(ref = SongRef(file.path.replace(VOLUME, root), 1_000L * n + i), sizeBytes = size(n, file)) }
+            val there = on(n, files).mapIndexed { i, file -> file.copy(ref = SongRef(file.path.replace(VOLUME, root), file.ref.mediaStoreId?.takeIf { sameIds } ?: (1_000L * n + i)), sizeBytes = size(n, file)) }
             val volumes = setOf("/storage/emulated/0") + if (pulledLast && n == stops.lastIndex) emptySet() else setOf("/storage/AAAA-1111")
             source.result = SongsRead.Songs(there.take(listed), volumes) { path -> there.any { it.path == path } }
             repository.refresh()
@@ -1372,6 +1372,56 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(BookPlace(3, 144_000), trips(four, *stops, on = disk))
         val (state, library) = trips(four, *stops, Triple(CARD, 3, null), on = disk)
         assertEquals(PlaceKind.END_SHOWN, state.read(library).kind)
+    }
+
+    private val threeDiscs = (1..3).flatMap { d -> (1..2).map { song("Audiobooks/Tin Roof/CD$d/0$it.mp3", title = "Tin Roof $d.$it", album = "Tin Roof", track = it, disc = d, id = 10L * d + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + 10 * d + it) } }
+
+    /**
+     * A book 4.6.0 kept as three disc entries, CD1 finished and CD2 at 1:00 in its 02, marked finished while a scan lists
+     * only the first file of those two, then at each of [stops]; [sameIds]: in its folder renamed, its ids kept.
+     */
+    private fun TestScope.finishedThen(vararg stops: Triple<String, Int, BookPlace?>, sameIds: Boolean = false): Pair<BookState, Library> = trips(
+        threeDiscs, Triple(VOLUME, 6, null), Triple(VOLUME, 2, BookPlace()), Triple(VOLUME, 6, null), *stops,
+        first = state(piece(threeDiscs.take(2), finished = true, played = 5), piece(threeDiscs.subList(2, 4), at = threeDiscs[3], ms = 60_000, played = 10), piece(threeDiscs.drop(4))),
+        sameIds = sameIds,
+        on = { n, all -> if (n == 1) listOf(all[0], all[2]) + (all - setOf(all[0], all[2])) else if (n > 2 && sameIds) all.map(::renamed) else all },
+        act = { book, _, now, library -> finished(book, now, library) },
+    )
+
+    private fun renamed(song: Song): Song = song.copy(ref = SongRef(song.path.replace("/Tin Roof/", "/Tin Roof m0/"), song.ref.mediaStoreId))
+
+    private fun assertFinished(now: Pair<BookState, Library>) {
+        val (state, library) = now
+        assertEquals(BookStatus.Finished, bookStatus(library.only(), state, library))
+        assertPlays(BookPlace(), now)
+        assertEquals(0L, bookNow(library.only(), 0, 0, state, library).bookMs)
+    }
+
+    // The entry a finish wrote while a scan was partial supersedes the disc entries by their ids. Settle gave those new ids
+    // with the renamed folder, so they counted again: the book read unfinished, at CD2's old place.
+    @Test
+    fun `M9 a finished book stays Finished when its folder is renamed, its disc entries superseded under their new ids`() = runTest {
+        assertFinished(finishedThen(Triple(VOLUME, 6, null), sameIds = true))
+        // And before settle has renamed them.
+        assertFinished(finishedThen(sameIds = true).first to lib(threeDiscs.map(::renamed)))
+    }
+
+    // The same book moved to the card: none of its entries has the book's id there, so nothing was superseded.
+    @Test
+    fun `M14 a finished book stays Finished on the other volume and back, its disc entries superseded`() = runTest {
+        assertFinished(finishedThen(Triple(CARD, 6, null)))
+        assertFinished(finishedThen(Triple(CARD, 6, null), Triple(VOLUME, 6, null)))
+    }
+
+    // Insights counts a finished entry no other supersedes as one book (W12).
+    @Test
+    fun `M14 an entry that supersedes one settle brings home supersedes it under its new id`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val retagged = BookEntry("Old tag", "Lantern Keeper", lastPlayedAt = NOW + 10, finished = true, supersedes = setOf(keeper.path.replace(VOLUME, CARD)))
+        val (state, _, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) })
+        val after = state.copy(books = state.books + (retagged.id to retagged)).settled(home)
+        assertEquals(setOf(home.only().id, retagged.id), after.books.keys)
+        assertEquals(setOf(home.only().id), after.books.getValue(retagged.id).supersedes)
     }
 
     private val long = (1..503).map { song("Audiobooks/Glass Tide/${"%03d".format(it)}.mp3", album = "Glass Tide", track = it, durationMs = 60_000).copy(sizeBytes = 5_000L + it) }
