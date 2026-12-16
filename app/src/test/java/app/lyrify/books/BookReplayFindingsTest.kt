@@ -1331,6 +1331,19 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(true, state.readOf(tales, library).finished)
     }
 
+    // 100k seed 43944: 4.6.0's entry over loose files on the card, played; the folder moved to the phone, one book marked
+    // finished there, then the folder renamed with the same ids, so both entries hold its file. Mark finished is the later act.
+    @Test
+    fun `M14 R6 a loose book marked finished beside 4_6_0's played entry stays Finished once a rename makes them copies`() {
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        fun files(folder: String, root: String, id: Long) = listOf("", " Tales").mapIndexed { i, it ->
+            song("$folder/Glass Tide$it.mp3", genre = "Audiobook", id = id + i, durationMs = 3_600_000).copy(sizeBytes = 6_000L + i).let { song -> song.copy(ref = SongRef(song.path.replace(VOLUME, root), id + i)) }
+        }
+        val (home, renamed) = listOf("Audiobooks", "Audiobooks m0").map { Library.of(files(it, VOLUME, 5), Settings(), volumes = volumes, onDisk = { path -> !path.startsWith(CARD) }) }
+        val state = state(piece(files("Audiobooks", CARD, 3), played = NOW - 10, speed = 1.5f)).markFinished(checkNotNull(home.bookOf(home.all[0].path)), NOW, home)
+        assertEquals(listOf(true, true), listOf(home, renamed).map { state.readOf(checkNotNull(it.bookOf(it.all[0].path)), it).finished })
+    }
+
     // 100k seeds 6008, 8164, 47793: the card part's entry supersedes the phone part's, which superseded the folder's. The folder's
     // is no copy of the card part's, or the phone part's, written between, came first and the write on the card was lost.
     @Test
