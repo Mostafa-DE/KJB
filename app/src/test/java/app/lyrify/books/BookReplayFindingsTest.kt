@@ -1319,6 +1319,31 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // Council r3 (Opus B2): copies one file apart were no copies, so the phone's earlier place came first, settle deleted the
+    // card's later one, and a partial scan that had not listed the third file flipped it back (R13).
+    @Test
+    fun `R13 copies one file apart read the place played last and the speed set last, before and after settle, a partial scan too`() {
+        val home = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 1L + i)) }
+        val card = harbour.take(2).mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(home + card, Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(home, Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
+        val partial = Library.of(home.take(2), Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
+        val (phones, cards) = checkNotNull(both.bookOf(home[0].path)) to checkNotNull(both.bookOf(card[0].path))
+        val state = BookState().withPlace(phones, BookPlace(0, 60_000), NOW + 1, both).withPlace(cards, BookPlace(1, 300_000), NOW + 3, both).withSpeed(phones, Speed(1.5f), NOW + 4, both)
+        val reads = listOf(left, partial).flatMap { at -> listOf(state, state.settled(at), state.settled(left)).map { it.playPlaceOf(at.only(), at) to it.readOf(at.only(), at).speed.speed } }
+        assertEquals(List(6) { BookPlace(1, 300_000) to 1.5f }, reads)
+    }
+
+    // R13: settle keeps an entry played later than the one it keeps, here behind a Start over on the copy played earlier.
+    @Test
+    fun `R13 settle never deletes a copy played later than the one it keeps`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> startOver(book, NOW + 10, at) })
+        assertEquals(before.books.keys, after.books.keys)
+        assertEquals(BookPlace(), after.playPlaceOf(home.only(), home))
+    }
+
     // Seed 81: 4.6.0's one entry over loose files that are books of their own today. A chapters write copies its played time,
     // so on that tie the Mark finished written later comes first (R6, then the latest activity).
     @Test
