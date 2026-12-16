@@ -116,6 +116,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CountDownLatch
 
 /**
  * The index strip as a phone with gesture navigation lays it out and touches reach it (fx1 and fx2, the owner's 4.2 r1
@@ -953,6 +954,101 @@ class IndexStripLayoutTest {
             compose.onAllNodesWithText("Made-up note 060", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) }
+    }
+
+    @Test
+    fun theThumbSaysTheTopRowsMonthWhileTheIndexOfRowsJustAddedIsWorkedOut() {
+        // CI run 49622384097: a page read made the list longer before its index was, and the thumb said a newer card's month.
+        val state = LazyListState()
+        var cards by mutableStateOf((1..120).toList())
+        val held = CountDownLatch(1)
+        backEdges(32.dp)
+        compose.setContent {
+            Shell {
+                val shown = cards
+                // A heading over every tenth card, as the plays' days have theirs.
+                val index = rememberListIndex(shown, headed = { shown[it] % 10 == 5 }) {
+                    if (shown.size > 120) held.await()
+                    IndexKey.Added(monthAt(it))
+                }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        shown.forEach { n ->
+                            if (n % 10 == 5) item(key = "heading $n") { Box(Modifier.fillMaxWidth().height(40.dp)) }
+                            item(key = n) { NavRow("Made-up note %03d".format(n), "Made-up artist", lead = {}, trailing = null) {} }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            awaitRow("Made-up note 001")
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
+            jump(0.45f)
+            assertSaysTheTopRow("Made-up note", 0.45f) { cardMonth(it) }
+            // A finger moving the list, so the thumb shows.
+            compose.mainClock.autoAdvance = false
+            compose.onRoot().performTouchInput {
+                down(Offset(width * 0.4f, height * 0.6f))
+                moveBy(Offset(0f, -40.dp.toPx()))
+            }
+            compose.mainClock.advanceTimeBy(300)
+            assertEquals("the thumb shows", 1, exclusions().size)
+            assertSaysTheTopRow("Made-up note", 0.45f) { cardMonth(it) }
+            fun says() = compose.onNodeWithContentDescription(handleWords).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+            val said = says()
+            // A card just in, at the top; then a page read, at the end.
+            listOf(0..120, 1..180).forEach { now ->
+                cards = now.toList()
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(1_000)
+                assertEquals(now.count() + now.count { it % 10 == 5 }, state.layoutInfo.totalItemsCount)
+                assertEquals("the same rows on the screen", said, says())
+                assertEquals("the thumb still shows", 1, exclusions().size)
+            }
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            held.countDown()
+            compose.mainClock.autoAdvance = true
+        }
+        // Its index in, the thumb reaches the new cards and says theirs.
+        jump(1f)
+        compose.waitUntil(5_000) { runCatching { assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) } }.isSuccess }
+        assertTrue(rowsShown("Made-up note").first() > "Made-up note 160")
+    }
+
+    @Test
+    fun theStripSaysTheTopRowsLetterAndJumpsToALettersFirstRowWhileTheIndexOfRowsJustAddedIsWorkedOut() {
+        val state = LazyListState()
+        var names by mutableStateOf(songs.map { it.title }.filter { it < "N" })
+        val held = CountDownLatch(1)
+        compose.setContent {
+            Shell {
+                val shown = names
+                val index = rememberListIndex(shown) {
+                    if (shown.size == songs.size) held.await()
+                    IndexKey.Name(it)
+                }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(shown, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        try {
+            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+            names = songs.map { it.title }
+            compose.waitForIdle()
+            assertEquals(songs.size, state.layoutInfo.totalItemsCount)
+            // "#" is the first stop, so F is the seventh.
+            compose.onNodeWithContentDescription(stripWords).performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
+            compose.waitForIdle()
+            assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+            assertEquals("F", compose.onNodeWithContentDescription(stripWords).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+        } finally {
+            held.countDown()
+        }
     }
 
     @Test
