@@ -1505,6 +1505,11 @@ class BookReplayFindingsTest : BookMergeRows() {
         fun named(vararg names: String) = names.mapIndexed { i, name -> song("Audiobooks/$name.mp3", album = "Paper Moon", id = 21L + i, durationMs = 1_800_000).copy(sizeBytes = 4_000L + i) }
         assertPlays(BookPlace(2), after(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron", "Paper Moon/inlet"), 2, "Paper Moon/amber.mp3"))
         assertPlays(BookPlace(3), after(named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet", "Paper Moon/CD3/juniper"), 3, "Paper Moon/inlet.mp3"))
+        // Seed 86633: nor while a scan leaves out a file it may sort before, still on the disk.
+        val files = named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron")
+        val played = BookState().withPlace(lib(files).only(), BookPlace(2, 301_000), NOW, lib(files))
+        val partial = listOf(files[0], files[2].copy(ref = SongRef("${VOLUME}Audiobooks/Paper Moon/fig.mp3", 23)))
+        assertEquals(played.books, played.settled(Library.of(partial, Settings()) { it == files[1].path }).books)
     }
 
     private val long = (1..503).map { song("Audiobooks/Glass Tide/${"%03d".format(it)}.mp3", album = "Glass Tide", track = it, durationMs = 60_000).copy(sizeBytes = 5_000L + it) }
