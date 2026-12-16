@@ -689,9 +689,11 @@ class CampDriver(
     /**
      * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
-     * as a first member nobody can wake; a host ends its Camp when it is silent for everyone or nobody listens now, else
-     * hands it to the member listening now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap (Rule
-     * D, state table 2c, step 0; the front stops it). The phone is not held again till it is back in front or its player plays.
+     * as a first member nobody can wake; a host idle at the cap (silent for everyone, or nobody listening now) reads again
+     * [Camp.HEARTBEAT_MS] after a state post since the cap reached the server ([Camp.reachedSince]), and ends there alone
+     * with nothing posted if none did by [Camp.GONE_MS]; idle then, it ends its Camp, else hands it to the member listening
+     * now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap or that read (Rule D, state table 2c,
+     * step 0 and the cap row; the front stops it). The phone is not held again till it is back in front or its player plays.
      */
     private suspend fun CoroutineScope.capped() {
         if (playing) latched = false
@@ -708,10 +710,25 @@ class CampDriver(
             return
         }
         ruleD = launch {
+            var from = boot
+            // Members quiet to a host offline, on a line a leave shrank, or in a boundary wait get a heartbeat first (M1 to M3).
+            if (camp.idleNow()) {
+                while (true) {
+                    if (camp.view.value.phase != CampPhase.HOSTING) return@launch
+                    val reached = camp.reachedSince(boot)
+                    if (reached != null && bootMs() - reached >= Camp.HEARTBEAT_MS) break
+                    if (reached == null && bootMs() - boot >= Camp.GONE_MS) {
+                        withContext(NonCancellable) { camp.end(local = true) }
+                        return@launch
+                    }
+                    delay(CampFollower.STEP_MS)
+                }
+                from = bootMs()
+            }
             while (true) {
                 withContext(NonCancellable) { camp.end(whenIdle = true) }
                 if (camp.view.value.phase != CampPhase.HOSTING) return@launch
-                val wait = minOf(Camp.HEARTBEAT_MS - camp.membersSteadyMs(), boot + Camp.HEARTBEAT_MS - bootMs())
+                val wait = minOf(Camp.HEARTBEAT_MS - camp.membersSteadyMs(), from + Camp.HEARTBEAT_MS - bootMs())
                 if (wait <= 0) break
                 delay(minOf(wait, CampFollower.STEP_MS))
             }

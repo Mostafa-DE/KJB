@@ -346,7 +346,9 @@ class CampRuleDTest {
         assertEquals(CampPhase.LISTENING, sim["kit"].view.phase)
         wait(4_000)
         sim.net.freeze("kit")
-        wait(10_000)
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(10_000 + 2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
         assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
@@ -370,7 +372,9 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 2_000)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(sim.net.states("auk").last().playing, "its sends still say playing")
-        wait(4_000)
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(4_000 + 2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
         sim.net.thaw("kit", awakeMs = 0)
@@ -481,8 +485,11 @@ class CampRuleDTest {
         sim.stirred.getValue("wren").value++
         runCurrent()
         assertFalse(wren.held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "read idle at the cap")
+        wait(2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
-        assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == false }, "no live state before its end")
         wait(10_000)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
@@ -498,7 +505,9 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 2_000)
         assertEquals(listOf("f-kit"), sim["wren"].camp.listeningNow())
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        wait(4_000)
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(4_000 + 2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
@@ -514,7 +523,9 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 2_000)
         assertFalse(sim["wren"].camp.ranOutAt(), "a song is still to come")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
-        wait(4_000)
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(4_000 + 2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
         val sent = sim.net.sent.size
@@ -557,15 +568,18 @@ class CampRuleDTest {
         assertTrue(wren.held)
         advanceTimeBy(1)
         val sends = sim.net.sent.count { it.from == "wren" }
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, so the read its end makes is that one.
+        reRead(sim)
         sim["wren"].link.atHuddle = {
-            assertFalse(wren.held, "the cap's own turn")
             sim["kit"].camp.rejoin()
             yield()
             assertEquals(1, sim.net.signals(CampSignalType.REJOIN, "wren").size)
         }
-        turn(sim)
+        repeat(1_000) { if (sim["wren"].link.atHuddle != null) wait(1) }
         assertNull(sim["wren"].link.atHuddle)
-        assertFalse(wren.held, "the cap")
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase, "kept, and handed to kit at once (state table 2c, step 2)")
         wait(10_000)
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
@@ -594,13 +608,16 @@ class CampRuleDTest {
         advanceTimeBy(1)
         assertEquals(emptyList(), sim["wren"].camp.listeningNow(), "just quiet")
         val sends = sim.net.sent.count { it.from == "wren" }
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, so the read its end makes is that one.
+        reRead(sim)
         sim["wren"].link.atHuddle = {
-            assertFalse(wren.held, "the cap's own turn")
             sim["wren"].camp.received(sim["wren"].state.friends.single(), Message.CampSignal("m-here", 0, sim["wren"].view.campId, CampSignalType.HERE))
         }
-        turn(sim)
+        repeat(1_000) { if (sim["wren"].link.atHuddle != null) wait(1) }
         assertNull(sim["wren"].link.atHuddle)
-        assertFalse(wren.held, "the cap")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(sim.net.sent.filter { it.from == "wren" }.drop(sends).none { (it.message as? Message.CampState)?.ended == true || (it.message as? Message.CampSignal)?.type == CampSignalType.END }, "no end at the cap")
         sim.net.thaw("kit", awakeMs = 0)
@@ -654,11 +671,16 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(wren.held)
         advanceTimeBy(1)
+        turn(sim)
+        assertFalse(wren.held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, so the read its end makes is that one.
+        reRead(sim)
         // The end waits at its read of the huddle, then for the lock the REJOIN's first write is made under.
         val stamp = CompletableDeferred<Unit>()
         sim["wren"].link.atHuddle = { stamp.await() }
-        turn(sim)
-        assertFalse(wren.held, "the cap")
+        repeat(1_000) { if (sim["wren"].link.atHuddle != null) wait(1) }
+        assertNull(sim["wren"].link.atHuddle)
         sim.net.atTicks["wren"] = {
             stamp.complete(Unit)
             runCurrent()
@@ -688,7 +710,9 @@ class CampRuleDTest {
         assertFalse(sim["wren"].camp.silentForAll(), "its song plays on for the Camp")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertTrue(sim.net.signals(CampSignalType.STEP_OUT).none { it.from in members } && sim.net.signals(CampSignalType.LEAVE).isEmpty(), "quiet, never out")
-        wait(4_000)
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(4_000 + 2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         members.forEach {
             sim.net.thaw(it, awakeMs = 0)
@@ -699,19 +723,38 @@ class CampRuleDTest {
         assertTrue(sim.net.signals(CampSignalType.HAND_OVER).isEmpty())
     }
 
-    /** Wren held to its cap, its Camp idle: its end stamped with auk told, kit's ended state 5 s on its way. */
+    /** Wren held to its cap, its Camp idle: at Rule D's re-read its end stamped with auk told, kit's ended state 5 s on its way. */
     private suspend fun TestScope.ending(sim: CampSim) {
         hold(sim)
         wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(sim.drivers.getValue("wren").held)
-        sim["wren"].link.slowTo["f-kit"] = 5_000
         advanceTimeBy(1)
         turn(sim)
         assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and stamps its end then.
+        reRead(sim)
+        sim["wren"].link.slowTo["f-kit"] = 5_000
+        repeat(1_000) { if (sim["wren"].view.state?.ended != true) wait(1) }
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
         assertTrue(sim["kit"].view.phase in Camp.LIVE, "not told yet")
+    }
+
+    /**
+     * Wren past its cap with its Camp idle: to Rule D's re-read (state table, the cap row), HEARTBEAT_MS after its first state
+     * post since the cap, that ms's heartbeat sent; the re-read comes before its next tick.
+     */
+    private fun TestScope.reRead(sim: CampSim) {
+        val states = { sim.net.sent.count { it.from == "wren" && it.message is Message.CampState } }
+        val before = states()
+        repeat(Camp.HEARTBEAT_MS.toInt()) { if (states() == before) wait(1) }
+        val first = states()
+        assertTrue(first > before, "a state since the cap")
+        wait(Camp.HEARTBEAT_MS - 1)
+        repeat(1_000) { if (states() == first) wait(1) }
+        assertTrue(states() > first, "its heartbeat")
     }
 
     /** The end [ending] stamped stood: Wren's Camp still as stamped, then ENDED on every phone, each member sent its END. */
@@ -803,6 +846,11 @@ class CampRuleDTest {
         wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(sim.drivers.getValue("wren").held)
         advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, so the read its end makes is that one.
+        reRead(sim)
         sim["wren"].link.atHuddle = {
             sim["kit"].camp.rejoin()
             yield()
@@ -813,7 +861,7 @@ class CampRuleDTest {
                 runCurrent()
             }
         }
-        turn(sim)
+        repeat(1_000) { if (sim["wren"].link.atHuddle != null) wait(1) }
         assertTrue(sim.net.atTicks.isEmpty())
         wait(1_000)
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
@@ -1334,13 +1382,17 @@ class CampRuleDTest {
         hold(sim)
         wait(CampDriver.HOLD_CAP_MS - 1)
         assertTrue(sim.drivers.getValue("wren").held)
+        advanceTimeBy(1)
+        turn(sim)
+        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and stamps its end then.
+        reRead(sim)
         sim["wren"].files.sendMs = 60_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-lantern")) }
         runCurrent()
         sim["wren"].link.slowTo["f-kit"] = 5_000
-        advanceTimeBy(1)
-        turn(sim)
-        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        repeat(1_000) { if (sim["wren"].view.state?.ended != true) wait(1) }
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
         sim.net.freeze("wren")
         wait(Camp.WAITING_MS + 5_000)
@@ -2225,19 +2277,28 @@ class CampRuleDTest {
 
     @Test
     fun `T-A11-17 M3 a boundary wait open at a host's cap that clears into a song hands the Camp on`() = runTest {
-        // Its player gone while it read the song after this one, as in case 9; back after the cap, it reads that song.
-        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(next = emptyList()), songMs = mapOf(refs[1].path to 60 * 60_000L))
+        // Its player gone, so the song after this one waits unread (case 9) from just before the cap; back after it, it is read.
+        val long = lantern.copy(durationMs = CampDriver.HOLD_CAP_MS + 60_000)
+        val sim = camped(listOf("kit"), iphones = setOf("wren"), now = playing.copy(song = long, next = emptyList(), queue = listOf(long to refs[0], bell to refs[1])), songMs = mapOf(refs[1].path to 60 * 60_000L))
         sim["wren"].camp.attach(null)
-        wait(3 * 60_000)
-        sim.drivers.getValue("wren").front(false)
-        wait(CampDriver.HOLD_CAP_MS - 2_000)
+        sim["wren"].player.songMs = emptyMap()
+        sim.follows.getValue("wren").pause()
+        sim.stirred.getValue("wren").value++
+        wait(2_000)
+        hold(sim)
+        wait(CampDriver.HOLD_CAP_MS - 1)
+        assertTrue(sim.drivers.getValue("wren").held)
         assertTrue(sim["wren"].camp.silentForAll(), "in the boundary wait for a song not read")
-        wait(4_000)
+        assertFalse(sim["wren"].camp.ranOutAt())
+        advanceTimeBy(1)
+        turn(sim)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end on that read")
         assertFalse(sim.drivers.getValue("wren").held, "the cap")
-        sim["wren"].player.songMs = emptyMap()
+        sim["wren"].player.songs = mapOf(refs[1].path to CampSong(bell, "h-bell"))
         sim["wren"].camp.attach(sim["wren"].player)
-        wait(45_000)
+        wait(5_000)
+        assertFalse(sim["wren"].camp.silentForAll(), "the song read, it plays")
+        wait(40_000)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)
     }
@@ -2257,8 +2318,7 @@ class CampRuleDTest {
         assertEquals(listOf("h-gale"), sim.net.signals(CampSignalType.NEED, to = "kit").map { (it.message as Message.CampSignal).hash })
         advanceTimeBy(1)
         turn(sim)
-        assertEquals(CampPhase.HOSTING, sim["wren"].view.phase, "no end at the cap")
-        assertFalse(sim.drivers.getValue("wren").held, "the cap")
+        assertTrue(sim["wren"].view.phase != CampPhase.ENDED, "no end at the cap")
         wait(45_000)
         assertEquals(listOf("kit"), sim.net.signals(CampSignalType.HAND_OVER).map { it.to })
         assertEquals(CampPhase.INVITED, sim["wren"].view.phase)

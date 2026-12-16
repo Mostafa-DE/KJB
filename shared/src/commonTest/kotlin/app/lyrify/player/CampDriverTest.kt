@@ -442,6 +442,9 @@ class CampDriverTest {
         assertTrue(kit.held, "15 minutes from its first lock, but a host for less")
         wait(7_000)
         assertFalse(kit.held, "the cap")
+        // TEST CHANGED (state table, the cap row, M1 to M3): idle at the cap, Rule D reads once more HEARTBEAT_MS after a state
+        // post since the cap was answered POSTED, and only then ends.
+        wait(2 * Camp.HEARTBEAT_MS)
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "Rule D: its Camp ran dry, silent for everyone")
         assertEquals(CampPhase.ENDED, sim["auk"].view.phase)
     }

@@ -1644,9 +1644,15 @@ class Camp(
     private var checkedBoot = 0L
     private var gate: Gate? = null
 
-    /** Rule D's hand-over under way ([handOver]); and when ([bootMs]) the host's member set last changed, for its step 0. */
+    /**
+     * Rule D's hand-over under way ([handOver]); when ([bootMs]) the host's member set last changed, for its step 0; and, for
+     * its re-read ([reachedSince]), the cap it counts from and when the first state post sent since then had its POSTED,
+     * cleared by one with no answer.
+     */
     private var handing: Handing? = null
     private var membersAt = 0L
+    private var reachFrom = Long.MAX_VALUE
+    private var reachedAt: Long? = null
 
     /**
      * Camps this phone ended by its state at S + 1000 (Rule D, step 4), whose INVITEs [invited] drops for the process's life;
@@ -2336,6 +2342,22 @@ class Camp(
     /** How long ([bootMs]) the host's member set has stood unchanged, for Rule D's step 0 (state table 2c). */
     internal suspend fun membersSteadyMs(): Long = lock.withLock { bootMs() - membersAt }
 
+    /** Whether the host's Camp is [idle] now, for Rule D at the cap (state table 2c). */
+    internal suspend fun idleNow(): Boolean = lock.withLock { idle() }
+
+    /**
+     * For Rule D's re-read (state table 2c, M1 to M3): when ([bootMs]) the first state post sent at [cap] or after had its
+     * POSTED, with none unanswered since; else null. A new [cap] starts the count. With no member left there is nobody to
+     * read again: 0.
+     */
+    internal suspend fun reachedSince(cap: Long): Long? = lock.withLock {
+        if (reachFrom != cap) {
+            reachFrom = cap
+            reachedAt = null
+        }
+        if (joined.isEmpty()) 0L else reachedAt
+    }
+
     /**
      * Rule D's hand-over, an iPhone host's (state table 2c, steps 1 to 4): to [to], or to the first member listening now if
      * [to] is none or left meanwhile, read in the hold that sets [handing]; with none, the Camp ends if it plays for nobody ([end]
@@ -2471,9 +2493,9 @@ class Camp(
      * calls the end off, its caller's own end (the sheet it was tapped on gone) neither, and the call that made it finishes
      * it: one [whenIdle] leaves it to that, any other (End tapped again) ends at once, with the stamped state's closing line,
      * none if it has none. The call that sets ENDED waits for the started file sends; one that finds the Camp no longer
-     * hosting returns at once.
+     * hosting returns at once. [local], Rule D's at GONE_MS with no post answered since the cap: here alone, nothing sent.
      */
-    suspend fun end(closing: String? = null, whenIdle: Boolean = false): Unit = withContext(NonCancellable) {
+    suspend fun end(closing: String? = null, whenIdle: Boolean = false, local: Boolean = false): Unit = withContext(NonCancellable) {
         gapCheck()
         val ending = _view.value
         if (ending.phase != CampPhase.HOSTING) {
@@ -2485,7 +2507,7 @@ class Camp(
             handed(local = true)
             return@withContext
         }
-        var tell = resumeGapMs == null || lock.withLock { gate?.holds != true }
+        var tell = !local && (resumeGapMs == null || lock.withLock { gate?.holds != true })
         var line = closing?.takeIf { it in Messages.CAMP_CLOSERS }
         val stamped = tell && sendState(ending = ending.campId, closing = line, whenIdle = whenIdle)
         // Frozen in those posts, a gate that holds now keeps the ENDs in too.
@@ -4686,16 +4708,18 @@ class Camp(
         // returns once all are on their way; End's waits for its posts, the last the members get.
         val posts = to.map { (friend, posting) ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                val answer = posting.withLock {
+                val (sent, answer) = posting.withLock {
                     // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
                     gapCheck()
                     if (lock.withLock { generation != gen || _view.value.state?.seq != state.seq || gate?.holds == true }) return@launch
-                    postOrGone(friend, made.getValue(friend))
+                    bootMs() to postOrGone(friend, made.getValue(friend))
                 }
                 lock.withLock {
                     // The answer to a post of the Camp before: nothing of it in this one.
                     if (generation != gen) return@launch
                     if (answer == null) joined = joined.filterNot { it.friendId == friend }
+                    if (answer == PostAnswer.POSTED && sent >= reachFrom && reachedAt == null) reachedAt = bootMs()
+                    if (answer == PostAnswer.NO_ANSWER) reachedAt = null
                     // A state that got no answer may never have reached the server (one that did is kept there for the member
                     // till a newer one): it goes again [RESEND_MS] on while it is the newest. A newer one takes its place; the
                     // member's leave or the Camp's end ([stop]) stops it. Never one refused: it would be again.
