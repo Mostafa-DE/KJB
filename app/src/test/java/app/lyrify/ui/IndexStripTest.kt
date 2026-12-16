@@ -170,7 +170,7 @@ class IndexStripTest {
         val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
         // Both of its lists of songs: the one page, and the Songs tab among the others.
         assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding, after = away.size)"))
         val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
         assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
     }
