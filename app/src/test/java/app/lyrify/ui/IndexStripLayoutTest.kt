@@ -1104,6 +1104,10 @@ class IndexStripLayoutTest {
             compose.waitForIdle()
             assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
             assertEquals("F", compose.onNodeWithContentDescription(stripWords).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+            // Among the rows just added, the last letter it knows, as the thumb keeps its month.
+            compose.runOnIdle { runBlocking { state.scrollToItem(200) } }
+            compose.waitForIdle()
+            assertEquals("M", compose.onNodeWithContentDescription(stripWords).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
         } finally {
             held.countDown()
         }
