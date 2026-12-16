@@ -1207,7 +1207,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a member's ended state goes at once while that member's file send is under way, and End returns once it is done`() = runTest {
+    fun `a member's ended state goes at once while that member's file send is under way and End returns once it is done`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 5_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
@@ -1243,7 +1243,7 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `an End returns no later than its cap with a member's file send under way, and no ended state waits for it`() = runTest {
+    fun `an End returns no later than its cap with a member's file send under way and no ended state waits for it`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 60_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
