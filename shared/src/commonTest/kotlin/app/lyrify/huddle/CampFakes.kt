@@ -332,8 +332,11 @@ internal class FakeFiles : CampFiles {
     /** How long a send takes to make its file ready (its hash read, the server's file made) before it is sent. */
     var sendMs = 0L
 
+    /** Whether a cancel stops a send meanwhile; one that does not is a request already on its way, and goes. */
+    var stops = true
+
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
-        delay(sendMs)
+        if (stops) delay(sendMs) else withContext(NonCancellable) { delay(sendMs) }
         return sent.add(Triple(song, friendIds, campId))
     }
 

@@ -1126,8 +1126,9 @@ class CampRuleDTest {
     @Test
     fun `a file a member asked for still on its way as the host's End is stamped never goes`() = runTest {
         val sim = camped(listOf("kit", "auk"))
-        // Wren's file takes 5 s to make ready: the End is stamped while it is.
+        // Wren's file takes 5 s to make ready: the End is stamped while it is, and waits 10 s on its state to auk.
         sim["wren"].files.sendMs = 5_000
+        sim["wren"].link.slowTo["f-auk"] = 10_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
         backgroundScope.launch { sim["wren"].camp.end() }
@@ -1136,6 +1137,34 @@ class CampRuleDTest {
         wait(15_000)
         assertTrue(sim["wren"].files.sent.isEmpty(), "a file went after the End's stamp")
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `an End waits for a file it can no longer stop so the file goes before the member's ended state`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].files.sendMs = 5_000
+        sim["wren"].files.stops = false
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        assertTrue(sim.net.states("kit").none { it.ended }, "kit's ended state went before the file on its way")
+        wait(15_000)
+        assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
+    }
+
+    @Test
+    fun `a file on its way to a member stops when the host hands the Camp over`() = runTest {
+        val sim = camped(listOf("kit", "auk"))
+        sim["wren"].files.sendMs = 5_000
+        backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
+        runCurrent()
+        assertTrue(sim["wren"].camp.leave("f-auk"))
+        wait(15_000)
+        assertTrue(sim["wren"].files.sent.isEmpty(), "a file went from a host that handed the Camp over")
+        assertEquals(CampPhase.HOSTING, sim["auk"].view.phase)
     }
 
     @Test
