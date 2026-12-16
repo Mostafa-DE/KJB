@@ -1194,17 +1194,19 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `a member's ended state waits for that member's file send under way`() = runTest {
+    fun `a member's ended state goes at once while that member's file send is under way, and End returns once it is done`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 5_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
-        backgroundScope.launch { sim["wren"].camp.end() }
+        val ending = backgroundScope.launch { sim["wren"].camp.end() }
         runCurrent()
         assertEquals(true, sim["wren"].view.state?.ended, "stamped")
+        assertTrue(sim.net.states("kit").any { it.ended }, "kit's ended state waited for its file's send")
         wait(4_900)
-        assertTrue(sim.net.states("kit").none { it.ended }, "kit's ended state went before its file's send was done")
+        assertTrue(ending.isActive, "End returned before kit's file send was done")
         wait(1_000)
+        assertTrue(ending.isCompleted, "End still waits with kit's file send done")
         assertEquals(listOf(listOf("f-kit")), sim["wren"].files.sent.map { it.second })
         assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
@@ -1228,18 +1230,21 @@ class CampRuleDTest {
     }
 
     @Test
-    fun `an End holds a member's ended state no longer than its cap for that member's file and the others' not at all`() = runTest {
+    fun `an End returns no later than its cap with a member's file send under way, and no ended state waits for it`() = runTest {
         val sim = camped(listOf("kit", "auk"))
         sim["wren"].files.sendMs = 60_000
         backgroundScope.launch { sim["wren"].camp.received(sim["wren"].state.friends.first { it.id == "f-kit" }, Message.CampSignal("m-need", 0, sim["wren"].view.campId, CampSignalType.NEED, hash = "h-bell")) }
         runCurrent()
-        backgroundScope.launch { sim["wren"].camp.end() }
-        wait(100)
+        val ending = backgroundScope.launch { sim["wren"].camp.end() }
+        runCurrent()
+        assertTrue(sim.net.states("kit").any { it.ended }, "kit's ended state waited for its file's send")
         assertTrue(sim.net.states("auk").any { it.ended }, "auk's ended state waited for kit's file")
-        // An iPhone's longest state post.
-        wait(15_000)
+        wait(14_900)
+        assertTrue(ending.isActive, "End returned before its cap with kit's file send under way")
+        wait(1_000)
+        assertTrue(ending.isCompleted, "End waited past its cap")
         assertTrue(sim["wren"].files.sent.isEmpty(), "the file is still on its way")
-        assertEquals(CampPhase.ENDED, sim["kit"].view.phase, "kit's ended state waited past the cap")
+        assertEquals(CampPhase.ENDED, sim["kit"].view.phase)
     }
 
     @Test

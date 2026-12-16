@@ -1838,12 +1838,12 @@ class Camp(
     private val sentFiles = HashSet<String>()
 
     /**
-     * A host's files on their way to members, by friend ([sendFile]): the End's stamp and [stop] stop those not started; one
-     * started runs to its end, which that member's ended state waits for, at most [FILE_STOP_MS]. That wait buys an [end]
-     * that returns only once a started send is safe, its upload queued, at up to 15 s per End; not order: its card, held
-     * by Huddle.send at least UNDO_MS, still comes after that state, and the member drops it, its Camp not live ([received]).
+     * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
+     * to its end. [end] waits for those only after its ended states and ENDs went, at most [FILE_STOP_MS], so it returns once
+     * a started send is safe, its upload queued, and no member waits for a file. Its card, held by Huddle.send at least
+     * UNDO_MS, may come after that member's ended state: the member drops it, its Camp not live ([received]).
      */
-    private val fileSends = ArrayList<Pair<String, Job>>()
+    private val fileSends = ArrayList<Job>()
     private val mine = HashMap<String, SongRef>()
     private val adds = ArrayList<Addition>()
 
@@ -2375,6 +2375,7 @@ class Camp(
         gapCheck()
         var rest = emptyList<Pair<Timeline.Entry, SongRef?>>()
         var keepIn: CampView? = null
+        var sends = emptyList<Job>()
         val (campId, told) = lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || v.campId != ending.campId) return@withContext
@@ -2383,6 +2384,7 @@ class Camp(
             if (gate?.holds == true) tell = false
             rest = playsOn()
             keepIn = v.takeIf { it.away == StepOut.OWN }
+            sends = fileSends.toList()
             stop()
             files.ended()
             _view.update { it.copy(phase = CampPhase.ENDED, away = null, asking = null, knocks = emptyList(), skipAsks = emptyList(), suggestions = emptyList()) }
@@ -2414,6 +2416,8 @@ class Camp(
             }
         } finally {
             beat?.cancel()
+            // Only after its posts, so no member waits for a file (b2 council r7, P1).
+            withTimeoutOrNull(FILE_STOP_MS) { sends.joinAll() }
         }
     }
 
@@ -4281,8 +4285,8 @@ class Camp(
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
             if (!sentFiles.add("$friendId/$hash")) return
-            fileSends.removeAll { it.second.isCompleted }
-            fileSends += friendId to scope.launch {
+            fileSends.removeAll { it.isCompleted }
+            fileSends += scope.launch {
                 val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
                 // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
                 // (b2 council r5, K1).
@@ -4405,7 +4409,6 @@ class Camp(
         var answers = emptyMap<String, Timeline.Answer>()
         var cues = emptyList<CampCue>()
         var suggested = emptyMap<String, CampSuggestAnswer>()
-        var stopped = emptyMap<String, List<Job>>()
         val (state, to, reactions) = sending.withLock {
             // Without the player (its service stopped) the host's Camp plays on from its timeline, as while it is away.
             val player = player
@@ -4509,10 +4512,7 @@ class Camp(
                 lastSent = nowMs()
                 lastSentBoot = bootMs()
                 gen = generation
-                if (ended) {
-                    stopped = fileSends.onEach { it.second.cancel() }.groupBy({ it.first }, { it.second })
-                    fileSends.clear()
-                }
+                if (ended) fileSends.forEach { it.cancel() }
                 if (sent != null) {
                     // Stored moved on to now, so its readers (the hasher, the feeder, End) see the live place with no tap.
                     line = written.rebased(serverNow)
@@ -4545,8 +4545,6 @@ class Camp(
         // returns once all are on their way; End's waits for its posts, the last the members get.
         val posts = to.map { (friend, posting) ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                // That member's file sends under way as the End was stamped, done first, at most [FILE_STOP_MS] (b2 council r5, K3).
-                stopped[friend]?.let { withTimeoutOrNull(FILE_STOP_MS) { it.joinAll() } }
                 val answer = posting.withLock {
                     // Queued behind a post that froze, it goes only past the gap check, as the resend does (F-26).
                     gapCheck()
@@ -5003,7 +5001,7 @@ class Camp(
         picks++
         resends.values.forEach { it.cancel() }
         resends.clear()
-        fileSends.forEach { it.second.cancel() }
+        fileSends.forEach { it.cancel() }
         fileSends.clear()
         line = null
         refs.clear()
@@ -5183,11 +5181,8 @@ class Camp(
         const val DEFER_MS: Long = 30_000
 
         /**
-         * A member's ended state waits this long at most for that member's file send under way. The member's clocks run from
-         * the last state it heard, up to [HEARTBEAT_MS] older than the stamp, so the worst is that age, this cap and the state
-         * post: on Android 15 s connect plus 15 s read, and a 502 or bare 503 tries once more after [HuddleClient.RETRY_MS];
-         * on an iPhone 15 s is an idle timeout (HuddleClient.ios.kt), not a cap on the whole post. Past [WAITING_MS] that
-         * member shows a short "Waiting"; past [HAND_OVER_MS] it may take over, and the host's END then ends that Camp too.
+         * How long at most [end], after its posts, waits for the file sends under way as it was stamped ([fileSends]). When
+         * the cap wins it goes on, a send maybe still in the server's createFile with no book row yet, which ends on its own.
          */
         const val FILE_STOP_MS: Long = 15_000
 
