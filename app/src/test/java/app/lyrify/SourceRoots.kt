@@ -13,6 +13,10 @@ internal val SHARED_SOURCE_ROOTS = listOf("../shared/src", "../shared-ui/src").f
     roots
 }
 
-/** The ui package's files, :app's and the shared ones, for the tests that read every screen's source. */
+/**
+ * The ui package's files, :app's and the shared ones, for the tests that read every screen's source. Two of one name
+ * fail here: the tests key them by name, so one would go unread (a copy left in :app beside the moved one).
+ */
 internal fun uiSources(): List<File> = (listOf("src/main/java") + SHARED_SOURCE_ROOTS)
     .flatMap { File("$it/app/lyrify/ui").listFiles { file -> file.extension == "kt" }.orEmpty().toList() }
+    .also { files -> check(files.distinctBy { it.name }.size == files.size) { "ui files of one name: ${files.groupBy { it.name }.filterValues { it.size > 1 }.values}" } }
