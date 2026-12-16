@@ -1303,6 +1303,22 @@ class BookReplayFindingsTest : BookMergeRows() {
         }
     }
 
+    // R6 split: the card's speed set after the phone's wins, and a later place save on the phone does not override it.
+    @Test
+    fun `M14 R6 the speed set last is read wherever the place comes from, before and after settle`() {
+        val home = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path, 1L + i)) }
+        val card = harbour.mapIndexed { i, it -> it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 11L + i)) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        val both = Library.of(home + card, Settings(), volumes = volumes, onDisk = { true })
+        val left = Library.of(home, Settings(), volumes = volumes, onDisk = { !it.startsWith(CARD) })
+        val (phones, cards) = both.bookOf(home[0].path)!! to both.bookOf(card[0].path)!!
+        val set = BookState().settled(both).withPlace(phones, BookPlace(0, 60_000), NOW, both).withSpeed(phones, Speed(1.25f), NOW + 1, both)
+            .withPlace(cards, BookPlace(1, 0), NOW + 2, both).withSpeed(cards, Speed(2f), NOW + 3, both)
+        for ((state, place) in listOf(set to BookPlace(1, 0), set.withPlace(phones, BookPlace(2, 0), NOW + 4, both) to BookPlace(2, 0))) {
+            assertEquals(List(2) { place to 2f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
+        }
+    }
+
     // Seed 81: 4.6.0's one entry over loose files that are books of their own today. A chapters write copies its played time,
     // so on that tie the Mark finished written later comes first (R6, then the latest activity).
     @Test
@@ -1762,6 +1778,15 @@ class BookReplayFindingsTest : BookMergeRows() {
             assertEquals(listOf(BookPlace(0, 90_000), BookPlace(0, 90_000)), listOf(before, after).map { it.playPlaceOf(home.only(), home) })
         }
     }
+
+    // R6 split: the place is the copy played last's, the speed the one the user set last (I3), here on the copy played earlier.
+    @Test
+    fun `M14 R6 a speed on the copy played earlier is read at the other's later place once its file is deleted, before and after settle`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = { book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) })
+        assertEquals(List(2) { BookPlace(0, 90_000) to 1.5f }, listOf(before, after).map { it.playPlaceOf(home.only(), home) to it.readOf(home.only(), home).speed.speed })
+    }
+
 
     @Test
     fun `M14 settle removes an older entry of the book only when it loses nothing of it`() {
