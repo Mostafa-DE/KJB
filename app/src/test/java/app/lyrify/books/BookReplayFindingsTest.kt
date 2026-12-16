@@ -1448,12 +1448,15 @@ class BookReplayFindingsTest : BookMergeRows() {
         song("Audiobooks/Tin Roof/$name.$ext", title = if (ext == "mp3") "Tin Roof $it" else name, album = "Tin Roof", track = it.takeIf { ext == "mp3" }, id = 10L + it, durationMs = 1_800_000).copy(sizeBytes = 3_000L + it)
     }
 
-    /** [files] played to [place] (null: marked finished), those [renamed] picks renamed with their ids, then all moved to the card with new ids, the library read after each. */
-    private fun TestScope.renamedThenMoved(files: List<Song>, place: BookPlace?, renamed: (Int) -> Boolean): Pair<BookState, Library> = trips(
+    /** Files with no track tags, so they sort by their names. */
+    private fun named(vararg names: String) = names.mapIndexed { i, name -> song("Audiobooks/$name.mp3", album = "Paper Moon", id = 21L + i, durationMs = 1_800_000).copy(sizeBytes = 4_000L + i) }
+
+    /** [files] played to [place] (null: marked finished), those [renamed] picks renamed with their ids (to [to], else in their order), then all moved to the card with new ids, the library read after each. */
+    private fun TestScope.renamedThenMoved(files: List<Song>, place: BookPlace?, to: String? = null, renamed: (Int) -> Boolean): Pair<BookState, Library> = trips(
         files, Triple(VOLUME, files.size, place ?: BookPlace()), Triple(VOLUME, files.size, null), Triple(CARD, files.size, null), sameIds = true,
         on = { n, all ->
             all.mapIndexed { i, file ->
-                val path = if (n > 0 && renamed(i)) file.path.substringBeforeLast('.') + " r0." + file.path.substringAfterLast('.') else file.path
+                val path = if (n > 0 && renamed(i)) (to?.let { file.path.substringBeforeLast('/') + "/" + it } ?: file.path.substringBeforeLast('.') + " r0") + "." + file.path.substringAfterLast('.') else file.path
                 file.copy(ref = SongRef(path, if (n == 2) 900L + i else file.ref.mediaStoreId))
             }
         },
@@ -1467,6 +1470,15 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertFinished(renamedThenMoved(tinRoof("m4b", 3), null) { it == 1 })
         assertFinished(renamedThenMoved(tinRoof("m4b", 3), null) { true })
         assertFinished(renamedThenMoved(tinRoof("mp3", 3), null) { true })
+    }
+
+    // Out of its order, the old path stays stored (M14). An mp3 is its folder and album's (G1 (b)); a set's `.m4b` part is found by nothing.
+    @Test
+    fun `M14 a finished book with a file renamed out of its order, then moved, stays Finished, but a set of m4b parts with one renamed to its end does not`() = runTest {
+        for (to in listOf("00", "zz")) assertFinished(renamedThenMoved(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron"), null, to) { it == 1 })
+        assertFinished(renamedThenMoved(tinRoof("m4b", 3), null, "00") { it == 1 })
+        val (state, library) = renamedThenMoved(tinRoof("m4b", 3), null, "zz") { it == 1 }
+        assertRead(state.read(library), BookPlace(2), kind = PlaceKind.FALLBACK)
     }
 
     @Test
@@ -1501,8 +1513,6 @@ class BookReplayFindingsTest : BookMergeRows() {
             val state = BookState().withPlace(lib(files).only(), BookPlace(kept, 301_000), NOW, lib(files)).settled(lib(there)).settled(left)
             return state.withSpeed(left.only(), Speed(1.5f), NOW + 1, left) to left
         }
-        // No track tags: the files sort by their names.
-        fun named(vararg names: String) = names.mapIndexed { i, name -> song("Audiobooks/$name.mp3", album = "Paper Moon", id = 21L + i, durationMs = 1_800_000).copy(sizeBytes = 4_000L + i) }
         assertPlays(BookPlace(2), after(named("Paper Moon/ember", "Paper Moon/grove", "Paper Moon/heron", "Paper Moon/inlet"), 2, "Paper Moon/amber.mp3"))
         assertPlays(BookPlace(3), after(named("Paper Moon/CD1/ember", "Paper Moon/CD1/grove", "Paper Moon/CD2/heron", "Paper Moon/CD2/inlet", "Paper Moon/CD3/juniper"), 3, "Paper Moon/inlet.mp3"))
         // Seed 86633: nor while a scan leaves out a file it may sort before, still on the disk.
