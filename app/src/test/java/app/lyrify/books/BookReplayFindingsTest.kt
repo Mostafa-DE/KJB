@@ -1512,6 +1512,44 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(played.books, played.settled(Library.of(partial, Settings()) { it == files[1].path }).books)
     }
 
+    /** [finished] books only marked finished, then each of [plays] (a book past those, and where) played in turn, through the store. */
+    private fun TestScope.shelfOf(finished: Int, books: Int, plays: List<Pair<Int, Long>>): Pair<BookState, Library> {
+        val library = lib((1..books).map { song("Audiobooks/Book %03d.m4b".format(it), title = "Book %03d".format(it), id = 5_000L + it, durationMs = 1_800_000).copy(sizeBytes = 9_000L + it) })
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = BookState()
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        runCurrent()
+        library.books.take(finished).forEachIndexed { n, book -> store.change { it.markFinished(book, NOW + n, library) } }
+        plays.forEachIndexed { n, (book, at) -> store.change { it.withPlace(library.books[book], BookPlace(0, at), NOW + 1_000 + n, library) } }
+        return store.state.value to library
+    }
+
+    // 200 or more books only marked finished are never dropped, so the one just played was: its place was never kept.
+    @Test
+    fun `W16 a book played keeps its place however many others are marked finished, read back and restored`() = runTest {
+        val (one, shelf) = shelfOf(200, 201, listOf(200 to 60_000L))
+        assertEquals(BookPlace(0, 60_000), one.placeOf(shelf.books[200], shelf))
+        // A and B played in turn: neither write drops the other.
+        val (two, library) = shelfOf(220, 222, listOf(220 to 60_000L, 221 to 120_000L))
+        val bytes = BackupFixtures.zip(BackupSnapshot(books = two), library.all)
+        val stores = MemoryStores()
+        RestorePlan(BackupFixtures.contents(bytes), library.all).apply(setOf(Section.BOOKS), stores, newId = { "u" })
+        for (state in listOf(two, checkNotNull(BooksJson.decode(BooksJson.encode(two))), stores.books)) {
+            assertEquals(listOf(BookPlace(0, 60_000), BookPlace(0, 120_000)), library.books.drop(220).map { state.placeOf(it, library) })
+            assertEquals(220, library.books.count { state.readOf(it, library).finished })
+        }
+    }
+
+    @Test
+    fun `W16 of books in progress the 200 played last are kept, beside those marked finished`() = runTest {
+        for (finished in listOf(0, 30)) {
+            val (state, library) = shelfOf(finished, finished + 250, (0 until 250).map { finished + it to 60_000L })
+            assertEquals((library.books.take(finished) + library.books.takeLast(200)).map { it.id }.toSet(), state.books.keys)
+        }
+    }
+
     private val long = (1..503).map { song("Audiobooks/Glass Tide/${"%03d".format(it)}.mp3", album = "Glass Tide", track = it, durationMs = 60_000).copy(sizeBytes = 5_000L + it) }
 
     // Written while a scan left out its first 250 files, the book's entry has them carried on top of the other 253. Moved,
