@@ -274,6 +274,8 @@ class ContrastTest {
         passes("Surface(color = colors.primaryContainer) { Text(\"Hi\") }")
         flags("val knob = if (on) brand.onHighlight else Color.White")
         flags("drawRect(Color.Black)")
+        // Only the iPhone placeholder's own two lines may: a second composable in its file is checked.
+        if (inkFindings("MainViewController.kt", "Text(\"Hi\", color = Color.White)").isEmpty()) wrong += "not caught in MainViewController.kt"
         flags("Surface(modifier = Modifier.semantics { contentDescription = \")\" }, color = chrome.toast) { Text(\"Hi\") }")
         assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
     }
@@ -369,8 +371,11 @@ class ContrastTest {
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.
         "QueueScreens.kt" to Regex("tint = Color\\.White"),
-        // The iPhone's placeholder, outside the theme, until onboarding takes its place (U1f).
-        "MainViewController.kt" to Regex("Color\\.(Black|White)"),
+        // The iPhone's placeholder, outside the theme, until onboarding takes its place (U1f): its two lines only.
+        "MainViewController.kt" to Regex(
+            "^\\s*(Box\\(Modifier\\.fillMaxSize\\(\\)\\.background\\(Color\\.Black\\), contentAlignment = Alignment\\.Center\\) \\{|" +
+                "BasicText\\(\"\\s*\", Modifier\\.testTag\\(\"\\s*\"\\), style = TextStyle\\(color = Color\\.White, fontSize = 20\\.sp\\)\\))$",
+        ),
     )
 
     private fun source(name: String): String = uiSources().single { it.name == name }.readText()
