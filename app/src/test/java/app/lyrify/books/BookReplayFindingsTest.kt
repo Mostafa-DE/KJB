@@ -1711,14 +1711,24 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertPlays(null, trips(tinOnPhone, *stops, Triple(CARD, 1, null)))
     }
 
-    /** Two entries of one book [file] on the phone and the card, the card's played last, and the phone's library once the card's file is gone ([there]: still on the disk). */
-    private fun homeAgain(file: Song, older: BookState.(Book, Library) -> BookState, there: Boolean = false): Triple<BookState, BookState, Library> {
+    /** Two entries of one book [file] on the phone and the card, the card's played last, the phone's changed [later], and the phone's library once the card's file is gone ([there]: still on the disk). */
+    private fun homeAgain(file: Song, older: BookState.(Book, Library) -> BookState, there: Boolean = false, later: BookState.(Book, Library) -> BookState = { _, _ -> this }): Triple<BookState, BookState, Library> {
         val (phone, card) = file.copy(ref = SongRef(file.path, 1)) to file.copy(ref = SongRef(file.path.replace(VOLUME, CARD), 2))
         val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
         val both = Library.of(listOf(phone, card), Settings(), volumes = volumes, onDisk = { true })
         val home = Library.of(listOf(phone), Settings(), volumes = volumes, onDisk = { there || it == phone.path })
-        val state = BookState().older(both.bookOf(phone.path)!!, both).withPlace(both.bookOf(card.path)!!, BookPlace(0, 90_000), NOW + 9, both)
+        val state = BookState().older(both.bookOf(phone.path)!!, both).withPlace(both.bookOf(card.path)!!, BookPlace(0, 90_000), NOW + 9, both).later(both.bookOf(phone.path)!!, both)
         return Triple(state, state.settled(home), home)
+    }
+
+    // Council r2 (Grok): a speed or Start over on the copy played earlier, written after the other's play, made it the latest.
+    @Test
+    fun `M14 R6 a speed or Start over on the copy played earlier keeps the other's later place once its file is deleted, before and after settle`() {
+        val keeper = song("Audiobooks/Lantern Keeper.m4b", durationMs = 3_600_000).copy(sizeBytes = 9_000)
+        for (later in listOf<BookState.(Book, Library) -> BookState>({ book, at -> withSpeed(book, Speed(1.5f), NOW + 10, at) }, { book, at -> startOver(book, NOW + 10, at) })) {
+            val (before, after, home) = homeAgain(keeper, { book, at -> withPlace(book, BookPlace(0, 60_000), NOW, at) }, later = later)
+            assertEquals(listOf(BookPlace(0, 90_000), BookPlace(0, 90_000)), listOf(before, after).map { it.playPlaceOf(home.only(), home) })
+        }
     }
 
     @Test
