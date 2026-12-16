@@ -49,6 +49,18 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `a library is told before it is shown, so its books are never first read on screen`() = runTest {
+        val told = mutableListOf<Pair<Library, LibraryState>>()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        lateinit var repository: LibraryRepository
+        repository = LibraryRepository(source, settings, backgroundScope, io = dispatcher, compute = dispatcher, before = { told += it to repository.state.value })
+        runCurrent()
+
+        assertSame(repository.library(), told.single().first)
+        assertSame(LibraryState.Loading, told.single().second)
+    }
+
+    @Test
     fun `a burst of changes is read once, after the changes stop`() = runTest {
         val repository = repository()
         runCurrent()

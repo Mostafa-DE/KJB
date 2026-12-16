@@ -600,6 +600,7 @@ class BookReplayTest : BookMergeRows() {
 
         private fun check(kind: Kind?, written: Boolean): Failure? {
             pending?.let { return it }
+            keptReads()?.let { return it }
             roundTrip()?.let { return it }
             known.forEachIndexed { i, k ->
                 val book = bookOf(i) ?: return@forEachIndexed
@@ -610,14 +611,21 @@ class BookReplayTest : BookMergeRows() {
             return returnsAsBefore(kind, written)
         }
 
-        /** I6: books.json read back is what was written; the next step goes on from what was read. */
+        /** What a write hands on of the reads before it reads as one worked out from nothing (BookState.keeping). */
+        private fun keptReads(): Failure? {
+            val afresh = state.copy()
+            return library.books.firstOrNull { state.readOf(it, library) != afresh.readOf(it, library) || state.entryOf(it, library) != afresh.entryOf(it, library) }?.let {
+                Failure("a kept read is not the book's read now", "book ${it.title}: kept ${state.entryOf(it, library)}, now ${afresh.entryOf(it, library)}")
+            }
+        }
+
+        /** I6: books.json read back is what was written; the next step goes on from the state itself, with the reads it keeps. */
         private fun roundTrip(): Failure? {
             val back = BooksJson.decode(BooksJson.encode(state))
             if (back != state) {
                 val key = state.books.keys.firstOrNull { back?.books?.get(it) != state.books[it] }
                 return Failure("I6 books.json round trip", "$key: ${key?.let { state.books[it] }} read back as ${key?.let { back?.books?.get(it) }}, marks ${state.marks == back?.marks}")
             }
-            state = checkNotNull(back)
             return null
         }
 
