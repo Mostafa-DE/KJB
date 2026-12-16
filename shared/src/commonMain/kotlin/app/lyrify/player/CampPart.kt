@@ -17,12 +17,17 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.filler
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -624,6 +629,9 @@ class CampDriver(
     private var hosting = false
     private var latched = false
 
+    /** Rule D after a host's cap ([capped]): its step 0, which the front stops, then its hand-over. */
+    private var ruleD: Job? = null
+
     /**
      * The Camp live on this phone ([Camp.LIVE]) and its player silent after the last turn's moves: held at a start, a song's
      * end, a Pause, or a timeline run dry (S3h).
@@ -639,6 +647,7 @@ class CampDriver(
         if (on) {
             heldSince = null
             latched = false
+            ruleD?.cancel()
         }
     }
 
@@ -653,22 +662,24 @@ class CampDriver(
     /** The loop, while the Camp is live: cancelled, the player plays as outside a Camp, the host's own move waiting made now. */
     suspend fun run(stirred: StateFlow<Long>) {
         try {
-            while (true) {
-                val view = camp.view.value
-                // The start first: its lock may wait on a state going out, and the clock and the player are read after it,
-                // never that much old (council round 4).
-                val startMs = turns.hostMove?.let { camp.startOf(it.number) }
-                val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now(), startMs)
-                turns.applied(port.apply(moves, view.phase == CampPhase.HOSTING))
-                // As the moves left it: a hold or a pause they made is the wait's (E11 reads holds then).
-                playing = port.playing
-                capped()
-                // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
-                // song is found here, or the player moved.
-                val waited = bootMs()
-                withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
-                // Woken this late, it was suspended in the wait (F-26): a resume, whether the platform's [resumed] came first or not.
-                if (camp.resumeGapMs?.let { bootMs() - waited - moves.wakeMs >= it } == true) resumed()
+            coroutineScope {
+                while (true) {
+                    val view = camp.view.value
+                    // The start first: its lock may wait on a state going out, and the clock and the player are read after it,
+                    // never that much old (council round 4).
+                    val startMs = turns.hostMove?.let { camp.startOf(it.number) }
+                    val moves = turns.turn(view, camp.serverNow(), lateMs(), port.now(), startMs)
+                    turns.applied(port.apply(moves, view.phase == CampPhase.HOSTING))
+                    // As the moves left it: a hold or a pause they made is the wait's (E11 reads holds then).
+                    playing = port.playing
+                    capped()
+                    // The next turn, or at once when the Camp's state changes (a host's state, a member's own control), a Camp
+                    // song is found here, or the player moved.
+                    val waited = bootMs()
+                    withTimeoutOrNull(moves.wakeMs) { merge(camp.view.filter { campWakes(view, it) }, stirred.drop(1)).first() }
+                    // Woken this late, it was suspended in the wait (F-26): a resume, whether the platform's [resumed] came first or not.
+                    if (camp.resumeGapMs?.let { bootMs() - waited - moves.wakeMs >= it } == true) resumed()
+                }
             }
         } finally {
             port.end(turns.letGo())
@@ -678,10 +689,11 @@ class CampDriver(
     /**
      * The hold's cap, after the turn: [HOLD_CAP_MS] held in the background, counted from when it was held there, or from a
      * role change (a member made host never inherits a spent cap). A member leaves then (LEAVE), so it never stays listed
-     * as a first member nobody can wake; a host ends its Camp when it is silent for everyone or nobody listens now (Rule D,
-     * state table 2c; its hand-over is A11b b3's). The phone is not held again till it is back in front or its player plays.
+     * as a first member nobody can wake; a host ends its Camp when it is silent for everyone or nobody listens now, else
+     * hands it to the member listening now once its member set stood [Camp.HEARTBEAT_MS], at most that from the cap (Rule
+     * D, state table 2c, step 0; the front stops it). The phone is not held again till it is back in front or its player plays.
      */
-    private suspend fun capped() {
+    private suspend fun CoroutineScope.capped() {
         if (playing) latched = false
         val hostingNow = camp.view.value.phase == CampPhase.HOSTING
         val boot = bootMs()
@@ -691,8 +703,19 @@ class CampDriver(
         if (!held || boot - since < HOLD_CAP_MS) return
         latched = true
         heldSince = null
-        withContext(NonCancellable) {
-            if (hostingNow) camp.end(whenIdle = true) else camp.leave()
+        if (!hostingNow) {
+            withContext(NonCancellable) { camp.leave() }
+            return
+        }
+        ruleD = launch {
+            while (true) {
+                withContext(NonCancellable) { camp.end(whenIdle = true) }
+                if (camp.view.value.phase != CampPhase.HOSTING) return@launch
+                val wait = minOf(Camp.HEARTBEAT_MS - camp.membersSteadyMs(), boot + Camp.HEARTBEAT_MS - bootMs())
+                if (wait <= 0) break
+                delay(minOf(wait, CampFollower.STEP_MS))
+            }
+            withContext(NonCancellable) { camp.handOver() }
         }
     }
 
