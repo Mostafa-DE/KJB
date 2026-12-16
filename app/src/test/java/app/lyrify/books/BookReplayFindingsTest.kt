@@ -1900,6 +1900,23 @@ class BookReplayFindingsTest : BookMergeRows() {
         assertEquals(List(2) { BookPlace(0, 60_000) to 1.5f }, listOf(state, state.settled(left)).map { it.playPlaceOf(left.only(), left) to it.readOf(left.only(), left).speed.speed })
     }
 
+    // Seed 45638: the card's copy at 02, its 02 not listed on the phone, the card then out. Rule B took the phone copy's own
+    // place, 01, which the card's copy had passed: a speed set there, never played, or a play there before the card's.
+    @Test
+    fun `rule B never goes to a copy's own place on a file the place piece passed`() {
+        val home = (1..5).map { song("Audiobooks/Paper Moon/0$it.mp3", album = "Paper Moon", track = it, id = it.toLong(), durationMs = 600_000).copy(sizeBytes = 5_000L + it) }
+        val card = home.take(4).map { it.copy(ref = SongRef(it.path.replace(VOLUME, CARD), 10L + checkNotNull(it.ref.mediaStoreId))) }
+        val volumes = setOf("/storage/emulated/0", "/storage/AAAA-1111")
+        fun at(songs: List<Song>) = Library.of(songs, Settings(), volumes = volumes, onDisk = { path -> path.startsWith(VOLUME) || songs.any { it.path == path } })
+        val (both, partial, out) = listOf(at(home.take(4) + card), at(home.slice(listOf(0, 2, 4)) + card), at(home.slice(listOf(0, 2, 4))))
+        val before: List<BookState.(Book, Library) -> BookState> = listOf({ _, _ -> this }, { book, library -> withPlace(book, BookPlace(0, 30_000), NOW - 1, library) })
+        for (phone in before) {
+            val state = BookState().phone(checkNotNull(both.bookOf(home[0].path)), both).withPlace(checkNotNull(both.bookOf(card[0].path)), BookPlace(1, 77_000), NOW, both)
+                .withSpeed(checkNotNull(partial.bookOf(home[0].path)), Speed(2f), NOW + 1, partial)
+            assertEquals(List(2) { BookPlace(1, 0) }, listOf(state, state.settled(out)).map { it.playPlaceOf(out.only(), out) })
+        }
+    }
+
     // R6 split: the place is the copy played last's, the speed the one the user set last (I3), here on the copy played earlier.
     @Test
     fun `M14 R6 a speed on the copy played earlier is read at the other's later place once its file is deleted, before and after settle`() {
